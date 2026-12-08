@@ -231,6 +231,10 @@ class Inbox:
         return (int(path.stem) for path in self.messages.glob("*.json")
                 if NUMBER.fullmatch(path.stem))
 
+    def bindings(self):
+        bound = read_json(self.binding, {})
+        return bound if isinstance(bound, dict) else {}
+
     def records(self):
         for number in self.numbers():
             yield self.get(number)
@@ -252,8 +256,7 @@ class Inbox:
                 raise Refused("Invalid Slack message sequence.")
             number = max(int(next_id), max(self.numbers(), default=0) + 1)
             atomic_write(self.sequence, str(number + 1) + "\n")
-            bindings = read_json(self.binding, {})
-            matches = [key.split(":", 1) for key, thread in bindings.items()
+            matches = [key.split(":", 1) for key, thread in self.bindings().items()
                        if key.startswith(("task:", "decision:")) and thread == message["thread_ts"]]
             kind, bound_id = matches[0] if len(matches) == 1 else (None, None)
             record = {
@@ -623,9 +626,10 @@ class Bridge:
         return "Could not change the mirror setting."
 
     def pending(self):
-        return [record for record in self.inbox.records()
-                if record["generation"] == self.enable[0] and record["state"] == "saved"
-                and record["n"] not in self.waked]
+        return sorted((record for record in self.inbox.records()
+                       if record["generation"] == self.enable[0] and record["state"] == "saved"
+                       and record["n"] not in self.waked),
+                      key=lambda record: (Decimal(record["slack_ts"]), record["n"]))
 
     def refuse_uncollected(self, fence):
         for record in list(self.inbox.records()):
@@ -634,10 +638,8 @@ class Bridge:
                 self.defer(record["n"])
 
     def known_roots(self):
-        bindings = read_json(self.inbox.binding, {})
-        bound = {thread for key, thread in bindings.items()
-                 if key.startswith(("task:", "decision:"))} if isinstance(bindings, dict) else set()
-        return self.roots | bound
+        return self.roots | {thread for key, thread in self.inbox.bindings().items()
+                             if key.startswith(("task:", "decision:"))}
 
     async def recover(self, fence):
         start = max(self.enable[1], now() - RETENTION)
@@ -723,8 +725,10 @@ class Bridge:
         last_write = fence
         try:
             while self.enabled():
-                for task in (*tasks, self.pulse):
-                    if task is not None and task.done():
+                if self.pulse is not None and self.pulse.done():
+                    raise Refused("The Slack listener can no longer publish its liveness.")
+                for task in tasks:
+                    if task.done():
                         task.result()
                 try:
                     frame = await asyncio.wait_for(socket.recv(), POLL)
@@ -771,10 +775,11 @@ class Bridge:
                     await asyncio.sleep(error.seconds if isinstance(error, RateLimited) else POLL)
         finally:
             self.pulse.cancel()
-            with suppress(asyncio.CancelledError):
+            with suppress(asyncio.CancelledError, OSError):
                 await self.pulse
             self.pulse = None
-            self.publish(connected=False, error=None)
+            with suppress(OSError):
+                self.publish(connected=False, error=None)
 
 
 def keychain(account, prefix):

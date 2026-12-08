@@ -332,6 +332,15 @@ async def scenario():
     await until(lambda: len(wakes()) == 5)
     assert run(listener, "can-wake", early["n"]).returncode == 0
 
+    # Lane C's thread bindings may hold any JSON; an owner DM still lands.
+    inbox.binding.write_text(json.dumps(["not", "an", "object"]))
+    records = await send(socket, event("unbound", message("still a turn")))
+    unbound = next(record for record in records if record["slack_event_id"] == "Evunbound")
+    assert unbound["state"] == "saved" and unbound["bound_kind"] is None
+    assert run(listener, "can-wake", unbound["n"]).returncode == 0
+    await until(lambda: len(wakes()) == 6)
+    inbox.binding.write_text(json.dumps({"task:example": old_root}))
+
     # Any other refused owner DM is answered with the warning reaction.
     refusals = (("joined", "refuse me", {"subtype": "channel_join"}),
                 ("blank", "   ", {}),
@@ -341,7 +350,7 @@ async def scenario():
         refused = next(record for record in records if record["slack_event_id"] == "Ev" + name)
         assert refused["state"] == "refused" and refused["text"] == ""
         await until(lambda number=str(refused["n"]): (number, "warning") in reactions())
-    assert len(wakes()) == 5
+    assert len(wakes()) == 6
     assert {method for method, _ in slack.queries} <= {"conversations.history", "conversations.replies"}
 
     await socket.frames.put({"type": "disconnect"})
@@ -355,19 +364,30 @@ async def scenario():
     # The inbox outlives one socket: the same listener reconnects warm.
     waves = len(wakes())
     scans = len(windows("conversations.history"))
-    unhandled = inbox.save(pairing.message(message("admitted but never handled"), "Evunhandled")[0],
-                           inbox.enabled(), None)
-    bridge.remember(unhandled)
+    second = inbox.save(pairing.message(message("actually, Y instead"), "Evsecond")[0],
+                        inbox.enabled(), None)
+    first = inbox.save(pairing.message(message("do X", f"{time.time() - 2:.6f}"), "Evfirst")[0],
+                       inbox.enabled(), None)
+    assert first["n"] > second["n"], "the earlier message holds the higher local number"
+    for record in (second, first):
+        bridge.remember(record)
+    enumerated = inbox.numbers
+    # The later message holds the lower number, so plain enumeration order
+    # hands the correction to the session before the instruction.
+    inbox.numbers = lambda: sorted(enumerated())
     bridge.checkpoint = api["now"]() - 5
     warm_socket = SimulatedSocket()
     warm_task = asyncio.create_task(bridge.run_socket(warm_socket))
-    await until(lambda: len(wakes()) == waves + 1)
-    assert wakes()[-1] == ["check", "slack-push", f"check: slack-message {unhandled['n']}"]
+    await until(lambda: len(wakes()) == waves + 2)
+    del inbox.numbers
+    assert [row[-1] for row in wakes()[-2:]] == [f"check: slack-message {first['n']}",
+                                                 f"check: slack-message {second['n']}"], \
+        "a re-queued turn reaches the session in the order it was sent"
     assert inbox.get(old["n"])["state"] == "saved", "a warm reconnect must not refuse a saved turn"
     assert run(listener, "can-wake", old["n"]).returncode == 0
-    collected = json.loads(run(listener, "read", unhandled["n"]).stdout)
-    assert collected["text"] == "admitted but never handled"
-    assert len(wakes()) == waves + 1, "an already published doorbell is not rung again"
+    collected = json.loads(run(listener, "read", first["n"]).stdout)
+    assert collected["text"] == "do X"
+    assert len(wakes()) == waves + 2, "an already published doorbell is not rung again"
 
     # The catch-up window starts exactly at the last seen time.
     await until(lambda: len(windows("conversations.history")) > scans)
@@ -525,22 +545,24 @@ async def status_heartbeat():
 
 asyncio.run(status_heartbeat())
 
-class BrittleStatus:
-    def __init__(self, inbox, failures):
+class StatusWriter:
+    """An inbox whose first `allowed` status writes land, the next `failing` fail."""
+
+    def __init__(self, inbox, allowed, failing):
         self.inbox = inbox
-        self.failures = failures
+        self.allowed = allowed
+        self.failing = failing
 
     def __getattr__(self, name):
         return getattr(self.inbox, name)
 
     def status(self, **fields):
-        if self.failures:
-            self.failures -= 1
+        if self.allowed:
+            self.allowed -= 1
+        elif self.failing:
+            self.failing -= 1
             raise OSError("status write failed")
         self.inbox.status(**fields)
-
-async def dead_pulse():
-    raise OSError("status write failed")
 
 async def heartbeat_survives_a_transient_failure():
     inbox.marker.touch()
@@ -549,15 +571,15 @@ async def heartbeat_survives_a_transient_failure():
     quiet.history = []
     bridge = api["Bridge"](inbox, pairing, inbox.enabled(), quiet, call, beat=.02)
     bridge.connected = True
-    brittle = BrittleStatus(inbox, api["MISSED_BEATS"] - 1)
+    brittle = StatusWriter(inbox, 0, api["MISSED_BEATS"] - 1)
     bridge.inbox = brittle
     before = json.loads(inbox.status_path.read_text())["heartbeat_at"]
     beat = asyncio.create_task(bridge.heartbeat())
     await until(lambda: json.loads(inbox.status_path.read_text())["heartbeat_at"] > before)
-    assert brittle.failures == 0 and not beat.done()
+    assert brittle.failing == 0 and not beat.done()
     beat.cancel()
 
-    bridge.inbox = BrittleStatus(inbox, 10 ** 6)
+    bridge.inbox = StatusWriter(inbox, 0, 10 ** 6)
     beat = asyncio.create_task(bridge.heartbeat())
     try:
         await asyncio.wait_for(beat, 3)
@@ -566,16 +588,30 @@ async def heartbeat_survives_a_transient_failure():
     else:
         raise AssertionError("a dead status writer did not stop the heartbeat")
 
-    # A listener that cannot report liveness stops taking DMs.
-    watcher = api["Bridge"](inbox, pairing, inbox.enabled(), quiet, call)
-    watcher.pulse = asyncio.create_task(dead_pulse())
-    await asyncio.sleep(0)
+    # A listener that cannot report liveness ends its run for the runner to
+    # restart, instead of retrying the connection forever without admitting.
+    opened = []
+
+    async def opener(_):
+        opened.append(len(opened) + 1)
+        return "wss://example.slack.com/socket"
+
+    stuck = SimulatedSlack()
+    stuck.history = []
+    stuck.open = opener
+    sockets = [SimulatedSocket() for _ in range(3)]
+    doomed = api["Bridge"](inbox, pairing, inbox.enabled(), stuck, call, beat=.02)
+    # The write failure clears after the pulse dies, so a listener that took
+    # the heartbeat for a socket error would reconnect here forever.
+    doomed.inbox = StatusWriter(inbox, 1, api["MISSED_BEATS"])
     try:
-        await asyncio.wait_for(watcher.run_socket(SimulatedSocket()), 4)
-    except OSError:
+        await asyncio.wait_for(doomed.run(Reconnecting(sockets), SocketFailure), 8)
+    except api["Refused"]:
         pass
     else:
-        raise AssertionError("the socket kept admitting without a heartbeat")
+        raise AssertionError("a dead heartbeat did not end the run")
+    assert opened == [1], "no second connection is opened after the pulse dies"
+    assert len(sockets) == 2, "the socket was not reopened"
 
 asyncio.run(heartbeat_survives_a_transient_failure())
 print("Slack listener fixture passed")
