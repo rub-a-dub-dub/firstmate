@@ -204,6 +204,7 @@ class Inbox:
         self.status_path = self.root / "status.json"
         self.binding = self.root / "threads.json"
         self.sequence = self.root / "next-id"
+        self.marks = self.root / "marks"
         self.generation = self.root / "generation"
 
     def enabled(self):
@@ -230,6 +231,21 @@ class Inbox:
             self.root.parent.mkdir(parents=True, mode=0o700)
         private_directory(self.root)
         private_directory(self.messages)
+        private_directory(self.marks)
+
+    def mark(self, number, name):
+        private_directory(self.marks)
+        (self.marks / f"{number}.{name}").touch(exist_ok=True)
+
+    def unmark(self, number, name):
+        (self.marks / f"{number}.{name}").unlink(missing_ok=True)
+
+    def marked(self, number, name):
+        return (self.marks / f"{number}.{name}").exists()
+
+    def marks_named(self, name):
+        return sorted(int(path.stem) for path in self.marks.glob(f"*.{name}")
+                      if NUMBER.fullmatch(path.stem))
 
     def numbers(self):
         return (int(path.stem) for path in self.messages.glob("*.json")
@@ -277,6 +293,8 @@ class Inbox:
                 "bound_id": bound_id,
             }
             self.put(record)
+            if reason == "offline-unreported":
+                self.mark(number, "unreported")
             return record
 
     def get(self, number):
@@ -291,12 +309,15 @@ class Inbox:
             self.put(record)
             return True
 
-    @staticmethod
-    def uncollectable(record, enabled):
+    def uncollectable(self, record, enabled):
         sent = Decimal(record["slack_ts"])
         if record["generation"] != enabled[0] or sent < enabled[1]:
             return "previous-enable"
-        if not -SKEW <= now() - sent <= MAX_AGE:
+        age = now() - sent
+        if age < -SKEW:
+            return "expired"
+        # A waked turn is already the session's to answer at its next pause.
+        if age > MAX_AGE and not self.marked(record["n"], "waked"):
             return "expired"
         return None
 
@@ -322,6 +343,8 @@ class Inbox:
             record.update(state="refused" if reason else "read", refuse_reason=reason)
             self.put(record)
             if reason:
+                if reason != "previous-enable":
+                    self.mark(number, "unreported")
                 raise Refused(f"Slack message refused ({reason}).")
             if self.enabled() != enabled:
                 raise Refused("Slack switched off during collection.")
@@ -471,14 +494,12 @@ class Bridge:
         # routine reconnect must not turn a live DM into an unrun one.
         self.fence = clock()
         self.started = False
-        self.waked = set()
         # A transport observation, not a published event time. It lives as long
         # as this process and the enable/retention bounds cover a cold start.
         self.checkpoint = None
         # The process-event runner guarantees one saving process for this app.
         self.event_ids = set()
         self.message_ids = set()
-        self.unreported = set()
         for record in inbox.records():
             self.remember(record)
 
@@ -486,12 +507,10 @@ class Bridge:
         if record["slack_event_id"]:
             self.event_ids.add(record["slack_event_id"])
         self.message_ids.add((record["channel"], record["slack_ts"]))
-        if record["generation"] == self.enable[0] and record["refuse_reason"] == "offline-unreported":
-            self.unreported.add(int(record["n"]))
 
     def defer(self, number):
         if self.inbox.change(number, "saved", "refused", "offline-unreported"):
-            self.unreported.add(int(number))
+            self.inbox.mark(number, "unreported")
 
     def enabled(self):
         return self.inbox.enabled() == self.enable
@@ -609,7 +628,9 @@ class Bridge:
         except (OSError, asyncio.TimeoutError):
             wake = None
         if wake is not None:
-            self.waked.add(record["n"])
+            # The separate read command must still recognise the turn as the
+            # session's once it is older than the admission window.
+            self.inbox.mark(number, "waked")
         elif self.expired(record):
             self.defer(number)
         elif self.inbox.change(number, "saved", "refused", "unreachable"):
@@ -638,14 +659,13 @@ class Bridge:
             return f"Mirror is {mode}."
         return "Could not change the mirror setting."
 
-    def pending(self):
+    def uncollected(self):
         return sorted((record for record in self.inbox.records()
-                       if record["generation"] == self.enable[0] and record["state"] == "saved"
-                       and record["n"] not in self.waked),
+                       if record["generation"] == self.enable[0] and record["state"] == "saved"),
                       key=lambda record: (Decimal(record["slack_ts"]), record["n"]))
 
     def refuse_uncollected(self):
-        for record in self.pending():
+        for record in self.uncollected():
             self.defer(record["n"])
 
     def known_roots(self):
@@ -679,14 +699,18 @@ class Bridge:
                     queue.put_nowait(record)
 
     async def report_missed(self):
-        batch = sorted(self.unreported)
-        if not batch:
-            return
-        missed = sorted((record for record in map(self.inbox.get, batch) if record),
-                        key=lambda record: Decimal(record["slack_ts"]))
+        missed = []
+        for number in self.inbox.marks_named("unreported"):
+            record = self.inbox.get(number)
+            # The owner switched the bridge off deliberately; the switch owns
+            # that outcome, so an earlier generation is dropped unreported.
+            if not record or record["generation"] != self.enable[0]:
+                self.inbox.unmark(number, "unreported")
+            else:
+                missed.append(record)
         if not missed:
-            self.unreported -= set(batch)
             return
+        missed.sort(key=lambda record: Decimal(record["slack_ts"]))
         first, last = (datetime.fromtimestamp(float(record["slack_ts"])).astimezone().isoformat(timespec="seconds")
                        for record in (missed[0], missed[-1]))
         lines = [f"I did not run these messages sent from {first} to {last}. Resend any you still need."]
@@ -696,8 +720,8 @@ class Bridge:
                      for record in missed)
         await self.effects("post", "reply", str(missed[-1]["n"]), body="\n".join(lines))
         for record in missed:
-            self.inbox.change(record["n"], "refused", "refused", "offline")
-        self.unreported -= set(batch)
+            await self.effects("react", str(record["n"]), "warning")
+            self.inbox.unmark(record["n"], "unreported")
 
     async def process(self, queue):
         while True:
@@ -736,9 +760,13 @@ class Bridge:
         queue = asyncio.Queue()
         if self.started:
             # The inbox outlives one socket. A turn admitted but not yet handed
-            # to the session is taken up again by this connection.
-            for record in self.pending():
-                queue.put_nowait(record)
+            # to the session is taken up again by this connection, unless the
+            # listener resumed from an interruption after it was sent.
+            for record in self.uncollected():
+                if Decimal(record["slack_ts"]) < self.fence:
+                    self.defer(record["n"])
+                elif not self.inbox.marked(record["n"], "waked"):
+                    queue.put_nowait(record)
         else:
             self.refuse_uncollected()
         self.started = True
@@ -762,7 +790,9 @@ class Bridge:
                 wall_elapsed = float(observed - last_poll)
                 if not 0 <= wall_elapsed < 3 * POLL or abs(wall_elapsed - (tick - last_tick)) > 0.5:
                     # Sleep may leave an apparently open socket and buffered
-                    # deliveries. Reconnect before admitting any of them.
+                    # deliveries. Reconnect before admitting any of them, and
+                    # refuse everything sent before the Mac came back.
+                    self.fence = observed
                     raise Disconnected("Slack listener resumed after an interruption.")
                 last_poll, last_tick = observed, tick
                 if frame is not None:

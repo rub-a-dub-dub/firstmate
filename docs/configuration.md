@@ -3293,6 +3293,7 @@ Pairing leaves the bridge off.
 
 The file `config/slack-bridge.enabled` is the on/off switch.
 Each enable advances `state/slack/generation`, which prevents earlier saved messages from being collected after a switch cycle.
+A turn refused because the bridge was switched off or the generation moved on is not reported in Slack, since the owner turned it off deliberately; every other refusal of a current-generation turn, including one the collecting session surfaces, gets the warning reaction and a line in the next missed-messages notice.
 Enable also needs the listener's pinned requirement list at `bin/fm-slack-requirements.txt`, and refuses without it.
 It creates or refreshes the private `state/slack/venv` and installs that list into it, before publishing the new generation and the marker or arming the listener, and it changes no Python package outside that venv.
 A venv missing its own interpreter or `pip` — an interrupted creation, or an interpreter the Mac has since moved — is rebuilt from scratch instead of reused, so repeating the attended enable is the whole repair.
