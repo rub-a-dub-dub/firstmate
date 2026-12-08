@@ -656,7 +656,7 @@ async def sleep_gap_refuses_and_reports():
 
     # The Mac sleeps, the owner DMs from their phone, the Mac comes back.
     asleep = message("deploy it while I am out")
-    offset = 4 * api["MAX_AGE"]
+    offset = 3 * api["POLL"] + 24
     await first.frames.put(event("asleep", asleep))
     try:
         await asyncio.wait_for(task, 3)
@@ -687,6 +687,19 @@ async def sleep_gap_refuses_and_reports():
     assert sum("deploy it while I am out" in body for body in posts()) == 1
     assert run(listener, "read", held[0]["n"]).returncode != 0
 
+    # A DM sent once the Mac is back sits on the live side of the resume fence.
+    awake = message("now that I am back", f"{float(api['now']()) + offset + 2:.6f}")
+    revived = len(wakes())
+    await send(second, event("awake", awake))
+    live = next(row for row in inbox.records() if row["slack_ts"] == awake["ts"])
+    assert live["state"] == "saved", live
+    assert not inbox.marked(live["n"], "unreported")
+    await until(lambda: len(wakes()) == revived + 1)
+    assert run(listener, "can-wake", live["n"]).returncode == 0
+    await bridge.report_missed()
+    assert not any("now that I am back" in body for body in posts()), \
+        "a turn sent after the resume is never named in a resend notice"
+
     await second.frames.put({"type": "disconnect"})
     try:
         await asyncio.wait_for(task, 3)
@@ -696,6 +709,50 @@ async def sleep_gap_refuses_and_reports():
         raise AssertionError("the second socket did not end")
 
 asyncio.run(sleep_gap_refuses_and_reports())
+
+# A stall advances both clocks together, so it reconnects without fencing off
+# the turn the owner sent while the Mac was awake.
+async def stall_keeps_the_fence_and_the_turn():
+    global readiness
+    readiness = ("held", True)
+    inbox.marker.touch()
+    os.utime(inbox.marker, (enabled_at, enabled_at))
+    quiet = SimulatedSlack()
+    quiet.history = []
+    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), quiet, call)
+    fence, notices = bridge.fence, len(posts())
+    stalling = SimulatedSocket()
+    acknowledge, pause = stalling.send, 2 * api["POLL"] + 0.2
+
+    async def stalled_ack(frame):
+        nonlocal pause
+        await acknowledge(frame)
+        if pause:
+            held, pause = pause, 0
+            await asyncio.sleep(held)
+
+    stalling.send = stalled_ack
+    task = asyncio.create_task(bridge.run_socket(stalling))
+    await asyncio.wait_for(stalling.received.wait(), 3)
+    awake = message("ship it")
+    await stalling.frames.put(event("stalled", awake))
+    try:
+        await asyncio.wait_for(task, 3 * api["POLL"] + 8)
+    except api["Disconnected"]:
+        pass
+    else:
+        raise AssertionError("a stall past the poll did not end the socket")
+    assert bridge.fence == fence, "a stall with no unobserved wall time keeps the fence"
+    record = next(row for row in inbox.records() if row["slack_ts"] == awake["ts"])
+    assert record["state"] == "saved", record
+    assert not inbox.marked(record["n"], "unreported")
+    assert run(listener, "can-wake", record["n"]).returncode == 0
+    await bridge.report_missed()
+    assert not any("ship it" in body for body in posts()[notices:]), \
+        "a turn the Mac was awake for is never named in a resend notice"
+    bridge.publish(connected=False)
+
+asyncio.run(stall_keeps_the_fence_and_the_turn())
 
 class Reconnecting:
     def __init__(self, sockets):

@@ -235,7 +235,7 @@ class Inbox:
 
     def mark(self, number, name):
         private_directory(self.marks)
-        (self.marks / f"{number}.{name}").touch(exist_ok=True)
+        atomic_write(self.marks / f"{number}.{name}", "")
 
     def unmark(self, number, name):
         (self.marks / f"{number}.{name}").unlink(missing_ok=True)
@@ -788,12 +788,15 @@ class Bridge:
                     frame = None
                 observed, tick = self.clock(), time.monotonic()
                 wall_elapsed = float(observed - last_poll)
-                if not 0 <= wall_elapsed < 3 * POLL or abs(wall_elapsed - (tick - last_tick)) > 0.5:
-                    # Sleep may leave an apparently open socket and buffered
-                    # deliveries. Reconnect before admitting any of them, and
-                    # refuse everything sent before the Mac came back.
-                    self.fence = observed
+                if abs(wall_elapsed - (tick - last_tick)) > 0.5:
+                    # Wall time the loop never observed is a sleep: nothing sent
+                    # across it may run, so the fence moves up to the resume.
+                    self.fence = max(self.fence, observed)
                     raise Disconnected("Slack listener resumed after an interruption.")
+                if not 0 <= wall_elapsed < 3 * POLL:
+                    # A stall leaves an apparently open socket and buffered
+                    # deliveries. Reconnect before admitting any of them.
+                    raise Disconnected("Slack listener stalled past its poll.")
                 last_poll, last_tick = observed, tick
                 if frame is not None:
                     envelope = json.loads(frame)
