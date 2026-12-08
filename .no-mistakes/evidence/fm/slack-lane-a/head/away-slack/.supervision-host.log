@@ -1,0 +1,2 @@
+1796707238	start	gen=host-11933-1796707238	primary=claude
+1796707243	pass-through	away	main-only	check: slack-message 42

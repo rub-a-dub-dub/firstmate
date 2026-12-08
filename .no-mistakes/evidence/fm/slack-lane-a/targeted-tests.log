@@ -1,0 +1,65 @@
+# Targeted tests exercised at HEAD 3939372 (faithful record of every run)
+
+## Pass, every run
+tests/fm-pi-branch-extension.test.sh
+  :: test_branch_dispatch_classifies_main_only_rows_and_writes_the_eligible_snapshot
+ok - scopeForUnreadWake excludes every main-only class without vetoing eligible
+     task-local rows, keeps away slack-push rows main-owned, and writes the
+     eligible snapshot
+
+tests/fm-wake-queue.test.sh
+  :: test_branch_actor_scoped_ack_never_swallows_a_main_owned_row
+ok - a branch-actor scoped ack never swallows an unacked main-owned row, Slack
+     DM included, and main's later drain sees exactly what remains
+
+## Pass on a quiet TMPDIR, intermittent under host load
+tests/fm-supervision-host.test.sh
+  :: test_slack_wake_reaches_main_while_away
+  :: test_slack_wake_queued_before_the_close_reaches_main
+ok - host: a Slack wake reaches main while away and stays queued for collection
+ok - host: a Slack row queued before the close reaches main whatever its payload says
+
+Observed across 10 isolated runs on this host (load average ~11 on 10 cores,
+the operator's own live Firstmate fleet plus a long-running worker running
+alongside):
+
+  pass  7
+  fail  3, all before handle_wake is reached, in the watcher-successor handoff:
+          "supervision-host: the successor watcher cycle could not be verified
+           before handling; this wake is yours"
+          "supervision-host: the handling handoff to the successor watcher
+           could not be confirmed; this wake is yours"
+
+The same load also fails pre-existing neighbours in this suite, which is why
+the flake is read as environmental rather than introduced:
+
+  tests/fm-supervision-host.test.sh :: test_away_wake_is_handled_on_the_engine_and_never_reaches_main
+    -> "away: the wake was not handled ... the branch grant could not be activated"
+  tests/fm-supervision-host.test.sh :: test_attended_routine_wake_is_handled_on_the_engine
+    -> "watcher: FAILED - could not publish watcher identity in .../state/.watch.lock"
+  make_home fixture setup itself failed once: "fixture: could not record the away posture"
+
+On each failing Slack run the DM still reached main (through the error
+hand-back instead of the main-only pass-through) and stayed in .wake-queue, so
+no run routed the DM to the away engine or lost it.
+
+## Unchanged-when-Slack-is-off control, pass
+tests/fm-supervision-host.test.sh
+  :: test_away_wake_is_handled_on_the_engine_and_never_reaches_main
+ok - host: an away wake is handled on the engine through the branch contract
+     and never reaches main
+
+## Whole-file run of the host suite is blocked on this host (pre-existing)
+$ bin/fm-test-run.sh tests/fm-supervision-host.test.sh      # twice, two TMPDIRs
+1..32
+ok - host: hand-back wait timeouts dump diagnostics while successful and ordinary waits stay quiet
+ok - host: parked child-exit sampling uses ordinary half-second sleeps
+not ok - attended: the wake was not handled on the engine: watcher: FAILED - could not publish watcher identity in .../attended-routine/state/.watch.lock
+FM_TEST_SUMMARY total=1 failed=1 skipped_gate=0 duration_ms=51196
+EXIT=1
+
+The run aborts at the third test, test_attended_routine_wake_is_handled_on_the
+_engine, which this change does not touch, and so never reaches the two Slack
+tests. bin/fm-watch.sh:4052 emits that line when fm_pid_identity comes back
+empty or a lock file write fails. Reproduced with the default TMPDIR and again
+with a short /tmp TMPDIR, so it is this host's state, not the fixture path.
