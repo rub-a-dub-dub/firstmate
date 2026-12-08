@@ -1,0 +1,432 @@
+#!/usr/bin/env python3
+"""Firstmate's outbound Slack helper, dispatched by bin/fm-slack.sh.
+
+post reply <n> | post update task:<id> [--from <n>] | post question decision:<id>
+    Read Markdown on stdin and persist a job before contacting the paired DM.
+    Replies stay in the saved message's parent thread. A task or decision
+    starts a thread if unbound and remembers its root. --from binds a new
+    task to the thread of a collected Slack message.
+react <n> eyes|check|warning
+    React to the original message, not its parent. A successful reply adds
+    check after its last part except for a refused record, for which the
+    listener requests warning.
+mirror on|off
+    Copy subsequent completed terminal turns from the host dialog mirror.
+drain
+    Private listener entry point. Retry pending jobs and sample completed
+    terminal turns without holding up Socket Mode intake.
+
+The private spool and thread map are changed under one lock. Each accepted
+part advances its job on disk. An ambiguous response may repeat a post on
+retry. The helper never reads messages back from Slack. Jobs from a previous
+enable generation are discarded. The shared outbox log records attempts
+without message bodies or credentials. FM_SLACK_TEST_API switches transport
+to an exact loopback HTTP origin with a synthetic bot credential.
+"""
+
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.error import HTTPError, URLError
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from uuid import uuid4
+
+# Even a disabled invocation must leave the checkout untouched.
+sys.dont_write_bytecode = True
+from fm_slack_format import render
+
+
+TIMESTAMP = re.compile(r"[0-9]+\.[0-9]+")
+PAIRING_FIELDS = {
+    "SLACK_WORKSPACE_ID": r"T[A-Z0-9]+",
+    "SLACK_APP_ID": r"A[A-Z0-9]+",
+    "SLACK_OWNER_USER_ID": r"[UW][A-Z0-9]+",
+    "SLACK_DM_CHANNEL_ID": r"D[A-Z0-9]+",
+}
+REACTIONS = {"eyes": "eyes", "check": "white_check_mark", "warning": "warning"}
+
+
+class Refusal(Exception):
+    """A local precondition refused the operation."""
+
+
+class DeliveryError(Exception):
+    """Slack did not confirm the operation. The job remains queued."""
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def read_json(path, default=None):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        if default is not None:
+            return default
+        raise
+
+
+def replace_json(path, value):
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                     delete=False) as stream:
+        temp = Path(stream.name)
+        try:
+            json.dump(value, stream, ensure_ascii=False)
+            stream.write("\n")
+            stream.close()
+            temp.replace(path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+class Slack:
+    def __init__(self, home):
+        self.home = home
+        self.state = home / "state" / "slack"
+        self.config = home / "config"
+        self.pending = self.state / "pending-posts"
+        self.threads = self.state / "threads.json"
+        self.mirror = self.state / "mirror"
+        self.token = None
+
+    def enabled(self):
+        return (self.config / "slack-bridge.enabled").is_file()
+
+    def generation(self):
+        if not self.enabled():
+            raise Refusal("Slack bridge is off")
+        value = (self.state / "generation").read_text(encoding="utf-8").strip()
+        if not re.fullmatch(r"[1-9][0-9]*", value):
+            raise Refusal("Slack enable generation is invalid")
+        return int(value)
+
+    def pairing(self):
+        fields = {}
+        path = self.config / "slack-bridge.env"
+        for line in path.read_text(encoding="utf-8").splitlines():
+            key, _, value = line.strip().partition("=")
+            if key in PAIRING_FIELDS:
+                if key in fields or not re.fullmatch(PAIRING_FIELDS[key], value.strip("'\"")):
+                    raise Refusal("Slack pairing is invalid")
+                fields[key] = value.strip("'\"")
+        if fields.keys() != PAIRING_FIELDS.keys():
+            raise Refusal("Slack pairing is incomplete")
+        return fields
+
+    def message(self, n, generation, pairing):
+        record = read_json(self.state / "inbox" / f"{n}.json")
+        if (record.get("n") != n or record.get("generation") != generation
+                or record.get("channel") != pairing["SLACK_DM_CHANNEL_ID"]
+                or record.get("user") != pairing["SLACK_OWNER_USER_ID"]
+                or record.get("state") not in {"saved", "read", "refused"}):
+            raise Refusal("saved message does not match the active Slack pairing")
+        ts = record.get("slack_ts") or ""
+        parent = record.get("thread_ts") or ts
+        if not isinstance(ts, str) or not isinstance(parent, str):
+            raise Refusal("saved message timestamps are invalid")
+        if not TIMESTAMP.fullmatch(ts) or not TIMESTAMP.fullmatch(parent):
+            raise Refusal("saved message timestamps are invalid")
+        return record["state"], ts, parent
+
+    def bind(self, target, parent):
+        bindings = read_json(self.threads, {})
+        if target not in bindings:
+            bindings[target] = parent
+            replace_json(self.threads, bindings)
+        elif bindings[target] != parent:
+            raise Refusal("Slack thread binding changed")
+
+    def submit(self, args):
+        generation = self.generation()
+        pairing = self.pairing()
+        job = {
+            "generation": generation, "channel": pairing["SLACK_DM_CHANNEL_ID"],
+            "target": args.target, "thread_ts": None, "parts": [], "sent": 0,
+            "reaction": None, "reaction_ts": None,
+        }
+        if args.command == "post":
+            job["parts"] = render(sys.stdin.read())
+            if not job["parts"]:
+                raise Refusal("Slack post text is empty")
+        if args.message is not None:
+            state, ts, parent = self.message(args.message, job["generation"], pairing)
+            job["thread_ts"] = parent
+            job["reaction_ts"] = ts
+            if args.command == "react":
+                job["reaction"] = args.reaction
+            else:
+                self.bind(args.target, parent)
+                if state != "refused":
+                    job["reaction"] = "check"
+        if args.origin is not None and args.target not in read_json(self.threads, {}):
+            state, _, parent = self.message(args.origin, job["generation"], pairing)
+            if state != "read":
+                raise Refusal("a Slack task origin must be a collected message")
+            self.bind(args.target, parent)
+        path = self.pending / f"{time.time_ns():024d}-{uuid4().hex}.json"
+        replace_json(path, job)
+        self.deliver(path, job)
+
+    def api(self, method, payload, job):
+        if self.generation() != job["generation"]:
+            raise Refusal("Slack enable generation changed")
+        if job.get("mirror") and read_json(self.mirror, {}).get("id") != job["mirror"]:
+            raise Refusal("Slack mirror is off or was toggled")
+        fixture = os.environ.get("FM_SLACK_TEST_API")
+        origin = "https://slack.com"
+        if fixture:
+            if not re.fullmatch(r"http://127\.0\.0\.1:[1-9][0-9]{0,4}", fixture):
+                raise Refusal("Slack fixture API must be a loopback HTTP origin")
+            origin = fixture
+            self.token = "xoxb-fixture"
+        elif self.token is None:
+            secret = subprocess.run(
+                ["security", "find-generic-password", "-s", "firstmate-slack",
+                 "-a", "bot-token", "-w"], capture_output=True, text=True, check=False,
+            )
+            if secret.returncode or not re.fullmatch(r"xoxb-[A-Za-z0-9-]+", secret.stdout.strip()):
+                raise Refusal("Slack bot credential unavailable in Keychain")
+            self.token = secret.stdout.strip()
+        request = Request(
+            f"{origin}/api/{method}", json.dumps(payload).encode("utf-8"),
+            {"Content-Type": "application/json; charset=utf-8",
+             "Authorization": f"Bearer {self.token}"},
+        )
+        # Keychain retrieval can wait. Recheck at the actual outbound boundary.
+        if self.generation() != job["generation"]:
+            raise Refusal("Slack enable generation changed")
+        try:
+            with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=10) as response:
+                result = json.load(response)
+        except HTTPError as error:
+            raise DeliveryError(f"http_{error.code}") from None
+        except (URLError, OSError, ValueError):
+            raise DeliveryError("unconfirmed_response") from None
+        if not isinstance(result, dict):
+            raise DeliveryError("invalid_response")
+        if result.get("ok") is True:
+            return result
+        error = result.get("error")
+        if method == "reactions.add" and error == "already_reacted":
+            return {}
+        safe = isinstance(error, str) and re.fullmatch(r"[a-z_]{1,40}", error)
+        raise DeliveryError(error if safe else "api_refused")
+
+    def attempt(self, kind, payload, job, parent):
+        log = {"kind": kind, "target": job["target"], "thread_ts": parent,
+               "time": int(time.time())}
+        try:
+            if kind == "post":
+                answer = self.api("chat.postMessage", payload, job)
+                ts = answer.get("ts")
+                if (answer.get("channel") != job["channel"] or not isinstance(ts, str)
+                        or not TIMESTAMP.fullmatch(ts)):
+                    raise DeliveryError("invalid_post_receipt")
+            else:
+                self.api("reactions.add", payload, job)
+                ts = payload["timestamp"]
+            log["ts"] = ts
+            return ts
+        except DeliveryError as error:
+            log["error"] = str(error)
+            raise
+        finally:
+            if "ts" in log or "error" in log:
+                with (self.state / "outbox.jsonl").open("a", encoding="utf-8") as stream:
+                    stream.write(json.dumps(log) + "\n")
+
+    def deliver(self, path, job):
+        parent = job["thread_ts"]
+        target = job["target"]
+        if not parent and not job.get("mirror"):
+            parent = read_json(self.threads, {}).get(target)
+        if parent is not None and (not isinstance(parent, str) or not TIMESTAMP.fullmatch(parent)):
+            raise Refusal("Slack thread binding is invalid")
+        for part in job["parts"][job["sent"]:]:
+            payload = {"channel": job["channel"], "text": part, "mrkdwn": True,
+                       "unfurl_links": False, "unfurl_media": False, "link_names": False}
+            if parent:
+                payload["thread_ts"] = parent
+            ts = self.attempt("post", payload, job, parent)
+            if not parent:
+                parent = ts
+                if not job.get("mirror"):
+                    self.bind(target, parent)
+            job["thread_ts"] = parent
+            job["sent"] += 1
+            replace_json(path, job)
+        if job["reaction"]:
+            payload = {"channel": job["channel"], "timestamp": job["reaction_ts"],
+                       "name": REACTIONS[job["reaction"]]}
+            self.attempt("reaction", payload, job, parent)
+        path.unlink()
+
+    def mirror_entries(self):
+        # The host atomically replaces this file. Consume one snapshot and keep
+        # an independent cursor so Slack cannot advance the supervision feed.
+        source = self.home / "state" / ".host-mirror.jsonl"
+        try:
+            raw = source.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return []
+        if raw and not raw.endswith("\n"):
+            raise Refusal("host dialog mirror has an incomplete record")
+        entries = [json.loads(line) for line in raw.split("\n") if line]
+        previous = 0
+        for entry in entries:
+            seq = entry.get("seq")
+            if (type(seq) is not int or seq <= previous or entry.get("tag") not in {"captain", "main"}
+                    or not isinstance(entry.get("key"), str)
+                    or not isinstance(entry.get("text"), str)):
+                raise Refusal("host dialog mirror has an invalid record")
+            previous = seq
+        return entries
+
+    def toggle(self, mode):
+        if mode == "off":
+            self.mirror.unlink(missing_ok=True)
+        elif not self.mirror.exists():
+            entries = self.mirror_entries()
+            replace_json(self.mirror, {"id": uuid4().hex,
+                                       "after": entries[-1]["seq"] if entries else 0,
+                                       "generation": self.generation()})
+
+    def sample_mirror(self, pairing, generation):
+        marker = read_json(self.mirror, {})
+        if not marker:
+            return
+        if marker["generation"] != generation:
+            # After bridge re-enable, resume mirroring at the current dialog
+            # head, rather than revealing turns typed while Slack was off.
+            entries = self.mirror_entries()
+            replace_json(self.mirror, {"id": uuid4().hex,
+                                       "after": entries[-1]["seq"] if entries else 0,
+                                       "generation": generation})
+            return
+        prompt = None
+        after = marker["after"]
+        for entry in self.mirror_entries():
+            if entry["seq"] <= after:
+                continue
+            if entry["tag"] == "captain":
+                prompt = entry
+                continue
+            if prompt and entry["key"] == prompt["key"] and entry["seq"] == prompt["seq"] + 1:
+                self.queue_turn(marker["id"], pairing, generation, prompt, entry)
+            prompt = None
+            after = entry["seq"]
+        if after != marker["after"]:
+            replace_json(self.mirror, {**marker, "after": after})
+
+    def queue_turn(self, marker, pairing, generation, prompt, reply):
+        if prompt.get("id") and reply.get("id") and prompt["id"] != reply["id"]:
+            return
+        seq = reply["seq"]
+        path = self.pending / f"mirror-{marker}-{seq:024d}.json"
+        if not path.exists():
+            text = f"**Terminal**\n{prompt['text']}\n\n**Firstmate**\n{reply['text']}"
+            replace_json(path, {
+                "generation": generation, "channel": pairing["SLACK_DM_CHANNEL_ID"],
+                "target": f"mirror:{seq}", "mirror": marker, "thread_ts": None,
+                "parts": render(text), "sent": 0, "reaction": None,
+            })
+
+    def drain(self):
+        pairing = self.pairing()
+        generation = self.generation()
+        self.sample_mirror(pairing, generation)
+        failed = None
+        for path in sorted(self.pending.glob("*.json")):
+            job = read_json(path)
+            if (job["generation"] != generation or job["channel"] != pairing["SLACK_DM_CHANNEL_ID"]
+                    or (job.get("mirror") and job["mirror"] != read_json(self.mirror, {}).get("id"))):
+                path.unlink()
+                continue
+            try:
+                self.deliver(path, job)
+            except DeliveryError as error:
+                failed = error
+                if str(error) == "http_429":
+                    break
+        if failed:
+            raise failed
+
+
+def message_number(value):
+    if not re.fullmatch(r"[1-9][0-9]{0,17}", value):
+        raise argparse.ArgumentTypeError("expected a positive local message number")
+    return int(value)
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser.set_defaults(message=None, origin=None)
+    commands = parser.add_subparsers(dest="command", required=True)
+    post = commands.add_parser("post").add_subparsers(dest="kind", required=True)
+    post.add_parser("reply").add_argument("message", type=message_number)
+    update = post.add_parser("update")
+    update.add_argument("target")
+    update.add_argument("--from", dest="origin", type=message_number)
+    post.add_parser("question").add_argument("target")
+    react = commands.add_parser("react")
+    react.add_argument("message", type=message_number)
+    react.add_argument("reaction", choices=REACTIONS)
+    commands.add_parser("mirror").add_argument("mode", choices=("on", "off"))
+    commands.add_parser("drain")
+    args = parser.parse_args()
+    if args.message is not None:
+        args.target = f"msg:{args.message}"
+    elif args.command == "post":
+        kind = "task" if args.kind == "update" else "decision"
+        if not re.fullmatch(rf"{kind}:[A-Za-z0-9][A-Za-z0-9._:/-]*", args.target):
+            parser.error(f"expected {kind}:<id>")
+    return args
+
+
+def main():
+    args = parse_args()
+    home = Path(os.environ.get("FM_HOME") or Path(__file__).resolve().parent.parent)
+    mate = home / ".fm-secondmate-home"
+    bridge = Slack(home)
+    os.umask(0o077)
+    try:
+        if mate.exists() or mate.is_symlink():
+            raise Refusal("the Slack bridge is primary-home only")
+        if not bridge.enabled():
+            if args.command == "drain":
+                return 0
+            raise Refusal("Slack bridge is off")
+        bridge.pending.mkdir(parents=True, exist_ok=True)
+        with (bridge.state / "posting.lock").open("a", encoding="utf-8") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            if not bridge.enabled():
+                raise Refusal("Slack bridge is off")
+            if args.command == "drain":
+                bridge.drain()
+            elif args.command == "mirror":
+                bridge.toggle(args.mode)
+            else:
+                bridge.submit(args)
+    except DeliveryError as error:
+        print(f"fm-slack-post: {error}; queued for retry", file=sys.stderr)
+        return 1
+    except Refusal as error:
+        print(f"fm-slack-post: {error}", file=sys.stderr)
+        return 1
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        print("fm-slack-post: could not read or update local Slack state", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
