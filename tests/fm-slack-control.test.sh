@@ -117,7 +117,8 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     status_file = generation.parent / "status.json"
 
     untouched = command("status")
-    assert "slack bridge: disabled" in untouched and "listener: stopped" in untouched, untouched
+    assert "slack bridge: disabled" in untouched, untouched
+    assert "listener: not running (last seen never)" in untouched, untouched
     assert not binding.parent.exists() and not generation.parent.exists()
     assert "controlling terminal" in command("pair", input="pair\n", rc=1)
     assert "controlling terminal" in command("enable", input="enable\n", rc=1)
@@ -189,15 +190,30 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
 
     reaped = subprocess.Popen([sys.executable, "-c", ""])
     reaped.wait()
-    for pid, connected, expected in ((reaped.pid, True, "listener: not running (last seen "),
-                                     (os.getpid(), False, "listener: disconnected"),
-                                     (os.getpid(), True, "listener: connected")):
-        published = json.dumps({"connected": connected, "pid": pid, "heartbeat_at": int(time.time())})
+    now = int(time.time())
+    # docs/configuration.md "Slack bridge" owns this record: two JSON integers.
+    for record, expected in ((dict(connected=True, pid=reaped.pid, heartbeat_at=now),
+                              "listener: not running (last seen "),
+                             (dict(connected=True, pid=os.getpid(), heartbeat_at=now + 0.5),
+                              "listener: not running (last seen never)"),
+                             (dict(connected=True, pid=str(os.getpid()), heartbeat_at=now),
+                              "listener: not running (last seen "),
+                             (dict(connected=True, heartbeat_at=now),
+                              "listener: not running (last seen "),
+                             (dict(connected=False, pid=os.getpid(), heartbeat_at=now),
+                              "listener: disconnected"),
+                             (dict(connected=True, pid=os.getpid(), heartbeat_at=now),
+                              "listener: connected")):
+        published = json.dumps(record)
         status_file.write_text(published)
-        assert expected in command("status"), (pid, connected)
+        assert expected in command("status"), (record, expected)
         # The listener owns this file; reading its state must not rewrite it.
         assert status_file.read_text() == published
-    print("ok - a dead pid or a stale heartbeat reads as not running, a fresh one as live")
+    if os.geteuid() != 0:
+        # pid 1 belongs to another user, so it is never this home's listener.
+        status_file.write_text(json.dumps({"connected": True, "pid": 1, "heartbeat_at": now}))
+        assert "listener: not running (last seen " in command("status")
+    print("ok - only a live pid with a fresh whole-second heartbeat reads as running")
 
     (fixture / "fail-rotation").touch()
     output = attended(pairing_steps() + [(b"Type pair to confirm:", b"pair")], "pair", rc=1)

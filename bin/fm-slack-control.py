@@ -160,8 +160,6 @@ def listener_running(pid, heartbeat):
         return False
     try:
         os.kill(pid, 0)
-    except PermissionError:
-        return True
     except OSError:
         return False
     return True
@@ -380,9 +378,6 @@ class Bridge:
             print("pairing: missing or invalid")
         try:
             status = json.loads(self.listener_status.read_text())
-        except FileNotFoundError:
-            print("listener: stopped")
-            return
         except (OSError, ValueError):
             status = {}
         if not isinstance(status, dict):
