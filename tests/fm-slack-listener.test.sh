@@ -329,17 +329,35 @@ async def scenario():
     only = next(record for record in bare if record["slack_event_id"] == "EvbareFile")
     assert only["state"] == "saved" and only["text"] == "[Slack attachment not delivered: shot.png]"
     assert run(listener, "can-wake", only["n"]).returncode == 0
+    # Slack withholds name metadata from an app that holds no file scope.
+    limited = {"id": "F4", "file_access": "check_file_info"}
+    records = await send(socket, event("limited", message("fix this", subtype="file_share",
+                                                          files=[limited])))
+    opaque = next(record for record in records if record["slack_event_id"] == "Evlimited")
+    assert opaque["state"] == "saved"
+    assert opaque["text"] == "fix this\n[Slack attachment not delivered: 1 file]"
+    assert run(listener, "can-wake", opaque["n"]).returncode == 0
+    records = await send(socket, event("limitedBare", message("", subtype="file_share",
+                                                              files=[limited, {"id": "F5"}])))
+    pair = next(record for record in records if record["slack_event_id"] == "EvlimitedBare")
+    assert pair["state"] == "saved"
+    assert pair["text"] == "[Slack attachment not delivered: 2 files]"
+    assert "F4" not in pair["text"] and "F5" not in pair["text"]
+    assert run(listener, "can-wake", pair["n"]).returncode == 0
     broadcast = message("also to the DM", subtype="thread_broadcast", thread_ts=old_root)
     records = await send(socket, event("broadcast", broadcast))
     cast = next(record for record in records if record["slack_event_id"] == "Evbroadcast")
     assert cast["state"] == "saved" and cast["thread_ts"] == old_root
-    await until(lambda: len(wakes()) == 5)
+    await until(lambda: len(wakes()) == 7)
+    collected = json.loads(run(listener, "read", pair["n"]).stdout)
+    assert collected["text"] == "[Slack attachment not delivered: 2 files]", \
+        "the session collects the attachment notice as the turn it was handed"
 
     # Clock skew inside the tolerance is a live turn, not a silent drop.
     ahead = await send(socket, event("ahead", message("slightly ahead", f"{time.time() + 30:.6f}")))
     early = next(record for record in ahead if record["slack_event_id"] == "Evahead")
     assert early["state"] == "saved"
-    await until(lambda: len(wakes()) == 6)
+    await until(lambda: len(wakes()) == 8)
     assert run(listener, "can-wake", early["n"]).returncode == 0
 
     # Lane C's thread bindings may hold any JSON; an owner DM still lands.
@@ -353,7 +371,7 @@ async def scenario():
     half = next(record for record in records if record["slack_event_id"] == "EvhalfWritten")
     assert half["state"] == "saved" and half["bound_kind"] is None
     assert run(listener, "can-wake", half["n"]).returncode == 0
-    await until(lambda: len(wakes()) == 8)
+    await until(lambda: len(wakes()) == 10)
     inbox.binding.write_text(json.dumps({"task:example": old_root}))
 
     # Any other refused owner DM is answered with the warning reaction.
@@ -365,7 +383,7 @@ async def scenario():
         refused = next(record for record in records if record["slack_event_id"] == "Ev" + name)
         assert refused["state"] == "refused" and refused["text"] == ""
         await until(lambda number=str(refused["n"]): (number, "warning") in reactions())
-    assert len(wakes()) == 8
+    assert len(wakes()) == 10
     assert {method for method, _ in slack.queries} <= {"conversations.history", "conversations.replies"}
 
     await socket.frames.put({"type": "disconnect"})

@@ -143,12 +143,15 @@ class Pairing:
         if (event.get("subtype") not in (None, *SUBTYPES)
                 or not isinstance(thread, str) or not TIMESTAMP.fullmatch(thread)
                 or Decimal(thread) > Decimal(ts) or not isinstance(text, str)
-                or not (text.strip() or names)):
+                or not (text.strip() or shared)):
             return fields, "unsupported"
         clean = re.sub(r"&(?:amp|lt|gt);", lambda match: ENTITIES[match[0]], LINK.sub(r"\1", text))
-        if names:
+        if shared:
             # The session never sees the upload, so the turn says so in its text.
-            notice = f"[Slack attachment not delivered: {', '.join(names)}]"
+            # Slack withholds names from an app holding no file scope; count those.
+            count = len(shared)
+            dropped = ", ".join(names) or f"{count} file{'' if count == 1 else 's'}"
+            notice = f"[Slack attachment not delivered: {dropped}]"
             clean = f"{clean}\n{notice}" if clean.strip() else notice
         fields.update(thread_ts=thread, text=clean)
         return fields, None
