@@ -3310,7 +3310,8 @@ Status reports the listener as running only while that heartbeat is under 60 sec
 A running listener reads as `running, connected` while `connected` is true and as `running, reconnecting` otherwise, so a process that is up with its socket down is not mistaken for live Slack intake.
 A record that is unreadable, omits either integer, or spells either one as a fraction or a string reads as not running.
 Once `bin/fm-slack-post.py` is installed, status also runs its `posting-status` entry, which stays quiet while posting is clear and otherwise reports the recorded posting failure.
-That entry is an addition and never invalidates the lines above it: if it cannot be reached or does not return, status reports `posting: status unavailable` and still succeeds.
+That entry exits 0 whenever it ran, whether it printed a failure or stayed quiet, so any nonzero exit means the helper itself is broken.
+That entry is an addition and never invalidates the lines above it: if it cannot be reached, does not return, or exits nonzero, status reports `posting: status unavailable` and still succeeds.
 
 ## Trusted external process-event adapters (config/extensions.d)
 

@@ -295,8 +295,11 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     # Stands in for lane C: posting-status is quiet unless a failure is recorded.
     (bin_dir / "fm-slack-post.py").write_text(
         "import os, sys\n"
-        "recorded = os.path.join(os.environ['SLACK_TEST_FIXTURE'], 'posting-failure')\n"
+        "fixture = os.environ['SLACK_TEST_FIXTURE']\n"
+        "recorded = os.path.join(fixture, 'posting-failure')\n"
         "if sys.argv[1:] == ['posting-status']:\n"
+        "    if os.path.exists(os.path.join(fixture, 'broken-posting')):\n"
+        "        sys.exit(1)\n"
         "    if os.path.exists(recorded):\n"
         "        print('posting failing: ' + open(recorded).read().strip())\n"
         "else:\n"
@@ -312,6 +315,13 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     piped = subprocess.run([cli, "status"], env=env, text=True, capture_output=True, timeout=10)
     reported = piped.stdout.splitlines()
     assert reported[0].startswith("slack bridge: ") and reported[-1] == "posting failing: channel refused the reply", reported
+    (fixture / "broken-posting").touch()
+    broken = subprocess.run([cli, "status"], env=env, text=True, capture_output=True, timeout=10)
+    assert broken.returncode == 0, broken
+    refused = broken.stdout.splitlines()
+    assert refused[-1] == "posting: status unavailable", refused
+    assert "posting failing" not in broken.stdout, broken
+    (fixture / "broken-posting").unlink()
     (fixture / "stall-posting").touch()
     stalled = subprocess.run([cli, "status"], env=env, text=True, capture_output=True, timeout=10)
     assert stalled.returncode == 0, stalled

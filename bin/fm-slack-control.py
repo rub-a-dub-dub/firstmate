@@ -418,12 +418,15 @@ class Bridge:
         if self.poster.is_file():
             sys.stdout.flush()
             try:
-                subprocess.run(
+                result = subprocess.run(
                     [sys.executable, str(self.poster), "posting-status"],
                     stdin=subprocess.DEVNULL, timeout=15, check=False,
                 )
             except (OSError, subprocess.SubprocessError):
                 print("posting: status unavailable")
+            else:
+                if result.returncode:
+                    print("posting: status unavailable")
 
 
 def interrupt(_signum, _frame):
