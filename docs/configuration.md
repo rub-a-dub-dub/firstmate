@@ -3279,6 +3279,7 @@ Run this once with the owner after the bridge lands, against the owner's relay:
 
 The Slack bridge is off by default and available only in the primary Firstmate home.
 It accepts direct messages from one paired Slack member in the existing workspace and sends replies under the dedicated Firstmate bot identity.
+Send `!help` in that direct message for the commands the listener answers itself, the `!` prefix that replaces `/` for Firstmate skills, and the controls that stay at the terminal; it answers those even when no session is reachable.
 
 1. In the workspace, create a dedicated Slack app with Socket Mode and the App Home Messages tab enabled.
 2. Create an app-level token with `connections:write` and subscribe to the `message.im` bot event.
@@ -3293,6 +3294,10 @@ Pairing leaves the bridge off.
 
 The file `config/slack-bridge.enabled` is the on/off switch.
 Each enable advances `state/slack/generation`, which prevents earlier saved messages from being collected after a switch cycle.
+A turn refused because the bridge was switched off or the generation moved on is not reported in Slack, since the owner turned it off deliberately.
+A turn refused because no session is running, or because the session is unreachable, gets the immediate reply and the warning reaction and no notice line.
+A turn refused for the sleep window, or refused when the collecting session reads it, gets the warning reaction and a line in the next missed-messages notice.
+Refusal covers messages sent while the Mac was asleep or the listener was offline; a turn the owner sent while the Mac was awake that has already reached a session's queue is a live instruction and runs when that session next pauses, exactly like a terminal message typed before the lid closed.
 Enable also needs the listener's pinned requirement list at `bin/fm-slack-requirements.txt`, and refuses without it.
 It creates or refreshes the private `state/slack/venv` and installs that list into it, before publishing the new generation and the marker or arming the listener, and it changes no Python package outside that venv.
 A venv missing its own interpreter or `pip` — an interrupted creation, or an interpreter the Mac has since moved — is rebuilt from scratch instead of reused, so repeating the attended enable is the whole repair.

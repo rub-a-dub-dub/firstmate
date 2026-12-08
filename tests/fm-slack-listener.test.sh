@@ -1,0 +1,1121 @@
+#!/usr/bin/env bash
+# Exercise the listener on simulated Socket Mode and history, and run the real
+# wake and collection commands against a fixture home. No Slack credentials.
+set -eu
+# shellcheck source=tests/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+work=$(fm_test_tmproot fm-slack-listener)
+export FM_HOME="$work"
+export FM_STATE_OVERRIDE="$work/state" FM_CONFIG_OVERRIDE="$work/config"
+export FM_PROCEVENT_CLAIM_ROOT="$work/claims"
+export FM_WAKE_QUEUE="$work/state/.wake-queue" FM_WAKE_QUEUE_LOCK="$work/state/.wake-queue.lock"
+python3 -I - "$ROOT" "$work" <<'PY'
+import asyncio
+from copy import deepcopy
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import sys
+from threading import Thread
+import time
+
+root, home = map(Path, sys.argv[1:])
+listener = root / "bin/fm-slack-listen.py"
+adapter = root / "bin/fm-procevent-slack.sh"
+api = runpy.run_path(str(listener))
+config, state = home / "config", home / "state"
+config.mkdir()
+state.mkdir()
+inbox = api["Inbox"](home, config, state)
+pairing = api["Pairing"]("T123", "A123", "U123", "D123")
+inbox.pair_path.write_text(
+    "SLACK_WORKSPACE_ID=T123\nSLACK_APP_ID=A123\nSLACK_OWNER_USER_ID=U123\nSLACK_DM_CHANNEL_ID=D123\n"
+)
+
+def run(*args):
+    return subprocess.run([str(arg) for arg in args], capture_output=True, text=True, check=False)
+
+assert run(adapter, "arm").returncode != 0
+assert not list(state.iterdir())
+assert run(adapter, "wake", 1).returncode != 0
+assert not (state / ".wake-queue").exists()
+assert run(listener, "source-id").stdout.strip() == "slack-A123"
+secondmate = home / ".fm-secondmate-home"
+secondmate.touch()
+assert "primary home" in run(listener, "source-id").stderr
+secondmate.unlink()
+
+inbox.prepare()
+inbox.generation.write_text("1\n")
+inbox.marker.touch()
+enabled_at = time.time() - 300
+os.utime(inbox.marker, (enabled_at, enabled_at))
+inbox.binding.write_text(json.dumps({"task:example": f"{enabled_at + 10:.6f}"}))
+assert run(adapter, "listen", "slack-A123").returncode == 75
+# Lane D provisions the private venv; this lane only verifies and uses it.
+requirements = root / "bin/fm-slack-requirements.txt"
+in_runner = {**os.environ, "FM_PROCEVENT_IN_RUNNER": "1"}
+
+def relaunch():
+    return subprocess.run([str(adapter), "listen", "slack-A123"], capture_output=True,
+                          text=True, env=in_runner, timeout=30)
+
+missing = relaunch()
+assert missing.returncode != 0 and "venv" in missing.stderr
+assert not (state / "slack/venv").exists(), "verification must not provision anything"
+
+interpreter = state / "slack/venv/bin/python"
+interpreter.parent.mkdir(parents=True)
+probe = home / "interpreter.log"
+
+def pre_provision(exit_code):
+    interpreter.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> {probe}\nexit {exit_code}\n')
+    interpreter.chmod(0o755)
+    probe.write_text("")
+
+pre_provision(1)
+invalid = relaunch()
+assert invalid.returncode != 0 and "venv" in invalid.stderr
+assert str(requirements) in probe.read_text(), "the private interpreter reads the pins"
+
+pre_provision(0)
+started = relaunch()
+assert started.returncode == 0, started.stderr
+consumed = probe.read_text()
+assert str(requirements) in consumed
+assert f"-I {listener} listen slack-A123" in consumed, "the socket starts on the private interpreter"
+assert "pip" not in consumed and "install" not in consumed
+assert not (state / "slack/venv/lib").exists()
+
+# arm verifies the same interpreter before it hands the source to the runner,
+# which this fixture does not start.
+pre_provision(1)
+armed = run(adapter, "arm")
+assert armed.returncode != 0 and "venv" in armed.stderr
+verified = probe.read_text()
+assert str(requirements) in verified, "arm verifies through the private interpreter"
+assert "pip" not in verified and "install" not in verified
+assert not (state / "slack/venv/lib").exists()
+shutil.rmtree(state / "slack/venv")
+
+quoted = home / "quoted.env"
+quoted.write_text("SLACK_WORKSPACE_ID=\"T123\"\nSLACK_APP_ID=A123\n"
+                  "SLACK_OWNER_USER_ID=U123\nSLACK_DM_CHANNEL_ID=D123\n")
+try:
+    api["Pairing"].load(quoted)
+except api["Refused"]:
+    pass
+else:
+    raise AssertionError("quoted pairing value accepted")
+
+class SimulatedSlack(api["Slack"]):
+    def __init__(self):
+        self.history = []
+        self.replies = {}
+        self.queries = []
+        self.limit_next_page = True
+
+    def request(self, method, arguments, *, app=False):
+        self.queries.append((method, arguments))
+        assert arguments["channel"] == pairing.dm
+        if method == "conversations.history":
+            if arguments["cursor"]:
+                assert arguments["cursor"] == "next-page"
+                if self.limit_next_page:
+                    self.limit_next_page = False
+                    raise api["RateLimited"](0)
+                return {"messages": self.history[1:]}
+            return {"messages": self.history[:1], "response_metadata": {"next_cursor": "next-page"}}
+        assert method == "conversations.replies"
+        if arguments["ts"] not in self.replies:
+            raise api["SlackError"]("Slack conversations.replies failed.")
+        return {"messages": self.replies[arguments["ts"]]}
+
+class SimulatedSocket:
+    def __init__(self, app="A123"):
+        self.frames = asyncio.Queue()
+        self.acks = asyncio.Queue()
+        self.received = asyncio.Event()
+        self.frames.put_nowait({"type": "hello", "connection_info": {"app_id": app}})
+
+    async def recv(self):
+        if self.frames.empty():
+            self.received.set()
+        return json.dumps(await self.frames.get())
+
+    async def send(self, frame):
+        await self.acks.put((json.loads(frame), list(inbox.records())))
+
+def message(text, ts=None, **fields):
+    return {
+        "type": "message", "user": pairing.owner, "channel": pairing.dm, "channel_type": "im",
+        "text": text, "ts": ts or f"{time.time():.6f}", **fields,
+    }
+
+def event(name, payload):
+    return {
+        "type": "events_api", "envelope_id": name,
+        "payload": {"type": "event_callback", "event_id": "Ev" + name, "team_id": pairing.workspace,
+                    "api_app_id": pairing.app, "event": payload},
+    }
+
+async def send(socket, envelope):
+    await socket.frames.put(envelope)
+    ack, records = await asyncio.wait_for(socket.acks.get(), 3)
+    assert ack == {"envelope_id": envelope["envelope_id"]}
+    return records
+
+async def until(assertion):
+    deadline = time.monotonic() + 4
+    while not assertion():
+        assert time.monotonic() < deadline, "simulated Slack operation timed out"
+        await asyncio.sleep(.015)
+
+slack = SimulatedSlack()
+effects = []
+readiness = ("held", True)
+
+async def call(script, *args, body=None):
+    global readiness
+    effects.append((script, args, body))
+    if script == "fm-inbox.sh":
+        lock, can_receive = readiness
+        return json.dumps({"schema": "fm-primary-ready.v1", "lock": {"state": lock},
+                           "can_receive": can_receive}).encode()
+    if script == "fm-procevent-slack.sh":
+        return await api["command"](script, *args)
+    if args[:1] == ("mirror",):
+        (inbox.root / "mirror").touch()
+    return b""
+
+def posts():
+    return [body for _, args, body in effects if args[:2] == ("post", "reply")]
+
+def reactions():
+    return [args[1:3] for _, args, _ in effects if args[:1] == ("react",)]
+
+def windows(method):
+    return [arguments for name, arguments in slack.queries if name == method]
+
+def wakes():
+    wake = state / ".wake-queue"
+    return [line.split("\t")[2:] for line in wake.read_text().splitlines()] if wake.exists() else []
+
+async def scenario():
+    global readiness
+    old_root = f"{enabled_at + 10:.6f}"
+    missed_reply = message("missed in old thread", f"{enabled_at + 210:.6f}", thread_ts=old_root)
+    missed_top = message("missed root", f"{enabled_at + 211:.6f}")
+    before_enable = message("sent while off", f"{enabled_at - 1:.6f}")
+    thread = message("bot root", old_root, bot_id="B123", latest_reply=missed_reply["ts"], reply_count=1)
+    slack.history = [thread, missed_top, before_enable]
+    slack.replies[old_root] = [thread, missed_reply]
+    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), slack, call)
+    try:
+        await bridge.run_socket(SimulatedSocket("A999"))
+    except api["SlackError"]:
+        pass
+    else:
+        raise AssertionError("wrong app hello accepted")
+
+    socket = SimulatedSocket()
+    task = asyncio.create_task(bridge.run_socket(socket))
+    await asyncio.wait_for(socket.received.wait(), 3)
+    await until(lambda: len(posts()) == 1)
+    assert "missed in old thread" in posts()[0] and "missed root" in posts()[0]
+    assert "sent while off" not in posts()[0] and "Resend" in posts()[0]
+    assert all(record["state"] == "refused" for record in inbox.records())
+    assert not wakes()
+    assert {method for method, _ in slack.queries} == {"conversations.history", "conversations.replies"}
+    assert windows("conversations.history")
+    for arguments in windows("conversations.history") + windows("conversations.replies"):
+        assert float(arguments["oldest"]) >= enabled_at - 1
+        assert 0 < float(arguments["latest"]) - float(arguments["oldest"]) <= 24 * 60 * 60
+
+    rejected = [
+        ("wrongApp", "payload", "api_app_id", "A999"),
+        ("wrongWorkspace", "payload", "team_id", "T999"),
+        ("wrongOwner", "event", "user", "U999"),
+        ("wrongDM", "event", "channel", "D999"),
+        ("group", "event", "channel_type", "mpim"),
+        ("byBot", "event", "bot_id", "B999"),
+        ("appPost", "event", "app_id", "A123"),
+        ("edited", "event", "edited", {}),
+        ("deleted", "event", "previous_message", {}),
+    ]
+    for name, section, key, value in rejected:
+        envelope = event(name, message("must not be admitted"))
+        target = envelope["payload"]
+        if section == "event":
+            target = target["event"]
+        target[key] = value
+        assert len(await send(socket, envelope)) == 2
+    for name, old in (("prior", before_enable), ("historyReplay", missed_reply)):
+        assert len(await send(socket, event(name, old))) == 3
+    stale = next(record for record in inbox.records() if record["slack_event_id"] == "Evprior")
+    assert stale["refuse_reason"] == "previous-enable" and stale["text"] == ""
+    await until(lambda: (str(stale["n"]), "warning") in reactions())
+    assert not wakes()
+
+    live = event("live", message("--flag &amp; <https://example.test|docs> &lt;word&gt;", thread_ts=old_root))
+    records = await send(socket, live)
+    saved = next(record for record in records if record["slack_event_id"] == "Evlive")
+    assert saved["state"] == "saved", "ack must follow the durable save"
+    assert saved["text"] == "--flag & https://example.test <word>"
+    assert (saved["bound_kind"], saved["bound_id"]) == ("task", "example")
+    record_path = inbox.messages / f"{saved['n']}.json"
+    assert record_path.stat().st_mode & 0o777 == 0o600
+    assert inbox.messages.stat().st_mode & 0o777 == 0o700
+    await until(lambda: len(wakes()) == 1)
+    assert wakes() == [["check", "slack-push", f"check: slack-message {saved['n']}"]]
+
+    duplicate = deepcopy(live)
+    duplicate["envelope_id"] = "duplicate"
+    assert len(await send(socket, duplicate)) == 4
+    duplicate["payload"]["event_id"] = "Evother"
+    assert len(await send(socket, duplicate)) == 4
+    duplicate["payload"]["event_id"] = "Evlive"
+    duplicate["payload"]["event"]["ts"] = f"{time.time():.6f}"
+    assert len(await send(socket, duplicate)) == 4
+
+    handles = [subprocess.Popen([str(listener), "read", str(saved["n"])],
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(2)]
+    out = [handle.communicate(timeout=3)[0] for handle in handles]
+    assert sorted(handle.returncode for handle in handles) == [0, 1]
+    claimed = json.loads(next(value for value in out if value))
+    assert claimed["state"] == "read" and claimed["text"] == saved["text"]
+
+    readiness = ("free", False)
+    await send(socket, event("noSession", message("status?")))
+    await until(lambda: any(body.startswith("No Firstmate session is running.") for body in posts()))
+    await until(lambda: any(args[-1:] == ("warning",) for _, args, _ in effects))
+    readiness = ("held", "unknown")
+    await send(socket, event("unreachable", message("try this")))
+    await until(lambda: any("unreachable." in body for body in posts()))
+    assert len(wakes()) == 1
+    readiness = ("free", False)
+    await send(socket, event("status", message("!status")))
+    await send(socket, event("help", message("!help")))
+    await send(socket, event("mirror", message("!mirror on")))
+    await send(socket, event("clear", message("!clear")))
+    await until(lambda: any("Firstmate session: not running." in body for body in posts()))
+    await until(lambda: sum(body.startswith("No Firstmate session is running.") for body in posts()) == 2)
+    cleared = next(record for record in inbox.records() if record["slack_event_id"] == "Evclear")
+    assert cleared["refuse_reason"] == "no-session", "harness commands take the forwarding path"
+    assert any("use ! in place of /" in body for body in posts())
+    assert "Mirror is on." in posts() and (inbox.root / "mirror").exists()
+    assert len(wakes()) == 1
+
+    readiness = ("held", True)
+    queued = await send(socket, event("queued", message("still waiting when disconnected")))
+    old = next(record for record in queued if record["slack_event_id"] == "Evqueued")
+    await until(lambda: len(wakes()) == 2)
+
+    # A shared file and a thread broadcast are ordinary owner turns.
+    shared = message("look at this", subtype="file_share", files=[
+        {"id": "F1", "name": "panic.png", "url_private": "https://files.slack.com/secret-one",
+         "preview": "secret caption text"},
+        {"id": "F2", "name": "trace.txt", "permalink": "https://example.slack.com/secret-two"}])
+    records = await send(socket, event("fileShare", shared))
+    attached = next(record for record in records if record["slack_event_id"] == "EvfileShare")
+    assert attached["state"] == "saved"
+    assert attached["text"] == "look at this\n[Slack attachment not delivered]"
+    assert "files" not in attached, "the attachment itself never enters the record"
+    assert "secret" not in json.dumps(attached), "no upload URL or preview reaches the record"
+    bare = await send(socket, event("bareFile", message("", subtype="file_share",
+                                                        files=[{"id": "F3", "name": "shot.png"}])))
+    only = next(record for record in bare if record["slack_event_id"] == "EvbareFile")
+    assert only["state"] == "saved" and only["text"] == "[Slack attachment not delivered]"
+    assert run(listener, "can-wake", only["n"]).returncode == 0
+    # Slack withholds name metadata from an app that holds no file scope.
+    limited = {"id": "F4", "file_access": "check_file_info"}
+    records = await send(socket, event("limited", message("fix this", subtype="file_share",
+                                                          files=[limited, {"id": "F5"}])))
+    opaque = next(record for record in records if record["slack_event_id"] == "Evlimited")
+    assert opaque["state"] == "saved"
+    assert opaque["text"] == "fix this\n[Slack attachment not delivered]"
+    assert "F4" not in json.dumps(opaque) and "F5" not in json.dumps(opaque)
+    assert run(listener, "can-wake", opaque["n"]).returncode == 0
+    broadcast = message("also to the DM", subtype="thread_broadcast", thread_ts=old_root)
+    records = await send(socket, event("broadcast", broadcast))
+    cast = next(record for record in records if record["slack_event_id"] == "Evbroadcast")
+    assert cast["state"] == "saved" and cast["thread_ts"] == old_root
+    await until(lambda: len(wakes()) == 6)
+    collected = json.loads(run(listener, "read", only["n"]).stdout)
+    assert collected["text"] == "[Slack attachment not delivered]", \
+        "the session collects the attachment notice as the turn it was handed"
+
+    # Clock skew inside the tolerance is a live turn, not a silent drop.
+    ahead = await send(socket, event("ahead", message("slightly ahead", f"{time.time() + 30:.6f}")))
+    early = next(record for record in ahead if record["slack_event_id"] == "Evahead")
+    assert early["state"] == "saved"
+    await until(lambda: len(wakes()) == 7)
+    assert run(listener, "can-wake", early["n"]).returncode == 0
+
+    # Lane C's thread bindings may hold any JSON; an owner DM still lands.
+    inbox.binding.write_text(json.dumps(["not", "an", "object"]))
+    records = await send(socket, event("unbound", message("still a turn")))
+    unbound = next(record for record in records if record["slack_event_id"] == "Evunbound")
+    assert unbound["state"] == "saved" and unbound["bound_kind"] is None
+    assert run(listener, "can-wake", unbound["n"]).returncode == 0
+    inbox.binding.write_text('{"task:example": ')
+    records = await send(socket, event("halfWritten", message("a turn mid-write")))
+    half = next(record for record in records if record["slack_event_id"] == "EvhalfWritten")
+    assert half["state"] == "saved" and half["bound_kind"] is None
+    assert run(listener, "can-wake", half["n"]).returncode == 0
+    await until(lambda: len(wakes()) == 9)
+    inbox.binding.write_text(json.dumps({"task:example": old_root}))
+
+    # Any other refused owner DM is answered with the warning reaction.
+    refusals = (("joined", "refuse me", {"subtype": "channel_join"}),
+                ("blank", "   ", {}),
+                ("skewed", "too far ahead", {"ts": f"{time.time() + 2 * api['SKEW']:.6f}"}))
+    for name, text, fields in refusals:
+        records = await send(socket, event(name, message(text, **fields)))
+        refused = next(record for record in records if record["slack_event_id"] == "Ev" + name)
+        assert refused["state"] == "refused" and refused["text"] == ""
+        await until(lambda number=str(refused["n"]): (number, "warning") in reactions())
+    assert len(wakes()) == 9
+    assert {method for method, _ in slack.queries} <= {"conversations.history", "conversations.replies"}
+
+    await socket.frames.put({"type": "disconnect"})
+    try:
+        await asyncio.wait_for(task, 3)
+    except api["Disconnected"]:
+        pass
+    else:
+        raise AssertionError("disconnect did not end the socket")
+
+    # The inbox outlives one socket: the same listener reconnects warm.
+    waves = len(wakes())
+    scans = len(windows("conversations.history"))
+    # A root the catch-up window can no longer reach is not worth a reply query;
+    # one whose thread saw a recent turn still is.
+    stale_root = f"{time.time() - 26 * 3600:.6f}"
+    inbox.save(pairing.message(message("spoken for long ago", stale_root), "Evstale")[0],
+               inbox.enabled(), "offline")
+    revived_root = f"{time.time() - 27 * 3600:.6f}"
+    inbox.save(pairing.message(message("old thread, new turn", f"{time.time() - 90:.6f}",
+                                       thread_ts=revived_root), "Evrevived")[0],
+               inbox.enabled(), "offline")
+    second = inbox.save(pairing.message(message("actually, Y instead"), "Evsecond")[0],
+                        inbox.enabled(), None)
+    first = inbox.save(pairing.message(message("do X", f"{time.time() - 2:.6f}"), "Evfirst")[0],
+                       inbox.enabled(), None)
+    assert first["n"] > second["n"], "the earlier message holds the higher local number"
+    for record in (second, first):
+        bridge.remember(record)
+    enumerated = inbox.numbers
+    # The later message holds the lower number, so plain enumeration order
+    # hands the correction to the session before the instruction.
+    inbox.numbers = lambda: sorted(enumerated())
+    bridge.checkpoint = api["now"]() - 5
+    warm_socket = SimulatedSocket()
+    warm_task = asyncio.create_task(bridge.run_socket(warm_socket))
+    await until(lambda: len(wakes()) == waves + 2)
+    del inbox.numbers
+    assert [row[-1] for row in wakes()[-2:]] == [f"check: slack-message {first['n']}",
+                                                 f"check: slack-message {second['n']}"], \
+        "a re-queued turn reaches the session in the order it was sent"
+    assert inbox.get(old["n"])["state"] == "saved", "a warm reconnect must not refuse a saved turn"
+    assert run(listener, "can-wake", old["n"]).returncode == 0
+    collected = json.loads(run(listener, "read", first["n"]).stdout)
+    assert collected["text"] == "do X"
+    assert len(wakes()) == waves + 2, "an already published doorbell is not rung again"
+
+    # The catch-up window starts exactly at the last seen time.
+    await until(lambda: len(windows("conversations.history")) > scans)
+    scan = windows("conversations.history")[scans]
+    assert scan["oldest"] == str(bridge.checkpoint)
+    await until(lambda: any(arguments["oldest"] == scan["oldest"] and arguments["ts"] == old_root
+                            for arguments in windows("conversations.replies")))
+    await until(lambda: bridge.recovered)
+    queried = {arguments["ts"] for arguments in windows("conversations.replies")}
+    assert revived_root in queried, "a root with a recent turn is still swept"
+    assert stale_root not in queried, "a root older than the catch-up window is not swept"
+    assert not any("still waiting when disconnected" in body for body in posts()), \
+        "a warm reconnect does not ask the owner to resend a turn it still holds"
+
+    await warm_socket.frames.put({"type": "disconnect"})
+    try:
+        await asyncio.wait_for(warm_task, 3)
+    except api["Disconnected"]:
+        pass
+    else:
+        raise AssertionError("warm reconnect did not end the socket")
+    future = inbox.save(pairing.message(message("sent while the clock ran fast",
+                                                 f"{time.time() + api['SKEW'] - 30:.6f}"),
+                                        "Evfuture")[0], inbox.enabled(), None)
+    new_socket = SimulatedSocket()
+    new_bridge = api["Bridge"](inbox, pairing, inbox.enabled(), slack, call)
+    new_task = asyncio.create_task(new_bridge.run_socket(new_socket))
+    await until(lambda: any("still waiting when disconnected" in body for body in posts()))
+    assert run(listener, "read", old["n"]).returncode != 0
+    assert inbox.get(old["n"])["state"] == "refused", "a cold start refuses an unclaimed turn"
+    notice = next(body for body in posts() if "still waiting when disconnected" in body)
+    assert "sent while the clock ran fast" in notice, \
+        "a turn admitted inside the skew allowance is named in the resend notice"
+    assert inbox.get(future["n"])["state"] == "refused"
+    assert run(listener, "read", future["n"]).returncode != 0
+
+    # A frame already buffered as Off lands cannot be saved or enqueued.
+    count = len(list(inbox.records()))
+    inbox.marker.unlink()
+    await new_socket.frames.put(event("off", message("discard me")))
+    await asyncio.wait_for(new_task, 3)
+    assert len(list(inbox.records())) == count
+    assert run(listener, "read", old["n"]).returncode != 0
+
+    # A laptop sleep can leave a live-looking socket and a buffered message.
+    inbox.marker.touch()
+    inbox.generation.write_text("2\n")
+    clock_offset = 0
+    sleep_socket = SimulatedSocket()
+    sleep_bridge = api["Bridge"](inbox, pairing, inbox.enabled(), slack, call,
+                                clock=lambda: api["now"]() + clock_offset)
+    sleep_task = asyncio.create_task(sleep_bridge.run_socket(sleep_socket))
+    await asyncio.wait_for(sleep_socket.received.wait(), 3)
+    clock_offset = 30
+    await sleep_socket.frames.put(event("asleep", message("sent while asleep")))
+    try:
+        await asyncio.wait_for(sleep_task, 3)
+    except api["Disconnected"]:
+        pass
+    else:
+        raise AssertionError("buffered message crossed the sleep boundary")
+    assert sleep_socket.acks.empty()
+    assert not any(row["slack_event_id"] == "Evasleep" for row in inbox.records())
+
+asyncio.run(scenario())
+
+# A routine socket refresh is not a sleep: a DM typed in the gap still runs,
+# whether Slack redelivers it or the bounded catch-up finds it.
+async def refresh_gap_runs_the_turn():
+    global readiness
+    readiness = ("held", True)
+    inbox.marker.touch()
+    os.utime(inbox.marker, (enabled_at, enabled_at))
+    gap_slack = SimulatedSlack()
+    gap_slack.history = []
+    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), gap_slack, call)
+    first = SimulatedSocket()
+    task = asyncio.create_task(bridge.run_socket(first))
+    await asyncio.wait_for(first.received.wait(), 3)
+    await until(lambda: bridge.recovered)
+    waves, notices = len(wakes()), len(posts())
+    await first.frames.put({"type": "disconnect"})
+    try:
+        await asyncio.wait_for(task, 3)
+    except api["Disconnected"]:
+        pass
+    else:
+        raise AssertionError("disconnect did not end the socket")
+
+    # The owner types while the listener is between sockets and the Mac awake.
+    redelivered = message("deploy it")
+    history_only = message("and tag the release")
+    gap_slack.history = [history_only, redelivered]
+    gap_slack.limit_next_page = False
+    bridge.checkpoint = api["now"]() - 10
+    second = SimulatedSocket()
+    task = asyncio.create_task(bridge.run_socket(second))
+    await asyncio.wait_for(second.received.wait(), 3)
+    # Slack buffers and redelivers the gap frame; the catch-up sees it too.
+    await send(second, event("gap", redelivered))
+    await until(lambda: bridge.recovered and len(wakes()) == waves + 2)
+
+    def saved(sent):
+        found = [record for record in inbox.records() if record["slack_ts"] == sent["ts"]]
+        assert len(found) == 1, found
+        return found[0]
+
+    for sent, text in ((redelivered, "deploy it"), (history_only, "and tag the release")):
+        record = saved(sent)
+        assert record["state"] == "saved", record
+        assert run(listener, "can-wake", record["n"]).returncode == 0
+        assert json.loads(run(listener, "read", record["n"]).stdout)["text"] == text
+    assert len(wakes()) == waves + 2, "a socket and history duplicate wakes the session once"
+    assert not any(text in body for body in posts()[notices:]
+                   for text in ("deploy it", "and tag the release")), \
+        "a turn that ran is never named in a resend notice"
+
+    await second.frames.put({"type": "disconnect"})
+    try:
+        await asyncio.wait_for(task, 3)
+    except api["Disconnected"]:
+        pass
+    else:
+        raise AssertionError("the second socket did not end")
+
+asyncio.run(refresh_gap_runs_the_turn())
+
+# Seed a fixture record directly to test a stale wake and the re-enable race
+# without waiting 90 seconds or holding a connection.
+inbox.marker.touch()
+os.utime(inbox.marker, (enabled_at, enabled_at))
+prior = pairing.message(message("old generation"), "Evprior")[0]
+record = inbox.save(prior, inbox.enabled(), None)
+inbox.generation.write_text("3\n")
+assert run(adapter, "wake", record["n"]).returncode != 0
+assert run(listener, "read", record["n"]).returncode != 0
+assert inbox.get(record["n"])["refuse_reason"] == "previous-enable"
+assert not inbox.marked(record["n"], "unreported"), \
+    "a turn the owner switched off is not reported back to Slack"
+expired = pairing.message(message("expired", f"{time.time() - 100:.6f}"), "Evexpired")[0]
+record = inbox.save(expired, inbox.enabled(), None)
+assert run(listener, "read", record["n"]).returncode != 0
+assert inbox.get(record["n"])["refuse_reason"] == "expired"
+assert inbox.marked(record["n"], "unreported"), \
+    "a refusal the collector surfaced is owed the warning and the notice"
+assert run(listener, "read", record["n"]).returncode != 0
+assert inbox.marked(record["n"], "unreported"), "a re-read is not a new refused turn"
+
+# A lost sequence counter must not collide with the records that survived.
+inbox.sequence.unlink()
+highest = max(int(path.stem) for path in inbox.messages.glob("*.json"))
+kept = inbox.get(highest)
+fresh = inbox.save(pairing.message(message("after counter loss"), "Evcounter")[0],
+                   inbox.enabled(), None)
+assert fresh["n"] == highest + 1
+assert inbox.get(highest) == kept
+# An interrupted reconnect notice must still be sent on the next pass.
+async def retry_after_interrupted_report():
+    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), slack, call)
+    unrun = inbox.save(pairing.message(message("missed while interrupted"), "Evinterrupted")[0],
+                       inbox.enabled(), "offline-unreported")
+    bridge.remember(unrun)
+    interrupt = True
+    assert inbox.marked(unrun["n"], "unreported")
+
+    async def flaky(script, *args, body=None):
+        if interrupt and args[:2] == ("post", "reply"):
+            raise asyncio.CancelledError
+        return await call(script, *args, body=body)
+
+    bridge.call = flaky
+    try:
+        await bridge.report_missed()
+    except asyncio.CancelledError:
+        pass
+    assert inbox.marked(unrun["n"], "unreported")
+    assert not any("missed while interrupted" in body for body in posts())
+    interrupt = False
+    await bridge.report_missed()
+    assert any("missed while interrupted" in body for body in posts())
+    assert (str(unrun["n"]), "warning") in reactions()
+    assert not inbox.marked(unrun["n"], "unreported")
+    await bridge.report_missed()
+    assert sum("missed while interrupted" in body for body in posts()) == 1
+
+asyncio.run(retry_after_interrupted_report())
+
+# A notice the post helper durably queued must not be sent again on later passes.
+async def one_notice_per_unrun_batch():
+    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), slack, call)
+    unrun = inbox.save(pairing.message(message("missed while queued"), "Evqueued")[0],
+                       inbox.enabled(), "offline-unreported")
+    bridge.remember(unrun)
+
+    async def queued(script, *args, body=None):
+        if args[:2] == ("post", "reply"):
+            effects.append((script, args, body))
+            return None
+        return await call(script, *args, body=body)
+
+    bridge.call = queued
+    await bridge.report_missed()
+    await bridge.report_missed()
+    await bridge.report_missed()
+    sent = [body for body in posts() if "missed while queued" in body]
+    assert len(sent) == 1, sent
+    assert not inbox.marked(unrun["n"], "unreported")
+
+asyncio.run(one_notice_per_unrun_batch())
+
+# A Mac sleep is not a routine refresh: the resume fence refuses what arrived
+# while the listener was frozen, and says so once.
+async def sleep_gap_refuses_and_reports():
+    global readiness
+    readiness = ("held", True)
+    inbox.marker.touch()
+    os.utime(inbox.marker, (enabled_at, enabled_at))
+    quiet = SimulatedSlack()
+    quiet.history = []
+    offset = 0
+    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), quiet, call,
+                           clock=lambda: api["now"]() + offset)
+    first = SimulatedSocket()
+    task = asyncio.create_task(bridge.run_socket(first))
+    await asyncio.wait_for(first.received.wait(), 3)
+    await until(lambda: bridge.recovered)
+    doorbells, notices, fence = len(wakes()), len(posts()), bridge.fence
+
+    # The Mac sleeps, the owner DMs from their phone, the Mac comes back.
+    asleep = message("deploy it while I am out")
+    offset = 3 * api["POLL"] + 24
+    await first.frames.put(event("asleep", asleep))
+    try:
+        await asyncio.wait_for(task, 3)
+    except api["Disconnected"]:
+        pass
+    else:
+        raise AssertionError("the sleep boundary did not end the socket")
+    assert bridge.fence > fence, "a detected interruption moves the refusal fence"
+    assert not any(row["slack_event_id"] == "Evasleep" for row in inbox.records())
+
+    # Slack redelivers the buffered frame once the listener is back.
+    quiet.history = [asleep]
+    bridge.checkpoint = api["now"]() - 10
+    second = SimulatedSocket()
+    task = asyncio.create_task(bridge.run_socket(second))
+    await asyncio.wait_for(second.received.wait(), 3)
+    await send(second, event("asleep", asleep))
+    held = [row for row in inbox.records() if row["slack_ts"] == asleep["ts"]]
+    assert len(held) == 1, held
+    assert held[0]["state"] == "refused"
+    assert held[0]["refuse_reason"] == "offline-unreported", held[0]["refuse_reason"]
+    await bridge.report_missed()
+    assert (str(held[0]["n"]), "warning") in reactions(), "a turn that did not run is warned"
+    told = [body for body in posts()[notices:] if "deploy it while I am out" in body]
+    assert len(told) == 1, told
+    assert len(wakes()) == doorbells, "a turn from the sleep window is never waked"
+    await bridge.report_missed()
+    assert sum("deploy it while I am out" in body for body in posts()) == 1
+    assert run(listener, "read", held[0]["n"]).returncode != 0
+
+    # A DM sent once the Mac is back sits on the live side of the resume fence.
+    awake = message("now that I am back", f"{float(api['now']()) + offset + 2:.6f}")
+    revived = len(wakes())
+    await send(second, event("awake", awake))
+    live = next(row for row in inbox.records() if row["slack_ts"] == awake["ts"])
+    assert live["state"] == "saved", live
+    assert not inbox.marked(live["n"], "unreported")
+    await until(lambda: len(wakes()) == revived + 1)
+    assert run(listener, "can-wake", live["n"]).returncode == 0
+    await bridge.report_missed()
+    assert not any("now that I am back" in body for body in posts()), \
+        "a turn sent after the resume is never named in a resend notice"
+
+    await second.frames.put({"type": "disconnect"})
+    try:
+        await asyncio.wait_for(task, 3)
+    except api["Disconnected"]:
+        pass
+    else:
+        raise AssertionError("the second socket did not end")
+
+asyncio.run(sleep_gap_refuses_and_reports())
+
+# A turn the owner sent while the Mac was awake belongs to the session once it
+# is waked, so a later resume fence neither refuses nor reports it.
+async def waked_turn_outlives_the_resume_fence():
+    global readiness
+    readiness = ("held", True)
+    inbox.marker.touch()
+    os.utime(inbox.marker, (enabled_at, enabled_at))
+    quiet = SimulatedSlack()
+    quiet.history = []
+    offset = 0
+    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), quiet, call,
+                           clock=lambda: api["now"]() + offset)
+    first = SimulatedSocket()
+    task = asyncio.create_task(bridge.run_socket(first))
+    await asyncio.wait_for(first.received.wait(), 3)
+    doorbells, notices = len(wakes()), len(posts())
+
+    awake = message("ship the release")
+    await send(first, event("preSleep", awake))
+    held = next(row for row in inbox.records() if row["slack_ts"] == awake["ts"])
+    await until(lambda: inbox.marked(held["n"], "waked"))
+    assert len(wakes()) == doorbells + 1, "a ready session is waked for the turn"
+
+    # The Mac sleeps with the turn still sitting in the session's wake queue.
+    offset = 3 * api["POLL"] + 24
+    await first.frames.put(event("preSleep", awake))
+    try:
+        await asyncio.wait_for(task, 3)
+    except api["Disconnected"]:
+        pass
+    else:
+        raise AssertionError("the sleep boundary did not end the socket")
+    assert float(bridge.fence) > float(awake["ts"]), "the resume fence is past the waked turn"
+
+    second = SimulatedSocket()
+    task = asyncio.create_task(bridge.run_socket(second))
+    await asyncio.wait_for(second.received.wait(), 3)
+    standing = next(row for row in inbox.records() if row["slack_ts"] == awake["ts"])
+    assert standing["state"] == "saved", standing
+    assert not inbox.marked(standing["n"], "unreported")
+    await bridge.report_missed()
+    assert not any("ship the release" in body for body in posts()[notices:]), \
+        "a waked turn is never named in a resend notice"
+    assert (str(standing["n"]), "warning") not in reactions()
+    assert len(wakes()) == doorbells + 1, "the new socket does not wake the turn again"
+    assert run(listener, "read", standing["n"]).returncode == 0, "the session still collects its turn"
+
+    await second.frames.put({"type": "disconnect"})
+    try:
+        await asyncio.wait_for(task, 3)
+    except api["Disconnected"]:
+        pass
+    else:
+        raise AssertionError("the second socket did not end")
+    bridge.publish(connected=False)
+
+asyncio.run(waked_turn_outlives_the_resume_fence())
+
+# A stall advances both clocks together, so it is not an interruption: the
+# socket stays up and the turn sent while the Mac was awake still stands.
+async def stall_keeps_the_socket_the_fence_and_the_turn():
+    global readiness
+    readiness = ("held", True)
+    inbox.marker.touch()
+    os.utime(inbox.marker, (enabled_at, enabled_at))
+    quiet = SimulatedSlack()
+    quiet.history = []
+    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), quiet, call)
+    fence, notices = bridge.fence, len(posts())
+    stalling = SimulatedSocket()
+    acknowledge, stall = stalling.send, 2 * api["POLL"] + 0.2
+    pause = stall
+
+    async def stalled_ack(frame):
+        nonlocal pause
+        await acknowledge(frame)
+        if pause:
+            held, pause = pause, 0
+            await asyncio.sleep(held)
+
+    stalling.send = stalled_ack
+    task = asyncio.create_task(bridge.run_socket(stalling))
+    await asyncio.wait_for(stalling.received.wait(), 3)
+    awake = message("ship it")
+    await stalling.frames.put(event("stalled", awake))
+    await until(lambda: any(row["slack_ts"] == awake["ts"] for row in inbox.records()))
+    await asyncio.sleep(stall + api["POLL"] + 1)
+    assert not task.done(), "a stall with both clocks advancing is not a reconnect"
+    assert bridge.fence == fence, "a stall with no unobserved wall time keeps the fence"
+    record = next(row for row in inbox.records() if row["slack_ts"] == awake["ts"])
+    assert record["state"] == "saved", record
+    assert not inbox.marked(record["n"], "unreported")
+    assert run(listener, "can-wake", record["n"]).returncode == 0
+    await bridge.report_missed()
+    assert not any("ship it" in body for body in posts()[notices:]), \
+        "a turn the Mac was awake for is never named in a resend notice"
+    await stalling.frames.put({"type": "disconnect"})
+    try:
+        await asyncio.wait_for(task, 3)
+    except api["Disconnected"]:
+        pass
+    else:
+        raise AssertionError("the stalled socket did not end on a disconnect")
+    bridge.publish(connected=False)
+
+asyncio.run(stall_keeps_the_socket_the_fence_and_the_turn())
+
+class Reconnecting:
+    def __init__(self, sockets):
+        self.sockets = sockets
+
+    def __call__(self, url, **options):
+        assert url.startswith("wss://")
+        return self
+
+    async def __aenter__(self):
+        return self.sockets.pop()
+
+    async def __aexit__(self, *details):
+        return False
+
+class SocketFailure(Exception):
+    pass
+
+# A sleep usually kills the socket before the poll loop sees the gap, so the
+# drift baseline has to outlive one connection for the fence to move at all.
+async def sleep_that_killed_the_socket_still_fences():
+    global readiness
+    readiness = ("held", True)
+    inbox.marker.touch()
+    os.utime(inbox.marker, (enabled_at, enabled_at))
+    quiet = SimulatedSlack()
+    quiet.history = []
+    offset = 0
+    asleep = message("deploy it from my phone")
+
+    async def opener(_):
+        return "wss://example.slack.com/socket"
+
+    quiet.open = opener
+
+    class Reset(SimulatedSocket):
+        async def recv(self):
+            frame = await super().recv()
+            if json.loads(frame).get("type") != "reset":
+                return frame
+            # The Wi-Fi went down with the Mac, so the peer dropped the socket
+            # at the same instant the wall clock stopped being watched.
+            nonlocal offset
+            offset = 3 * api["POLL"] + 24
+            raise SocketFailure("connection reset by peer")
+
+    second, first = Reset(), Reset()
+    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), quiet, call,
+                           clock=lambda: api["now"]() + offset)
+    task = asyncio.create_task(bridge.run(Reconnecting([second, first]), SocketFailure))
+    await asyncio.wait_for(first.received.wait(), 3)
+    await until(lambda: bridge.recovered)
+    doorbells, notices, fence = len(wakes()), len(posts()), bridge.fence
+
+    quiet.history = [asleep]
+    bridge.checkpoint = api["now"]() - 10
+    await first.frames.put({"type": "reset"})
+    await until(lambda: bridge.fence > fence)
+    await asyncio.wait_for(second.received.wait(), 6)
+    await send(second, event("phoneAsleep", asleep))
+    held = [row for row in inbox.records() if row["slack_ts"] == asleep["ts"]]
+    assert len(held) == 1, held
+    assert held[0]["state"] == "refused"
+    assert held[0]["refuse_reason"] == "offline-unreported", held[0]["refuse_reason"]
+    await bridge.report_missed()
+    assert (str(held[0]["n"]), "warning") in reactions(), "a turn that did not run is warned"
+    told = [body for body in posts()[notices:] if "deploy it from my phone" in body]
+    assert len(told) == 1, told
+    assert len(wakes()) == doorbells, "a turn from the sleep window is never waked"
+    assert run(listener, "read", held[0]["n"]).returncode != 0
+    inbox.marker.unlink()
+    await asyncio.wait_for(task, 8)
+    inbox.marker.touch()
+    os.utime(inbox.marker, (enabled_at, enabled_at))
+
+asyncio.run(sleep_that_killed_the_socket_still_fences())
+
+async def status_heartbeat():
+    def status():
+        return json.loads(inbox.status_path.read_text())
+
+    quiet = SimulatedSlack()
+    quiet.history = []
+    socket = SimulatedSocket()
+    sockets = [socket]
+
+    async def opener(_):
+        if not sockets:
+            raise api["SlackError"]("Slack apps.connections.open failed.")
+        return "wss://example.slack.com/socket"
+
+    quiet.open = opener
+    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), quiet, call, beat=.05)
+    task = asyncio.create_task(bridge.run(Reconnecting(sockets), SocketFailure))
+    await until(lambda: inbox.status_path.exists() and status()["connected"] is True)
+    live = status()
+    assert set(live) == {"pid", "heartbeat_at", "connected"}, live
+    assert live["pid"] == os.getpid()
+    assert type(live["heartbeat_at"]) is int and abs(live["heartbeat_at"] - time.time()) < 5
+    # A quiet connection still beats: no frame is sent while this waits.
+    await until(lambda: status()["heartbeat_at"] > live["heartbeat_at"])
+    await socket.frames.put({"type": "disconnect"})
+    await until(lambda: status()["connected"] is False)
+    offline = status()
+    assert set(offline) == {"pid", "heartbeat_at", "connected"}, offline
+    await until(lambda: status()["heartbeat_at"] > offline["heartbeat_at"])
+    assert status()["connected"] is False
+    inbox.marker.unlink()
+    await asyncio.wait_for(task, 6)
+    assert status()["connected"] is False and status()["pid"] == os.getpid()
+
+asyncio.run(status_heartbeat())
+
+class StatusWriter:
+    """An inbox whose first `allowed` status writes land, the next `failing` fail."""
+
+    def __init__(self, inbox, allowed, failing):
+        self.inbox = inbox
+        self.allowed = allowed
+        self.failing = failing
+
+    def __getattr__(self, name):
+        return getattr(self.inbox, name)
+
+    def status(self, **fields):
+        if self.allowed:
+            self.allowed -= 1
+        elif self.failing:
+            self.failing -= 1
+            raise OSError("status write failed")
+        self.inbox.status(**fields)
+
+async def heartbeat_survives_a_transient_failure():
+    inbox.marker.touch()
+    os.utime(inbox.marker, (enabled_at, enabled_at))
+    quiet = SimulatedSlack()
+    quiet.history = []
+    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), quiet, call, beat=.02)
+    bridge.connected = True
+    brittle = StatusWriter(inbox, 0, api["MISSED_BEATS"] - 1)
+    bridge.inbox = brittle
+    before = json.loads(inbox.status_path.read_text())["heartbeat_at"]
+    beat = asyncio.create_task(bridge.heartbeat())
+    await until(lambda: json.loads(inbox.status_path.read_text())["heartbeat_at"] > before)
+    assert brittle.failing == 0 and not beat.done()
+    beat.cancel()
+
+    bridge.inbox = StatusWriter(inbox, 0, 10 ** 6)
+    beat = asyncio.create_task(bridge.heartbeat())
+    try:
+        await asyncio.wait_for(beat, 3)
+    except OSError:
+        pass
+    else:
+        raise AssertionError("a dead status writer did not stop the heartbeat")
+
+    # A listener that cannot report liveness ends its run for the runner to
+    # restart, instead of retrying the connection forever without admitting.
+    opened = []
+
+    async def opener(_):
+        opened.append(len(opened) + 1)
+        return "wss://example.slack.com/socket"
+
+    stuck = SimulatedSlack()
+    stuck.history = []
+    stuck.open = opener
+    sockets = [SimulatedSocket() for _ in range(3)]
+    doomed = api["Bridge"](inbox, pairing, inbox.enabled(), stuck, call, beat=.02)
+    # The write failure clears after the pulse dies, so a listener that took
+    # the heartbeat for a socket error would reconnect here forever.
+    doomed.inbox = StatusWriter(inbox, 1, api["MISSED_BEATS"])
+    try:
+        await asyncio.wait_for(doomed.run(Reconnecting(sockets), SocketFailure), 8)
+    except api["Refused"]:
+        pass
+    else:
+        raise AssertionError("a dead heartbeat did not end the run")
+    assert opened == [1], "no second connection is opened after the pulse dies"
+    assert len(sockets) == 2, "the socket was not reopened"
+
+asyncio.run(heartbeat_survives_a_transient_failure())
+
+# A turn that expires while the eyes reaction is in flight goes into the
+# resend notice without reporting an unreachable session.
+readiness = ("held", True)
+
+async def expiry_during_the_eyes_reaction():
+    aged = inbox.save(pairing.message(message("answer me soon",
+                                              f"{time.time() - api['MAX_AGE'] + 1.5:.6f}"),
+                                      "Evaged")[0], inbox.enabled(), None)
+
+    async def slow(script, *args, body=None):
+        if args[:3] == ("react", str(aged["n"]), "eyes"):
+            await asyncio.sleep(2)
+        return await call(script, *args, body=body)
+
+    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), slack, slow)
+    doorbells, seen = len(wakes()), len(effects)
+    await bridge.deliver(inbox.get(aged["n"]))
+    assert len(wakes()) == doorbells, "an expired turn is not waked"
+    refused = inbox.get(aged["n"])
+    assert refused["state"] == "refused"
+    assert refused["refuse_reason"] == "offline-unreported", refused["refuse_reason"]
+    await bridge.report_missed()
+    bodies = [body for _, args, body in effects[seen:] if args[:2] == ("post", "reply")]
+    assert not any("unreachable" in body for body in bodies)
+    assert any("answer me soon" in body for body in bodies)
+
+asyncio.run(expiry_during_the_eyes_reaction())
+
+# Lane C owns the reactions that close a turn. Observe them through the real
+# posting helper's loopback Slack interface.
+class FakeSlackAPI(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        api_calls.append((self.path, payload))
+        raw = json.dumps({"ok": True, "ts": f"2000.{len(api_calls):06d}",
+                          "channel": pairing.dm}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+api_calls = []
+api_server = ThreadingHTTPServer(("127.0.0.1", 0), FakeSlackAPI)
+api_worker = Thread(target=api_server.serve_forever, daemon=True)
+api_worker.start()
+poster = root / "bin/fm-slack-post.py"
+loopback = {**os.environ, "FM_SLACK_TEST_API": f"http://127.0.0.1:{api_server.server_port}"}
+
+def reacted(start=0):
+    return [payload["name"] for path, payload in api_calls[start:] if path == "/api/reactions.add"]
+
+async def lane_c_closes_the_turn():
+    global readiness
+
+    # Forward the Lane D dispatcher's public verbs to the real Lane C helper.
+    async def dispatch(script, *args, body=None):
+        if script == "fm-slack.sh" and args[:1] in (("post",), ("react",)):
+            done = subprocess.run([sys.executable, "-sE", str(poster), *args],
+                                  input=body or "", text=True, capture_output=True,
+                                  env=loopback, timeout=20)
+            assert done.returncode == 0, done.stderr
+            return b""
+        return await call(script, *args, body=body)
+
+    assert await api["command"]("fm-slack-post.py", "status") is not None, \
+        "the listener's interpreter flags let Lane C's helper import its own module"
+
+    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), slack, dispatch)
+    answered = inbox.save(pairing.message(message("!status"), "Evanswered")[0],
+                          inbox.enabled(), None)
+    await bridge.deliver(inbox.get(answered["n"]))
+    assert inbox.get(answered["n"])["state"] == "read"
+    assert [path for path, _ in api_calls] == [
+        "/api/reactions.add", "/api/chat.postMessage", "/api/reactions.add",
+    ]
+    assert reacted() == ["eyes", "white_check_mark"], reacted()
+    assert "Firstmate session:" in api_calls[1][1]["text"]
+
+    # A busy session reaches its next pause minutes later; the turn it was
+    # already handed is still collectable, and Lane C still closes it.
+    mark = len(api_calls)
+    held = inbox.save(pairing.message(message("ship the release"), "Evheld")[0],
+                      inbox.enabled(), None)
+    await bridge.deliver(inbox.get(held["n"]))
+    assert reacted(mark) == ["eyes"], reacted(mark)
+    assert inbox.marked(held["n"], "waked"), "a published wake leaves durable evidence"
+    aged = inbox.get(held["n"])
+    aged["slack_ts"] = f"{float(aged['slack_ts']) - 4 * 60:.6f}"
+    inbox.put(aged)
+    assert run(listener, "can-wake", held["n"]).returncode == 0, \
+        "the queued wake stays consumable while the session holds the turn"
+    collected = json.loads(run(listener, "read", held["n"]).stdout)
+    assert collected["text"] == "ship the release"
+    assert inbox.get(held["n"])["state"] == "read"
+    assert not inbox.marked(held["n"], "unreported"), "a turn that ran is not reported missed"
+    await dispatch("fm-slack.sh", "post", "reply", str(held["n"]), body="shipped")
+    assert reacted(mark) == ["eyes", "white_check_mark"], reacted(mark)
+
+    readiness = ("free", False)
+    mark = len(api_calls)
+    unanswered = inbox.save(pairing.message(message("are you there"), "Evunanswered")[0],
+                            inbox.enabled(), None)
+    await bridge.deliver(inbox.get(unanswered["n"]))
+    assert inbox.get(unanswered["n"])["refuse_reason"] == "no-session"
+    assert [path for path, _ in api_calls[mark:]] == ["/api/chat.postMessage", "/api/reactions.add"]
+    assert reacted(mark) == ["warning"], reacted(mark)
+
+try:
+    asyncio.run(lane_c_closes_the_turn())
+finally:
+    api_server.shutdown()
+    api_server.server_close()
+    api_worker.join()
+
+print("Slack listener fixture passed")
+PY

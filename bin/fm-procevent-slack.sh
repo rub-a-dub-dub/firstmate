@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Built-in, primary-home-only Slack Socket Mode source. The process-event
+# runner owns the machine-wide claim for the pinned app, including across
+# home restarts. Lane A owns the routing of the numeric Slack wake.
+# The socket needs the fm-slack-requirements.txt pins in a private venv at
+# state/slack/venv, which fm-slack.sh enable provisions before arming. arm and
+# listen only verify that interpreter and start the socket with it; nothing
+# here installs anything or reaches the network.
+# Usage: fm-procevent-slack.sh arm|retire
+# Internal: listen <source-id> (only inside the owning runner)
+set -u
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+FM_HOME="${FM_HOME:-$FM_ROOT}"
+export FM_HOME
+
+runner="$SCRIPT_DIR/fm-procevent.sh"
+adapter="$SCRIPT_DIR/fm-procevent-slack.sh"
+listener="$SCRIPT_DIR/fm-slack-listen.py"
+requirements="$SCRIPT_DIR/fm-slack-requirements.txt"
+state="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
+venv="$state/slack/venv"
+venv_python="$venv/bin/python"
+
+# Read the pins, never execute them, and prove the import the socket needs.
+venv_required() {
+  [ -x "$venv_python" ] && "$venv_python" -I -c 'import sys
+import importlib.metadata as metadata
+from websockets.asyncio.client import connect
+wanted = [line.split("==") for line in open(sys.argv[1]).read().splitlines()
+          if line.strip() and not line.lstrip().startswith("#")]
+sys.exit(not wanted or any(len(pin) != 2 or metadata.version(pin[0]) != pin[1]
+                           for pin in wanted))' "$requirements" 2>/dev/null && return 0
+  echo "fm-procevent-slack: Slack needs the $requirements pins in the private venv" \
+    "at $venv. Run fm-slack.sh enable." >&2
+  exit 1
+}
+
+case "${1-}:$#" in
+  arm:1)
+    source=$(python3 -I "$listener" source-id --enabled) || exit 1
+    venv_required
+    "$runner" register slack "$source" -- "$adapter" listen "$source" >/dev/null || exit 1
+    exec "$runner" ensure-listening "$source"
+    ;;
+  retire:1)
+    source=$(python3 -I "$listener" source-id) || exit 1
+    exec "$runner" retire "$source" --if-matches slack -- "$adapter" listen "$source"
+    ;;
+  listen:2)
+    [ "${FM_PROCEVENT_IN_RUNNER:-0}" = 1 ] || exit 75
+    venv_required
+    exec "$venv_python" -I "$listener" listen "$2"
+    ;;
+  wake:2)
+    # The listener sends a numeric id only. Check the switch again after
+    # waiting for the wake-queue lock. read independently checks generation.
+    case "$2" in ''|0*|*[!0-9]*) exit 2 ;; esac
+    slack_wakeable() { python3 -I "$listener" can-wake "$1"; }
+    slack_wakeable "$2" || exit 1
+    # shellcheck source=bin/fm-wake-lib.sh
+    . "$SCRIPT_DIR/fm-wake-lib.sh"
+    fm_wake_append_guarded slack_wakeable check slack-push "check: slack-message $2" "$2"
+    ;;
+  *) exit 2 ;;
+esac
