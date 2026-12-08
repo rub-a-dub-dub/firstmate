@@ -20,13 +20,14 @@ import { runCommandAsync } from "./fm-async-exec.ts";
 //
 // Postures (docs/pi-supervision-branch.md "Postures"). The away-posture record
 // state/.afk-contract (owner: bin/fm-afk-contract.sh) is the posture; it is
-// read as a file at every routing decision, never inferred from chat. While
-// it exists the branch takes EVERY actionable row - check rows, decision-owned
-// rows, and heartbeat rows included - and main is offered nothing the branch
-// can take. The two vetoes that describe a broken queue stay vetoes in both
-// postures, and such a wake, like every watcher-failure alarm, still falls
-// back to main exactly as attended, because only main can repair supervision
-// itself; parking main is a cost measure, continuity is the safety property.
+// read as a file at every routing decision, never inferred from chat. The
+// branch owns all actionable rows in this posture subject to the main-only
+// exception that doc's "While the record exists" section owns: a pending
+// SLACK_PUSH_KEY row keeps the whole close on main. The two vetoes that
+// describe a broken queue stay vetoes in both postures, and such a wake, like
+// every watcher-failure alarm, still falls back to main exactly as attended,
+// because only main can repair supervision itself; parking main is a cost
+// measure, continuity is the safety property.
 
 export const FM_BRANCH_DISPATCH_EVENT = "fm-branch-supervision:dispatch";
 
@@ -34,6 +35,11 @@ export const FM_BRANCH_DISPATCH_EVENT = "fm-branch-supervision:dispatch";
 // bin/fm-afk-contract.sh writes it. Presence is the only fact read here; the
 // guarded scripts validate the record themselves (bin/fm-lease-lib.sh).
 export const AFK_CONTRACT_FILE = ".afk-contract";
+
+// The wake-queue key a Slack message row carries, exactly as the Slack
+// listener appends it. The key alone routes the row to main while away,
+// whatever its payload says (bin/fm-watch.sh surfaces it by the same key).
+export const SLACK_PUSH_KEY = "slack-push";
 
 export function afkPostureRecordPresent(state: string): boolean {
   try {
@@ -89,6 +95,8 @@ export type UnreadWakeScopeStatus = "safe" | "empty" | "unsafe";
 export interface UnreadWakeScope {
   status: UnreadWakeScopeStatus;
   eligible: boolean;
+  /** A pending Slack check is owned by main even while away. */
+  slackForMain: boolean;
   /** Exact project values touched by the currently eligible rows (context only). */
   projects: string[];
   /**
@@ -148,6 +156,7 @@ export interface UnreadWakeScope {
 const EMPTY_SCOPE: UnreadWakeScope = {
   status: "empty",
   eligible: false,
+  slackForMain: false,
   projects: [],
   eligibleSeqs: [],
   eligibleTasks: [],
@@ -160,6 +169,7 @@ const EMPTY_SCOPE: UnreadWakeScope = {
 const UNSAFE_SCOPE: UnreadWakeScope = {
   status: "unsafe",
   eligible: false,
+  slackForMain: false,
   projects: [],
   eligibleSeqs: [],
   eligibleTasks: [],
@@ -382,6 +392,7 @@ export function scopeForUnreadWake(state: string, heartbeat: boolean, afk = fals
   if (rows.length === 0) return EMPTY_SCOPE;
 
   const projects = new Set<string>();
+  let slackForMain = false;
   const metadata = new Map<string, string>();
   const secondmates = new Set<string>();
   // The task id behind each key a signal or stale row may carry: the task id
@@ -442,6 +453,10 @@ export function scopeForUnreadWake(state: string, heartbeat: boolean, afk = fals
       continue;
     }
     if (kind === "check") {
+      if (afk && key === SLACK_PUSH_KEY) {
+        slackForMain = true;
+        continue;
+      }
       // Main-owned while attended: excluded from what the branch may claim,
       // never a reason to reject the rest of the queue and never a reason to
       // send an otherwise-eligible heartbeat review to main. Away, the branch
@@ -562,6 +577,7 @@ export function scopeForUnreadWake(state: string, heartbeat: boolean, afk = fals
   return {
     status: eligible ? "safe" : "unsafe",
     eligible,
+    slackForMain,
     projects: [...projects],
     eligibleSeqs,
     eligibleTasks: [...eligibleTasks],
@@ -605,9 +621,8 @@ export interface BranchOfferVerdict {
 // row: until that row is read, a later signal or stale trigger for the same
 // task stays on main. Other tasks and heartbeat handling remain independent.
 //
-// The away posture collapses that partition: every actionable row is
-// branch-eligible and the trigger class no longer forces anything to main
-// (scopeForUnreadWake owns the per-row rule).
+// The away posture follows scopeForUnreadWake's per-row rule. A Slack row
+// makes the whole close main's, even when it is not the trigger.
 export function branchOfferForWake(state: string, message: string, afk: boolean, attendedHost = false): BranchOfferVerdict {
   const heartbeat = /^heartbeat($|:)/.test(message);
   const isCheckTrigger = /^check:/.test(message);
@@ -628,7 +643,7 @@ export function branchOfferForWake(state: string, message: string, afk: boolean,
   const attendedEligible = !isCheckTrigger && !isNeedsDecisionTrigger && (
     afk ? scopeForUnreadWake(state, heartbeat, false).eligible : scope.eligible
   );
-  const eligible = afk ? scope.eligible : attendedEligible;
+  const eligible = afk ? scope.eligible && !scope.slackForMain : attendedEligible;
   return { scope, heartbeat, eligible, awayOnly: Boolean(eligible && !attendedEligible) };
 }
 

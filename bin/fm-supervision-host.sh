@@ -61,7 +61,8 @@
 #     session's next park without --restart requests a take-over of its cycle
 #     rather than an ordinary attach; bin/fm-watch-arm.sh's --take-over header owns the
 #     conditions under which that restores a single owner and the fallback;
-#   - away (an away record exists): every close goes to the engine.
+#   - away (an away record exists): the branch scope's main-only exception
+#     passes through to main, and all other closes go to the engine.
 # Every turn that starts attended meets that rule again at its start, so a
 # close accepted away whose turn starts attended (the captain returned in
 # between) or an attended close whose task turned main-only while the
@@ -1018,9 +1019,8 @@ health_record() {  # <engine-error 0|1> <reports>
 
 # Handle one close on the engine, in the posture the record gives when the
 # turn starts (TURN_POSTURE). Returns 0 when the wake is handled (or held
-# nothing the branch may claim), 2 with ATTENDED_WHY set when the turn starts
-# attended and the supervision session may not take the close
-# (attended_acceptor, whose offer scan is the turn's scope), else sets HANDLE_WHY and returns 1; sets ENGINE_ERROR
+# nothing the branch may claim), 2 with ATTENDED_WHY set for a main-only close
+# (attended_acceptor or the away scope), else sets HANDLE_WHY and returns 1; sets ENGINE_ERROR
 # when the turn failed on the engine itself. Runs in the host's own shell,
 # never a subshell, because it advances the host's grant and turn state.
 handle_wake() {  # <reason-lines>
@@ -1041,6 +1041,10 @@ handle_wake() {  # <reason-lines>
     if ! scope=$(node "$SCRIPT_DIR/fm-branch-dispatch.mjs" scope "$@" --afk 2>/dev/null); then
       HANDLE_WHY="branch eligibility could not be computed"
       return 1
+    fi
+    if printf '%s\n' "$scope" | grep -qx 'slack-for-main=1'; then
+      ATTENDED_WHY="main-only"
+      return 2
     fi
   fi
   status=$(printf '%s\n' "$scope" | sed -n 's/^status=//p')
@@ -1325,7 +1329,7 @@ while :; do
   handle_wake "$REASON"
   HANDLE_RC=$?
   if [ "$HANDLE_RC" -eq 2 ]; then
-    log_line "pass-through	attended	$ATTENDED_WHY	$(printf '%s\n' "$REASON" | head -n 1)"
+    log_line "pass-through	$TURN_POSTURE	$ATTENDED_WHY	$(printf '%s\n' "$REASON" | head -n 1)"
     acknowledged_handback
     # The successor this turn already started and confirmed stays up. Retiring
     # it is what left no watcher after a close that became main-only.

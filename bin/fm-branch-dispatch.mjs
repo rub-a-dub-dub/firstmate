@@ -16,6 +16,7 @@
 //       corrupted=0|1   1 only when the scan itself is untrustworthy
 //       rows=<seq> ...  the exact sequence numbers the branch may claim
 //       tasks=<id> ...  the task ids those rows resolve to
+//       slack-for-main=1  only when a pending Slack wake needs main while away
 //       unscoped=0|1    1 when the claim names no task (a heartbeat review, or
 //                       a claimed heartbeat or check row), so a report on any
 //                       task or on fleet is in scope
@@ -67,7 +68,8 @@ function scopeLines(scope, heartbeat) {
     `corrupted=${scope.corrupted ? 1 : 0}\n` +
     `rows=${scope.eligibleSeqs.join(" ")}\n` +
     `tasks=${scope.eligibleTasks.join(" ")}\n` +
-    `unscoped=${unscoped ? 1 : 0}\n`
+    `unscoped=${unscoped ? 1 : 0}\n` +
+    (scope.slackForMain ? "slack-for-main=1\n" : "")
   );
 }
 

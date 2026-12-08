@@ -3417,7 +3417,7 @@ procevent_surface_after_output() {
 }
 
 procevent_surface_queued() {
-  local key payload reason captured="" stranded="" unstarted="" buzz=""
+  local key payload reason captured="" stranded="" unstarted="" push=""
   PROCEVENT_SURFACED=
   [ -s "$FM_WAKE_QUEUE" ] || return 0
   fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK"
@@ -3438,10 +3438,11 @@ procevent_surface_queued() {
   while IFS=$'\t' read -r key payload; do
     [ -e "$(procevent_surfaced_marker "$key")" ] && continue
     PROCEVENT_SURFACED="$PROCEVENT_SURFACED $key"
-    buzz="${buzz}$payload"$'\n'
-  done < <(awk -F '\t' 'NF >= 5 && $2 ~ /^[0-9]+$/ && $3 == "check" && $4 == "buzz-push" {
-    print "buzz-push:" $2 "\t" $5
-  }' "$FM_WAKE_QUEUE" 2>/dev/null)
+    push="${push}$payload"$'\n'
+  done < <(awk -F '\t' '
+    NF >= 5 && $2 ~ /^[0-9]+$/ && $3 == "check" && ($4 == "buzz-push" || $4 == "slack-push") {
+      print $4 ":" $2 "\t" $5
+    }' "$FM_WAKE_QUEUE" 2>/dev/null)
   if [ -z "$PROCEVENT_SURFACED" ]; then
     fm_lock_release "$FM_WAKE_QUEUE_LOCK"
     return 0
@@ -3456,11 +3457,11 @@ procevent_surface_queued() {
     [ "$reason" = "check:" ] || reason="$reason;"
     reason="$reason process-event source failed to start:$unstarted"
   fi
-  if [ -n "$buzz" ]; then
+  if [ -n "$push" ]; then
     if [ "$reason" = "check:" ]; then
-      reason=${buzz%$'\n'}
+      reason=${push%$'\n'}
     else
-      reason="$reason"$'\n'"${buzz%$'\n'}"
+      reason="$reason"$'\n'"${push%$'\n'}"
     fi
   fi
   # shellcheck disable=SC2034 # Consumed by wake() in the separately linted transition owner.

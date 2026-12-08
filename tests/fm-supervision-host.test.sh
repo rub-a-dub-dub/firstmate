@@ -733,6 +733,49 @@ test_away_wake_is_handled_on_the_engine_and_never_reaches_main() {
   pass "host: an away wake is handled on the engine through the branch contract and never reaches main"
 }
 
+test_slack_wake_reaches_main_while_away() {
+  local home
+  home=$(make_home away-slack away)
+  start_host "$home"
+  wait_until 150 watcher_live "$home" || fail "Slack: the host never started a watcher cycle"
+  FM_HOME="$home" bash -c '
+    . "$1"
+    fm_wake_append check slack-push "check: slack-message 42"
+  ' _ "$ROOT/bin/fm-wake-lib.sh" || fail "Slack: could not queue the fixture wake"
+  wait_until 600 host_exited "$home" || fail "Slack: the away host never handed the wake to main"
+  expect_code 0 "$(cat "$home/host.rc")" "the Slack hand-back must exit 0"
+  # An append between the watcher's queue scans can surface as recovery.
+  assert_re '^check: (slack-message 42|rearm-resurface)$' "$home/host.out" "the watcher close must reach main"
+  assert_no_re '^supervision-host:' "$home/host.out" "the hand-back must use ordinary routing"
+  assert_re $'pass-through\taway\tmain-only\tcheck: (slack-message 42|rearm-resurface)' "$home/state/.supervision-host.log" \
+    "the ledger must record the away routing decision"
+  [ "$(engine_calls "$home")" -eq 0 ] || fail "Slack: the away engine saw the message number"
+  assert_grep 'check: slack-message 42' "$home/state/.wake-queue" "the Slack wake must stay durable for main"
+  pass "host: a Slack wake reaches main while away and stays queued for collection"
+}
+
+test_slack_wake_queued_before_the_close_reaches_main() {
+  local home
+  home=$(make_home away-slack-queued away)
+  # Queued before parking, so the row is part of the very first away close
+  # and carries whatever payload the listener wrote. Routing reads the key.
+  FM_HOME="$home" bash -c '
+    . "$1"
+    fm_wake_append check slack-push "check: slack-message 42 (thread 1733)"
+  ' _ "$ROOT/bin/fm-wake-lib.sh" || fail "Slack queued: could not queue the fixture wake"
+  start_host "$home"
+  wait_until 600 host_exited "$home" || fail "Slack queued: the away host never handed the wake to main"
+  expect_code 0 "$(cat "$home/host.rc")" "the queued Slack hand-back must exit 0"
+  [ "$(engine_calls "$home")" -eq 0 ] || fail "Slack queued: the away engine took the Slack row"
+  assert_grep 'check: slack-message 42 (thread 1733)' "$home/host.out" \
+    "the watcher must ring main with the Slack payload it surfaced"
+  assert_re $'pass-through\taway\tmain-only\t' "$home/state/.supervision-host.log" \
+    "the ledger must record the away routing decision for a pre-queued row"
+  assert_grep 'check: slack-message 42 (thread 1733)' "$home/state/.wake-queue" \
+    "the queued Slack wake must stay durable for main"
+  pass "host: a Slack row queued before the close reaches main whatever its payload says"
+}
+
 test_away_turn_without_a_report_hands_the_wake_to_main() {
   local home token
   home=$(make_home away-noreport away)
@@ -988,6 +1031,8 @@ fm_test_run \
   test_undelivered_dialog_is_fed_again_on_the_next_turn \
   test_attended_wake_with_an_unreadable_mirror_reaches_main \
   test_away_wake_is_handled_on_the_engine_and_never_reaches_main \
+  test_slack_wake_reaches_main_while_away \
+  test_slack_wake_queued_before_the_close_reaches_main \
   test_away_turn_without_a_report_hands_the_wake_to_main \
   test_return_during_an_engine_turn_hands_its_outcomes_to_main \
   test_silent_outcomes_are_not_relayed_when_the_captain_returns \

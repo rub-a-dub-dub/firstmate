@@ -265,7 +265,7 @@ The legacy `state/.afk` daemon flag has no effect on Pi.
 
 While the away-posture record `state/.afk-contract` exists:
 
-- The branch takes every actionable row.
+- The branch takes every actionable row except the main-only rows the [away routing rule](pi-supervision-branch.md#while-the-record-exists) names.
 - No processing turn opens on the parked main.
 - Main's standing authority moves to the branch through the guarded scripts, each retaining its own gate.
 

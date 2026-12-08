@@ -4790,7 +4790,7 @@ fs.readFileSync = function(path, ...args) {
 };
 syncBuiltinESMExports();
 
-const { activateEligibleRowsOwner, scopeForUnreadWake, writeEligibleRowsSnapshot, releaseEligibleRowsSnapshot, BRANCH_ELIGIBLE_ROWS_FILE } =
+const { activateEligibleRowsOwner, branchOfferForWake, scopeForUnreadWake, writeEligibleRowsSnapshot, releaseEligibleRowsSnapshot, BRANCH_ELIGIBLE_ROWS_FILE } =
   await import(pathToFileURL(process.env.LIB).href);
 const state = `${process.env.FM_HOME}/state`;
 const project = `${process.env.FM_HOME}/projects/approved`;
@@ -5070,12 +5070,54 @@ if (heartbeatNothingOwnable.eligible || heartbeatNothingOwnable.eligibleSeqs.len
 if (heartbeatNothingOwnable.corrupted) {
   throw new Error(`a purely main-only queue is ordinary absence, not a fault: ${JSON.stringify(heartbeatNothingOwnable)}`);
 }
+
+// Away, a slack-push row is main-owned by its queue key alone, whatever its
+// payload says: it is excluded from the claim, marks slackForMain, and sends
+// the whole away close to main even when another row is individually
+// eligible, so collection reads as the captain's return
+// (docs/pi-supervision-branch.md "While the record exists"). Attended it is
+// an ordinary main-only check row and never sets the flag.
+const slackRow = "1\t3\tcheck\tslack-push\tcheck: slack-message 42 (thread 1733)";
+const eligibleRow = "1\t4\tsignal\ttask-a.status\tsignal: task-a.status";
+writeFileSync(`${state}/.wake-queue`, [slackRow, eligibleRow].join("\n"));
+const slackAway = scopeForUnreadWake(state, false, true);
+if (!slackAway.slackForMain || slackAway.eligibleSeqs.join(",") !== "4") {
+  throw new Error(`an away slack-push row was not main-owned: ${JSON.stringify(slackAway)}`);
+}
+if (branchOfferForWake(state, "signal: task-a.status", true).eligible) {
+  throw new Error("an away close holding a slack-push row was offered to the branch");
+}
+const slackAttended = scopeForUnreadWake(state, false, false);
+if (slackAttended.slackForMain || slackAttended.eligibleSeqs.join(",") !== "4") {
+  throw new Error(`an attended slack-push row changed classification: ${JSON.stringify(slackAttended)}`);
+}
+
+// A wake offered attended but settled away re-scans here with afk true, and
+// the grant that re-scan publishes is what the branch's drain and ack are
+// scoped to (bin/fm-wake-drain.sh). The slack-push row is never in it, so
+// that window cannot present, consume or acknowledge the DM.
+const slackGrant = await writeEligibleRowsSnapshot(state, slackAway.eligibleSeqs, process.env.GRANT, "fixture");
+if (slackGrant !== "published") {
+  throw new Error(`the away re-scan's grant was not published: ${slackGrant}`);
+}
+const slackSnapshot = readFileSync(`${state}/${BRANCH_ELIGIBLE_ROWS_FILE}`, "utf8").trim().split("\n");
+if (slackSnapshot.join(",") !== "4") {
+  throw new Error(`a published away grant named the slack-push row: ${slackSnapshot}`);
+}
+if (!(await releaseEligibleRowsSnapshot(state, process.env.GRANT, "fixture"))) {
+  throw new Error("away snapshot release failed");
+}
+
+writeFileSync(`${state}/.wake-queue`, eligibleRow);
+if (!branchOfferForWake(state, "signal: task-a.status", true).eligible) {
+  throw new Error("the same away close without a slack-push row must stay branch-eligible");
+}
 process.exit(0);
 EOF
   status=$?
   out=$(cat "$TMP_ROOT/node-output")
   expect_code 0 "$status" "main-only classification and eligible-row snapshot contract must hold: $out"
-  pass "scopeForUnreadWake excludes every main-only class without vetoing eligible task-local rows, and writes the eligible snapshot"
+  pass "scopeForUnreadWake excludes every main-only class without vetoing eligible task-local rows, keeps away slack-push rows main-owned, and writes the eligible snapshot"
 }
 
 # An Orca task's stale rows are keyed by its terminal handle, not a window

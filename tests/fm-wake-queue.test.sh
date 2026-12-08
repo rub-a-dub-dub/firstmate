@@ -1563,14 +1563,17 @@ test_branch_actor_scoped_ack_never_swallows_a_main_owned_row() {
 
   append_wake "$state" check "some-poll.check.sh" "check: some-poll.check.sh: merged" \
     || fail "main-only append failed"
+  append_wake "$state" check "slack-push" "check: slack-message 42" || fail "slack append failed"
   append_wake "$state" signal "task-a.status" "signal: task-a" || fail "signal append failed"
   append_wake "$state" stale "fm-window" "stale: fm-window" || fail "stale append failed"
 
   # The extension's own job (fm-branch-dispatch.ts) is granting exactly the
   # two task-local rows; this test drives the bash consume contract those
-  # sequence numbers gate, independent of the Pi SDK.
+  # sequence numbers gate, independent of the Pi SDK. A slack-push row is
+  # main-owned in both postures, so it is granted no differently from any
+  # other check row.
   FM_STATE_OVERRIDE="$state" "$GRANT" activate "$$" actor-scope || fail "branch owner activation failed"
-  FM_STATE_OVERRIDE="$state" "$GRANT" publish actor-scope 2 3 || fail "branch grant publication failed"
+  FM_STATE_OVERRIDE="$state" "$GRANT" publish actor-scope 3 4 || fail "branch grant publication failed"
 
   out="$dir/branch-drain.out"
   err="$dir/branch-drain.err"
@@ -1579,19 +1582,24 @@ test_branch_actor_scoped_ack_never_swallows_a_main_owned_row() {
   grep -Fq "$(printf '\tsignal\ttask-a.status\t')" "$out" || fail "branch drain omitted its eligible signal row"
   grep -Fq "$(printf '\tstale\tfm-window\t')" "$out" || fail "branch drain omitted its eligible stale row"
   grep -Fq "$(printf '\tcheck\tsome-poll.check.sh\t')" "$out" && fail "branch drain presented the main-owned row"
+  grep -Fq "$(printf '\tcheck\tslack-push\t')" "$out" && fail "branch drain presented the Slack row"
 
   sequence=$(sed -n 's/^WAKE_ACK_REQUIRED:.*--ack-through \([0-9][0-9]*\) --recovery-generation [A-Za-z0-9._-][A-Za-z0-9._-]*$/\1/p' "$err")
   generation=$(sed -n 's/^WAKE_ACK_REQUIRED:.*--ack-through [0-9][0-9]* --recovery-generation \([A-Za-z0-9._-][A-Za-z0-9._-]*\)$/\1/p' "$err")
   [ -n "$sequence" ] && [ -n "$generation" ] || fail "branch drain omitted its acknowledgement boundary"
-  [ "$sequence" -eq 3 ] || fail "branch ack cutoff must be the max ELIGIBLE seq (3), got $sequence"
+  [ "$sequence" -eq 4 ] || fail "branch ack cutoff must be the max ELIGIBLE seq (4), got $sequence"
 
   FM_STATE_OVERRIDE="$state" FM_SUPERVISION_ACTOR=branch "$DRAIN" --ack-through "$sequence" --recovery-generation "$generation" \
     || fail "branch-scoped ack failed"
 
-  # The core no-swallow property: the main-only row - seq 1, BELOW the
-  # branch's own ack cutoff of 3 - must still be there.
+  # The core no-swallow property: the main-only rows - seqs 1 and 2, BELOW
+  # the branch's own ack cutoff of 4 - must still be there. A queued Slack DM
+  # is one of them, so no branch turn can consume or acknowledge it, including
+  # one offered attended that settles away.
   grep -Fq "$(printf '\tcheck\tsome-poll.check.sh\t')" "$state/.wake-queue" \
     || fail "branch's scoped ack swallowed a main-owned row below its own cutoff"
+  grep -Fq "$(printf '\tcheck\tslack-push\t')" "$state/.wake-queue" \
+    || fail "branch's scoped ack swallowed the queued Slack row"
   grep -Fq "$(printf '\tsignal\ttask-a.status\t')" "$state/.wake-queue" \
     && fail "branch's own eligible signal row was not consumed"
   grep -Fq "$(printf '\tstale\tfm-window\t')" "$state/.wake-queue" \
@@ -1602,16 +1610,17 @@ test_branch_actor_scoped_ack_never_swallows_a_main_owned_row() {
   err="$dir/main-drain.err"
   FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" 2> "$err" || fail "main drain failed: $(cat "$err")"
   count=$(awk -F '\t' 'NF == 5 { count++ } END { print count + 0 }' "$out")
-  [ "$count" -eq 1 ] || fail "main's later drain should see exactly the one remaining main-owned row: $(cat "$out")"
+  [ "$count" -eq 2 ] || fail "main's later drain should see exactly the remaining main-owned rows: $(cat "$out")"
   grep -Fq "$(printf '\tcheck\tsome-poll.check.sh\t')" "$out" || fail "main's later drain lost the main-owned row"
+  grep -Fq "$(printf '\tcheck\tslack-push\t')" "$out" || fail "main's later drain lost the Slack row"
   sequence=$(sed -n 's/^WAKE_ACK_REQUIRED:.*--ack-through \([0-9][0-9]*\) --recovery-generation [A-Za-z0-9._-][A-Za-z0-9._-]*$/\1/p' "$err")
   generation=$(sed -n 's/^WAKE_ACK_REQUIRED:.*--ack-through [0-9][0-9]* --recovery-generation \([A-Za-z0-9._-][A-Za-z0-9._-]*\)$/\1/p' "$err")
   [ -n "$sequence" ] && [ -n "$generation" ] || fail "main's drain omitted its acknowledgement boundary"
   FM_STATE_OVERRIDE="$state" "$DRAIN" --ack-through "$sequence" --recovery-generation "$generation" \
     || fail "main's ack failed"
-  [ ! -s "$state/.wake-queue" ] || fail "the main-owned row survived main's own ack"
+  [ ! -s "$state/.wake-queue" ] || fail "the main-owned rows survived main's own ack"
 
-  pass "a branch-actor scoped ack never swallows an unacked main-owned row, and main's later drain sees exactly what remains"
+  pass "a branch-actor scoped ack never swallows an unacked main-owned row, Slack DM included, and main's later drain sees exactly what remains"
 }
 
 # A host publishes the branch's grant before its engine runs. Its branch tool
