@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import sys
 import time
@@ -53,11 +54,51 @@ enabled_at = time.time() - 300
 os.utime(inbox.marker, (enabled_at, enabled_at))
 inbox.binding.write_text(json.dumps({"task:example": f"{enabled_at + 10:.6f}"}))
 assert run(adapter, "listen", "slack-A123").returncode == 75
-# A relaunch checks the private venv and never installs anything itself.
-relaunch = subprocess.run([str(adapter), "listen", "slack-A123"], capture_output=True, text=True,
-                          env={**os.environ, "FM_PROCEVENT_IN_RUNNER": "1"})
-assert relaunch.returncode != 0 and "venv" in relaunch.stderr
-assert not (state / "slack/venv").exists()
+# Lane D provisions the private venv; this lane only verifies and uses it.
+requirements = root / "bin/fm-slack-requirements.txt"
+in_runner = {**os.environ, "FM_PROCEVENT_IN_RUNNER": "1"}
+
+def relaunch():
+    return subprocess.run([str(adapter), "listen", "slack-A123"], capture_output=True,
+                          text=True, env=in_runner, timeout=30)
+
+missing = relaunch()
+assert missing.returncode != 0 and "venv" in missing.stderr
+assert not (state / "slack/venv").exists(), "verification must not provision anything"
+
+interpreter = state / "slack/venv/bin/python"
+interpreter.parent.mkdir(parents=True)
+probe = home / "interpreter.log"
+
+def pre_provision(exit_code):
+    interpreter.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> {probe}\nexit {exit_code}\n')
+    interpreter.chmod(0o755)
+    probe.write_text("")
+
+pre_provision(1)
+invalid = relaunch()
+assert invalid.returncode != 0 and "venv" in invalid.stderr
+assert str(requirements) in probe.read_text(), "the private interpreter reads the pins"
+
+pre_provision(0)
+started = relaunch()
+assert started.returncode == 0, started.stderr
+consumed = probe.read_text()
+assert str(requirements) in consumed
+assert f"-I {listener} listen slack-A123" in consumed, "the socket starts on the private interpreter"
+assert "pip" not in consumed and "install" not in consumed
+assert not (state / "slack/venv/lib").exists()
+
+# arm verifies the same interpreter before it hands the source to the runner,
+# which this fixture does not start.
+pre_provision(1)
+armed = run(adapter, "arm")
+assert armed.returncode != 0 and "venv" in armed.stderr
+verified = probe.read_text()
+assert str(requirements) in verified, "arm verifies through the private interpreter"
+assert "pip" not in verified and "install" not in verified
+assert not (state / "slack/venv/lib").exists()
+shutil.rmtree(state / "slack/venv")
 
 quoted = home / "quoted.env"
 quoted.write_text("SLACK_WORKSPACE_ID=\"T123\"\nSLACK_APP_ID=A123\n"
@@ -310,11 +351,46 @@ async def scenario():
         pass
     else:
         raise AssertionError("disconnect did not end the socket")
+
+    # The inbox outlives one socket: the same listener reconnects warm.
+    waves = len(wakes())
+    scans = len(windows("conversations.history"))
+    unhandled = inbox.save(pairing.message(message("admitted but never handled"), "Evunhandled")[0],
+                           inbox.enabled(), None)
+    bridge.remember(unhandled)
+    bridge.checkpoint = api["now"]() - 5
+    warm_socket = SimulatedSocket()
+    warm_task = asyncio.create_task(bridge.run_socket(warm_socket))
+    await until(lambda: len(wakes()) == waves + 1)
+    assert wakes()[-1] == ["check", "slack-push", f"check: slack-message {unhandled['n']}"]
+    assert inbox.get(old["n"])["state"] == "saved", "a warm reconnect must not refuse a saved turn"
+    assert run(listener, "can-wake", old["n"]).returncode == 0
+    collected = json.loads(run(listener, "read", unhandled["n"]).stdout)
+    assert collected["text"] == "admitted but never handled"
+    assert len(wakes()) == waves + 1, "an already published doorbell is not rung again"
+
+    # The catch-up window starts exactly at the last seen time.
+    await until(lambda: len(windows("conversations.history")) > scans)
+    scan = windows("conversations.history")[scans]
+    assert scan["oldest"] == str(bridge.checkpoint)
+    await until(lambda: any(arguments["oldest"] == scan["oldest"] and arguments["ts"] == old_root
+                            for arguments in windows("conversations.replies")))
+    assert not any("still waiting when disconnected" in body for body in posts()), \
+        "a warm reconnect does not ask the owner to resend a turn it still holds"
+
+    await warm_socket.frames.put({"type": "disconnect"})
+    try:
+        await asyncio.wait_for(warm_task, 3)
+    except api["Disconnected"]:
+        pass
+    else:
+        raise AssertionError("warm reconnect did not end the socket")
     new_socket = SimulatedSocket()
     new_bridge = api["Bridge"](inbox, pairing, inbox.enabled(), slack, call)
     new_task = asyncio.create_task(new_bridge.run_socket(new_socket))
     await until(lambda: any("still waiting when disconnected" in body for body in posts()))
     assert run(listener, "read", old["n"]).returncode != 0
+    assert inbox.get(old["n"])["state"] == "refused", "a cold start refuses an unclaimed turn"
 
     # A frame already buffered as Off lands cannot be saved or enqueued.
     count = len(list(inbox.records()))
@@ -432,13 +508,15 @@ async def status_heartbeat():
     task = asyncio.create_task(bridge.run(Reconnecting(sockets), SocketFailure))
     await until(lambda: inbox.status_path.exists() and status()["connected"] is True)
     live = status()
+    assert set(live) == {"pid", "heartbeat_at", "connected"}, live
     assert live["pid"] == os.getpid()
     assert abs(live["heartbeat_at"] - time.time()) < 5
     # A quiet connection still beats: no frame is sent while this waits.
     await until(lambda: status()["heartbeat_at"] > live["heartbeat_at"])
     await socket.frames.put({"type": "disconnect"})
-    await until(lambda: status()["connected"] is False and status()["last_error"])
+    await until(lambda: status()["connected"] is False and status().get("last_error"))
     offline = status()
+    assert set(offline) == {"pid", "heartbeat_at", "connected", "last_error"}, offline
     await until(lambda: status()["heartbeat_at"] > offline["heartbeat_at"])
     assert status()["connected"] is False
     inbox.marker.unlink()
@@ -446,5 +524,59 @@ async def status_heartbeat():
     assert status()["connected"] is False and status()["pid"] == os.getpid()
 
 asyncio.run(status_heartbeat())
+
+class BrittleStatus:
+    def __init__(self, inbox, failures):
+        self.inbox = inbox
+        self.failures = failures
+
+    def __getattr__(self, name):
+        return getattr(self.inbox, name)
+
+    def status(self, **fields):
+        if self.failures:
+            self.failures -= 1
+            raise OSError("status write failed")
+        self.inbox.status(**fields)
+
+async def dead_pulse():
+    raise OSError("status write failed")
+
+async def heartbeat_survives_a_transient_failure():
+    inbox.marker.touch()
+    os.utime(inbox.marker, (enabled_at, enabled_at))
+    quiet = SimulatedSlack()
+    quiet.history = []
+    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), quiet, call, beat=.02)
+    bridge.connected = True
+    brittle = BrittleStatus(inbox, api["MISSED_BEATS"] - 1)
+    bridge.inbox = brittle
+    before = json.loads(inbox.status_path.read_text())["heartbeat_at"]
+    beat = asyncio.create_task(bridge.heartbeat())
+    await until(lambda: json.loads(inbox.status_path.read_text())["heartbeat_at"] > before)
+    assert brittle.failures == 0 and not beat.done()
+    beat.cancel()
+
+    bridge.inbox = BrittleStatus(inbox, 10 ** 6)
+    beat = asyncio.create_task(bridge.heartbeat())
+    try:
+        await asyncio.wait_for(beat, 3)
+    except OSError:
+        pass
+    else:
+        raise AssertionError("a dead status writer did not stop the heartbeat")
+
+    # A listener that cannot report liveness stops taking DMs.
+    watcher = api["Bridge"](inbox, pairing, inbox.enabled(), quiet, call)
+    watcher.pulse = asyncio.create_task(dead_pulse())
+    await asyncio.sleep(0)
+    try:
+        await asyncio.wait_for(watcher.run_socket(SimulatedSocket()), 4)
+    except OSError:
+        pass
+    else:
+        raise AssertionError("the socket kept admitting without a heartbeat")
+
+asyncio.run(heartbeat_survives_a_transient_failure())
 print("Slack listener fixture passed")
 PY

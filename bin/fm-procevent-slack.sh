@@ -2,10 +2,10 @@
 # Built-in, primary-home-only Slack Socket Mode source. The process-event
 # runner owns the machine-wide claim for the pinned app, including across
 # home restarts. Lane A owns the routing of the numeric Slack wake.
-# The socket needs the pinned websockets package, which lives in a private
-# venv at state/slack/venv. arm provisions or refreshes that venv and is the
-# only step that installs anything; listen checks that venv and runs it, so a
-# relaunch never reaches the network. Delete the venv to force a refresh.
+# The socket needs the fm-slack-requirements.txt pins in a private venv at
+# state/slack/venv, which fm-slack.sh enable provisions before arming. arm and
+# listen only verify that interpreter and start the socket with it; nothing
+# here installs anything or reaches the network.
 # Usage: fm-procevent-slack.sh arm|retire
 # Internal: listen <source-id> (only inside the owning runner)
 set -u
@@ -18,35 +18,29 @@ export FM_HOME
 runner="$SCRIPT_DIR/fm-procevent.sh"
 adapter="$SCRIPT_DIR/fm-procevent-slack.sh"
 listener="$SCRIPT_DIR/fm-slack-listen.py"
-pin="15.0.1"
+requirements="$SCRIPT_DIR/fm-slack-requirements.txt"
 state="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 venv="$state/slack/venv"
 venv_python="$venv/bin/python"
 
-venv_ready() {
-  [ -x "$venv_python" ] || return 1
-  "$venv_python" -I -c 'import sys
+# Read the pins, never execute them, and prove the import the socket needs.
+venv_required() {
+  [ -x "$venv_python" ] && "$venv_python" -I -c 'import sys
 import importlib.metadata as metadata
 from websockets.asyncio.client import connect
-sys.exit(metadata.version("websockets") != sys.argv[1])' "$pin" 2>/dev/null
-}
-
-venv_provision() {
-  venv_ready && return 0
-  (umask 077 && mkdir -p "$state/slack") || return 1
-  python3 -m venv --clear "$venv" >/dev/null || return 1
-  "$venv_python" -I -m pip install --quiet --no-input --disable-pip-version-check \
-    "websockets==$pin" || return 1
-  venv_ready
+wanted = [line.split("==") for line in open(sys.argv[1]).read().splitlines()
+          if line.strip() and not line.lstrip().startswith("#")]
+sys.exit(not wanted or any(len(pin) != 2 or metadata.version(pin[0]) != pin[1]
+                           for pin in wanted))' "$requirements" 2>/dev/null && return 0
+  echo "fm-procevent-slack: Slack needs the $requirements pins in the private venv" \
+    "at $venv. Run fm-slack.sh enable." >&2
+  exit 1
 }
 
 case "${1-}:$#" in
   arm:1)
     source=$(python3 -I "$listener" source-id --enabled) || exit 1
-    venv_provision || {
-      echo "fm-procevent-slack: could not provision websockets==$pin in $venv." >&2
-      exit 1
-    }
+    venv_required
     "$runner" register slack "$source" -- "$adapter" listen "$source" >/dev/null || exit 1
     exec "$runner" ensure-listening "$source"
     ;;
@@ -56,10 +50,7 @@ case "${1-}:$#" in
     ;;
   listen:2)
     [ "${FM_PROCEVENT_IN_RUNNER:-0}" = 1 ] || exit 75
-    venv_ready || {
-      echo "fm-procevent-slack: Slack needs websockets==$pin in $venv. Run fm-slack.sh enable." >&2
-      exit 1
-    }
+    venv_required
     exec "$venv_python" -I "$listener" listen "$2"
     ;;
   wake:2)

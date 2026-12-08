@@ -3,9 +3,10 @@
 
 fm-procevent-slack.sh owns startup and one machine-wide source per Slack app.
 python3 -I fm-slack-listen.py read N prints one private record as JSON.
-The listener needs Python 3.10+ and the websockets pin in the private venv
-that fm-procevent-slack.sh arm provisions at state/slack/venv; the runner
-starts the socket with that interpreter and never installs from a relaunch.
+The listener needs Python 3.10+ and the fm-slack-requirements.txt pins in
+the private venv at state/slack/venv, which fm-slack.sh enable provisions.
+fm-procevent-slack.sh verifies that interpreter and starts the socket with
+it; no path here installs anything.
 All sends and reactions go through fm-slack.sh. Slack text and credentials
 never appear in a wake, the process-event output, or a process argument.
 """
@@ -36,6 +37,7 @@ MAX_AGE = 90
 SKEW = 300
 RETENTION = 24 * 60 * 60
 HEARTBEAT = 10
+MISSED_BEATS = 3
 POLL = 2
 # Slack's wire timestamps are decimal strings. Keep their precision for replay
 # identity and comparisons across a connection or enable boundary.
@@ -315,14 +317,11 @@ class Inbox:
                 raise Refused("Slack switched off during collection.")
             return record
 
-    def status(self, *, connected, last, error):
-        write_json(self.status_path, {
-            "connected": connected,
-            "last_event_at": float(last) if last else None,
-            "last_error": error,
-            "pid": os.getpid(),
-            "heartbeat_at": float(now()),
-        })
+    def status(self, *, connected, error):
+        published = {"pid": os.getpid(), "heartbeat_at": float(now()), "connected": connected}
+        if error:
+            published["last_error"] = error
+        write_json(self.status_path, published)
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -459,16 +458,19 @@ class Bridge:
         self.beat = beat
         self.connected = False
         self.error = None
+        self.pulse = None
+        self.started = False
         self.roots = set()
+        self.waked = set()
+        # A transport observation, not a published event time. It lives as long
+        # as this process and the enable/retention bounds cover a cold start.
+        self.checkpoint = None
         # The process-event runner guarantees one saving process for this app.
         self.event_ids = set()
         self.message_ids = set()
         self.unreported = set()
         for record in inbox.records():
             self.remember(record)
-        status = read_json(inbox.status_path, {})
-        last = status.get("last_event_at")
-        self.last = Decimal(str(last)) if isinstance(last, (int, float)) else None
 
     def remember(self, record):
         if record["slack_event_id"]:
@@ -488,12 +490,22 @@ class Bridge:
 
     def publish(self, *, connected, error):
         self.connected, self.error = connected, error
-        self.inbox.status(connected=connected, last=self.last, error=error)
+        self.inbox.status(connected=connected, error=error)
 
     async def heartbeat(self):
+        # A listener that cannot publish its liveness must stop admitting
+        # rather than keep taking DMs while the status consumer reads it dead.
+        failures = 0
         while True:
             await asyncio.sleep(self.beat)
-            self.inbox.status(connected=self.connected, last=self.last, error=self.error)
+            try:
+                self.inbox.status(connected=self.connected, error=self.error)
+            except OSError:
+                failures += 1
+                if failures >= MISSED_BEATS:
+                    raise
+            else:
+                failures = 0
 
     def save(self, message, reason=None):
         if (message["slack_event_id"] in self.event_ids
@@ -582,7 +594,9 @@ class Bridge:
             wake = await self.call("fm-procevent-slack.sh", "wake", number)
         except (OSError, asyncio.TimeoutError):
             wake = None
-        if wake is None and self.inbox.change(number, "saved", "refused", "unreachable"):
+        if wake is not None:
+            self.waked.add(record["n"])
+        elif self.inbox.change(number, "saved", "refused", "unreachable"):
             await self.unavailable(number, "unreachable")
 
     async def unavailable(self, number, reason):
@@ -608,6 +622,11 @@ class Bridge:
             return f"Mirror is {mode}."
         return "Could not change the mirror setting."
 
+    def pending(self):
+        return [record for record in self.inbox.records()
+                if record["generation"] == self.enable[0] and record["state"] == "saved"
+                and record["n"] not in self.waked]
+
     def refuse_uncollected(self, fence):
         for record in list(self.inbox.records()):
             if record["generation"] == self.enable[0] and record["state"] == "saved" \
@@ -621,11 +640,9 @@ class Bridge:
         return self.roots | bound
 
     async def recover(self, fence):
-        # Include a small overlap behind the last observed connection. A
-        # server retry and history may name the same Slack message differently.
         start = max(self.enable[1], now() - RETENTION)
-        if self.last:
-            start = max(start, self.last - MAX_AGE)
+        if self.checkpoint:
+            start = max(start, self.checkpoint)
         async for event in self.slack.missed(self.pairing, start, fence, self.known_roots()):
             if not self.enabled():
                 return
@@ -690,17 +707,24 @@ class Bridge:
             raise SlackError("Slack socket does not match the paired app.")
         fence = last_poll = self.clock()
         last_tick = time.monotonic()
-        self.refuse_uncollected(fence)
+        queue = asyncio.Queue()
+        if self.started:
+            # The inbox outlives one socket. A turn admitted but not yet handed
+            # to the session is taken up again by this connection.
+            for record in self.pending():
+                queue.put_nowait(record)
+        else:
+            self.refuse_uncollected(fence)
+        self.started = True
         self.publish(connected=True, error=None)
         self.recovered = False
-        queue = asyncio.Queue()
         tasks = [asyncio.create_task(work) for work in
                  (self.process(queue), self.maintenance(fence), self.drain_outbox())]
         last_write = fence
         try:
             while self.enabled():
-                for task in tasks:
-                    if task.done():
+                for task in (*tasks, self.pulse):
+                    if task is not None and task.done():
                         task.result()
                 try:
                     frame = await asyncio.wait_for(socket.recv(), POLL)
@@ -721,7 +745,7 @@ class Bridge:
                         raise Disconnected("Slack requested a reconnect.")
                     await self.admit(socket, envelope, fence, queue)
                 if self.recovered and observed - last_write >= 10:
-                    self.last = max(self.last or fence, observed)
+                    self.checkpoint = max(self.checkpoint or fence, observed)
                     self.publish(connected=True, error=None)
                     last_write = observed
         finally:
@@ -730,7 +754,7 @@ class Bridge:
             await asyncio.gather(*tasks, return_exceptions=True)
 
     async def run(self, connect, socket_error):
-        beat = asyncio.create_task(self.heartbeat())
+        self.pulse = asyncio.create_task(self.heartbeat())
         try:
             while self.enabled():
                 try:
@@ -746,9 +770,10 @@ class Bridge:
                     self.publish(connected=False, error=detail)
                     await asyncio.sleep(error.seconds if isinstance(error, RateLimited) else POLL)
         finally:
-            beat.cancel()
+            self.pulse.cancel()
             with suppress(asyncio.CancelledError):
-                await beat
+                await self.pulse
+            self.pulse = None
             self.publish(connected=False, error=None)
 
 
