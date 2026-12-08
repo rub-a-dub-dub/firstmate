@@ -42,6 +42,7 @@ HEARTBEAT = 10
 MISSED_BEATS = 3
 POLL = 2
 MAX_ATTACHMENTS = 10
+IMAGE_DOWNLOADS = 2
 MAX_IMAGE_BYTES = 20_000_000
 IMAGE_IDLE_SECONDS = 15
 IMAGE_TOTAL_SECONDS = 120
@@ -206,8 +207,14 @@ def private_directory(path):
         raise Refused("Slack state directory must be private.")
 
 
+NOT_DELIVERED = "[Slack attachment not delivered: "
+
+
 def attachment_notice(reason):
-    return f"[Slack attachment not delivered: {reason}]"
+    return f"{NOT_DELIVERED}{reason}]"
+
+
+PENDING_ATTACHMENT = attachment_notice("download incomplete at collection")
 
 
 def message_text(text, notices):
@@ -609,6 +616,7 @@ class Bridge:
         self.event_ids = set()
         self.message_ids = set()
         self.image_downloads = set()
+        self.image_slots = asyncio.Semaphore(IMAGE_DOWNLOADS)
         for record in inbox.records():
             self.remember(record)
 
@@ -670,27 +678,26 @@ class Bridge:
         for index, file in enumerate(files[:MAX_ATTACHMENTS]):
             try:
                 path = image_destination(file, self.inbox.images)
-                if len(self.image_downloads) + len(downloads) >= MAX_ATTACHMENTS:
-                    raise ImageRefused("image downloader busy")
             except ImageRefused as error:
                 notices.append(attachment_notice(error))
             else:
-                notices.append(attachment_notice("download incomplete at collection"))
+                notices.append(PENDING_ATTACHMENT)
                 downloads.append((index, file.get("url_private_download"), path))
         if len(files) > MAX_ATTACHMENTS:
             notices.append(attachment_notice(f"{len(files) - MAX_ATTACHMENTS} over the 10-file limit"))
         return notices, downloads
 
     async def download_attachment(self, number, notices, index, url, path):
-        if not self.enabled():
-            return
         # The ack, wake, and read-once collection never wait on file I/O.
-        try:
-            await asyncio.to_thread(self.slack.download_image, url, path)
-        except ImageRefused as error:
-            notices[index] = attachment_notice(error)
-        else:
-            notices[index] = f"[Slack image: {path}]"
+        async with self.image_slots:
+            if not self.enabled():
+                return
+            try:
+                await asyncio.to_thread(self.slack.download_image, url, path)
+            except ImageRefused as error:
+                notices[index] = attachment_notice(error)
+            else:
+                notices[index] = f"[Slack image: {path}]"
         with suppress(OSError):
             self.inbox.update_attachments(number, self.enable, notices)
 
@@ -774,7 +781,9 @@ class Bridge:
             self.defer(number)
             return
         local = record["text"].strip()
-        if not record.get("attachment_notices") and local in ("!help", "!status", "!mirror on", "!mirror off"):
+        if local in ("!help", "!status", "!mirror on", "!mirror off") and all(
+                notice.startswith(NOT_DELIVERED) and notice != PENDING_ATTACHMENT
+                for notice in record.get("attachment_notices", ())):
             if not self.inbox.change(number, "saved", "read"):
                 return
             await self.effects("react", number, "eyes")

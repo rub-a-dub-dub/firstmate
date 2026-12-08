@@ -356,6 +356,21 @@ async def scenario():
     assert "Mirror is on." in posts() and (inbox.root / "mirror").exists()
     assert len(wakes()) == 1
 
+    # A command typed with an image takes the forwarding path; the image is the turn.
+    pending = await send(socket, event("statusImage", message("!status", subtype="file_share",
+                                                              files=[image("FCMD", "denied")])))
+    forwarded = next(record for record in pending if record["slack_event_id"] == "EvstatusImage")
+    await until(lambda: inbox.get(forwarded["n"])["refuse_reason"] == "no-session")
+    await until(lambda: download_requests.count("/denied") == 1)
+    await until(lambda: sum(body.startswith("No Firstmate session is running.") for body in posts()) == 3)
+    refused = await send(socket, event("statusText", message("!status", subtype="file_share",
+                                                             files=[{"id": "FTXT", "mimetype": "text/plain"}])))
+    noted = next(record for record in refused if record["slack_event_id"] == "EvstatusText")
+    await until(lambda: inbox.get(noted["n"])["state"] == "read")
+    assert sum(body.startswith("No Firstmate session is running.") for body in posts()) == 3, \
+        "an attachment refused outright leaves a listener command on the local path"
+    assert len(wakes()) == 1
+
     readiness = ("held", True)
     queued_image = state / "slack/images/FQUEUED.png"
     queued = await send(socket, event("queued", message("still waiting when disconnected",
@@ -426,7 +441,8 @@ async def scenario():
         assert path.stat().st_mode & 0o777 == 0o600
         assert path.parent.stat().st_mode & 0o777 == 0o700
         assert set(path.parent.iterdir()) == {path, queued_image}
-        assert sorted(download_requests) == ["/denied", "/good", "/good", "/large", "/redirect", "/stall"]
+        assert sorted(download_requests) == ["/denied", "/denied", "/good", "/good",
+                                            "/large", "/redirect", "/stall"]
     finally:
         release_download.set()
     collected = json.loads(run(listener, "read", only["n"]).stdout)
