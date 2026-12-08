@@ -101,8 +101,8 @@ class Slack:
             scopes = "im:history, chat:write, reactions:write"
             if not (fixture / "missing-file-scope").exists():
                 scopes += ", files:read"
-            return Response({"ok": True, "team_id": "TTEST", "user_id": "UBOT", "bot_id": "BTEST"},
-                            **{"x-oauth-scopes": scopes})
+            headers = {} if (fixture / "no-scope-header").exists() else {"x-oauth-scopes": scopes}
+            return Response({"ok": True, "team_id": "TTEST", "user_id": "UBOT", "bot_id": "BTEST"}, **headers)
         assert request.full_url == "https://slack.com/api/apps.connections.open"
         assert request.get_header("Authorization") == f"Bearer {app}"
         return Response({"ok": True, "url": "wss://fake.slack.com/link/?ticket=invented"})

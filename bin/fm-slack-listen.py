@@ -43,10 +43,10 @@ MISSED_BEATS = 3
 POLL = 2
 MAX_ATTACHMENTS = 10
 MAX_IMAGE_BYTES = 20_000_000
-IMAGE_TIMEOUT = 5
+IMAGE_IDLE_SECONDS = 15
+IMAGE_TOTAL_SECONDS = 120
 IMAGE_EXTENSIONS = {
-    "avif": "avif", "bmp": "bmp", "gif": "gif", "heic": "heic", "heif": "heif",
-    "jpeg": "jpg", "png": "png", "svg+xml": "svg", "tiff": "tiff", "webp": "webp",
+    "bmp": "bmp", "gif": "gif", "jpeg": "jpg", "png": "png", "tiff": "tiff", "webp": "webp",
 }
 # Slack's wire timestamps are decimal strings. Keep their precision for replay
 # identity and comparisons across a connection or enable boundary.
@@ -218,8 +218,11 @@ def image_destination(file, directory):
     if not isinstance(file, dict) or not isinstance(file.get("mimetype"), str):
         raise ImageRefused("file details unavailable")
     mime_type = file["mimetype"]
-    if not mime_type.startswith("image/") or mime_type == "image/":
+    if not mime_type.startswith("image/"):
         raise ImageRefused("non-image file")
+    suffix = IMAGE_EXTENSIONS.get(mime_type[6:])
+    if suffix is None:
+        raise ImageRefused(f"{mime_type} is not a viewable image")
     if file.get("is_external") or file.get("mode") == "external":
         raise ImageRefused("external file")
     size = file.get("size")
@@ -228,7 +231,7 @@ def image_destination(file, directory):
     file_id = file.get("id")
     if not isinstance(file_id, str) or not FILE_ID.fullmatch(file_id):
         raise ImageRefused("invalid file ID")
-    return directory / f"{file_id}.{IMAGE_EXTENSIONS.get(mime_type[6:], 'img')}"
+    return directory / f"{file_id}.{suffix}"
 
 
 def slack_file_url(url):
@@ -238,8 +241,7 @@ def slack_file_url(url):
         parts = urlsplit(url)
         return (parts.scheme == "https" and parts.username is None
                 and parts.port in (None, 443) and not parts.fragment
-                and (parts.hostname == "files.slack.com"
-                     or (parts.hostname == "slack.com" and parts.path.startswith("/files-pri/"))))
+                and parts.hostname == "files.slack.com")
     except ValueError:
         return False
 
@@ -433,11 +435,9 @@ class Slack:
         request = Request(url, headers={"Authorization": "Bearer " + self.bot_token})
         try:
             private_directory(path.parent)
-            deadline = time.monotonic() + IMAGE_TIMEOUT
-            with build_opener(NoRedirect).open(request, timeout=IMAGE_TIMEOUT) as response:
-                content_type = response.headers.get_content_type()
-                if response.status != 200 or not (content_type.startswith("image/")
-                                                  or content_type == "application/octet-stream"):
+            deadline = time.monotonic() + IMAGE_TOTAL_SECONDS
+            with build_opener(NoRedirect).open(request, timeout=IMAGE_IDLE_SECONDS) as response:
+                if response.status != 200 or not response.headers.get_content_type().startswith("image/"):
                     raise ImageRefused("unexpected download response")
                 length = response.headers.get("Content-Length")
                 length = int(length) if length is not None else None
@@ -467,6 +467,8 @@ class Slack:
                 if error.code in (401, 403):
                     raise ImageRefused("download denied (check files:read)") from None
                 raise ImageRefused("download failed") from None
+        except TimeoutError:
+            raise ImageRefused("download timed out") from None
         except (OSError, HTTPException, Refused, ValueError):
             raise ImageRefused("download failed") from None
 

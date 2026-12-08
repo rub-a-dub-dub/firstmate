@@ -174,7 +174,7 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def slack_api(method, token, *, required_scopes=()):
+def slack_api(method, token, *, granted=None):
     request = Request(
         f"https://slack.com/api/{method}", data=b"",
         headers={"Authorization": f"Bearer {token}",
@@ -183,11 +183,10 @@ def slack_api(method, token, *, required_scopes=()):
     try:
         with build_opener(NoRedirect()).open(request, timeout=10) as response:
             result = json.loads(response.read(64 * 1024))
-            granted = {scope.strip() for scope in response.headers.get("x-oauth-scopes", "").split(",")}
+            scopes = response.headers.get("x-oauth-scopes")
         if isinstance(result, dict) and result.get("ok") is True:
-            missing = [scope for scope in required_scopes if scope not in granted]
-            if missing:
-                raise Refused("Slack bot token is missing scopes: " + ", ".join(missing))
+            if granted is not None and scopes:
+                granted.update(scope.strip() for scope in scopes.split(","))
             return result
     except (URLError, OSError, ValueError):
         pass
@@ -234,7 +233,10 @@ def pairing_candidate(tty, owner, app_token, bot_token):
     except ImportError:
         raise Refused("pairing requires the Python websocket-client package") from None
 
-    identity = slack_api("auth.test", bot_token, required_scopes=BOT_SCOPES)
+    granted = set()
+    identity = slack_api("auth.test", bot_token, granted=granted)
+    if missing := [scope for scope in BOT_SCOPES if granted and scope not in granted]:
+        tty.write(("warning: the bot token is missing scopes: " + ", ".join(missing) + "\n").encode())
     team, bot = identity.get("team_id"), identity.get("user_id")
     if not all(isinstance(value, str) and value for value in (team, bot, identity.get("bot_id"))):
         raise Refused("the bot token did not identify a workspace bot")

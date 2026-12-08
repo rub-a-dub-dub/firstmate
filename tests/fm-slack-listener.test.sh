@@ -374,6 +374,7 @@ async def scenario():
         image("F7", "redirect"),
         {**image("F8", "never-lookalike"), "url_private_download": "https://files.slack.com.example.test/good"},
         image("F9", "never-external", is_external=True),
+        image("F10", "never-heic", mimetype="image/heic"),
     ])
     records = await send(socket, event("fileShare", shared))
     attached = next(record for record in records if record["slack_event_id"] == "EvfileShare")
@@ -412,6 +413,7 @@ async def scenario():
         "[Slack attachment not delivered: download failed]",
         "[Slack attachment not delivered: Slack download URL unavailable]",
         "[Slack attachment not delivered: external file]",
+        "[Slack attachment not delivered: image/heic is not a viewable image]",
     ]
     try:
         await until(lambda: inbox.get(attached["n"])["attachment_notices"] == expected[1:])
