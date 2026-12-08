@@ -215,10 +215,13 @@ class Inbox:
         private_directory(self.root)
         private_directory(self.messages)
 
+    def numbers(self):
+        return (int(path.stem) for path in self.messages.glob("*.json")
+                if NUMBER.fullmatch(path.stem))
+
     def records(self):
-        for path in self.messages.glob("*.json"):
-            if NUMBER.fullmatch(path.stem):
-                yield read_json(path)
+        for number in self.numbers():
+            yield self.get(number)
 
     def put(self, record):
         write_json(self.messages / f"{record['n']}.json", record)
@@ -235,9 +238,7 @@ class Inbox:
                 next_id = "1"
             if not NUMBER.fullmatch(next_id):
                 raise Refused("Invalid Slack message sequence.")
-            number = int(next_id)
-            if os.path.lexists(self.messages / f"{number}.json"):
-                raise Refused("Slack message sequence overlaps an existing record.")
+            number = max(int(next_id), max(self.numbers(), default=0) + 1)
             atomic_write(self.sequence, str(number + 1) + "\n")
             bindings = read_json(self.binding, {})
             matches = [key.split(":", 1) for key, thread in bindings.items()
@@ -430,6 +431,7 @@ class Bridge:
         # The process-event runner guarantees one saving process for this app.
         self.event_ids = set()
         self.message_ids = set()
+        self.unreported = False
         for record in inbox.records():
             self.remember(record)
         status = read_json(inbox.status_path, {})
@@ -440,6 +442,12 @@ class Bridge:
         if record["slack_event_id"]:
             self.event_ids.add(record["slack_event_id"])
         self.message_ids.add((record["channel"], record["slack_ts"]))
+        if record["generation"] == self.enable[0] and record["refuse_reason"] == "offline-unreported":
+            self.unreported = True
+
+    def defer(self, number):
+        if self.inbox.change(number, "saved", "refused", "offline-unreported"):
+            self.unreported = True
 
     def enabled(self):
         return self.inbox.enabled() == self.enable
@@ -496,13 +504,13 @@ class Bridge:
             return
         number = str(record["n"])
         if now() - Decimal(record["slack_ts"]) > MAX_AGE:
-            self.inbox.change(number, "saved", "refused", "offline-unreported")
+            self.defer(number)
             return
         ready = await self.readiness()
         if not self.enabled():
             return
         if now() - Decimal(record["slack_ts"]) > MAX_AGE:
-            self.inbox.change(number, "saved", "refused", "offline-unreported")
+            self.defer(number)
             return
         local = record["text"].strip()
         terminal_control = local.split(maxsplit=1)[0] in ("!clear", "!compact", "!model")
@@ -553,7 +561,7 @@ class Bridge:
         for record in list(self.inbox.records()):
             if record["generation"] == self.enable[0] and record["state"] == "saved" \
                     and Decimal(record["slack_ts"]) < fence:
-                self.inbox.change(record["n"], "saved", "refused", "offline-unreported")
+                self.defer(record["n"])
 
     async def recover(self, fence):
         # Include a small overlap behind the last observed connection. A
@@ -569,10 +577,13 @@ class Bridge:
                 self.save(message, "offline-unreported")
 
     async def report_missed(self):
+        if not self.unreported:
+            return
         missed = sorted((record for record in self.inbox.records()
                          if record["generation"] == self.enable[0]
                          and record["refuse_reason"] == "offline-unreported"),
                         key=lambda record: Decimal(record["slack_ts"]))
+        self.unreported = False
         if not missed:
             return
         first, last = (datetime.fromtimestamp(float(record["slack_ts"])).astimezone().isoformat(timespec="seconds")
@@ -585,6 +596,8 @@ class Bridge:
         if await self.effects("post", "reply", str(missed[-1]["n"]), body="\n".join(lines)):
             for record in missed:
                 self.inbox.change(record["n"], "refused", "refused", "offline")
+        else:
+            self.unreported = True
 
     async def process(self, queue):
         while True:

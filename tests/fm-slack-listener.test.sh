@@ -296,5 +296,13 @@ expired = pairing.message(message("expired", f"{time.time() - 100:.6f}"), "Evexp
 record = inbox.save(expired, inbox.enabled(), None)
 assert run(listener, "read", record["n"]).returncode != 0
 assert inbox.get(record["n"])["refuse_reason"] == "expired"
+
+# A lost sequence counter must not collide with the records that survived.
+inbox.sequence.unlink()
+highest = max(int(path.stem) for path in inbox.messages.glob("*.json"))
+kept = inbox.get(highest)
+fresh = inbox.save(pairing.message(message("after counter loss"), "Evcounter"), inbox.enabled(), None)
+assert fresh["n"] == highest + 1
+assert inbox.get(highest) == kept
 print("Slack listener fixture passed")
 PY
