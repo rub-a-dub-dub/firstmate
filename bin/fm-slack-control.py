@@ -285,6 +285,8 @@ class Bridge:
         self.pair_lock = self.state / "pair.lock"
         self.listener = BIN / "fm-procevent-slack.sh"
         self.poster = BIN / "fm-slack-post.py"
+        self.requirements = BIN / "fm-slack-requirements.txt"
+        self.venv = self.state / "venv"
 
     def listener_command(self, verb):
         if verb == "retire" and not self.listener.is_file():
@@ -299,6 +301,25 @@ class Bridge:
             raise Refused(f"could not {verb} the Slack listener") from None
         if result.returncode:
             raise Refused(f"could not {verb} the Slack listener")
+
+    def provision(self):
+        if not self.requirements.is_file():
+            raise Refused("the Slack listener requirement list is unavailable")
+        python = self.venv / "bin/python3"
+        commands = [[str(python), "-m", "pip", "install", "--disable-pip-version-check",
+                     "--require-virtualenv", "-r", str(self.requirements)]]
+        if not python.is_file():
+            commands.insert(0, [sys.executable, "-m", "venv", str(self.venv)])
+        for command in commands:
+            try:
+                result = subprocess.run(
+                    command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL, timeout=600, check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                raise Refused("could not prepare the Slack listener dependencies") from None
+            if result.returncode:
+                raise Refused("could not prepare the Slack listener dependencies")
 
     def pair(self):
         with terminal() as tty, control_lock(self.pair_lock):
@@ -341,6 +362,7 @@ class Bridge:
             read_binding(self.config)
             for account in TOKEN_PREFIXES:
                 read_key(account)
+            self.provision()
             path = self.state / "generation"
             try:
                 previous = path.read_text().strip()
@@ -385,11 +407,13 @@ class Bridge:
             status = {}
         heartbeat = status.get("heartbeat_at") if type(status.get("heartbeat_at")) is int else None
         if listener_running(status.get("pid"), heartbeat):
-            print("listener: connected")
+            print("listener: running, "
+                  + ("connected" if status.get("connected") is True else "reconnecting"))
         else:
             seen = f"{heartbeat} Unix seconds" if heartbeat is not None else "never"
             print(f"listener: not running (last seen {seen})")
         if self.poster.is_file():
+            sys.stdout.flush()
             subprocess.run(
                 [sys.executable, str(self.poster), "posting-status"],
                 stdin=subprocess.DEVNULL, timeout=15, check=False,

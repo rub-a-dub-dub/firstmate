@@ -90,20 +90,24 @@ with tempfile.TemporaryDirectory(prefix="fm-slack-control.") as tmp:
     listener = bin_dir / "fm-procevent-slack.sh"
     listener.write_text("""#!/usr/bin/env bash
 set -eu
+# docs/configuration.md "Slack bridge": the listener publishes its record atomically.
+publish() {
+  record="$FM_HOME/state/slack/status.json"
+  printf '{"connected":true,"pid":%s,"heartbeat_at":%s}\n' "$SLACK_TEST_LISTENER_PID" "$1" > "$record.tmp"
+  mv -f -- "$record.tmp" "$record"
+}
 case "$1" in
   arm)
     test -f "$FM_HOME/config/slack-bridge.enabled"
     test -s "$FM_HOME/state/slack/generation"
     test ! -e "$SLACK_TEST_FIXTURE/fail-arm"
-    printf '{"connected":true,"pid":%s,"heartbeat_at":%s}\n' \
-      "$SLACK_TEST_LISTENER_PID" "$(date +%s)" > "$FM_HOME/state/slack/status.json"
+    publish "$(date +%s)"
     ;;
   retire)
     test ! -e "$FM_HOME/config/slack-bridge.enabled"
     test ! -e "$SLACK_TEST_FIXTURE/fail-retire"
     # The listener owns this file and stops refreshing its heartbeat when it exits.
-    printf '{"connected":true,"pid":%s,"heartbeat_at":%s}\n' \
-      "$SLACK_TEST_LISTENER_PID" "$(( $(date +%s) - 3600 ))" > "$FM_HOME/state/slack/status.json"
+    publish "$(( $(date +%s) - 3600 ))"
     ;;
   *) exit 1 ;;
 esac
@@ -115,6 +119,11 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
                SLACK_TEST_LISTENER_PID=str(os.getpid()),
                PYTHONPATH=str(root / "tests/fixtures/slack-control"))
     status_file = generation.parent / "status.json"
+    # Stands in for the lane B requirement list; the fixture intercepts venv and pip.
+    requirements = bin_dir / "fm-slack-requirements.txt"
+    requirements.write_text("websockets==15.0.1\n")
+    provision = fixture / "provision"
+    steps = lambda: [line.split(" ", 1)[0] for line in provision.read_text().splitlines()]
 
     untouched = command("status")
     assert "slack bridge: disabled" in untouched, untouched
@@ -149,16 +158,39 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     print("ok - a confirmed owner challenge publishes only IDs and keeps two private Keychain items")
 
     confirm_enable = [(b"Type enable to confirm:", b"enable")]
+    requirements.rename(bin_dir / "held-back.txt")
+    assert b"requirement list is unavailable" in attended(confirm_enable.copy(), "enable", rc=1)
+    assert not marker.exists() and not generation.exists() and not provision.exists()
+    (bin_dir / "held-back.txt").rename(requirements)
+
+    (fixture / "fail-deps").touch()
+    assert b"could not prepare" in attended(confirm_enable.copy(), "enable", rc=1)
+    assert not marker.exists() and not generation.exists()
+    assert steps() == ["venv"] and not (fixture / "lifecycle").exists()
+    (fixture / "fail-deps").unlink()
+    print("ok - enable refuses without the requirement list and arms nothing when install fails")
+
     (fixture / "fail-arm").touch()
     assert b"could not arm" in attended(confirm_enable.copy(), "enable", rc=1)
     assert not marker.exists()
     (fixture / "fail-arm").unlink()
     assert b"enabled" in attended(confirm_enable.copy(), "enable")
     assert marker.is_file() and generation.read_text() == "2\n"
-    assert "listener: connected" in command("status")
+    assert "listener: running, connected" in command("status")
     assert b"disable Slack before pairing" in attended([], "pair", rc=1)
     assert b"enabled" in attended(confirm_enable.copy(), "enable")
     assert generation.read_text() == "3\n"
+    # The first enable builds the venv; later ones only refresh it from the list.
+    assert steps() == ["venv", "pip", "pip", "pip"], steps()
+    real = home.resolve()
+    installs = [line for line in provision.read_text().splitlines() if line.startswith("pip ")]
+    assert all(line.split()[1] == str(real / "state/slack/venv/bin/python3") for line in installs)
+    assert all(line.endswith(f"-r {real}/bin/fm-slack-requirements.txt") for line in installs)
+    assert "--require-virtualenv" in installs[0]
+    before = provision.read_text()
+    command("status")
+    assert provision.read_text() == before
+    print("ok - enable installs the pinned list into the private venv and nothing else does")
 
     task = home / "task-worktree"
     subprocess.run([*git, "worktree", "add", "-q", "-b", "task", str(task)], check=True, capture_output=True)
@@ -170,14 +202,14 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     result = subprocess.run([str(task / "bin/fm-slack.sh"), "disable"], env=linked,
                             text=True, capture_output=True, timeout=10)
     assert result.returncode == 1 and "only in the primary home" in result.stderr, result
-    assert marker.is_file() and "listener: connected" in command("status")
+    assert marker.is_file() and "listener: running, connected" in command("status")
     print("ok - a linked task worktree cannot report the primary home's switch off")
 
     (fixture / "fail-retire").touch()
     assert "could not retire" in command("disable", rc=1)
     assert not marker.exists() and binding.exists()
     unretired = command("status")
-    assert "slack bridge: disabled" in unretired and "listener: connected" in unretired, unretired
+    assert "slack bridge: disabled" in unretired and "listener: running, connected" in unretired, unretired
     print("ok - status shows a switch left off while the listener is still armed")
 
     (fixture / "fail-retire").unlink()
@@ -191,7 +223,7 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     reaped = subprocess.Popen([sys.executable, "-c", ""])
     reaped.wait()
     now = int(time.time())
-    # docs/configuration.md "Slack bridge" owns this record: two JSON integers.
+    # docs/configuration.md "Slack bridge" owns this record: two integers and a boolean.
     for record, expected in ((dict(connected=True, pid=reaped.pid, heartbeat_at=now),
                               "listener: not running (last seen "),
                              (dict(connected=True, pid=os.getpid(), heartbeat_at=now + 0.5),
@@ -201,7 +233,11 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
                              (dict(connected=True, heartbeat_at=now),
                               "listener: not running (last seen "),
                              (dict(pid=os.getpid(), heartbeat_at=now),
-                              "listener: connected")):
+                              "listener: running, reconnecting"),
+                             (dict(connected=False, pid=os.getpid(), heartbeat_at=now),
+                              "listener: running, reconnecting"),
+                             (dict(connected=True, pid=os.getpid(), heartbeat_at=now),
+                              "listener: running, connected")):
         published = json.dumps(record)
         status_file.write_text(published)
         assert expected in command("status"), (record, expected)
@@ -240,7 +276,9 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     assert "['mirror', 'on']" in command("mirror", "on")
     assert "posting" not in command("status")
     (fixture / "posting-failure").write_text("channel refused the reply\n")
-    assert "posting failing: channel refused the reply" in command("status")
+    piped = subprocess.run([cli, "status"], env=env, text=True, capture_output=True, timeout=10)
+    reported = piped.stdout.splitlines()
+    assert reported[0].startswith("slack bridge: ") and reported[-1] == "posting failing: channel refused the reply", reported
     (home / ".fm-secondmate-parent").symlink_to(home / "absent")
     assert "only in the primary home" in command("status", rc=1)
     assert "only in the primary home" in command("read", "7", rc=1)

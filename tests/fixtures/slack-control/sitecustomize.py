@@ -20,8 +20,21 @@ secrets.token_hex = lambda _size: "aa" * 12
 real_run = subprocess.run
 
 
+def provision(step, argv):
+    with (fixture / "provision").open("a") as log:
+        log.write(f"{step} {' '.join(argv)}\n")
+    return subprocess.CompletedProcess(argv, int((fixture / "fail-deps").exists()))
+
+
 def run(argv, **kwargs):
     assert all(app not in arg and bot not in arg for arg in argv)
+    if argv[1:3] == ["-m", "venv"]:
+        # Stands in for the real venv: only the interpreter the pip step needs.
+        Path(argv[3], "bin").mkdir(parents=True, exist_ok=True)
+        Path(argv[3], "bin/python3").write_text("")
+        return provision("venv", argv)
+    if argv[1:4] == ["-m", "pip", "install"]:
+        return provision("pip", argv)
     if argv[0] != "/usr/bin/security":
         return real_run(argv, **kwargs)
     if argv[1] == "-i":

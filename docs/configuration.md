@@ -3294,13 +3294,18 @@ Pairing leaves the bridge off.
 
 The file `config/slack-bridge.enabled` is the on/off switch.
 Each enable advances `state/slack/generation`, which prevents earlier saved messages from being collected after a switch cycle.
+Enable also needs the listener's pinned requirement list at `bin/fm-slack-requirements.txt`, and refuses without it.
+It creates or refreshes the private `state/slack/venv` and installs that list into it, before publishing the new generation and the marker or arming the listener, and it changes no Python package outside that venv.
+Pairing, status and disable install nothing.
 Run `bin/fm-slack.sh disable` from any shell, including when Firstmate is stopped, to remove the marker before retiring the listener.
 The pairing and Keychain items stay available for the next attended enable.
 
 `bin/fm-slack.sh status` reports the switch and the listener separately, so a disable whose retirement failed still shows the listener as running.
-The listener owns `state/slack/status.json` alone and carries two JSON integers in it: `pid`, its own process ID, and `heartbeat_at`, its last heartbeat in whole Unix seconds, refreshed at least every 30 seconds.
+The listener owns `state/slack/status.json` alone and publishes it by atomic replacement, writing a temporary file in `state/slack` and renaming that over the record, so a reader never sees a truncated or half-written one.
+The record carries two JSON integers — `pid`, its own process ID, and `heartbeat_at`, its last heartbeat in whole Unix seconds, refreshed at least every 30 seconds — and the JSON boolean `connected` for its Socket Mode connection.
 The switch never writes or removes that file.
-Status reports the listener as connected only while that heartbeat is under 60 seconds old and the recorded process is alive, and otherwise as not running with the last heartbeat it saw; it reads no other field.
+Status reports the listener as running only while that heartbeat is under 60 seconds old and the recorded process is alive, and otherwise as not running with the last heartbeat it saw.
+A running listener reads as `running, connected` while `connected` is true and as `running, reconnecting` otherwise, so a process that is up with its socket down is not mistaken for live Slack intake.
 A record that is unreadable, omits either integer, or spells either one as a fraction or a string reads as not running.
 Once `bin/fm-slack-post.py` is installed, status also runs its `posting-status` entry, which stays quiet while posting is clear and otherwise reports the recorded posting failure.
 
