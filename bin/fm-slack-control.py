@@ -308,8 +308,8 @@ class Bridge:
         python = self.venv / "bin/python3"
         commands = [[str(python), "-m", "pip", "install", "--disable-pip-version-check",
                      "--require-virtualenv", "-r", str(self.requirements)]]
-        if not python.is_file():
-            commands.insert(0, [sys.executable, "-m", "venv", str(self.venv)])
+        if not (python.is_file() and (self.venv / "bin/pip").is_file()):
+            commands.insert(0, [sys.executable, "-m", "venv", "--clear", str(self.venv)])
         for command in commands:
             try:
                 result = subprocess.run(

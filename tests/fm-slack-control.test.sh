@@ -163,12 +163,29 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     assert not marker.exists() and not generation.exists() and not provision.exists()
     (bin_dir / "held-back.txt").rename(requirements)
 
-    (fixture / "fail-deps").touch()
+    venv_python = generation.parent / "venv/bin/python3"
+    (fixture / "fail-venv").touch()
     assert b"could not prepare" in attended(confirm_enable.copy(), "enable", rc=1)
-    assert not marker.exists() and not generation.exists()
+    # An interrupted creation leaves the interpreter behind without pip.
+    assert venv_python.is_file() and not (venv_python.parent / "pip").exists()
     assert steps() == ["venv"] and not (fixture / "lifecycle").exists()
-    (fixture / "fail-deps").unlink()
-    print("ok - enable refuses without the requirement list and arms nothing when install fails")
+    assert not marker.exists() and not generation.exists()
+    (fixture / "fail-venv").unlink()
+
+    (fixture / "fail-pip").touch()
+    assert b"could not prepare" in attended(confirm_enable.copy(), "enable", rc=1)
+    assert steps() == ["venv", "venv", "pip"], steps()
+    assert (venv_python.parent / "pip").is_file()
+    assert not marker.exists() and not generation.exists()
+
+    venv_python.unlink()
+    venv_python.symlink_to(venv_python.parent / "upgraded-away")
+    assert b"could not prepare" in attended(confirm_enable.copy(), "enable", rc=1)
+    assert steps() == ["venv", "venv", "pip", "venv", "pip"], steps()
+    assert venv_python.is_file()
+    assert not marker.exists() and not generation.exists() and not (fixture / "lifecycle").exists()
+    (fixture / "fail-pip").unlink()
+    print("ok - a half-built venv or a stale interpreter is rebuilt, and no failure arms anything")
 
     (fixture / "fail-arm").touch()
     assert b"could not arm" in attended(confirm_enable.copy(), "enable", rc=1)
@@ -180,10 +197,13 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     assert b"disable Slack before pairing" in attended([], "pair", rc=1)
     assert b"enabled" in attended(confirm_enable.copy(), "enable")
     assert generation.read_text() == "3\n"
-    # The first enable builds the venv; later ones only refresh it from the list.
-    assert steps() == ["venv", "pip", "pip", "pip"], steps()
+    # A usable venv is refreshed from the list, never rebuilt.
+    assert steps() == ["venv", "venv", "pip", "venv", "pip", "pip", "pip", "pip"], steps()
     real = home.resolve()
-    installs = [line for line in provision.read_text().splitlines() if line.startswith("pip ")]
+    lines = provision.read_text().splitlines()
+    assert all(line.endswith(f"-m venv --clear {real}/state/slack/venv")
+               for line in lines if line.startswith("venv "))
+    installs = [line for line in lines if line.startswith("pip ")]
     assert all(line.split()[1] == str(real / "state/slack/venv/bin/python3") for line in installs)
     assert all(line.endswith(f"-r {real}/bin/fm-slack-requirements.txt") for line in installs)
     assert "--require-virtualenv" in installs[0]

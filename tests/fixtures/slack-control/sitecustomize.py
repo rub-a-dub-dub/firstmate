@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import subprocess
 from types import ModuleType
 import sys
@@ -23,17 +24,30 @@ real_run = subprocess.run
 def provision(step, argv):
     with (fixture / "provision").open("a") as log:
         log.write(f"{step} {' '.join(argv)}\n")
-    return subprocess.CompletedProcess(argv, int((fixture / "fail-deps").exists()))
+    return subprocess.CompletedProcess(argv, int((fixture / f"fail-{step}").exists()))
+
+
+def make_venv(argv):
+    """Stand in for python -m venv: interpreter first, then ensurepip's bin/pip."""
+    venv = Path(argv[-1])
+    if "--clear" in argv:
+        shutil.rmtree(venv, ignore_errors=True)
+    (venv / "bin").mkdir(parents=True, exist_ok=True)
+    # Without --clear, venv's symlink_or_copy leaves an existing symlink alone.
+    if not (venv / "bin/python3").is_symlink():
+        (venv / "bin/python3").write_text("")
+    if not (fixture / "fail-venv").exists():
+        (venv / "bin/pip").write_text("")
+    return provision("venv", argv)
 
 
 def run(argv, **kwargs):
     assert all(app not in arg and bot not in arg for arg in argv)
     if argv[1:3] == ["-m", "venv"]:
-        # Stands in for the real venv: only the interpreter the pip step needs.
-        Path(argv[3], "bin").mkdir(parents=True, exist_ok=True)
-        Path(argv[3], "bin/python3").write_text("")
-        return provision("venv", argv)
+        return make_venv(argv)
     if argv[1:4] == ["-m", "pip", "install"]:
+        if not Path(argv[0]).is_file():
+            raise FileNotFoundError(2, "No such file or directory", argv[0])
         return provision("pip", argv)
     if argv[0] != "/usr/bin/security":
         return real_run(argv, **kwargs)
