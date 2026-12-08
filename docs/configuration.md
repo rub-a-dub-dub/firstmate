@@ -3283,10 +3283,9 @@ It accepts direct messages from one paired Slack member in the existing workspac
 1. In the workspace, create a dedicated Slack app with Socket Mode and the App Home Messages tab enabled.
 2. Create an app-level token with `connections:write` and subscribe to the `message.im` bot event.
 3. Install the app with the bot scopes `im:history`, `chat:write`, and `reactions:write`.
-4. On the Mac, make `websocket-client` available to the `python3` used by Firstmate.
-5. Run `bin/fm-slack.sh pair` directly at the controlling terminal while the bridge is off.
+4. Run `bin/fm-slack.sh pair` directly at the controlling terminal while the bridge is off.
    Enter your Slack member ID and the app-level and bot tokens at the prompts, send the displayed challenge as a direct message to the bot, and confirm the returned IDs before the pairing window closes.
-6. Run `bin/fm-slack.sh enable` at the terminal, then check `bin/fm-slack.sh status` for the pairing and listener state.
+5. Run `bin/fm-slack.sh enable` at the terminal, then check `bin/fm-slack.sh status` for the pairing and listener state.
 
 Pairing writes the four non-secret IDs to `config/slack-bridge.env` and stores the credentials separately in the macOS Keychain.
 The Keychain service is `firstmate-slack`, with accounts `app-token` and `bot-token`.
@@ -3297,7 +3296,7 @@ Each enable advances `state/slack/generation`, which prevents earlier saved mess
 Enable also needs the listener's pinned requirement list at `bin/fm-slack-requirements.txt`, and refuses without it.
 It creates or refreshes the private `state/slack/venv` and installs that list into it, before publishing the new generation and the marker or arming the listener, and it changes no Python package outside that venv.
 A venv missing its own interpreter or `pip` — an interrupted creation, or an interpreter the Mac has since moved — is rebuilt from scratch instead of reused, so repeating the attended enable is the whole repair.
-Because that rebuild clears the directory first, enable refuses outright when `state/slack/venv` is a symlink rather than the managed directory, and nothing is removed.
+Because that rebuild clears the directory first, every redirected path is refused rather than followed: pair, enable and disable stop before taking a lock or installing anything when `state` or `state/slack` is a symlink or not a real directory, enable also stops when `state/slack/venv` is a symlink rather than the managed directory, and nothing is removed.
 Pairing, status and disable install nothing.
 Run `bin/fm-slack.sh disable` from any shell, including when Firstmate is stopped, to remove the marker before retiring the listener.
 The pairing and Keychain items stay available for the next attended enable.
