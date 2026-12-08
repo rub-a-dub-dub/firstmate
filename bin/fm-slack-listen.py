@@ -9,6 +9,7 @@ fm-procevent-slack.sh verifies that interpreter and starts the socket with
 it; no path here installs anything.
 All sends and reactions go through fm-slack.sh. Slack text and credentials
 never appear in a wake, the process-event output, or a process argument.
+Owner images are best-effort during delivery and stored in state/slack/images.
 """
 
 import asyncio
@@ -17,6 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 import fcntl
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -39,6 +41,12 @@ RETENTION = 24 * 60 * 60
 HEARTBEAT = 10
 MISSED_BEATS = 3
 POLL = 2
+MAX_ATTACHMENTS = 10
+IMAGE_DOWNLOADS = 2
+MAX_IMAGE_BYTES = 20_000_000
+IMAGE_IDLE_SECONDS = 15
+IMAGE_TOTAL_SECONDS = 120
+IMAGE_EXTENSIONS = {"gif": "gif", "jpeg": "jpg", "png": "png", "webp": "webp"}
 # Slack's wire timestamps are decimal strings. Keep their precision for replay
 # identity and comparisons across a connection or enable boundary.
 TIMESTAMP = re.compile(r"[1-9][0-9]{0,11}\.[0-9]{6}")
@@ -49,6 +57,7 @@ IDS = {
     "SLACK_DM_CHANNEL_ID": re.compile(r"D[A-Z0-9]{1,31}"),
 }
 EVENT_ID = re.compile(r"Ev[A-Za-z0-9]{1,80}")
+FILE_ID = re.compile(r"F[A-Z0-9]{1,31}")
 NUMBER = re.compile(r"[1-9][0-9]{0,17}")
 LINK = re.compile(r"<((?:https?://|mailto:|tel:)[^<>|\s]+)(?:\|[^<>]*)?>")
 ENTITIES = {"&amp;": "&", "&lt;": "<", "&gt;": ">"}
@@ -65,6 +74,10 @@ class Disconnected(Exception):
 
 class SlackError(Exception):
     """Report a generic transport diagnostic without Slack response bytes."""
+
+
+class ImageRefused(Exception):
+    """A short attachment notice safe to include in the collected text."""
 
 
 class RateLimited(SlackError):
@@ -145,9 +158,8 @@ class Pairing:
             return fields, "unsupported"
         clean = re.sub(r"&(?:amp|lt|gt);", lambda match: ENTITIES[match[0]], LINK.sub(r"\1", text))
         if shared:
-            # The session never sees the upload, so the turn says so in its text.
-            notice = "[Slack attachment not delivered]"
-            clean = f"{clean}\n{notice}" if clean.strip() else notice
+            # Only the live bridge uses this metadata. It never enters the inbox.
+            fields["files"] = shared
         fields.update(thread_ts=thread, text=clean)
         return fields, None
 
@@ -193,6 +205,46 @@ def private_directory(path):
         raise Refused("Slack state directory must be private.")
 
 
+def attachment_notice(reason):
+    return f"[Slack attachment not delivered: {reason}]"
+
+
+def message_text(text, notices):
+    return "\n".join([text, *notices] if text.strip() else notices)
+
+
+def image_destination(file, directory):
+    if not isinstance(file, dict) or not isinstance(file.get("mimetype"), str):
+        raise ImageRefused("file details unavailable")
+    mime_type = file["mimetype"]
+    if not mime_type.startswith("image/"):
+        raise ImageRefused("non-image file")
+    suffix = IMAGE_EXTENSIONS.get(mime_type[6:])
+    if suffix is None:
+        raise ImageRefused(f"{mime_type} is not a viewable image")
+    if file.get("is_external") or file.get("mode") == "external":
+        raise ImageRefused("external file")
+    size = file.get("size")
+    if type(size) is int and size > MAX_IMAGE_BYTES:
+        raise ImageRefused("image exceeds 20 MB")
+    file_id = file.get("id")
+    if not isinstance(file_id, str) or not FILE_ID.fullmatch(file_id):
+        raise ImageRefused("invalid file ID")
+    return directory / f"{file_id}.{suffix}"
+
+
+def slack_file_url(url):
+    if not isinstance(url, str) or re.search(r"[\x00-\x20\x7f\\]", url):
+        return False
+    try:
+        parts = urlsplit(url)
+        return (parts.scheme == "https" and parts.username is None
+                and parts.port in (None, 443) and not parts.fragment
+                and parts.hostname == "files.slack.com")
+    except ValueError:
+        return False
+
+
 class Inbox:
     def __init__(self, home, config, state):
         if os.path.lexists(home / ".fm-secondmate-home"):
@@ -201,6 +253,7 @@ class Inbox:
         self.marker = config / "slack-bridge.enabled"
         self.root = state / "slack"
         self.messages = self.root / "inbox"
+        self.images = (self.root / "images").absolute()
         self.status_path = self.root / "status.json"
         self.binding = self.root / "threads.json"
         self.sequence = self.root / "next-id"
@@ -300,6 +353,13 @@ class Inbox:
     def get(self, number):
         return read_json(self.messages / f"{number}.json")
 
+    def update_attachments(self, number, enable, notices):
+        with self.locked():
+            record = self.get(number)
+            if self.enabled() == enable and record and record["state"] == "saved":
+                record["attachment_notices"] = notices
+                self.put(record)
+
     def change(self, number, expected, state, reason=None):
         with self.locked():
             record = self.get(number)
@@ -348,6 +408,10 @@ class Inbox:
                 raise Refused(f"Slack message refused ({reason}).")
             if self.enabled() != enabled:
                 raise Refused("Slack switched off during collection.")
+            record.pop("attachment_images", None)
+            notices = record.pop("attachment_notices", None)
+            if notices:
+                record["text"] = message_text(record["text"], notices)
             return record
 
     def status(self, *, connected):
@@ -364,6 +428,49 @@ class Slack:
     def __init__(self, app_token, bot_token):
         self.app_token = app_token
         self.bot_token = bot_token
+
+    def download_image(self, url, path):
+        if not slack_file_url(url):
+            raise ImageRefused("Slack download URL unavailable")
+        request = Request(url, headers={"Authorization": "Bearer " + self.bot_token})
+        try:
+            private_directory(path.parent)
+            deadline = time.monotonic() + IMAGE_TOTAL_SECONDS
+            with build_opener(NoRedirect).open(request, timeout=IMAGE_IDLE_SECONDS) as response:
+                if response.status != 200 or not response.headers.get_content_type().startswith("image/"):
+                    raise ImageRefused("unexpected download response")
+                length = response.headers.get("Content-Length")
+                length = int(length) if length is not None else None
+                if length is not None and length > MAX_IMAGE_BYTES:
+                    raise ImageRefused("image exceeds 20 MB")
+                fd, name = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + ".")
+                try:
+                    with os.fdopen(fd, "wb") as output:
+                        received = 0
+                        while time.monotonic() < deadline:
+                            chunk = response.read1(min(64 * 1024, MAX_IMAGE_BYTES + 1 - received))
+                            if not chunk:
+                                break
+                            received += len(chunk)
+                            if received > MAX_IMAGE_BYTES:
+                                raise ImageRefused("image exceeds 20 MB")
+                            output.write(chunk)
+                        else:
+                            raise ImageRefused("download timed out")
+                        if not received or (length is not None and received != length):
+                            raise ImageRefused("incomplete download")
+                    os.replace(name, path)
+                finally:
+                    Path(name).unlink(missing_ok=True)
+        except HTTPError as error:
+            with error:
+                if error.code in (401, 403):
+                    raise ImageRefused("download denied (check files:read)") from None
+                raise ImageRefused("download failed") from None
+        except TimeoutError:
+            raise ImageRefused("download timed out") from None
+        except (OSError, HTTPException, Refused, ValueError):
+            raise ImageRefused("download failed") from None
 
     def request(self, method, arguments, *, app=False):
         request = Request("https://slack.com/api/" + method, data=urlencode(arguments).encode(),
@@ -501,6 +608,8 @@ class Bridge:
         # The process-event runner guarantees one saving process for this app.
         self.event_ids = set()
         self.message_ids = set()
+        self.image_downloads = set()
+        self.image_slots = asyncio.Semaphore(IMAGE_DOWNLOADS)
         for record in inbox.records():
             self.remember(record)
 
@@ -539,10 +648,52 @@ class Bridge:
         if (message["slack_event_id"] in self.event_ids
                 or (message["channel"], message["slack_ts"]) in self.message_ids):
             return None
+        files = message.get("files", ())
+        if files:
+            message = {key: value for key, value in message.items() if key != "files"}
+        downloads = []
+        if files and not reason:
+            notices, downloads = self.prepare_attachments(files)
+            message["attachment_notices"] = notices
+            message["attachment_images"] = bool(downloads)
+        if files and reason == "offline-unreported":
+            message["attachment_notices"] = [attachment_notice("message missed")]
         record = self.inbox.save(message, self.enable, reason)
         if record:
             self.remember(record)
+            for index, url, path in downloads:
+                task = asyncio.create_task(self.download_attachment(record["n"], notices, index, url, path))
+                self.image_downloads.add(task)
+                task.add_done_callback(self.image_downloads.discard)
         return record
+
+    def prepare_attachments(self, files):
+        notices, downloads = [], []
+        for index, file in enumerate(files[:MAX_ATTACHMENTS]):
+            try:
+                path = image_destination(file, self.inbox.images)
+            except ImageRefused as error:
+                notices.append(attachment_notice(error))
+            else:
+                notices.append(attachment_notice("download incomplete at collection"))
+                downloads.append((index, file.get("url_private_download"), path))
+        if len(files) > MAX_ATTACHMENTS:
+            notices.append(attachment_notice(f"{len(files) - MAX_ATTACHMENTS} over the 10-file limit"))
+        return notices, downloads
+
+    async def download_attachment(self, number, notices, index, url, path):
+        # The ack, wake, and read-once collection never wait on file I/O.
+        async with self.image_slots:
+            if not self.enabled():
+                return
+            try:
+                await asyncio.to_thread(self.slack.download_image, url, path)
+            except ImageRefused as error:
+                notices[index] = attachment_notice(error)
+            else:
+                notices[index] = f"[Slack image: {path}]"
+        with suppress(OSError):
+            self.inbox.update_attachments(number, self.enable, notices)
 
     async def effects(self, *args, body=None):
         if not self.enabled():
@@ -624,7 +775,7 @@ class Bridge:
             self.defer(number)
             return
         local = record["text"].strip()
-        if local in ("!help", "!status", "!mirror on", "!mirror off"):
+        if not record.get("attachment_images") and local in ("!help", "!status", "!mirror on", "!mirror off"):
             if not self.inbox.change(number, "saved", "read"):
                 return
             await self.effects("react", number, "eyes")
@@ -728,8 +879,12 @@ class Bridge:
         lines = [f"I did not run these messages sent from {first} to {last}. Resend any you still need."]
         # Limit copied text per line. Render excerpts as Slack literal code
         # to avoid mentions/unfurls or treating old Slack markup as instructions.
-        lines.extend(f"• `{record['text'][:240].replace(chr(96), '′').replace(chr(10), ' ')}`"
-                     for record in missed)
+        for record in missed:
+            # Local attachment paths belong to collection, never a Slack reply.
+            text = record["text"][:240].replace("`", "′").replace("\n", " ")
+            if record.get("attachment_notices"):
+                text = " ".join(filter(None, (text, attachment_notice("message missed"))))
+            lines.append(f"• `{text}`")
         await self.effects("post", "reply", str(missed[-1]["n"]), body="\n".join(lines))
         for record in missed:
             await self.effects("react", str(record["n"]), "warning")
