@@ -12,6 +12,7 @@ export FM_WAKE_QUEUE="$work/state/.wake-queue" FM_WAKE_QUEUE_LOCK="$work/state/.
 python3 -I - "$ROOT" "$work" <<'PY'
 import asyncio
 from copy import deepcopy
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
@@ -19,6 +20,7 @@ import runpy
 import shutil
 import subprocess
 import sys
+from threading import Thread
 import time
 
 root, home = map(Path, sys.argv[1:])
@@ -668,5 +670,104 @@ async def heartbeat_survives_a_transient_failure():
     assert len(sockets) == 2, "the socket was not reopened"
 
 asyncio.run(heartbeat_survives_a_transient_failure())
+
+# A turn that expires while the eyes reaction is in flight goes into the
+# resend notice without reporting an unreachable session.
+readiness = ("held", True)
+
+async def expiry_during_the_eyes_reaction():
+    aged = inbox.save(pairing.message(message("answer me soon",
+                                              f"{time.time() - api['MAX_AGE'] + 1.5:.6f}"),
+                                      "Evaged")[0], inbox.enabled(), None)
+
+    async def slow(script, *args, body=None):
+        if args[:3] == ("react", str(aged["n"]), "eyes"):
+            await asyncio.sleep(2)
+        return await call(script, *args, body=body)
+
+    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), slack, slow)
+    doorbells, seen = len(wakes()), len(effects)
+    await bridge.deliver(inbox.get(aged["n"]))
+    assert len(wakes()) == doorbells, "an expired turn is not waked"
+    refused = inbox.get(aged["n"])
+    assert refused["state"] == "refused"
+    assert refused["refuse_reason"] == "offline-unreported", refused["refuse_reason"]
+    await bridge.report_missed()
+    bodies = [body for _, args, body in effects[seen:] if args[:2] == ("post", "reply")]
+    assert not any("unreachable" in body for body in bodies)
+    assert any("answer me soon" in body for body in bodies)
+
+asyncio.run(expiry_during_the_eyes_reaction())
+
+# Lane C owns the reactions that close a turn. Observe them through the real
+# posting helper's loopback Slack interface.
+class FakeSlackAPI(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        api_calls.append((self.path, payload))
+        raw = json.dumps({"ok": True, "ts": f"2000.{len(api_calls):06d}",
+                          "channel": pairing.dm}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+api_calls = []
+api_server = ThreadingHTTPServer(("127.0.0.1", 0), FakeSlackAPI)
+api_worker = Thread(target=api_server.serve_forever, daemon=True)
+api_worker.start()
+poster = root / "bin/fm-slack-post.py"
+loopback = {**os.environ, "FM_SLACK_TEST_API": f"http://127.0.0.1:{api_server.server_port}"}
+
+def reacted(start=0):
+    return [payload["name"] for path, payload in api_calls[start:] if path == "/api/reactions.add"]
+
+async def lane_c_closes_the_turn():
+    global readiness
+
+    # Forward the Lane D dispatcher's public verbs to the real Lane C helper.
+    async def dispatch(script, *args, body=None):
+        if script == "fm-slack.sh" and args[:1] in (("post",), ("react",)):
+            done = subprocess.run([sys.executable, "-sE", str(poster), *args],
+                                  input=body or "", text=True, capture_output=True,
+                                  env=loopback, timeout=20)
+            assert done.returncode == 0, done.stderr
+            return b""
+        return await call(script, *args, body=body)
+
+    assert await api["command"]("fm-slack-post.py", "status") is not None, \
+        "the listener's interpreter flags let Lane C's helper import its own module"
+
+    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), slack, dispatch)
+    answered = inbox.save(pairing.message(message("!status"), "Evanswered")[0],
+                          inbox.enabled(), None)
+    await bridge.deliver(inbox.get(answered["n"]))
+    assert inbox.get(answered["n"])["state"] == "read"
+    assert [path for path, _ in api_calls] == [
+        "/api/reactions.add", "/api/chat.postMessage", "/api/reactions.add",
+    ]
+    assert reacted() == ["eyes", "white_check_mark"], reacted()
+    assert "Firstmate session:" in api_calls[1][1]["text"]
+
+    readiness = ("free", False)
+    mark = len(api_calls)
+    unanswered = inbox.save(pairing.message(message("are you there"), "Evunanswered")[0],
+                            inbox.enabled(), None)
+    await bridge.deliver(inbox.get(unanswered["n"]))
+    assert inbox.get(unanswered["n"])["refuse_reason"] == "no-session"
+    assert [path for path, _ in api_calls[mark:]] == ["/api/chat.postMessage", "/api/reactions.add"]
+    assert reacted(mark) == ["warning"], reacted(mark)
+
+try:
+    asyncio.run(lane_c_closes_the_turn())
+finally:
+    api_server.shutdown()
+    api_server.server_close()
+    api_worker.join()
+
 print("Slack listener fixture passed")
 PY

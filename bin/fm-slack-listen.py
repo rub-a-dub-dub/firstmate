@@ -447,7 +447,8 @@ def in_window(value, start, end):
 
 
 async def command(script, *args, body=None):
-    executable = (sys.executable, "-I", str(BIN / script)) if script.endswith(".py") else (str(BIN / script),)
+    # -sE keeps user-site and environment isolation while allowing sibling imports.
+    executable = (sys.executable, "-sE", str(BIN / script)) if script.endswith(".py") else (str(BIN / script),)
     process = await asyncio.create_subprocess_exec(
         *executable, *args, stdin=asyncio.subprocess.PIPE if body is not None else asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
@@ -574,6 +575,9 @@ class Bridge:
         if record and (record["state"] == "saved" or record["refuse_reason"] != "offline-unreported"):
             queue.put_nowait(record)
 
+    def expired(self, record):
+        return now() - Decimal(record["slack_ts"]) > MAX_AGE
+
     async def deliver(self, record):
         if not self.enabled():
             return
@@ -581,13 +585,13 @@ class Bridge:
         if record["state"] != "saved":
             await self.effects("react", number, "warning")
             return
-        if now() - Decimal(record["slack_ts"]) > MAX_AGE:
+        if self.expired(record):
             self.defer(number)
             return
         ready = await self.readiness()
         if not self.enabled():
             return
-        if now() - Decimal(record["slack_ts"]) > MAX_AGE:
+        if self.expired(record):
             self.defer(number)
             return
         local = record["text"].strip()
@@ -608,6 +612,8 @@ class Bridge:
             wake = None
         if wake is not None:
             self.waked.add(record["n"])
+        elif self.expired(record):
+            self.defer(number)
         elif self.inbox.change(number, "saved", "refused", "unreachable"):
             await self.unavailable(number, "unreachable")
 
