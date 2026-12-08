@@ -1,0 +1,24 @@
+== arm: before
+== listener: /var/folders/f_/hcy8g0q91p9fdyghn_9ypx5r0000gn/T/fm-slack-base.YlwMtF/fm-slack-listen.py
+
+--- 1. What the owner sends in the Slack DM -------------------------
+text   : the banner is clipped on the right edge — see the screenshot
+file   : Screenshot 2026-12-08 at 10.14.22.png  (image/png, 3,011,594 bytes)
+sha256 : 71a0d9cd978c138de73bd284546852e8e5b8b42ab610ebc9cf30bf8d2435e590
+
+--- 2. Listener admission over Socket Mode --------------------------
+ack sent to Slack        : {"envelope_id": "dm-with-screenshot"}
+files.slack.com requests : none
+wake queue line          : 1796747371	1	check	slack-push	check: slack-message 1
+
+--- 3. The session collects the turn --------------------------------
+$ python3 -B bin/fm-slack-listen.py read 1    # what fm-slack.sh read execs
+{"slack_event_id": "EvScreenshot", "slack_ts": "1796747371.214020", "channel": "D123", "thread_ts": "1796747371.214020", "user": "U123", "text": "the banner is clipped on the right edge \u2014 see the screenshot\n[Slack attachment not delivered]", "n": 1, "generation": 1, "saved_at": 1796747371.21527, "state": "read", "refuse_reason": null, "bound_kind": null, "bound_id": null}
+
+    the turn text the Firstmate session receives:
+    | the banner is clipped on the right edge — see the screenshot
+    | [Slack attachment not delivered]
+
+--- 4. The delivered image on disk ----------------------------------
+state/slack/images/ : absent - no image was delivered to the session
+
