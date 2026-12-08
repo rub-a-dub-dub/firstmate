@@ -493,6 +493,7 @@ class Bridge:
         # The refusal fence belongs to this process, not to one socket: a
         # routine reconnect must not turn a live DM into an unrun one.
         self.fence = clock()
+        self.baseline = (self.fence, time.monotonic())
         self.started = False
         # A transport observation, not a published event time. It lives as long
         # as this process and the enable/retention bounds cover a cold start.
@@ -563,6 +564,17 @@ class Bridge:
         except (KeyError, OSError, ValueError, asyncio.TimeoutError):
             pass
         return "unreachable"
+
+    def observe(self):
+        # Wall time this process never watched pass is a sleep rather than a
+        # gap in one socket, so nothing sent across it may run.
+        wall, monotonic = self.baseline
+        observed, tick = self.clock(), time.monotonic()
+        self.baseline = (observed, tick)
+        drifted = abs(float(observed - wall) - (tick - monotonic)) > 0.5
+        if drifted:
+            self.fence = max(self.fence, observed)
+        return observed, drifted
 
     def refusal(self, message):
         sent, observed = Decimal(message["slack_ts"]), now()
@@ -755,8 +767,7 @@ class Bridge:
         info = hello.get("connection_info") if isinstance(hello, dict) else None
         if not isinstance(info, dict) or hello.get("type") != "hello" or info.get("app_id") != self.pairing.app:
             raise SlackError("Slack socket does not match the paired app.")
-        horizon = last_poll = self.clock()
-        last_tick = time.monotonic()
+        horizon = self.observe()[0]
         queue = asyncio.Queue()
         if self.started:
             # The inbox outlives one socket. A turn admitted but not yet handed
@@ -786,18 +797,9 @@ class Bridge:
                     frame = await asyncio.wait_for(socket.recv(), POLL)
                 except asyncio.TimeoutError:
                     frame = None
-                observed, tick = self.clock(), time.monotonic()
-                wall_elapsed = float(observed - last_poll)
-                if abs(wall_elapsed - (tick - last_tick)) > 0.5:
-                    # Wall time the loop never observed is a sleep: nothing sent
-                    # across it may run, so the fence moves up to the resume.
-                    self.fence = max(self.fence, observed)
+                observed, drifted = self.observe()
+                if drifted:
                     raise Disconnected("Slack listener resumed after an interruption.")
-                if not 0 <= wall_elapsed < 3 * POLL:
-                    # A stall leaves an apparently open socket and buffered
-                    # deliveries. Reconnect before admitting any of them.
-                    raise Disconnected("Slack listener stalled past its poll.")
-                last_poll, last_tick = observed, tick
                 if frame is not None:
                     envelope = json.loads(frame)
                     if not isinstance(envelope, dict):
@@ -818,6 +820,7 @@ class Bridge:
         self.pulse = asyncio.create_task(self.heartbeat())
         try:
             while self.enabled():
+                self.observe()
                 try:
                     url = await self.slack.open(self.pairing)
                     if not self.enabled():
