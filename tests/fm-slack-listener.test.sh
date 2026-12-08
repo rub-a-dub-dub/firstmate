@@ -53,6 +53,21 @@ enabled_at = time.time() - 300
 os.utime(inbox.marker, (enabled_at, enabled_at))
 inbox.binding.write_text(json.dumps({"task:example": f"{enabled_at + 10:.6f}"}))
 assert run(adapter, "listen", "slack-A123").returncode == 75
+# A relaunch checks the private venv and never installs anything itself.
+relaunch = subprocess.run([str(adapter), "listen", "slack-A123"], capture_output=True, text=True,
+                          env={**os.environ, "FM_PROCEVENT_IN_RUNNER": "1"})
+assert relaunch.returncode != 0 and "venv" in relaunch.stderr
+assert not (state / "slack/venv").exists()
+
+quoted = home / "quoted.env"
+quoted.write_text("SLACK_WORKSPACE_ID=\"T123\"\nSLACK_APP_ID=A123\n"
+                  "SLACK_OWNER_USER_ID=U123\nSLACK_DM_CHANNEL_ID=D123\n")
+try:
+    api["Pairing"].load(quoted)
+except api["Refused"]:
+    pass
+else:
+    raise AssertionError("quoted pairing value accepted")
 
 class SimulatedSlack(api["Slack"]):
     def __init__(self):
@@ -73,7 +88,8 @@ class SimulatedSlack(api["Slack"]):
                 return {"messages": self.history[1:]}
             return {"messages": self.history[:1], "response_metadata": {"next_cursor": "next-page"}}
         assert method == "conversations.replies"
-        assert arguments["ts"] in self.replies
+        if arguments["ts"] not in self.replies:
+            raise api["SlackError"]("Slack conversations.replies failed.")
         return {"messages": self.replies[arguments["ts"]]}
 
 class SimulatedSocket:
@@ -136,6 +152,12 @@ async def call(script, *args, body=None):
 def posts():
     return [body for _, args, body in effects if args[:2] == ("post", "reply")]
 
+def reactions():
+    return [args[1:3] for _, args, _ in effects if args[:1] == ("react",)]
+
+def windows(method):
+    return [arguments for name, arguments in slack.queries if name == method]
+
 def wakes():
     wake = state / ".wake-queue"
     return [line.split("\t")[2:] for line in wake.read_text().splitlines()] if wake.exists() else []
@@ -166,6 +188,10 @@ async def scenario():
     assert all(record["state"] == "refused" for record in inbox.records())
     assert not wakes()
     assert {method for method, _ in slack.queries} == {"conversations.history", "conversations.replies"}
+    assert windows("conversations.history")
+    for arguments in windows("conversations.history") + windows("conversations.replies"):
+        assert float(arguments["oldest"]) >= enabled_at - 1
+        assert 0 < float(arguments["latest"]) - float(arguments["oldest"]) <= 24 * 60 * 60
 
     rejected = [
         ("wrongApp", "payload", "api_app_id", "A999"),
@@ -176,7 +202,7 @@ async def scenario():
         ("byBot", "event", "bot_id", "B999"),
         ("appPost", "event", "app_id", "A123"),
         ("edited", "event", "edited", {}),
-        ("subtype", "event", "subtype", "message_changed"),
+        ("deleted", "event", "previous_message", {}),
     ]
     for name, section, key, value in rejected:
         envelope = event(name, message("must not be admitted"))
@@ -186,7 +212,11 @@ async def scenario():
         target[key] = value
         assert len(await send(socket, envelope)) == 2
     for name, old in (("prior", before_enable), ("historyReplay", missed_reply)):
-        assert len(await send(socket, event(name, old))) == 2
+        assert len(await send(socket, event(name, old))) == 3
+    stale = next(record for record in inbox.records() if record["slack_event_id"] == "Evprior")
+    assert stale["refuse_reason"] == "previous-enable" and stale["text"] == ""
+    await until(lambda: (str(stale["n"]), "warning") in reactions())
+    assert not wakes()
 
     live = event("live", message("--flag &amp; <https://example.test|docs> &lt;word&gt;", thread_ts=old_root))
     records = await send(socket, live)
@@ -202,12 +232,12 @@ async def scenario():
 
     duplicate = deepcopy(live)
     duplicate["envelope_id"] = "duplicate"
-    assert len(await send(socket, duplicate)) == 3
+    assert len(await send(socket, duplicate)) == 4
     duplicate["payload"]["event_id"] = "Evother"
-    assert len(await send(socket, duplicate)) == 3
+    assert len(await send(socket, duplicate)) == 4
     duplicate["payload"]["event_id"] = "Evlive"
     duplicate["payload"]["event"]["ts"] = f"{time.time():.6f}"
-    assert len(await send(socket, duplicate)) == 3
+    assert len(await send(socket, duplicate)) == 4
 
     handles = [subprocess.Popen([str(listener), "read", str(saved["n"])],
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(2)]
@@ -229,8 +259,10 @@ async def scenario():
     await send(socket, event("help", message("!help")))
     await send(socket, event("mirror", message("!mirror on")))
     await send(socket, event("clear", message("!clear")))
-    await until(lambda: any("available at the terminal." in body for body in posts()))
-    assert any("Firstmate session: not running." in body for body in posts())
+    await until(lambda: any("Firstmate session: not running." in body for body in posts()))
+    await until(lambda: sum(body.startswith("No Firstmate session is running.") for body in posts()) == 2)
+    cleared = next(record for record in inbox.records() if record["slack_event_id"] == "Evclear")
+    assert cleared["refuse_reason"] == "no-session", "harness commands take the forwarding path"
     assert any("use ! in place of /" in body for body in posts())
     assert "Mirror is on." in posts() and (inbox.root / "mirror").exists()
     assert len(wakes()) == 1
@@ -239,6 +271,38 @@ async def scenario():
     queued = await send(socket, event("queued", message("still waiting when disconnected")))
     old = next(record for record in queued if record["slack_event_id"] == "Evqueued")
     await until(lambda: len(wakes()) == 2)
+
+    # A shared file and a thread broadcast are ordinary owner turns.
+    shared = message("look at this", subtype="file_share", files=[{"id": "F1"}])
+    records = await send(socket, event("fileShare", shared))
+    attached = next(record for record in records if record["slack_event_id"] == "EvfileShare")
+    assert attached["state"] == "saved" and attached["text"] == "look at this"
+    assert "files" not in attached, "the attachment itself never enters the record"
+    broadcast = message("also to the DM", subtype="thread_broadcast", thread_ts=old_root)
+    records = await send(socket, event("broadcast", broadcast))
+    cast = next(record for record in records if record["slack_event_id"] == "Evbroadcast")
+    assert cast["state"] == "saved" and cast["thread_ts"] == old_root
+    await until(lambda: len(wakes()) == 4)
+
+    # Clock skew inside the tolerance is a live turn, not a silent drop.
+    ahead = await send(socket, event("ahead", message("slightly ahead", f"{time.time() + 30:.6f}")))
+    early = next(record for record in ahead if record["slack_event_id"] == "Evahead")
+    assert early["state"] == "saved"
+    await until(lambda: len(wakes()) == 5)
+    assert run(listener, "can-wake", early["n"]).returncode == 0
+
+    # Any other refused owner DM is answered with the warning reaction.
+    refusals = (("joined", "refuse me", {"subtype": "channel_join"}),
+                ("blank", "   ", {}),
+                ("skewed", "too far ahead", {"ts": f"{time.time() + 2 * api['SKEW']:.6f}"}))
+    for name, text, fields in refusals:
+        records = await send(socket, event(name, message(text, **fields)))
+        refused = next(record for record in records if record["slack_event_id"] == "Ev" + name)
+        assert refused["state"] == "refused" and refused["text"] == ""
+        await until(lambda number=str(refused["n"]): (number, "warning") in reactions())
+    assert len(wakes()) == 5
+    assert {method for method, _ in slack.queries} <= {"conversations.history", "conversations.replies"}
+
     await socket.frames.put({"type": "disconnect"})
     try:
         await asyncio.wait_for(task, 3)
@@ -286,13 +350,13 @@ asyncio.run(scenario())
 # without waiting 90 seconds or holding a connection.
 inbox.marker.touch()
 os.utime(inbox.marker, (enabled_at, enabled_at))
-prior = pairing.message(message("old generation"), "Evprior")
+prior = pairing.message(message("old generation"), "Evprior")[0]
 record = inbox.save(prior, inbox.enabled(), None)
 inbox.generation.write_text("3\n")
 assert run(adapter, "wake", record["n"]).returncode != 0
 assert run(listener, "read", record["n"]).returncode != 0
 assert inbox.get(record["n"])["refuse_reason"] == "previous-enable"
-expired = pairing.message(message("expired", f"{time.time() - 100:.6f}"), "Evexpired")
+expired = pairing.message(message("expired", f"{time.time() - 100:.6f}"), "Evexpired")[0]
 record = inbox.save(expired, inbox.enabled(), None)
 assert run(listener, "read", record["n"]).returncode != 0
 assert inbox.get(record["n"])["refuse_reason"] == "expired"
@@ -301,13 +365,14 @@ assert inbox.get(record["n"])["refuse_reason"] == "expired"
 inbox.sequence.unlink()
 highest = max(int(path.stem) for path in inbox.messages.glob("*.json"))
 kept = inbox.get(highest)
-fresh = inbox.save(pairing.message(message("after counter loss"), "Evcounter"), inbox.enabled(), None)
+fresh = inbox.save(pairing.message(message("after counter loss"), "Evcounter")[0],
+                   inbox.enabled(), None)
 assert fresh["n"] == highest + 1
 assert inbox.get(highest) == kept
 # An interrupted reconnect notice must still be sent on the next pass.
 async def retry_after_interrupted_report():
     bridge = api["Bridge"](inbox, pairing, inbox.enabled(), slack, call)
-    unrun = inbox.save(pairing.message(message("missed while interrupted"), "Evinterrupted"),
+    unrun = inbox.save(pairing.message(message("missed while interrupted"), "Evinterrupted")[0],
                        inbox.enabled(), "offline-unreported")
     bridge.remember(unrun)
     interrupt = True
@@ -330,5 +395,56 @@ async def retry_after_interrupted_report():
     assert inbox.get(unrun["n"])["refuse_reason"] == "offline"
 
 asyncio.run(retry_after_interrupted_report())
+
+class Reconnecting:
+    def __init__(self, sockets):
+        self.sockets = sockets
+
+    def __call__(self, url, **options):
+        assert url.startswith("wss://")
+        return self
+
+    async def __aenter__(self):
+        return self.sockets.pop()
+
+    async def __aexit__(self, *details):
+        return False
+
+class SocketFailure(Exception):
+    pass
+
+async def status_heartbeat():
+    def status():
+        return json.loads(inbox.status_path.read_text())
+
+    quiet = SimulatedSlack()
+    quiet.history = []
+    socket = SimulatedSocket()
+    sockets = [socket]
+
+    async def opener(_):
+        if not sockets:
+            raise api["SlackError"]("Slack apps.connections.open failed.")
+        return "wss://example.slack.com/socket"
+
+    quiet.open = opener
+    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), quiet, call, beat=.05)
+    task = asyncio.create_task(bridge.run(Reconnecting(sockets), SocketFailure))
+    await until(lambda: inbox.status_path.exists() and status()["connected"] is True)
+    live = status()
+    assert live["pid"] == os.getpid()
+    assert abs(live["heartbeat_at"] - time.time()) < 5
+    # A quiet connection still beats: no frame is sent while this waits.
+    await until(lambda: status()["heartbeat_at"] > live["heartbeat_at"])
+    await socket.frames.put({"type": "disconnect"})
+    await until(lambda: status()["connected"] is False and status()["last_error"])
+    offline = status()
+    await until(lambda: status()["heartbeat_at"] > offline["heartbeat_at"])
+    assert status()["connected"] is False
+    inbox.marker.unlink()
+    await asyncio.wait_for(task, 6)
+    assert status()["connected"] is False and status()["pid"] == os.getpid()
+
+asyncio.run(status_heartbeat())
 print("Slack listener fixture passed")
 PY
