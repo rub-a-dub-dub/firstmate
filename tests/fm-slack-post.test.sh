@@ -104,6 +104,14 @@ class PostingTest(unittest.TestCase):
     def reactions(self):
         return [payload for path, payload, _ in self.calls if path == "/api/reactions.add"]
 
+    def elapse_backoff(self):
+        queued, = self.spool.iterdir()
+        job = json.loads(queued.read_text())
+        self.assertGreater(job["not_before"], time.time())
+        job["not_before"] = 0
+        queued.write_text(json.dumps(job))
+        return job
+
     def test_off_and_secondmate_leave_state_untouched(self):
         self.command("drain")
         self.command("post", "update", "task:t", body="text", success=False)
@@ -206,6 +214,8 @@ class PostingTest(unittest.TestCase):
         pending, = self.spool.iterdir()
         self.assertEqual(stat.S_IMODE(pending.stat().st_mode), 0o600)
         self.command("drain")
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(self.elapse_backoff()["sent"], 1)
         self.command("drain")
         first, failed, retry, last = self.posts()
         self.assertEqual(failed, retry)
@@ -252,7 +262,9 @@ class PostingTest(unittest.TestCase):
     def test_terminal_slack_error_is_given_up_and_reported_by_status(self):
         self.enable()
         self.behaviors[1] = (200, {"ok": False, "error": "invalid_auth"})
-        self.command("post", "update", "task:ship", body="Started", success=False)
+        result = self.command("post", "update", "task:ship", body="Started", success=False)
+        self.assertIn("invalid_auth; failed, no longer queued", result.stderr)
+        self.assertNotIn("queued for retry", result.stderr)
         self.assertEqual(list(self.spool.iterdir()), [])
         self.assertEqual(self.command("status").stdout, "posting failing: invalid_auth\n")
         self.command("drain")
@@ -268,14 +280,30 @@ class PostingTest(unittest.TestCase):
         self.enable()
         self.behaviors.update({n: (503, {}) for n in range(1, 12)})
         self.command("post", "update", "task:ship", body="Started", success=False)
-        for _ in range(8):
-            self.command("drain", success=False)
-        queued, = self.spool.iterdir()
-        self.assertEqual(json.loads(queued.read_text())["attempts"], 9)
-        self.command("drain", success=False)
+        self.command("drain")
+        self.assertEqual(len(self.calls), 1)
+        for attempt in range(1, 10):
+            self.assertEqual(self.elapse_backoff()["attempts"], attempt)
+            result = self.command("drain", success=False)
+        self.assertIn("http_503; failed, no longer queued", result.stderr)
         self.assertEqual(list(self.spool.iterdir()), [])
         self.assertEqual(len(self.calls), 10)
         self.assertEqual(self.command("status").stdout, "posting failing: http_503\n")
+
+    def test_long_reply_keeps_posting_through_repeated_throttling(self):
+        self.enable()
+        self.message()
+        body = "\n\n".join(letter * 3500 for letter in "ABCDE")
+        self.behaviors.update({2: (429, {}), 4: (429, {})})
+        result = self.command("post", "reply", "1", body=body, success=False)
+        self.assertIn("http_429; queued for retry", result.stderr)
+        for throttles in range(2):
+            self.assertEqual(self.elapse_backoff()["attempts"], 0)
+            self.command("drain", success=throttles == 1)
+        self.assertEqual(len(self.posts()), 7)
+        self.assertEqual("".join(dict.fromkeys(p["text"] for p in self.posts())), body)
+        self.assertEqual([r["name"] for r in self.reactions()], ["white_check_mark"])
+        self.assertEqual(list(self.spool.iterdir()), [])
 
     def test_rate_limit_defers_the_job_instead_of_waiting_under_the_lock(self):
         self.enable()
@@ -285,7 +313,7 @@ class PostingTest(unittest.TestCase):
         queued, = self.spool.iterdir()
         job = json.loads(queued.read_text())
         self.assertGreater(job["not_before"], time.time() + 20)
-        self.assertEqual(job["attempts"], 1)
+        self.assertEqual(job.get("attempts", 0), 0)
         self.command("drain")
         self.assertLess(time.time() - start, 20)
         self.assertEqual(len(self.calls), 1)
@@ -346,6 +374,7 @@ class PostingTest(unittest.TestCase):
         self.behaviors[1] = (503, {})
         self.command("drain", success=False)
         self.assertEqual(len(list(self.spool.iterdir())), 1)
+        self.elapse_backoff()
         self.mirror.write_text("")
         self.mirror_entry(1, "captain", "half turn after the host restarted")
         self.command("drain")

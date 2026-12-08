@@ -21,9 +21,10 @@ status
 
 The private spool and thread map are changed under one lock. Each accepted
 part advances its job on disk. An ambiguous response may repeat a post on
-retry. A job is retried a bounded number of times, and is given up at once
-on a credential or channel refusal; a rate limit defers it to a later sweep
-rather than waiting under the lock. The helper never reads messages back from
+retry. A job is given up at once on a credential or channel refusal, and after
+a bounded number of attempts that made no progress; an accepted part resets
+that bound. Throttling only defers a job, to the point Slack named, without
+waiting under the lock. The helper never reads messages back from
 Slack. Jobs from a previous enable generation are discarded. The shared outbox
 log records attempts and jobs given up, without message bodies or credentials.
 FM_SLACK_TEST_API switches transport to an exact loopback HTTP origin with a
@@ -61,7 +62,7 @@ REACTIONS = {"eyes": "eyes", "check": "white_check_mark", "warning": "warning"}
 TERMINAL_ERRORS = {"invalid_auth", "token_revoked", "account_inactive",
                    "channel_not_found", "not_in_channel", "is_archived"}
 RETRY_LIMIT = 10
-RETRY_AFTER_CAP = 300
+RETRY_FLOOR = 30
 
 
 class Refusal(Exception):
@@ -74,6 +75,7 @@ class DeliveryError(Exception):
     def __init__(self, reason, retry_after=0):
         super().__init__(reason)
         self.retry_after = retry_after
+        self.queued = True
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -92,7 +94,7 @@ def read_json(path, default=None):
 
 def retry_delay(headers):
     value = (headers.get("Retry-After") or "").strip() if headers else ""
-    return min(int(value), RETRY_AFTER_CAP) if re.fullmatch(r"[0-9]{1,5}", value) else 0
+    return int(value) if re.fullmatch(r"[0-9]{1,5}", value) else 0
 
 
 def replace_json(path, value):
@@ -292,6 +294,7 @@ class Slack:
                     self.bind(target, parent)
             job["thread_ts"] = parent
             job["sent"] += 1
+            job["attempts"] = 0
             replace_json(path, job)
         if job["reaction"]:
             payload = {"channel": job["channel"], "timestamp": job["reaction_ts"],
@@ -373,15 +376,18 @@ class Slack:
 
     def defer(self, path, job, error):
         reason = str(error)
-        job["attempts"] = job.get("attempts", 0) + 1
-        if reason in TERMINAL_ERRORS or job["attempts"] >= RETRY_LIMIT:
+        throttled = reason == "http_429"
+        if not throttled:
+            job["attempts"] = job.get("attempts", 0) + 1
+        if reason in TERMINAL_ERRORS or job.get("attempts", 0) >= RETRY_LIMIT:
             self.record({"kind": "failed", "target": job["target"], "terminal": True,
                          "time": int(time.time()), "error": reason})
             path.unlink(missing_ok=True)
+            error.queued = False
             return False
-        job["not_before"] = time.time() + error.retry_after
+        job["not_before"] = time.time() + (error.retry_after or RETRY_FLOOR)
         replace_json(path, job)
-        return reason == "http_429"
+        return throttled
 
     def drain(self):
         pairing = self.pairing()
@@ -487,7 +493,8 @@ def main():
             else:
                 bridge.submit(args)
     except DeliveryError as error:
-        print(f"fm-slack-post: {error}; queued for retry", file=sys.stderr)
+        outcome = "queued for retry" if error.queued else "failed, no longer queued"
+        print(f"fm-slack-post: {error}; {outcome}", file=sys.stderr)
         return 1
     except Refusal as error:
         print(f"fm-slack-post: {error}", file=sys.stderr)
