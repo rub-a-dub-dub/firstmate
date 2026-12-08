@@ -5,7 +5,6 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 python3 -B - "$ROOT" <<'PY'
 import errno
-import json
 import os
 from pathlib import Path
 import pty
@@ -95,6 +94,7 @@ case "$1" in
     test -f "$FM_HOME/config/slack-bridge.enabled"
     test -s "$FM_HOME/state/slack/generation"
     test ! -e "$SLACK_TEST_FIXTURE/fail-arm"
+    printf '{"connected":true}\n' > "$FM_HOME/state/slack/status.json"
     ;;
   retire)
     test ! -e "$FM_HOME/config/slack-bridge.enabled"
@@ -145,7 +145,6 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     (fixture / "fail-arm").unlink()
     assert b"enabled" in attended(confirm_enable.copy(), "enable")
     assert marker.is_file() and generation.read_text() == "2\n"
-    (generation.parent / "status.json").write_text(json.dumps({"connected": True}))
     assert "listener: connected" in command("status")
     assert b"disable Slack before pairing" in attended([], "pair", rc=1)
     assert b"enabled" in attended(confirm_enable.copy(), "enable")
@@ -167,9 +166,14 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     (fixture / "fail-retire").touch()
     assert "could not retire" in command("disable", rc=1)
     assert not marker.exists() and binding.exists()
+    unretired = command("status")
+    assert "slack bridge: disabled" in unretired and "listener: connected" in unretired, unretired
+    print("ok - status shows a switch left off while the listener is still armed")
+
     (fixture / "fail-retire").unlink()
     assert "disabled" in command("disable")
     assert not marker.exists() and binding.exists()
+    assert not (generation.parent / "status.json").exists()
     assert "listener: stopped" in command("status")
     assert (fixture / "lifecycle").read_text().splitlines() == ["retire", "arm", "retire", "arm", "retire"]
     print("ok - enable advances the generation and disable removes the marker before retirement")

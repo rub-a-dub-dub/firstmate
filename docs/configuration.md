@@ -3297,6 +3297,9 @@ Each enable advances `state/slack/generation`, which prevents earlier saved mess
 Run `bin/fm-slack.sh disable` from any shell, including when Firstmate is stopped, to remove the marker before retiring the listener.
 The pairing and Keychain items stay available for the next attended enable.
 
+`bin/fm-slack.sh status` reports the switch and the listener separately.
+The listener line comes from `state/slack/status.json`, which the listener publishes and a confirmed retirement removes, so a disable whose retirement failed still shows the listener as connected.
+
 ## Trusted external process-event adapters (config/extensions.d)
 
 A home can explicitly enable a trusted external `process-event-adapter/1` package without adding package code to Firstmate.

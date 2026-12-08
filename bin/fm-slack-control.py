@@ -254,7 +254,7 @@ def pairing_candidate(tty, owner, app_token, bot_token):
                 if announced:
                     binding = pairing_channel(envelope, owner, challenge, team, bot)
                     if binding:
-                        return binding, deadline
+                        return binding
     except websocket.WebSocketTimeoutException:
         raise Refused("pairing window expired") from None
     except (OSError, websocket.WebSocketException):
@@ -267,23 +267,25 @@ class Bridge:
         self.marker = home / "config/slack-bridge.enabled"
         self.config = home / "config/slack-bridge.env"
         self.state = home / "state/slack"
+        self.listener_status = self.state / "status.json"
         self.switch_lock = self.state / "switch.lock"
         self.pair_lock = self.state / "pair.lock"
         self.listener = BIN / "fm-procevent-slack.sh"
 
     def listener_command(self, verb):
-        if verb == "retire" and not self.listener.is_file():
-            return
-        try:
-            result = subprocess.run(
-                [str(self.listener), verb], stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                timeout=30, check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            raise Refused(f"could not {verb} the Slack listener") from None
-        if result.returncode:
-            raise Refused(f"could not {verb} the Slack listener")
+        if verb != "retire" or self.listener.is_file():
+            try:
+                result = subprocess.run(
+                    [str(self.listener), verb], stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    timeout=30, check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                raise Refused(f"could not {verb} the Slack listener") from None
+            if result.returncode:
+                raise Refused(f"could not {verb} the Slack listener")
+        if verb == "retire":
+            self.listener_status.unlink(missing_ok=True)
 
     def pair(self):
         with terminal() as tty, control_lock(self.pair_lock):
@@ -301,9 +303,10 @@ class Bridge:
                 if not valid_token(account, value):
                     raise Refused(f"invalid Slack {account}")
                 tokens[account] = value
-            binding, deadline = pairing_candidate(tty, owner, tokens["app-token"], tokens["bot-token"])
+            binding = pairing_candidate(tty, owner, tokens["app-token"], tokens["bot-token"])
             target = ", ".join(binding.values())
-            if tty_line(tty, f"Pair {target}? Type pair to confirm: ", deadline=deadline) != "pair":
+            if tty_line(tty, f"Pair {target}? Type pair to confirm: ",
+                        deadline=time.monotonic() + PAIR_SECONDS) != "pair":
                 raise Refused("pairing cancelled")
             with control_lock(self.switch_lock):
                 self.config.parent.mkdir(parents=True, exist_ok=True)
@@ -356,19 +359,16 @@ class Bridge:
         print("slack bridge: disabled")
 
     def status(self):
-        enabled = os.path.lexists(self.marker)
-        print(f"slack bridge: {'enabled' if enabled else 'disabled'}")
+        print(f"slack bridge: {'enabled' if os.path.lexists(self.marker) else 'disabled'}")
         try:
-            binding = read_binding(self.config)
+            print("pairing: " + ", ".join(read_binding(self.config).values()))
         except Refused:
             print("pairing: missing or invalid")
-            return
-        print("pairing: " + ", ".join(binding.values()))
-        if not enabled:
+        try:
+            status = json.loads(self.listener_status.read_text())
+        except FileNotFoundError:
             print("listener: stopped")
             return
-        try:
-            status = json.loads((self.state / "status.json").read_text())
         except (OSError, ValueError):
             status = {}
         connected = isinstance(status, dict) and status.get("connected") is True
