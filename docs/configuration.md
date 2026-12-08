@@ -3279,6 +3279,7 @@ Run this once with the owner after the bridge lands, against the owner's relay:
 
 The Slack bridge is off by default and available only in the primary Firstmate home.
 It accepts direct messages from one paired Slack member in the existing workspace and sends replies under the dedicated Firstmate bot identity.
+Send `!help` in that direct message for the commands the listener answers itself, the `!` prefix that replaces `/` for Firstmate skills, and the controls that stay at the terminal; it answers those even when no session is reachable.
 
 1. In the workspace, create a dedicated Slack app with Socket Mode and the App Home Messages tab enabled.
 2. Create an app-level token with `connections:write` and subscribe to the `message.im` bot event.
