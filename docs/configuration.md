@@ -3279,7 +3279,7 @@ Run this once with the owner after the bridge lands, against the owner's relay:
 
 The Slack bridge is off by default and available only in the primary Firstmate home.
 It accepts direct messages from one paired Slack member in the existing workspace and sends replies under the dedicated Firstmate bot identity.
-Send `!help` in that direct message for the commands the listener answers itself, the `!` prefix that replaces `/` for Firstmate skills, and the controls that stay at the terminal; it answers those even when no session is reachable.
+Send `!help` in that direct message for the commands the listener answers itself, the `!` prefix that replaces `/` for Firstmate skills, and the controls that stay at the terminal; it answers those even when no session is reachable, unless the message also carries an image for the session, which makes it a session turn instead.
 The listener downloads images from accepted messages into the private `state/slack/images/` directory and includes their local paths in the collected message.
 It checks up to ten attachments per message and accepts PNG, JPEG, GIF, WebP, BMP, and TIFF images of up to 20 MB each; any other format is named in a notice instead.
 A transfer gets 15 seconds between reads and two minutes in total.
