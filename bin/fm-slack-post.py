@@ -22,11 +22,13 @@ status
 The private spool and thread map are changed under one lock. Each accepted
 part advances its job on disk. An ambiguous response may repeat a post on
 retry. A job is given up at once on a credential or channel refusal, and after
-a bounded number of attempts that made no progress; an accepted part resets
-that bound. Throttling only defers a job, to the point Slack named, without
-waiting under the lock. The helper never reads messages back from
-Slack. Jobs from a previous enable generation are discarded. The shared outbox
-log records attempts and jobs given up, without message bodies or credentials.
+a bounded number of attempts that made no progress; every retry waits out a
+floor, so that bound spans elapsed time rather than sweep cadence, and an
+accepted part resets it. Throttling only defers a job, to the point Slack
+named or that floor, without waiting under the lock. The helper never reads
+messages back from Slack. Jobs from a previous enable generation are
+discarded. The shared outbox log records attempts and jobs given up, without
+message bodies or credentials.
 FM_SLACK_TEST_API switches transport to an exact loopback HTTP origin with a
 synthetic bot credential.
 """
