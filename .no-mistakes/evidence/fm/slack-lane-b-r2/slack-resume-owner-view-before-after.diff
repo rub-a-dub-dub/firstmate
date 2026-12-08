@@ -1,0 +1,18 @@
+Owner-visible Slack DM, before the fix (<) vs after (>).
+Only the already-waked pre-sleep turn changes; timestamps differ per run.
+
+4,5c4
+<   Firstmate APP   I did not run these messages sent from 2026-12-08T01:20:33-08:00 to 2026-12-08T01:20:44-08:00. Resend any you still need.
+<   Firstmate APP   • `ship the release`
+---
+>   Firstmate APP   I did not run these messages sent from 2026-12-08T01:19:55-08:00 to 2026-12-08T01:19:55-08:00. Resend any you still need.
+7d5
+<       ⚠  bot reaction 'warning' on “ship the release”
+10c8
+<   exit 1
+---
+>   exit 0
+22c20
+<   Firstmate APP   I did not run these messages sent from 2026-12-08T01:18:59-08:00 to 2026-12-08T01:18:59-08:00. Resend any you still need.
+---
+>   Firstmate APP   I did not run these messages sent from 2026-12-08T01:18:10-08:00 to 2026-12-08T01:18:10-08:00. Resend any you still need.

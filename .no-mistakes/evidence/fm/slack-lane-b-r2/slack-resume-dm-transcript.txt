@@ -1,0 +1,72 @@
+==============================================================================
+CASE 1  the owner DMs while the Mac is awake and the session is busy
+==============================================================================
+
+  Owner           ship the release
+      👀  bot reaction 'eyes' on “ship the release”
+      -> session waked, turn sits in its queue until the next pause (1 doorbell)
+
+--- the Mac sleeps for 30 minutes with that turn still queued ---
+
+      socket dropped; on resume the listener fences everything older than the interruption
+
+--- the Mac wakes, the listener reconnects ---
+
+  Owner           deploy it while I am out      (sent from the phone during the sleep)
+  Firstmate APP   I did not run these messages sent from 2026-12-08T01:19:55-08:00 to 2026-12-08T01:19:55-08:00. Resend any you still need.
+  Firstmate APP   • `deploy it while I am out`
+      ⚠  bot reaction 'warning' on “deploy it while I am out”
+
+==============================================================================
+CASE 2  what the session receives when it next pauses
+==============================================================================
+
+  $ fm-slack-listen.py read 1     (the pre-sleep, already-waked turn)
+  exit 0
+  {
+    "slack_event_id": "EvpreSleep",
+    "slack_ts": "1796721584.779261",
+    "channel": "D123",
+    "thread_ts": "1796721584.779261",
+    "user": "U123",
+    "text": "ship the release",
+    "n": 1,
+    "generation": 1,
+    "saved_at": 1796721584.779784,
+    "state": "read",
+    "refuse_reason": null,
+    "bound_kind": null,
+    "bound_id": null
+  }
+
+  $ fm-slack-listen.py read 2     (the turn from the sleep window)
+  exit 1   fm-slack-listen: Slack message is unavailable or was already read.
+
+==============================================================================
+CASE 3  no Firstmate session is running
+==============================================================================
+
+  Owner           status?
+  Firstmate APP   No Firstmate session is running. Start Firstmate and send this again.
+      ⚠  bot reaction 'warning' on “status?”
+      -> immediate reply and the warning reaction; a later resend notice adds nothing (0 new post)
+
+==============================================================================
+CASE 4  the session exists but is unreachable
+==============================================================================
+
+  Owner           try this
+  Firstmate APP   The Firstmate session is unreachable. Send this again when Firstmate is ready.
+      ⚠  bot reaction 'warning' on “try this”
+      -> immediate reply and the warning reaction; a later resend notice adds nothing (0 new post)
+
+==============================================================================
+CASE 5  the collecting session refuses the turn it was handed
+==============================================================================
+
+  Owner           answer me soon      (the session only pauses long after it was sent)
+  $ fm-slack-listen.py read 5
+  exit 1   fm-slack-listen: Slack message refused (expired).
+  Firstmate APP   I did not run these messages sent from 2026-12-08T01:18:10-08:00 to 2026-12-08T01:18:10-08:00. Resend any you still need.
+  Firstmate APP   • `answer me soon`
+      ⚠  bot reaction 'warning' on “answer me soon”
