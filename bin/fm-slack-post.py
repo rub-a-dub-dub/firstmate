@@ -280,11 +280,13 @@ class Slack:
         source = self.home / "state" / ".host-mirror.jsonl"
         try:
             raw = source.read_text(encoding="utf-8")
+            if raw and not raw.endswith("\n"):
+                raise Refusal("host dialog mirror has an incomplete record")
+            entries = [json.loads(line) for line in raw.split("\n") if line]
         except FileNotFoundError:
             return []
-        if raw and not raw.endswith("\n"):
-            raise Refusal("host dialog mirror has an incomplete record")
-        entries = [json.loads(line) for line in raw.split("\n") if line]
+        except ValueError:
+            raise Refusal("host dialog mirror has an invalid record") from None
         previous = 0
         for entry in entries:
             seq = entry.get("seq")
@@ -310,14 +312,14 @@ class Slack:
             return
         entries = self.mirror_entries()
         head = entries[-1]["seq"] if entries else 0
-        if marker["generation"] != generation or head < marker["after"]:
+        if marker["generation"] != generation:
             # After bridge re-enable, resume mirroring at the current dialog
             # head, rather than revealing turns typed while Slack was off.
             replace_json(self.mirror, {"id": uuid4().hex, "after": head,
                                        "generation": generation})
             return
         prompt = None
-        after = marker["after"]
+        after = min(marker["after"], head)
         for entry in entries:
             if entry["seq"] <= after:
                 continue

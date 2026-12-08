@@ -287,6 +287,23 @@ class PostingTest(unittest.TestCase):
         post, = self.posts()
         self.assertEqual(post["text"], "*Terminal*\nterminal question\n\n*Firstmate*\nterminal answer")
 
+    def test_queued_mirror_turn_is_retried_after_the_host_recreates_its_mirror(self):
+        self.enable()
+        self.command("mirror", "on")
+        self.mirror_entry(1, "captain", "terminal question", identifier="turn-1")
+        self.mirror_entry(2, "main", "terminal answer", identifier="turn-1")
+        self.behaviors[1] = (503, {})
+        self.command("drain", success=False)
+        self.assertEqual(len(list(self.spool.iterdir())), 1)
+        self.mirror.write_text("")
+        self.mirror_entry(1, "captain", "half turn after the host restarted")
+        self.command("drain")
+        posts = self.posts()
+        self.assertEqual(len(posts), 2)
+        self.assertEqual(posts[-1]["text"],
+                         "*Terminal*\nterminal question\n\n*Firstmate*\nterminal answer")
+        self.assertEqual(list(self.spool.iterdir()), [])
+
     def test_mirror_retry_is_discarded_after_toggle_off(self):
         self.enable()
         self.command("mirror", "on")
