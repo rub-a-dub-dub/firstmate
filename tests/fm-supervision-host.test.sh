@@ -767,6 +767,8 @@ test_slack_wake_queued_before_the_close_reaches_main() {
   wait_until 600 host_exited "$home" || fail "Slack queued: the away host never handed the wake to main"
   expect_code 0 "$(cat "$home/host.rc")" "the queued Slack hand-back must exit 0"
   [ "$(engine_calls "$home")" -eq 0 ] || fail "Slack queued: the away engine took the Slack row"
+  assert_grep 'check: slack-message 42 (thread 1733)' "$home/host.out" \
+    "the watcher must ring main with the Slack payload it surfaced"
   assert_re $'pass-through\taway\tmain-only\t' "$home/state/.supervision-host.log" \
     "the ledger must record the away routing decision for a pre-queued row"
   assert_grep 'check: slack-message 42 (thread 1733)' "$home/state/.wake-queue" \
