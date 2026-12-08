@@ -1,0 +1,759 @@
+#!/usr/bin/env python3
+"""Primary-home Slack Socket Mode listener and read-once inbox.
+
+fm-procevent-slack.sh owns startup and one machine-wide source per Slack app.
+python3 -I fm-slack-listen.py read N prints one private record as JSON.
+The listener requires Python 3.10+ and websockets 15+ on its Python path.
+All sends and reactions go through fm-slack.sh. Slack text and credentials
+never appear in a wake, the process-event output, or a process argument.
+"""
+
+import asyncio
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.error import HTTPError
+from urllib.parse import urlencode, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+
+BIN = Path(__file__).resolve().parent
+MAX_AGE = 90
+POLL = 2
+# Slack's wire timestamps are decimal strings. Keep their precision for replay
+# identity and comparisons across a connection or enable boundary.
+TIMESTAMP = re.compile(r"[1-9][0-9]{0,11}\.[0-9]{6}")
+IDS = {
+    "SLACK_WORKSPACE_ID": re.compile(r"T[A-Z0-9]{1,31}"),
+    "SLACK_APP_ID": re.compile(r"A[A-Z0-9]{1,31}"),
+    "SLACK_OWNER_USER_ID": re.compile(r"[UW][A-Z0-9]{1,31}"),
+    "SLACK_DM_CHANNEL_ID": re.compile(r"D[A-Z0-9]{1,31}"),
+}
+EVENT_ID = re.compile(r"Ev[A-Za-z0-9]{1,80}")
+NUMBER = re.compile(r"[1-9][0-9]{0,17}")
+LINK = re.compile(r"<((?:https?://|mailto:|tel:)[^<>|\s]+)(?:\|[^<>]*)?>")
+ENTITIES = {"&amp;": "&", "&lt;": "<", "&gt;": ">"}
+
+
+class Refused(Exception):
+    """Expected, safe-to-display local refusal."""
+
+
+class Disconnected(Exception):
+    """The socket can no longer safely admit a new turn."""
+
+
+class SlackError(Exception):
+    """Report a generic transport diagnostic without Slack response bytes."""
+
+
+class RateLimited(SlackError):
+    def __init__(self, seconds):
+        super().__init__("Slack rate limit reached.")
+        self.seconds = seconds
+
+
+def now():
+    return Decimal(time.time_ns()).scaleb(-9)
+
+
+@dataclass(frozen=True)
+class Pairing:
+    workspace: str
+    app: str
+    owner: str
+    dm: str
+
+    @classmethod
+    def load(cls, path):
+        values = {}
+        for line in path.read_text().splitlines():
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            name, sep, value = line.partition("=")
+            # Accept quoted bare ids from terminal pairing as well as bare ids.
+            if len(value) >= 2 and value[0] in "\"'" and value[-1] == value[0]:
+                value = value[1:-1]
+            if not sep or name not in IDS or name in values or not IDS[name].fullmatch(value):
+                raise Refused("Invalid Slack pairing config.")
+            values[name] = value
+        if values.keys() != IDS.keys():
+            raise Refused("Incomplete Slack pairing config.")
+        return cls(*(values[key] for key in IDS))
+
+    def envelope_message(self, envelope):
+        payload = envelope.get("payload")
+        if not isinstance(payload, dict) or envelope.get("type") != "events_api":
+            return None
+        event_id = payload.get("event_id")
+        if (payload.get("type") != "event_callback"
+                or payload.get("team_id") != self.workspace
+                or payload.get("api_app_id") != self.app
+                or payload.get("is_ext_shared_channel")
+                or not isinstance(event_id, str) or not EVENT_ID.fullmatch(event_id)):
+            return None
+        event = payload.get("event")
+        if (not isinstance(event, dict) or event.get("channel") != self.dm
+                or event.get("channel_type") != "im"
+                or event.get("team", self.workspace) != self.workspace
+                or event.get("source_team", self.workspace) != self.workspace):
+            return None
+        return self.message(event, event_id)
+
+    def message(self, event, event_id=None):
+        # History omits channel and channel_type. Its caller makes the query
+        # against the pinned DM with the workspace-checked bot credential.
+        if event.get("type") != "message" or event.get("user") != self.owner:
+            return None
+        if any(key in event for key in ("subtype", "bot_id", "bot_profile", "app_id", "edited",
+                                        "hidden", "message", "previous_message")):
+            return None
+        ts, text = event.get("ts"), event.get("text")
+        thread = event.get("thread_ts", ts)
+        if (not isinstance(ts, str) or not TIMESTAMP.fullmatch(ts)
+                or not isinstance(thread, str) or not TIMESTAMP.fullmatch(thread)
+                or Decimal(thread) > Decimal(ts) or not isinstance(text, str) or not text.strip()):
+            return None
+        return {
+            "slack_event_id": event_id,
+            "slack_ts": ts,
+            "channel": self.dm,
+            "thread_ts": thread,
+            "user": self.owner,
+            "text": re.sub(r"&(?:amp|lt|gt);", lambda match: ENTITIES[match[0]], LINK.sub(r"\1", text)),
+        }
+
+
+def read_json(path, default=None):
+    try:
+        return json.loads(path.read_text())
+    except FileNotFoundError:
+        return default
+
+
+def atomic_write(path, payload):
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + ".")
+    try:
+        with os.fdopen(fd, "w") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(name, path)
+        with directory_fd(path.parent) as directory:
+            os.fsync(directory)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def write_json(path, value):
+    atomic_write(path, json.dumps(value, ensure_ascii=True, separators=(",", ":")) + "\n")
+
+
+@contextmanager
+def directory_fd(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def private_directory(path):
+    path.mkdir(mode=0o700, exist_ok=True)
+    metadata = path.lstat()
+    if not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != os.getuid() or metadata.st_mode & 0o077:
+        raise Refused("Slack state directory must be private.")
+
+
+class Inbox:
+    def __init__(self, home, config, state):
+        if os.path.lexists(home / ".fm-secondmate-home"):
+            raise Refused("Slack is available in the primary home only.")
+        self.pair_path = config / "slack-bridge.env"
+        self.marker = config / "slack-bridge.enabled"
+        self.root = state / "slack"
+        self.messages = self.root / "inbox"
+        self.status_path = self.root / "status.json"
+        self.binding = self.root / "threads.json"
+        self.sequence = self.root / "next-id"
+        self.generation = self.root / "generation"
+
+    def enabled(self):
+        try:
+            before = self.marker.lstat()
+            if not stat.S_ISREG(before.st_mode):
+                return None
+            generation = self.generation.read_text().strip()
+            after = self.marker.lstat()
+        except FileNotFoundError:
+            return None
+        if not NUMBER.fullmatch(generation) or before != after:
+            return None
+        return int(generation), Decimal(before.st_mtime_ns).scaleb(-9)
+
+    @contextmanager
+    def locked(self):
+        with directory_fd(self.messages) as fd:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+
+    def prepare(self):
+        with suppress(FileExistsError):
+            self.root.parent.mkdir(parents=True, mode=0o700)
+        private_directory(self.root)
+        private_directory(self.messages)
+
+    def records(self):
+        for path in self.messages.glob("*.json"):
+            if NUMBER.fullmatch(path.stem):
+                yield read_json(path)
+
+    def put(self, record):
+        write_json(self.messages / f"{record['n']}.json", record)
+
+    def save(self, message, enable, reason):
+        # One listener owns admission; the directory lock serializes saves and
+        # collect/refusal across processes. A reserved number may be skipped.
+        with self.locked():
+            if self.enabled() != enable:
+                return None
+            try:
+                next_id = self.sequence.read_text().strip()
+            except FileNotFoundError:
+                next_id = "1"
+            if not NUMBER.fullmatch(next_id):
+                raise Refused("Invalid Slack message sequence.")
+            number = int(next_id)
+            if os.path.lexists(self.messages / f"{number}.json"):
+                raise Refused("Slack message sequence overlaps an existing record.")
+            atomic_write(self.sequence, str(number + 1) + "\n")
+            bindings = read_json(self.binding, {})
+            matches = [key.split(":", 1) for key, thread in bindings.items()
+                       if key.startswith(("task:", "decision:")) and thread == message["thread_ts"]]
+            kind, bound_id = matches[0] if len(matches) == 1 else (None, None)
+            record = {
+                **message,
+                "n": number,
+                "generation": enable[0],
+                "saved_at": float(now()),
+                "state": "refused" if reason else "saved",
+                "refuse_reason": reason,
+                "bound_kind": kind,
+                "bound_id": bound_id,
+            }
+            self.put(record)
+            return record
+
+    def get(self, number):
+        return read_json(self.messages / f"{number}.json")
+
+    def change(self, number, expected, state, reason=None):
+        with self.locked():
+            record = self.get(number)
+            if record["state"] != expected:
+                return False
+            record.update(state=state, refuse_reason=reason)
+            self.put(record)
+            return True
+
+    @staticmethod
+    def uncollectable(record, enabled):
+        sent = Decimal(record["slack_ts"])
+        if record["generation"] != enabled[0] or sent < enabled[1]:
+            return "previous-enable"
+        if not 0 <= now() - sent <= MAX_AGE:
+            return "expired"
+        return None
+
+    def can_wake(self, number):
+        enabled = self.enabled()
+        record = self.get(number) if enabled else None
+        return (record and record["state"] == "saved" and not self.uncollectable(record, enabled)
+                and self.enabled() == enabled)
+
+    def collect(self, number):
+        if not self.enabled():
+            raise Refused("Slack is switched off.")
+        with self.locked():
+            enabled = self.enabled()
+            if not enabled:
+                raise Refused("Slack is switched off.")
+            record = self.get(number)
+            if not record or record["state"] != "saved":
+                raise Refused("Slack message is unavailable or was already read.")
+            reason = self.uncollectable(record, enabled)
+            if self.enabled() != enabled:
+                raise Refused("Slack switched off during collection.")
+            record.update(state="refused" if reason else "read", refuse_reason=reason)
+            self.put(record)
+            if reason:
+                raise Refused(f"Slack message refused ({reason}).")
+            if self.enabled() != enabled:
+                raise Refused("Slack switched off during collection.")
+            return record
+
+    def status(self, *, connected, last, error):
+        write_json(self.status_path, {
+            "connected": connected,
+            "last_event_at": float(last) if last else None,
+            "last_error": error,
+        })
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+class Slack:
+    def __init__(self, app_token, bot_token):
+        self.app_token = app_token
+        self.bot_token = bot_token
+
+    def request(self, method, arguments, *, app=False):
+        request = Request("https://slack.com/api/" + method, data=urlencode(arguments).encode(),
+                          headers={"Authorization": "Bearer " + (self.app_token if app else self.bot_token)})
+        try:
+            with build_opener(NoRedirect).open(request, timeout=10) as response:
+                result = json.loads(response.read(4 * 1024 * 1024))
+            if isinstance(result, dict) and result.get("ok") is True:
+                return result
+        except HTTPError as error:
+            with error:
+                if error.code == 429:
+                    delay = error.headers.get("Retry-After", "")
+                    raise RateLimited(max(1, int(delay)) if delay.isdecimal() else 30) from None
+        except (OSError, ValueError):
+            pass
+        raise SlackError(f"Slack {method} failed.")
+
+    async def open(self, pairing):
+        auth = await asyncio.to_thread(self.request, "auth.test", {})
+        if auth.get("team_id") != pairing.workspace or not auth.get("bot_id"):
+            raise SlackError("Slack bot credential does not match the paired workspace.")
+        result = await asyncio.to_thread(self.request, "apps.connections.open", {}, app=True)
+        url = result.get("url")
+        if isinstance(url, str):
+            parts = urlsplit(url)
+            if parts.scheme == "wss" and parts.hostname and parts.hostname.endswith(".slack.com") \
+                    and not parts.username and not parts.password and parts.port in (None, 443):
+                return url
+        raise SlackError("Slack returned an invalid Socket Mode URL.")
+
+    async def pages(self, method, arguments):
+        cursor = ""
+        seen = set()
+        while True:
+            try:
+                page = await asyncio.to_thread(self.request, method, {**arguments, "cursor": cursor, "limit": 200})
+            except RateLimited as error:
+                await asyncio.sleep(error.seconds)
+                continue
+            yield from_page(page)
+            next_cursor = page.get("response_metadata", {}).get("next_cursor", "")
+            if not next_cursor:
+                if page.get("has_more"):
+                    raise SlackError(f"Slack {method} did not return a continuation cursor.")
+                return
+            if not isinstance(next_cursor, str) or next_cursor in seen:
+                raise SlackError(f"Slack {method} repeated its continuation cursor.")
+            seen.add(next_cursor)
+            cursor = next_cursor
+
+    async def missed(self, pairing, start, end):
+        # replies on an older root can be new. History carries latest_reply
+        # on the root; query replies only for roots with activity in the gap.
+        async for page in self.pages("conversations.history", {"channel": pairing.dm}):
+            for event in page:
+                root = event.get("ts")
+                if not isinstance(root, str) or not TIMESTAMP.fullmatch(root) or Decimal(root) >= end:
+                    continue
+                if in_window(root, start, end):
+                    yield event
+                latest_reply = event.get("latest_reply")
+                if in_window(latest_reply, start, None) or (not latest_reply and event.get("reply_count")):
+                    args = {"channel": pairing.dm, "ts": root, "oldest": str(start), "latest": str(end)}
+                    async for replies in self.pages("conversations.replies", args):
+                        for reply in replies:
+                            if reply.get("ts") != root and in_window(reply.get("ts"), start, end):
+                                yield reply
+
+
+def from_page(page):
+    messages = page.get("messages")
+    if not isinstance(messages, list) or not all(isinstance(message, dict) for message in messages):
+        raise SlackError("Slack returned invalid conversation history.")
+    return messages
+
+
+def in_window(value, start, end):
+    return (isinstance(value, str) and TIMESTAMP.fullmatch(value)
+            and Decimal(value) >= start and (end is None or Decimal(value) < end))
+
+
+async def command(script, *args, body=None):
+    executable = (sys.executable, "-I", str(BIN / script)) if script.endswith(".py") else (str(BIN / script),)
+    process = await asyncio.create_subprocess_exec(
+        *executable, *args, stdin=asyncio.subprocess.PIPE if body is not None else asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        output, _ = await asyncio.wait_for(process.communicate(None if body is None else body.encode()), 12)
+    except (asyncio.CancelledError, asyncio.TimeoutError):
+        with suppress(ProcessLookupError):
+            process.kill()
+        await process.wait()
+        raise
+    return output if process.returncode == 0 else None
+
+
+class Bridge:
+    def __init__(self, inbox, pairing, enable, slack, call=command, clock=now):
+        self.inbox = inbox
+        self.pairing = pairing
+        self.enable = enable
+        self.slack = slack
+        self.call = call
+        self.clock = clock
+        # The process-event runner guarantees one saving process for this app.
+        self.event_ids = set()
+        self.message_ids = set()
+        for record in inbox.records():
+            self.remember(record)
+        status = read_json(inbox.status_path, {})
+        last = status.get("last_event_at")
+        self.last = Decimal(str(last)) if isinstance(last, (int, float)) else None
+
+    def remember(self, record):
+        if record["slack_event_id"]:
+            self.event_ids.add(record["slack_event_id"])
+        self.message_ids.add((record["channel"], record["slack_ts"]))
+
+    def enabled(self):
+        return self.inbox.enabled() == self.enable
+
+    def save(self, message, reason=None):
+        if (message["slack_event_id"] in self.event_ids
+                or (message["channel"], message["slack_ts"]) in self.message_ids):
+            return None
+        record = self.inbox.save(message, self.enable, reason)
+        if record:
+            self.remember(record)
+        return record
+
+    async def effects(self, *args, body=None):
+        if not self.enabled():
+            return False
+        try:
+            return await self.call("fm-slack.sh", *args, body=body) is not None
+        except (OSError, asyncio.TimeoutError):
+            return False
+
+    async def readiness(self):
+        try:
+            response = await self.call("fm-inbox.sh", "ready")
+            ready = json.loads(response or "{}")
+            if ready.get("schema") == "fm-primary-ready.v1":
+                if ready["lock"]["state"] in ("free", "stale"):
+                    return "no-session"
+                if ready["lock"]["state"] == "held" and ready.get("can_receive") is True:
+                    return "ready"
+        except (KeyError, OSError, ValueError, asyncio.TimeoutError):
+            pass
+        return "unreachable"
+
+    async def admit(self, socket, envelope, fence, queue):
+        envelope_id = envelope.get("envelope_id")
+        if not isinstance(envelope_id, str) or not envelope_id:
+            return
+        message = self.pairing.envelope_message(envelope)
+        record = None
+        if message and self.enabled():
+            sent = Decimal(message["slack_ts"])
+            observed = now()
+            if self.enable[1] <= sent <= observed:
+                late = sent < fence or observed - sent > MAX_AGE
+                record = self.save(message, "offline-unreported" if late else None)
+        # Any failed save raises before this line, leaving Slack free to retry.
+        await socket.send(json.dumps({"envelope_id": envelope_id}))
+        if record and record["state"] == "saved":
+            queue.put_nowait(record)
+
+    async def deliver(self, record):
+        if not self.enabled():
+            return
+        number = str(record["n"])
+        if now() - Decimal(record["slack_ts"]) > MAX_AGE:
+            self.inbox.change(number, "saved", "refused", "offline-unreported")
+            return
+        ready = await self.readiness()
+        if not self.enabled():
+            return
+        if now() - Decimal(record["slack_ts"]) > MAX_AGE:
+            self.inbox.change(number, "saved", "refused", "offline-unreported")
+            return
+        local = record["text"].strip()
+        terminal_control = local.split(maxsplit=1)[0] in ("!clear", "!compact", "!model")
+        if terminal_control or local in ("!help", "!status", "!mirror on", "!mirror off"):
+            if not self.inbox.change(number, "saved", "read"):
+                return
+            await self.effects("react", number, "eyes")
+            text = ("That command is available at the terminal." if terminal_control
+                    else await self.local_reply(local, ready))
+            await self.effects("post", "reply", number, body=text)
+            return
+        if ready != "ready":
+            if self.inbox.change(number, "saved", "refused", ready):
+                await self.unavailable(number, ready)
+            return
+        await self.effects("react", number, "eyes")
+        try:
+            wake = await self.call("fm-procevent-slack.sh", "wake", number)
+        except (OSError, asyncio.TimeoutError):
+            wake = None
+        if wake is None and self.inbox.change(number, "saved", "refused", "unreachable"):
+            await self.unavailable(number, "unreachable")
+
+    async def unavailable(self, number, reason):
+        text = ("No Firstmate session is running. Start Firstmate and send this again."
+                if reason == "no-session" else
+                "The Firstmate session is unreachable. Send this again when Firstmate is ready.")
+        await self.effects("post", "reply", number, body=text)
+        await self.effects("react", number, "warning")
+
+    async def local_reply(self, text, ready):
+        if text == "!help":
+            return ("Use !status, !help, or !mirror on/off. For Firstmate skills, use ! in place of / "
+                    "(for example, !bearings). Harness controls such as clearing the session or changing "
+                    "the model are available at the terminal.")
+        if text == "!status":
+            pending = sum(record["state"] == "saved" and not self.inbox.uncollectable(record, self.enable)
+                          for record in self.inbox.records())
+            session = {"ready": "running", "no-session": "not running", "unreachable": "unreachable"}[ready]
+            mirror = "on" if (self.inbox.root / "mirror").exists() else "off"
+            return f"Firstmate session: {session}. Pending Slack messages: {pending}. Mirror: {mirror}."
+        mode = text.split()[-1]
+        if await self.effects("mirror", mode):
+            return f"Mirror is {mode}."
+        return "Could not change the mirror setting."
+
+    def refuse_uncollected(self, fence):
+        for record in list(self.inbox.records()):
+            if record["generation"] == self.enable[0] and record["state"] == "saved" \
+                    and Decimal(record["slack_ts"]) < fence:
+                self.inbox.change(record["n"], "saved", "refused", "offline-unreported")
+
+    async def recover(self, fence):
+        # Include a small overlap behind the last observed connection. A
+        # server retry and history may name the same Slack message differently.
+        start = max(self.enable[1], self.last - MAX_AGE) if self.last else self.enable[1]
+        async for event in self.slack.missed(self.pairing, start, fence):
+            if not self.enabled():
+                return
+            if not in_window(event.get("ts"), start, fence):
+                continue
+            message = self.pairing.message(event)
+            if message:
+                self.save(message, "offline-unreported")
+
+    async def report_missed(self):
+        missed = sorted((record for record in self.inbox.records()
+                         if record["generation"] == self.enable[0]
+                         and record["refuse_reason"] == "offline-unreported"),
+                        key=lambda record: Decimal(record["slack_ts"]))
+        if not missed:
+            return
+        first, last = (datetime.fromtimestamp(float(record["slack_ts"])).astimezone().isoformat(timespec="seconds")
+                       for record in (missed[0], missed[-1]))
+        lines = [f"I did not run these messages sent from {first} to {last}. Resend any you still need."]
+        # Limit copied text per line. Render excerpts as Slack literal code
+        # to avoid mentions/unfurls or treating old Slack markup as instructions.
+        lines.extend(f"• `{record['text'][:240].replace(chr(96), '′').replace(chr(10), ' ')}`"
+                     for record in missed)
+        if await self.effects("post", "reply", str(missed[-1]["n"]), body="\n".join(lines)):
+            for record in missed:
+                self.inbox.change(record["n"], "refused", "refused", "offline")
+
+    async def process(self, queue):
+        while True:
+            await self.deliver(await queue.get())
+
+    async def maintenance(self, fence):
+        while self.enabled() and not self.recovered:
+            try:
+                await self.recover(fence)
+            except SlackError as error:
+                # A Web API outage must not stop Socket Mode admissions or
+                # advance the catch-up checkpoint past any unexamined time.
+                self.inbox.status(connected=True, last=self.last, error=str(error))
+                await asyncio.sleep(30)
+            else:
+                self.recovered = True
+        while self.enabled():
+            await self.report_missed()
+            await asyncio.sleep(5)
+
+    async def drain_outbox(self):
+        while self.enabled():
+            try:
+                await self.call("fm-slack-post.py", "drain")
+            except (OSError, asyncio.TimeoutError):
+                pass
+            await asyncio.sleep(5)
+
+    async def run_socket(self, socket):
+        hello = json.loads(await asyncio.wait_for(socket.recv(), 10))
+        info = hello.get("connection_info") if isinstance(hello, dict) else None
+        if not isinstance(info, dict) or hello.get("type") != "hello" or info.get("app_id") != self.pairing.app:
+            raise SlackError("Slack socket does not match the paired app.")
+        fence = last_poll = self.clock()
+        last_tick = time.monotonic()
+        self.refuse_uncollected(fence)
+        self.inbox.status(connected=True, last=self.last, error=None)
+        self.recovered = False
+        queue = asyncio.Queue()
+        tasks = [asyncio.create_task(work) for work in
+                 (self.process(queue), self.maintenance(fence), self.drain_outbox())]
+        last_write = fence
+        try:
+            while self.enabled():
+                for task in tasks:
+                    if task.done():
+                        task.result()
+                try:
+                    frame = await asyncio.wait_for(socket.recv(), POLL)
+                except asyncio.TimeoutError:
+                    frame = None
+                observed, tick = self.clock(), time.monotonic()
+                wall_elapsed = float(observed - last_poll)
+                if not 0 <= wall_elapsed < 3 * POLL or abs(wall_elapsed - (tick - last_tick)) > 0.5:
+                    # Sleep may leave an apparently open socket and buffered
+                    # deliveries. Reconnect before admitting any of them.
+                    raise Disconnected("Slack listener resumed after an interruption.")
+                last_poll, last_tick = observed, tick
+                if frame is not None:
+                    envelope = json.loads(frame)
+                    if not isinstance(envelope, dict):
+                        continue
+                    if envelope.get("type") == "disconnect":
+                        raise Disconnected("Slack requested a reconnect.")
+                    await self.admit(socket, envelope, fence, queue)
+                if self.recovered and observed - last_write >= 10:
+                    self.last = max(self.last or fence, observed)
+                    self.inbox.status(connected=True, last=self.last, error=None)
+                    last_write = observed
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def run(self, connect, socket_error):
+        try:
+            while self.enabled():
+                try:
+                    url = await self.slack.open(self.pairing)
+                    if not self.enabled():
+                        break
+                    async with connect(url, ping_interval=10, ping_timeout=10,
+                                       open_timeout=10, close_timeout=2) as socket:
+                        await self.run_socket(socket)
+                except (OSError, ValueError, Disconnected, SlackError, asyncio.TimeoutError, socket_error) as error:
+                    detail = (str(error) if isinstance(error, (Disconnected, SlackError))
+                              else "Slack connection interrupted.")
+                    self.inbox.status(connected=False, last=self.last, error=detail)
+                    await asyncio.sleep(error.seconds if isinstance(error, RateLimited) else POLL)
+        finally:
+            self.inbox.status(connected=False, last=self.last, error=None)
+
+
+def keychain(account, prefix):
+    try:
+        result = subprocess.run(
+            ["/usr/bin/security", "find-generic-password", "-s", "firstmate-slack", "-a", account, "-w"],
+            capture_output=True, text=True, check=True, timeout=8, stdin=subprocess.DEVNULL,
+        )
+        token = result.stdout.removesuffix("\n")
+        if token.startswith(prefix) and re.fullmatch(r"[A-Za-z0-9-]+", token):
+            return token
+    except (OSError, subprocess.SubprocessError):
+        pass
+    raise Refused(f"Slack {account} is unavailable in Keychain.")
+
+
+def socket_client():
+    try:
+        from websockets.asyncio.client import connect
+        from websockets.exceptions import WebSocketException
+    except ImportError as error:
+        raise Refused("The Slack listener requires websockets 15 or newer for Python.") from error
+
+    return connect, WebSocketException
+
+
+async def listen(bridge, connect, socket_error):
+    loop = asyncio.get_running_loop()
+    task = asyncio.current_task()
+    for stop in (signal.SIGHUP, signal.SIGTERM):
+        loop.add_signal_handler(stop, task.cancel)
+    with suppress(asyncio.CancelledError):
+        await bridge.run(connect, socket_error)
+
+
+def main(argv):
+    if argv in (["--help"], ["-h"]):
+        print(__doc__)
+        return 0
+    home = Path(os.environ.get("FM_HOME", BIN.parent))
+    inbox = Inbox(home, Path(os.environ.get("FM_CONFIG_OVERRIDE", home / "config")),
+                  Path(os.environ.get("FM_STATE_OVERRIDE", home / "state")))
+    if len(argv) == 2 and argv[0] == "read" and NUMBER.fullmatch(argv[1]):
+        print(json.dumps(inbox.collect(argv[1]), ensure_ascii=True))
+        return 0
+    if len(argv) == 2 and argv[0] == "can-wake" and NUMBER.fullmatch(argv[1]):
+        return 0 if inbox.can_wake(argv[1]) else 1
+    if argv in (["source-id"], ["source-id", "--enabled"]):
+        if len(argv) == 2:
+            if not inbox.enabled():
+                raise Refused("Slack is switched off.")
+            socket_client()
+        print("slack-" + Pairing.load(inbox.pair_path).app)
+        return 0
+    if len(argv) == 2 and argv[0] == "listen":
+        if os.environ.get("FM_PROCEVENT_IN_RUNNER") != "1":
+            raise Refused("Start Slack through its process-event adapter.")
+        enable = inbox.enabled()
+        if not enable:
+            return 75
+        pairing = Pairing.load(inbox.pair_path)
+        if argv[1] != "slack-" + pairing.app:
+            raise Refused("Slack source no longer matches the paired app.")
+        connect, socket_error = socket_client()
+        inbox.prepare()
+        slack = Slack(keychain("app-token", "xapp-"), keychain("bot-token", "xoxb-"))
+        asyncio.run(listen(Bridge(inbox, pairing, enable, slack), connect, socket_error))
+        return 75
+    raise Refused("Usage: fm-slack-listen.py read <n> | --help")
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Refused as error:
+        print(f"fm-slack-listen: {error}", file=sys.stderr)
+        sys.exit(1)
+    except (OSError, ValueError, KeyError, TypeError):
+        # Resource paths and server payloads can contain private material.
+        print("fm-slack-listen: unable to access valid Slack bridge state.", file=sys.stderr)
+        sys.exit(1)
