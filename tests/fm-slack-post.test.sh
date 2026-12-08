@@ -272,6 +272,21 @@ class PostingTest(unittest.TestCase):
         self.assertEqual(len(self.calls), 1)
         self.assertFalse((self.state.parent / ".host-mirror-cursor").exists())
 
+    def test_mirror_resumes_when_the_host_recreates_its_dialog_mirror(self):
+        self.enable()
+        self.mirror_entry(1, "captain", "old terminal prompt")
+        self.mirror_entry(2, "main", "old terminal answer")
+        self.command("mirror", "on")
+        self.mirror.write_text("")
+        self.mirror_entry(1, "captain", "half turn after the host restarted")
+        self.command("drain")
+        self.assertEqual(self.calls, [])
+        self.mirror_entry(2, "captain", "terminal question", identifier="turn-2")
+        self.mirror_entry(3, "main", "terminal answer", identifier="turn-2")
+        self.command("drain")
+        post, = self.posts()
+        self.assertEqual(post["text"], "*Terminal*\nterminal question\n\n*Firstmate*\nterminal answer")
+
     def test_mirror_retry_is_discarded_after_toggle_off(self):
         self.enable()
         self.command("mirror", "on")

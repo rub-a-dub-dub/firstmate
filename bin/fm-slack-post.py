@@ -189,10 +189,14 @@ class Slack:
             origin = fixture
             self.token = "xoxb-fixture"
         elif self.token is None:
-            secret = subprocess.run(
-                ["security", "find-generic-password", "-s", "firstmate-slack",
-                 "-a", "bot-token", "-w"], capture_output=True, text=True, check=False,
-            )
+            try:
+                secret = subprocess.run(
+                    ["security", "find-generic-password", "-s", "firstmate-slack",
+                     "-a", "bot-token", "-w"], capture_output=True, text=True,
+                    check=False, timeout=5,
+                )
+            except (OSError, subprocess.SubprocessError):
+                raise Refusal("Slack bot credential unavailable in Keychain") from None
             if secret.returncode or not re.fullmatch(r"xoxb-[A-Za-z0-9-]+", secret.stdout.strip()):
                 raise Refusal("Slack bot credential unavailable in Keychain")
             self.token = secret.stdout.strip()
@@ -304,17 +308,17 @@ class Slack:
         marker = read_json(self.mirror, {})
         if not marker:
             return
-        if marker["generation"] != generation:
+        entries = self.mirror_entries()
+        head = entries[-1]["seq"] if entries else 0
+        if marker["generation"] != generation or head < marker["after"]:
             # After bridge re-enable, resume mirroring at the current dialog
             # head, rather than revealing turns typed while Slack was off.
-            entries = self.mirror_entries()
-            replace_json(self.mirror, {"id": uuid4().hex,
-                                       "after": entries[-1]["seq"] if entries else 0,
+            replace_json(self.mirror, {"id": uuid4().hex, "after": head,
                                        "generation": generation})
             return
         prompt = None
         after = marker["after"]
-        for entry in self.mirror_entries():
+        for entry in entries:
             if entry["seq"] <= after:
                 continue
             if entry["tag"] == "captain":
@@ -343,8 +347,11 @@ class Slack:
     def drain(self):
         pairing = self.pairing()
         generation = self.generation()
-        self.sample_mirror(pairing, generation)
         failed = None
+        try:
+            self.sample_mirror(pairing, generation)
+        except Refusal as error:
+            failed = error
         for path in sorted(self.pending.glob("*.json")):
             job = read_json(path)
             if (job["generation"] != generation or job["channel"] != pairing["SLACK_DM_CHANNEL_ID"]
