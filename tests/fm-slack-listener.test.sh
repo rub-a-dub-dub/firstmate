@@ -548,6 +548,29 @@ async def retry_after_interrupted_report():
 
 asyncio.run(retry_after_interrupted_report())
 
+# A notice the post helper durably queued must not be sent again on later passes.
+async def one_notice_per_unrun_batch():
+    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), slack, call)
+    unrun = inbox.save(pairing.message(message("missed while queued"), "Evqueued")[0],
+                       inbox.enabled(), "offline-unreported")
+    bridge.remember(unrun)
+
+    async def queued(script, *args, body=None):
+        if args[:2] == ("post", "reply"):
+            effects.append((script, args, body))
+            return None
+        return await call(script, *args, body=body)
+
+    bridge.call = queued
+    await bridge.report_missed()
+    await bridge.report_missed()
+    await bridge.report_missed()
+    sent = [body for body in posts() if "missed while queued" in body]
+    assert len(sent) == 1, sent
+    assert inbox.get(unrun["n"])["refuse_reason"] == "offline"
+
+asyncio.run(one_notice_per_unrun_batch())
+
 class Reconnecting:
     def __init__(self, sockets):
         self.sockets = sockets
@@ -586,13 +609,13 @@ async def status_heartbeat():
     live = status()
     assert set(live) == {"pid", "heartbeat_at", "connected"}, live
     assert live["pid"] == os.getpid()
-    assert abs(live["heartbeat_at"] - time.time()) < 5
+    assert type(live["heartbeat_at"]) is int and abs(live["heartbeat_at"] - time.time()) < 5
     # A quiet connection still beats: no frame is sent while this waits.
     await until(lambda: status()["heartbeat_at"] > live["heartbeat_at"])
     await socket.frames.put({"type": "disconnect"})
-    await until(lambda: status()["connected"] is False and status().get("last_error"))
+    await until(lambda: status()["connected"] is False)
     offline = status()
-    assert set(offline) == {"pid", "heartbeat_at", "connected", "last_error"}, offline
+    assert set(offline) == {"pid", "heartbeat_at", "connected"}, offline
     await until(lambda: status()["heartbeat_at"] > offline["heartbeat_at"])
     assert status()["connected"] is False
     inbox.marker.unlink()

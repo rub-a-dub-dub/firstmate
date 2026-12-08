@@ -332,11 +332,9 @@ class Inbox:
                 raise Refused("Slack switched off during collection.")
             return record
 
-    def status(self, *, connected, error):
-        published = {"pid": os.getpid(), "heartbeat_at": float(now()), "connected": connected}
-        if error:
-            published["last_error"] = error
-        write_json(self.status_path, published)
+    def status(self, *, connected):
+        write_json(self.status_path,
+                   {"pid": os.getpid(), "heartbeat_at": int(now()), "connected": connected})
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -473,7 +471,6 @@ class Bridge:
         self.clock = clock
         self.beat = beat
         self.connected = False
-        self.error = None
         self.pulse = None
         self.started = False
         self.waked = set()
@@ -501,9 +498,9 @@ class Bridge:
     def enabled(self):
         return self.inbox.enabled() == self.enable
 
-    def publish(self, *, connected, error):
-        self.connected, self.error = connected, error
-        self.inbox.status(connected=connected, error=error)
+    def publish(self, *, connected):
+        self.connected = connected
+        self.inbox.status(connected=connected)
 
     async def heartbeat(self):
         # A listener that cannot publish its liveness must stop admitting
@@ -512,7 +509,7 @@ class Bridge:
         while True:
             await asyncio.sleep(self.beat)
             try:
-                self.inbox.status(connected=self.connected, error=self.error)
+                self.inbox.status(connected=self.connected)
             except OSError:
                 failures += 1
                 if failures >= MISSED_BEATS:
@@ -694,10 +691,10 @@ class Bridge:
         # to avoid mentions/unfurls or treating old Slack markup as instructions.
         lines.extend(f"• `{record['text'][:240].replace(chr(96), '′').replace(chr(10), ' ')}`"
                      for record in missed)
-        if await self.effects("post", "reply", str(missed[-1]["n"]), body="\n".join(lines)):
-            for record in missed:
-                self.inbox.change(record["n"], "refused", "refused", "offline")
-            self.unreported -= set(batch)
+        await self.effects("post", "reply", str(missed[-1]["n"]), body="\n".join(lines))
+        for record in missed:
+            self.inbox.change(record["n"], "refused", "refused", "offline")
+        self.unreported -= set(batch)
 
     async def process(self, queue):
         while True:
@@ -707,10 +704,10 @@ class Bridge:
         while self.enabled() and not self.recovered:
             try:
                 await self.recover(fence)
-            except SlackError as error:
+            except SlackError:
                 # A Web API outage must not stop Socket Mode admissions or
                 # advance the catch-up checkpoint past any unexamined time.
-                self.publish(connected=True, error=str(error))
+                self.publish(connected=True)
                 await asyncio.sleep(30)
             else:
                 self.recovered = True
@@ -742,7 +739,7 @@ class Bridge:
         else:
             self.refuse_uncollected()
         self.started = True
-        self.publish(connected=True, error=None)
+        self.publish(connected=True)
         self.recovered = False
         tasks = [asyncio.create_task(work) for work in
                  (self.process(queue), self.maintenance(fence), self.drain_outbox())]
@@ -774,7 +771,7 @@ class Bridge:
                     await self.admit(socket, envelope, fence, queue)
                 if self.recovered and observed - last_write >= 10:
                     self.checkpoint = max(self.checkpoint or fence, observed)
-                    self.publish(connected=True, error=None)
+                    self.publish(connected=True)
                     last_write = observed
         finally:
             for task in tasks:
@@ -793,9 +790,7 @@ class Bridge:
                                        open_timeout=10, close_timeout=2) as socket:
                         await self.run_socket(socket)
                 except (OSError, ValueError, Disconnected, SlackError, asyncio.TimeoutError, socket_error) as error:
-                    detail = (str(error) if isinstance(error, (Disconnected, SlackError))
-                              else "Slack connection interrupted.")
-                    self.publish(connected=False, error=detail)
+                    self.publish(connected=False)
                     await asyncio.sleep(error.seconds if isinstance(error, RateLimited) else POLL)
         finally:
             self.pulse.cancel()
@@ -803,7 +798,7 @@ class Bridge:
                 await self.pulse
             self.pulse = None
             with suppress(OSError):
-                self.publish(connected=False, error=None)
+                self.publish(connected=False)
 
 
 def keychain(account, prefix):
