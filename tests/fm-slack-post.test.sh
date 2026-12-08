@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 from threading import Thread
+import time
 import unittest
 
 
@@ -56,6 +57,8 @@ class PostingTest(unittest.TestCase):
                     result = {"ok": True, "ts": f"2000.{index:06d}", "channel": "DTEST"}
                 raw = json.dumps(result).encode()
                 self.send_response(code)
+                if code == 429:
+                    self.send_header("Retry-After", "30")
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
@@ -110,7 +113,7 @@ class PostingTest(unittest.TestCase):
         self.enable()
         (self.home / ".fm-secondmate-home").write_text("mate\n")
         self.command("drain", success=False)
-        self.command("post", "question", "decision:d", body="text", success=False)
+        self.command("post", "update", "decision:d", body="text", success=False)
         self.assertFalse(self.spool.exists())
         self.assertEqual(self.calls, [])
 
@@ -139,8 +142,7 @@ class PostingTest(unittest.TestCase):
         self.assertTrue(all(auth == "Bearer xoxb-fixture" for _, _, auth in self.calls))
         self.assertEqual([(r["name"], r["timestamp"]) for r in self.reactions()],
                          [("eyes", "1000.000001"), ("white_check_mark", "1000.000001")])
-        self.assertEqual(json.loads((self.state / "threads.json").read_text()),
-                         {"msg:1": "999.000001"})
+        self.assertFalse((self.state / "threads.json").exists())
         logs = [json.loads(line) for line in self.outbox.read_text().splitlines()]
         self.assertEqual([record["kind"] for record in logs], ["reaction", "post", "reaction"])
         self.assertEqual([record["target"] for record in logs], ["msg:1"] * 3)
@@ -175,8 +177,8 @@ class PostingTest(unittest.TestCase):
         self.message(2, thread_ts="999.000002")
         self.command("post", "update", "task:ship", "--from", "1", body="Started")
         self.command("post", "update", "task:ship", "--from", "2", body="Done")
-        self.command("post", "question", "decision:ship", body="Merge?")
-        self.command("post", "question", "decision:ship", body="Ready for review")
+        self.command("post", "update", "decision:ship", body="Merge?")
+        self.command("post", "update", "decision:ship", body="Ready for review")
         self.assertEqual([p.get("thread_ts") for p in self.posts()],
                          ["999.000001", "999.000001", None, "2000.000003"])
         self.assertEqual(json.loads((self.state / "threads.json").read_text()),
@@ -239,6 +241,55 @@ class PostingTest(unittest.TestCase):
         self.command("drain")
         self.assertEqual(len(self.calls), count)
         self.assertEqual(list(self.spool.iterdir()), [])
+
+    def test_status_is_quiet_and_writes_nothing_while_slack_is_off(self):
+        self.assertEqual(self.command("status").stdout, "")
+        self.assertEqual(list(self.home.iterdir()), [])
+        self.enable()
+        self.assertEqual(self.command("status").stdout, "")
+        self.assertEqual(self.calls, [])
+
+    def test_terminal_slack_error_is_given_up_and_reported_by_status(self):
+        self.enable()
+        self.behaviors[1] = (200, {"ok": False, "error": "invalid_auth"})
+        self.command("post", "update", "task:ship", body="Started", success=False)
+        self.assertEqual(list(self.spool.iterdir()), [])
+        self.assertEqual(self.command("status").stdout, "posting failing: invalid_auth\n")
+        self.command("drain")
+        self.assertEqual(len(self.calls), 1)
+        given_up = json.loads(self.outbox.read_text().splitlines()[-1])
+        self.assertEqual((given_up["kind"], given_up["target"], given_up["error"]),
+                         ("failed", "task:ship", "invalid_auth"))
+        self.assertNotIn("Started", self.outbox.read_text())
+        self.command("post", "update", "task:ship", body="Retry")
+        self.assertEqual(self.command("status").stdout, "")
+
+    def test_transient_failures_are_given_up_after_the_retry_budget(self):
+        self.enable()
+        self.behaviors.update({n: (503, {}) for n in range(1, 12)})
+        self.command("post", "update", "task:ship", body="Started", success=False)
+        for _ in range(8):
+            self.command("drain", success=False)
+        queued, = self.spool.iterdir()
+        self.assertEqual(json.loads(queued.read_text())["attempts"], 9)
+        self.command("drain", success=False)
+        self.assertEqual(list(self.spool.iterdir()), [])
+        self.assertEqual(len(self.calls), 10)
+        self.assertEqual(self.command("status").stdout, "posting failing: http_503\n")
+
+    def test_rate_limit_defers_the_job_instead_of_waiting_under_the_lock(self):
+        self.enable()
+        self.behaviors[1] = (429, {})
+        start = time.time()
+        self.command("post", "update", "task:ship", body="Started", success=False)
+        queued, = self.spool.iterdir()
+        job = json.loads(queued.read_text())
+        self.assertGreater(job["not_before"], time.time() + 20)
+        self.assertEqual(job["attempts"], 1)
+        self.command("drain")
+        self.assertLess(time.time() - start, 20)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(len(list(self.spool.iterdir())), 1)
 
     def mirror_entry(self, seq, tag, text, *, key="main-session", identifier=""):
         entry = {"seq": seq, "key": key, "tag": tag, "text": text, "id": identifier}

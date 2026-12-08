@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Firstmate's outbound Slack helper, dispatched by bin/fm-slack.sh.
 
-post reply <n> | post update task:<id> [--from <n>] | post question decision:<id>
+post reply <n> | post update task:<id>|decision:<id> [--from <n>]
     Read Markdown on stdin and persist a job before contacting the paired DM.
     Replies stay in the saved message's parent thread. A task or decision
     starts a thread if unbound and remembers its root. --from binds a new
-    task to the thread of a collected Slack message.
+    key to the thread of a collected Slack message.
 react <n> eyes|check|warning
     React to the original message, not its parent. A successful reply adds
     check after its last part except for a refused record, for which the
@@ -15,13 +15,19 @@ mirror on|off
 drain
     Private listener entry point. Retry pending jobs and sample completed
     terminal turns without holding up Socket Mode intake.
+status
+    Private read-only diagnostic, safe to poll while the bridge is off. Print
+    "posting failing: <error>" when a job was last given up, else nothing.
 
 The private spool and thread map are changed under one lock. Each accepted
 part advances its job on disk. An ambiguous response may repeat a post on
-retry. The helper never reads messages back from Slack. Jobs from a previous
-enable generation are discarded. The shared outbox log records attempts
-without message bodies or credentials. FM_SLACK_TEST_API switches transport
-to an exact loopback HTTP origin with a synthetic bot credential.
+retry. A job is retried a bounded number of times, and is given up at once
+on a credential or channel refusal; a rate limit defers it to a later sweep
+rather than waiting under the lock. The helper never reads messages back from
+Slack. Jobs from a previous enable generation are discarded. The shared outbox
+log records attempts and jobs given up, without message bodies or credentials.
+FM_SLACK_TEST_API switches transport to an exact loopback HTTP origin with a
+synthetic bot credential.
 """
 
 import argparse
@@ -51,6 +57,11 @@ PAIRING_FIELDS = {
     "SLACK_DM_CHANNEL_ID": r"D[A-Z0-9]+",
 }
 REACTIONS = {"eyes": "eyes", "check": "white_check_mark", "warning": "warning"}
+# A refusal no retry can clear: the credential, the app, or the DM is gone.
+TERMINAL_ERRORS = {"invalid_auth", "token_revoked", "account_inactive",
+                   "channel_not_found", "not_in_channel", "is_archived"}
+RETRY_LIMIT = 10
+RETRY_AFTER_CAP = 300
 
 
 class Refusal(Exception):
@@ -59,6 +70,10 @@ class Refusal(Exception):
 
 class DeliveryError(Exception):
     """Slack did not confirm the operation. The job remains queued."""
+
+    def __init__(self, reason, retry_after=0):
+        super().__init__(reason)
+        self.retry_after = retry_after
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -73,6 +88,11 @@ def read_json(path, default=None):
         if default is not None:
             return default
         raise
+
+
+def retry_delay(headers):
+    value = (headers.get("Retry-After") or "").strip() if headers else ""
+    return min(int(value), RETRY_AFTER_CAP) if re.fullmatch(r"[0-9]{1,5}", value) else 0
 
 
 def replace_json(path, value):
@@ -163,10 +183,8 @@ class Slack:
             job["reaction_ts"] = ts
             if args.command == "react":
                 job["reaction"] = args.reaction
-            else:
-                self.bind(args.target, parent)
-                if state != "refused":
-                    job["reaction"] = "check"
+            elif state != "refused":
+                job["reaction"] = "check"
         if args.origin is not None and args.target not in read_json(self.threads, {}):
             state, _, parent = self.message(args.origin, job["generation"], pairing)
             if state != "read":
@@ -174,7 +192,11 @@ class Slack:
             self.bind(args.target, parent)
         path = self.pending / f"{time.time_ns():024d}-{uuid4().hex}.json"
         replace_json(path, job)
-        self.deliver(path, job)
+        try:
+            self.deliver(path, job)
+        except DeliveryError as error:
+            self.defer(path, job, error)
+            raise
 
     def api(self, method, payload, job):
         if self.generation() != job["generation"]:
@@ -212,7 +234,7 @@ class Slack:
             with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=10) as response:
                 result = json.load(response)
         except HTTPError as error:
-            raise DeliveryError(f"http_{error.code}") from None
+            raise DeliveryError(f"http_{error.code}", retry_delay(error.headers)) from None
         except (URLError, OSError, ValueError):
             raise DeliveryError("unconfirmed_response") from None
         if not isinstance(result, dict):
@@ -224,6 +246,10 @@ class Slack:
             return {}
         safe = isinstance(error, str) and re.fullmatch(r"[a-z_]{1,40}", error)
         raise DeliveryError(error if safe else "api_refused")
+
+    def record(self, log):
+        with (self.state / "outbox.jsonl").open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(log) + "\n")
 
     def attempt(self, kind, payload, job, parent):
         log = {"kind": kind, "target": job["target"], "thread_ts": parent,
@@ -245,8 +271,7 @@ class Slack:
             raise
         finally:
             if "ts" in log or "error" in log:
-                with (self.state / "outbox.jsonl").open("a", encoding="utf-8") as stream:
-                    stream.write(json.dumps(log) + "\n")
+                self.record(log)
 
     def deliver(self, path, job):
         parent = job["thread_ts"]
@@ -346,6 +371,18 @@ class Slack:
                 "parts": render(text), "sent": 0, "reaction": None,
             })
 
+    def defer(self, path, job, error):
+        reason = str(error)
+        job["attempts"] = job.get("attempts", 0) + 1
+        if reason in TERMINAL_ERRORS or job["attempts"] >= RETRY_LIMIT:
+            self.record({"kind": "failed", "target": job["target"], "terminal": True,
+                         "time": int(time.time()), "error": reason})
+            path.unlink(missing_ok=True)
+            return False
+        job["not_before"] = time.time() + error.retry_after
+        replace_json(path, job)
+        return reason == "http_429"
+
     def drain(self):
         pairing = self.pairing()
         generation = self.generation()
@@ -360,14 +397,36 @@ class Slack:
                     or (job.get("mirror") and job["mirror"] != read_json(self.mirror, {}).get("id"))):
                 path.unlink()
                 continue
+            if job.get("not_before", 0) > time.time():
+                continue
             try:
                 self.deliver(path, job)
             except DeliveryError as error:
                 failed = error
-                if str(error) == "http_429":
+                if self.defer(path, job, error):
                     break
         if failed:
             raise failed
+
+    def status(self):
+        try:
+            lines = (self.state / "outbox.jsonl").read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return
+        for line in reversed(lines):
+            try:
+                log = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(log, dict):
+                continue
+            if log.get("terminal"):
+                error = log.get("error")
+                safe = isinstance(error, str) and re.fullmatch(r"[a-z_0-9]{1,40}", error)
+                print(f"posting failing: {error if safe else 'api_refused'}")
+                return
+            if log.get("ts"):
+                return
 
 
 def message_number(value):
@@ -385,19 +444,18 @@ def parse_args():
     update = post.add_parser("update")
     update.add_argument("target")
     update.add_argument("--from", dest="origin", type=message_number)
-    post.add_parser("question").add_argument("target")
     react = commands.add_parser("react")
     react.add_argument("message", type=message_number)
     react.add_argument("reaction", choices=REACTIONS)
     commands.add_parser("mirror").add_argument("mode", choices=("on", "off"))
     commands.add_parser("drain")
+    commands.add_parser("status")
     args = parser.parse_args()
     if args.message is not None:
         args.target = f"msg:{args.message}"
     elif args.command == "post":
-        kind = "task" if args.kind == "update" else "decision"
-        if not re.fullmatch(rf"{kind}:[A-Za-z0-9][A-Za-z0-9._:/-]*", args.target):
-            parser.error(f"expected {kind}:<id>")
+        if not re.fullmatch(r"(task|decision):[A-Za-z0-9][A-Za-z0-9._:/-]*", args.target):
+            parser.error("expected task:<id> or decision:<id>")
     return args
 
 
@@ -410,6 +468,9 @@ def main():
     try:
         if mate.exists() or mate.is_symlink():
             raise Refusal("the Slack bridge is primary-home only")
+        if args.command == "status":
+            bridge.status()
+            return 0
         if not bridge.enabled():
             if args.command == "drain":
                 return 0

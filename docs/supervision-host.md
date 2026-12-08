@@ -155,6 +155,7 @@ The writers use code-owned turn surfaces rather than model-generated messages; `
 A new engine conversation re-anchors on the current main session's newest entries, and a resumed one gets only what is new.
 A wake's entries count as delivered only once its engine turn is accepted with its report, so a turn that fails, records nothing, or is stopped leaves them to be fed again.
 An attended wake whose mirror is missing, unreadable, or fails the feed's validation reaches main with `the dialog mirror could not be read` before any engine turn; an away wake never reads the mirror or moves its cursor.
+A reader that keeps its own cursor, such as the Slack bridge's optional terminal copying, resumes at the recreated file's head when the mirror restarts its sequence numbers, so turns already in that file when it restarted are not copied.
 A captain message typed while an engine turn is already running reaches the engine at its next wake.
 A captain prompt whose hook write fails is not mirrored, so the engine may judge the next attended wake without it; Claude and Cursor have no later source for it.
 
