@@ -314,22 +314,32 @@ async def scenario():
     await until(lambda: len(wakes()) == 2)
 
     # A shared file and a thread broadcast are ordinary owner turns.
-    shared = message("look at this", subtype="file_share", files=[{"id": "F1"}])
+    shared = message("look at this", subtype="file_share", files=[
+        {"id": "F1", "name": "panic.png", "url_private": "https://files.slack.com/secret-one",
+         "preview": "secret caption text"},
+        {"id": "F2", "name": "trace.txt", "permalink": "https://example.slack.com/secret-two"}])
     records = await send(socket, event("fileShare", shared))
     attached = next(record for record in records if record["slack_event_id"] == "EvfileShare")
-    assert attached["state"] == "saved" and attached["text"] == "look at this"
+    assert attached["state"] == "saved"
+    assert attached["text"] == "look at this\n[Slack attachment not delivered: panic.png, trace.txt]"
     assert "files" not in attached, "the attachment itself never enters the record"
+    assert "secret" not in json.dumps(attached), "no upload URL or preview reaches the record"
+    bare = await send(socket, event("bareFile", message("", subtype="file_share",
+                                                        files=[{"id": "F3", "name": "shot.png"}])))
+    only = next(record for record in bare if record["slack_event_id"] == "EvbareFile")
+    assert only["state"] == "saved" and only["text"] == "[Slack attachment not delivered: shot.png]"
+    assert run(listener, "can-wake", only["n"]).returncode == 0
     broadcast = message("also to the DM", subtype="thread_broadcast", thread_ts=old_root)
     records = await send(socket, event("broadcast", broadcast))
     cast = next(record for record in records if record["slack_event_id"] == "Evbroadcast")
     assert cast["state"] == "saved" and cast["thread_ts"] == old_root
-    await until(lambda: len(wakes()) == 4)
+    await until(lambda: len(wakes()) == 5)
 
     # Clock skew inside the tolerance is a live turn, not a silent drop.
     ahead = await send(socket, event("ahead", message("slightly ahead", f"{time.time() + 30:.6f}")))
     early = next(record for record in ahead if record["slack_event_id"] == "Evahead")
     assert early["state"] == "saved"
-    await until(lambda: len(wakes()) == 5)
+    await until(lambda: len(wakes()) == 6)
     assert run(listener, "can-wake", early["n"]).returncode == 0
 
     # Lane C's thread bindings may hold any JSON; an owner DM still lands.
@@ -338,7 +348,12 @@ async def scenario():
     unbound = next(record for record in records if record["slack_event_id"] == "Evunbound")
     assert unbound["state"] == "saved" and unbound["bound_kind"] is None
     assert run(listener, "can-wake", unbound["n"]).returncode == 0
-    await until(lambda: len(wakes()) == 6)
+    inbox.binding.write_text('{"task:example": ')
+    records = await send(socket, event("halfWritten", message("a turn mid-write")))
+    half = next(record for record in records if record["slack_event_id"] == "EvhalfWritten")
+    assert half["state"] == "saved" and half["bound_kind"] is None
+    assert run(listener, "can-wake", half["n"]).returncode == 0
+    await until(lambda: len(wakes()) == 8)
     inbox.binding.write_text(json.dumps({"task:example": old_root}))
 
     # Any other refused owner DM is answered with the warning reaction.
@@ -350,7 +365,7 @@ async def scenario():
         refused = next(record for record in records if record["slack_event_id"] == "Ev" + name)
         assert refused["state"] == "refused" and refused["text"] == ""
         await until(lambda number=str(refused["n"]): (number, "warning") in reactions())
-    assert len(wakes()) == 6
+    assert len(wakes()) == 8
     assert {method for method, _ in slack.queries} <= {"conversations.history", "conversations.replies"}
 
     await socket.frames.put({"type": "disconnect"})
@@ -405,12 +420,20 @@ async def scenario():
         pass
     else:
         raise AssertionError("warm reconnect did not end the socket")
+    future = inbox.save(pairing.message(message("sent while the clock ran fast",
+                                                 f"{time.time() + api['SKEW'] - 30:.6f}"),
+                                        "Evfuture")[0], inbox.enabled(), None)
     new_socket = SimulatedSocket()
     new_bridge = api["Bridge"](inbox, pairing, inbox.enabled(), slack, call)
     new_task = asyncio.create_task(new_bridge.run_socket(new_socket))
     await until(lambda: any("still waiting when disconnected" in body for body in posts()))
     assert run(listener, "read", old["n"]).returncode != 0
     assert inbox.get(old["n"])["state"] == "refused", "a cold start refuses an unclaimed turn"
+    notice = next(body for body in posts() if "still waiting when disconnected" in body)
+    assert "sent while the clock ran fast" in notice, \
+        "a turn admitted inside the skew allowance is named in the resend notice"
+    assert inbox.get(future["n"])["state"] == "refused"
+    assert run(listener, "read", future["n"]).returncode != 0
 
     # A frame already buffered as Off lands cannot be saved or enqueued.
     count = len(list(inbox.records()))

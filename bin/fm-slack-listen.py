@@ -137,14 +137,20 @@ class Pairing:
             "text": "",
         }
         thread, text = event.get("thread_ts", ts), event.get("text")
+        shared = event.get("files") if isinstance(event.get("files"), list) else ()
+        names = [item["name"] for item in shared if isinstance(item, dict)
+                 and isinstance(item.get("name"), str) and item["name"].strip()]
         if (event.get("subtype") not in (None, *SUBTYPES)
                 or not isinstance(thread, str) or not TIMESTAMP.fullmatch(thread)
-                or Decimal(thread) > Decimal(ts) or not isinstance(text, str) or not text.strip()):
+                or Decimal(thread) > Decimal(ts) or not isinstance(text, str)
+                or not (text.strip() or names)):
             return fields, "unsupported"
-        fields.update(
-            thread_ts=thread,
-            text=re.sub(r"&(?:amp|lt|gt);", lambda match: ENTITIES[match[0]], LINK.sub(r"\1", text)),
-        )
+        clean = re.sub(r"&(?:amp|lt|gt);", lambda match: ENTITIES[match[0]], LINK.sub(r"\1", text))
+        if names:
+            # The session never sees the upload, so the turn says so in its text.
+            notice = f"[Slack attachment not delivered: {', '.join(names)}]"
+            clean = f"{clean}\n{notice}" if clean.strip() else notice
+        fields.update(thread_ts=thread, text=clean)
         return fields, None
 
 
@@ -232,7 +238,10 @@ class Inbox:
                 if NUMBER.fullmatch(path.stem))
 
     def bindings(self):
-        bound = read_json(self.binding, {})
+        try:
+            bound = read_json(self.binding, {})
+        except ValueError:
+            bound = None
         return bound if isinstance(bound, dict) else {}
 
     def records(self):
@@ -631,11 +640,9 @@ class Bridge:
                        and record["n"] not in self.waked),
                       key=lambda record: (Decimal(record["slack_ts"]), record["n"]))
 
-    def refuse_uncollected(self, fence):
-        for record in list(self.inbox.records()):
-            if record["generation"] == self.enable[0] and record["state"] == "saved" \
-                    and Decimal(record["slack_ts"]) < fence:
-                self.defer(record["n"])
+    def refuse_uncollected(self):
+        for record in self.pending():
+            self.defer(record["n"])
 
     def known_roots(self):
         return self.roots | {thread for key, thread in self.inbox.bindings().items()
@@ -716,7 +723,7 @@ class Bridge:
             for record in self.pending():
                 queue.put_nowait(record)
         else:
-            self.refuse_uncollected(fence)
+            self.refuse_uncollected()
         self.started = True
         self.publish(connected=True, error=None)
         self.recovered = False
