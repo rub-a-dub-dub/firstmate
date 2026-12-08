@@ -3275,6 +3275,43 @@ Run this once with the owner after the bridge lands, against the owner's relay:
 11. Confirm that read does not *under*-return, which is the direction rule 3 rests on: Firstmate only knows another member is in a thread from their post appearing in this read. Have a second channel member reply in that thread, run the step 10 command again, and confirm their post is in the result. If it is missing, leave the bridge disabled and do not ship implicit intake on this build: Firstmate would answer in a thread it cannot see the other member in, which is the case these rules exist to prevent. Then have the owner post an unaddressed reply in that shared thread and confirm no wake follows, and an explicit @Firstmate mention there and confirm that one is answered.
 12. In a different thread Firstmate has answered that no one else has posted in, the owner posts one reply with no @Firstmate mention, and confirm firstmate wakes and answers it. Then have the owner post an unaddressed reply in a thread Firstmate has never replied in, and confirm no wake follows.
 
+## Slack bridge
+
+The Slack bridge is off by default and available only in the primary Firstmate home.
+It accepts direct messages from one paired Slack member in the existing workspace and sends replies under the dedicated Firstmate bot identity.
+
+1. In the workspace, create a dedicated Slack app with Socket Mode and the App Home Messages tab enabled.
+2. Create an app-level token with `connections:write` and subscribe to the `message.im` bot event.
+3. Install the app with the bot scopes `im:history`, `chat:write`, and `reactions:write`.
+4. Run `bin/fm-slack.sh pair` directly at the controlling terminal while the bridge is off.
+   Enter your Slack member ID and the app-level and bot tokens at the prompts, send the displayed challenge as a direct message to the bot, and confirm the returned IDs before the pairing window closes.
+5. Run `bin/fm-slack.sh enable` at the terminal, then check `bin/fm-slack.sh status` for the pairing and listener state.
+
+Pairing writes the four non-secret IDs to `config/slack-bridge.env` and stores the credentials separately in the macOS Keychain.
+The Keychain service is `firstmate-slack`, with accounts `app-token` and `bot-token`.
+Pairing leaves the bridge off.
+
+The file `config/slack-bridge.enabled` is the on/off switch.
+Each enable advances `state/slack/generation`, which prevents earlier saved messages from being collected after a switch cycle.
+Enable also needs the listener's pinned requirement list at `bin/fm-slack-requirements.txt`, and refuses without it.
+It creates or refreshes the private `state/slack/venv` and installs that list into it, before publishing the new generation and the marker or arming the listener, and it changes no Python package outside that venv.
+A venv missing its own interpreter or `pip` — an interrupted creation, or an interpreter the Mac has since moved — is rebuilt from scratch instead of reused, so repeating the attended enable is the whole repair.
+Because that rebuild clears the directory first, every redirected path is refused rather than followed: pair, enable and disable stop before taking a lock or installing anything when `state` or `state/slack` is a symlink or not a real directory, enable also stops when `state/slack/venv` is a symlink rather than the managed directory, and nothing is removed.
+Pairing, status and disable install nothing.
+Run `bin/fm-slack.sh disable` from any shell, including when Firstmate is stopped, to remove the marker before retiring the listener.
+The pairing and Keychain items stay available for the next attended enable.
+
+`bin/fm-slack.sh status` reports the switch and the listener separately, so a disable whose retirement failed still shows the listener as running.
+The listener owns `state/slack/status.json` alone and publishes it by atomic replacement, writing a temporary file in `state/slack` and renaming that over the record, so a reader never sees a truncated or half-written one.
+The record carries two JSON integers — `pid`, its own process ID, and `heartbeat_at`, its last heartbeat in whole Unix seconds, refreshed at least every 30 seconds — and the JSON boolean `connected` for its Socket Mode connection.
+The switch never writes or removes that file.
+Status reports the listener as running only while that heartbeat is under 60 seconds old and the recorded process is alive, and otherwise as not running with the last heartbeat it saw.
+A running listener reads as `running, connected` while `connected` is true and as `running, reconnecting` otherwise, so a process that is up with its socket down is not mistaken for live Slack intake.
+A record that is unreadable, omits either integer, or spells either one as a fraction or a string reads as not running.
+Once `bin/fm-slack-post.py` is installed, status also runs its `status` entry, which stays quiet while posting is clear and otherwise reports the recorded posting failure.
+That entry exits 0 whenever it ran, whether it printed a failure or stayed quiet, so any nonzero exit means the helper itself is broken.
+That entry is an addition and never invalidates the lines above it: if it cannot be reached, does not return, or exits nonzero, status reports `posting: status unavailable` and still succeeds.
+
 ## Trusted external process-event adapters (config/extensions.d)
 
 A home can explicitly enable a trusted external `process-event-adapter/1` package without adding package code to Firstmate.
