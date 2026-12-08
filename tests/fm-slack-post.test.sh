@@ -1,0 +1,402 @@
+#!/usr/bin/env bash
+# Drive fm-slack-post.py (including fm_slack_format.py) through its command
+# interface with a loopback Slack API and a new home for each case.
+set -eu
+
+ROOT=$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+exec python3 - "$ROOT/bin/fm-slack-post.py" <<'PY'
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import tempfile
+from threading import Thread
+import time
+import unittest
+
+
+HELPER = sys.argv.pop()
+PAIRING = """SLACK_WORKSPACE_ID='TTEST'
+SLACK_APP_ID='ATEST'
+SLACK_OWNER_USER_ID='UTEST'
+SLACK_DM_CHANNEL_ID='DTEST'
+"""
+
+
+class PostingTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="fm-slack-post-")
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)
+        self.state = self.home / "state" / "slack"
+        self.config = self.home / "config"
+        self.marker = self.config / "slack-bridge.enabled"
+        self.spool = self.state / "pending-posts"
+        self.outbox = self.state / "outbox.jsonl"
+        self.mirror = self.state.parent / ".host-mirror.jsonl"
+        self.calls = []
+        self.behaviors = {}
+        fixture = self
+
+        class FakeSlack(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                fixture.calls.append((self.path, payload, self.headers["Authorization"]))
+                index = len(fixture.calls)
+                code, result = fixture.behaviors.get(index, (200, None))
+                if callable(result):
+                    result = result()
+                if result is None:
+                    result = {"ok": True, "ts": f"2000.{index:06d}", "channel": "DTEST"}
+                raw = json.dumps(result).encode()
+                self.send_response(code)
+                if code == 429:
+                    self.send_header("Retry-After", "30")
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), FakeSlack)
+        self.addCleanup(server.server_close)
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        self.addCleanup(worker.join)
+        self.addCleanup(server.shutdown)
+        self.env = dict(os.environ, FM_HOME=str(self.home),
+                        FM_SLACK_TEST_API=f"http://127.0.0.1:{server.server_port}")
+
+    def enable(self, generation=1):
+        self.config.mkdir(exist_ok=True)
+        (self.state / "inbox").mkdir(parents=True, exist_ok=True)
+        (self.config / "slack-bridge.env").write_text(PAIRING)
+        (self.state / "generation").write_text(f"{generation}\n")
+        self.marker.touch()
+
+    def message(self, n=1, **fields):
+        record = {"n": n, "generation": 1, "slack_event_id": f"Ev{n}",
+                  "slack_ts": f"1000.{n:06d}", "channel": "DTEST", "thread_ts": None,
+                  "user": "UTEST", "text": "do the thing", "saved_at": 1000,
+                  "state": "read", "refuse_reason": None, "bound_kind": None,
+                  "bound_id": None}
+        record.update(fields)
+        (self.state / "inbox" / f"{n}.json").write_text(json.dumps(record))
+
+    def command(self, *args, body="", success=True):
+        result = subprocess.run([sys.executable, HELPER, *args], input=body, text=True,
+                                capture_output=True, env=self.env, timeout=15)
+        if success:
+            self.assertEqual(result.returncode, 0, result.stderr)
+        else:
+            self.assertNotEqual(result.returncode, 0)
+        return result
+
+    def posts(self):
+        return [payload for path, payload, _ in self.calls if path == "/api/chat.postMessage"]
+
+    def reactions(self):
+        return [payload for path, payload, _ in self.calls if path == "/api/reactions.add"]
+
+    def elapse_backoff(self):
+        queued, = self.spool.iterdir()
+        job = json.loads(queued.read_text())
+        self.assertGreater(job["not_before"], time.time())
+        job["not_before"] = 0
+        queued.write_text(json.dumps(job))
+        return job
+
+    def test_off_and_secondmate_leave_state_untouched(self):
+        self.command("drain")
+        self.command("post", "update", "task:t", body="text", success=False)
+        self.command("react", "1", "eyes", success=False)
+        self.command("mirror", "on", success=False)
+        self.assertEqual(list(self.home.iterdir()), [])
+        self.enable()
+        (self.home / ".fm-secondmate-home").write_text("mate\n")
+        self.command("drain", success=False)
+        self.command("post", "update", "decision:d", body="text", success=False)
+        self.assertFalse(self.spool.exists())
+        self.assertEqual(self.calls, [])
+
+    def test_reply_uses_parent_and_only_answer_reacts_to_original(self):
+        self.enable()
+        self.message(thread_ts="999.000001")
+        self.command("react", "1", "eyes")
+        self.command("post", "reply", "1", body=(
+            "## Finished\n**Ready** for [review](https://example.test/pr/42?x=1&y=2).\n"
+            "- `--flag user_name`\n- <@UOTHER> & text\n"
+            "```sh\necho '**literal**'\n```\n"
+        ))
+        self.assertEqual([path for path, _, _ in self.calls],
+                         ["/api/reactions.add", "/api/chat.postMessage", "/api/reactions.add"])
+        post, = self.posts()
+        self.assertEqual(post["channel"], "DTEST")
+        self.assertEqual(post["thread_ts"], "999.000001")
+        self.assertEqual(post["text"], (
+            "*Finished*\n*Ready* for <https://example.test/pr/42?x=1&amp;y=2|review>.\n"
+            "- `--flag user_name`\n- &lt;@UOTHER&gt; &amp; text\n"
+            "```\necho '**literal**'\n```\n"
+        ))
+        for flag in ("unfurl_links", "unfurl_media", "link_names"):
+            self.assertIs(post[flag], False)
+        self.assertNotIn("username", post)
+        self.assertTrue(all(auth == "Bearer xoxb-fixture" for _, _, auth in self.calls))
+        self.assertEqual([(r["name"], r["timestamp"]) for r in self.reactions()],
+                         [("eyes", "1000.000001"), ("white_check_mark", "1000.000001")])
+        self.assertFalse((self.state / "threads.json").exists())
+        logs = [json.loads(line) for line in self.outbox.read_text().splitlines()]
+        self.assertEqual([record["kind"] for record in logs], ["reaction", "post", "reaction"])
+        self.assertEqual([record["target"] for record in logs], ["msg:1"] * 3)
+        self.assertNotIn("Ready", self.outbox.read_text())
+        self.assertEqual(stat.S_IMODE(self.outbox.stat().st_mode), 0o600)
+
+    def test_refused_reply_and_duplicate_eyes(self):
+        self.enable()
+        self.message(state="refused", refuse_reason="no-session")
+        self.behaviors[1] = (200, {"ok": False, "error": "already_reacted"})
+        self.command("react", "1", "eyes")
+        self.command("post", "reply", "1", body="No Firstmate session is running. Send it again.")
+        self.command("react", "1", "warning")
+        self.assertEqual([r["name"] for r in self.reactions()], ["eyes", "warning"])
+        self.assertEqual(self.posts()[0]["thread_ts"], "1000.000001")
+        self.assertEqual(list(self.spool.iterdir()), [])
+
+    def test_invalid_saved_destination_and_generation_are_refused(self):
+        self.enable()
+        self.message(channel="DOTHER")
+        self.message(2, generation=0)
+        self.message(3, user="UOTHER")
+        self.message(4, thread_ts="opaque")
+        for n in range(1, 5):
+            self.command("post", "reply", str(n), body="private", success=False)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(list(self.spool.iterdir()), [])
+
+    def test_task_origin_and_new_decision_thread_survive_process_restart(self):
+        self.enable()
+        self.message(thread_ts="999.000001")
+        self.message(2, thread_ts="999.000002")
+        self.command("post", "update", "task:ship", "--from", "1", body="Started")
+        self.command("post", "update", "task:ship", "--from", "2", body="Done")
+        self.command("post", "update", "decision:ship", body="Merge?")
+        self.command("post", "update", "decision:ship", body="Ready for review")
+        self.assertEqual([p.get("thread_ts") for p in self.posts()],
+                         ["999.000001", "999.000001", None, "2000.000003"])
+        self.assertEqual(json.loads((self.state / "threads.json").read_text()),
+                         {"task:ship": "999.000001", "decision:ship": "2000.000003"})
+        self.assertEqual(self.reactions(), [])
+
+    def test_concurrent_first_updates_start_one_thread(self):
+        self.enable()
+        with ThreadPoolExecutor(2) as workers:
+            calls = [workers.submit(self.command, "post", "update", "task:parallel", body=body)
+                     for body in ("first", "second")]
+            for call in calls:
+                call.result()
+        self.assertEqual([p.get("thread_ts") for p in self.posts()], [None, "2000.000001"])
+        self.assertEqual({p["text"] for p in self.posts()}, {"first", "second"})
+
+    def test_multipart_retry_keeps_confirmed_parts_and_waits_to_react(self):
+        self.enable()
+        self.message()
+        body = "\n\n".join(letter * 3500 for letter in "ABC")
+        self.behaviors[2] = (503, {})
+        result = self.command("post", "reply", "1", body=body, success=False)
+        self.assertIn("queued for retry", result.stderr)
+        self.assertEqual(self.reactions(), [])
+        pending, = self.spool.iterdir()
+        self.assertEqual(stat.S_IMODE(pending.stat().st_mode), 0o600)
+        self.command("drain")
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(self.elapse_backoff()["sent"], 1)
+        self.command("drain")
+        first, failed, retry, last = self.posts()
+        self.assertEqual(failed, retry)
+        self.assertEqual("".join(p["text"] for p in (first, retry, last)), body)
+        self.assertTrue(all(len(p["text"]) <= 3900 and p["thread_ts"] == "1000.000001"
+                            for p in self.posts()))
+        self.assertEqual([r["name"] for r in self.reactions()], ["white_check_mark"])
+        self.assertEqual(list(self.spool.iterdir()), [])
+        self.assertIn('"error": "http_503"', self.outbox.read_text())
+
+    def test_long_fenced_code_has_complete_fences_in_every_part(self):
+        self.enable()
+        body = "```text\n" + ("content <&>\n" * 800) + "```"
+        self.command("post", "update", "task:code", body=body)
+        posts = self.posts()
+        self.assertGreater(len(posts), 1)
+        self.assertTrue(all(p["text"].startswith("```\n") and p["text"].endswith("```")
+                            and len(p["text"]) <= 3900 for p in posts))
+        self.assertEqual([p.get("thread_ts") for p in posts],
+                         [None] + ["2000.000001"] * (len(posts) - 1))
+        self.assertEqual(sum(p["text"].count("content &lt;&amp;&gt;") for p in posts), 800)
+
+    def test_switch_is_checked_again_between_parts_and_fences_stale_jobs(self):
+        self.enable()
+        self.message()
+        self.behaviors[1] = (200, self.marker.unlink)
+        self.command("post", "reply", "1", body="s" * 5000, success=False)
+        count = len(self.calls)
+        self.assertEqual(count, 1)
+        self.command("drain")
+        self.assertEqual(len(self.calls), count)
+        self.enable(generation=2)
+        self.command("drain")
+        self.assertEqual(len(self.calls), count)
+        self.assertEqual(list(self.spool.iterdir()), [])
+
+    def test_status_is_quiet_and_writes_nothing_while_slack_is_off(self):
+        self.assertEqual(self.command("status").stdout, "")
+        self.assertEqual(list(self.home.iterdir()), [])
+        self.enable()
+        self.assertEqual(self.command("status").stdout, "")
+        self.assertEqual(self.calls, [])
+
+    def test_terminal_slack_error_is_given_up_and_reported_by_status(self):
+        self.enable()
+        self.behaviors[1] = (200, {"ok": False, "error": "invalid_auth"})
+        result = self.command("post", "update", "task:ship", body="Started", success=False)
+        self.assertIn("invalid_auth; failed, no longer queued", result.stderr)
+        self.assertNotIn("queued for retry", result.stderr)
+        self.assertEqual(list(self.spool.iterdir()), [])
+        self.assertEqual(self.command("status").stdout, "posting failing: invalid_auth\n")
+        self.command("drain")
+        self.assertEqual(len(self.calls), 1)
+        given_up = json.loads(self.outbox.read_text().splitlines()[-1])
+        self.assertEqual((given_up["kind"], given_up["target"], given_up["error"]),
+                         ("failed", "task:ship", "invalid_auth"))
+        self.assertNotIn("Started", self.outbox.read_text())
+        self.command("post", "update", "task:ship", body="Retry")
+        self.assertEqual(self.command("status").stdout, "")
+
+    def test_transient_failures_are_given_up_after_the_retry_budget(self):
+        self.enable()
+        self.behaviors.update({n: (503, {}) for n in range(1, 12)})
+        self.command("post", "update", "task:ship", body="Started", success=False)
+        self.command("drain")
+        self.assertEqual(len(self.calls), 1)
+        for attempt in range(1, 10):
+            self.assertEqual(self.elapse_backoff()["attempts"], attempt)
+            result = self.command("drain", success=False)
+        self.assertIn("http_503; failed, no longer queued", result.stderr)
+        self.assertEqual(list(self.spool.iterdir()), [])
+        self.assertEqual(len(self.calls), 10)
+        self.assertEqual(self.command("status").stdout, "posting failing: http_503\n")
+
+    def test_long_reply_keeps_posting_through_repeated_throttling(self):
+        self.enable()
+        self.message()
+        body = "\n\n".join(letter * 3500 for letter in "ABCDE")
+        self.behaviors.update({2: (429, {}), 4: (429, {})})
+        result = self.command("post", "reply", "1", body=body, success=False)
+        self.assertIn("http_429; queued for retry", result.stderr)
+        for throttles in range(2):
+            self.assertEqual(self.elapse_backoff()["attempts"], 0)
+            self.command("drain", success=throttles == 1)
+        self.assertEqual(len(self.posts()), 7)
+        self.assertEqual("".join(dict.fromkeys(p["text"] for p in self.posts())), body)
+        self.assertEqual([r["name"] for r in self.reactions()], ["white_check_mark"])
+        self.assertEqual(list(self.spool.iterdir()), [])
+
+    def test_rate_limit_defers_the_job_instead_of_waiting_under_the_lock(self):
+        self.enable()
+        self.behaviors[1] = (429, {})
+        start = time.time()
+        self.command("post", "update", "task:ship", body="Started", success=False)
+        queued, = self.spool.iterdir()
+        job = json.loads(queued.read_text())
+        self.assertGreater(job["not_before"], time.time() + 20)
+        self.assertEqual(job.get("attempts", 0), 0)
+        self.command("drain")
+        self.assertLess(time.time() - start, 20)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(len(list(self.spool.iterdir())), 1)
+
+    def mirror_entry(self, seq, tag, text, *, key="main-session", identifier=""):
+        entry = {"seq": seq, "key": key, "tag": tag, "text": text, "id": identifier}
+        with self.mirror.open("a") as stream:
+            stream.write(json.dumps(entry) + "\n")
+
+    def test_mirror_samples_new_complete_terminal_turns_only(self):
+        self.enable()
+        self.mirror_entry(1, "captain", "old terminal prompt")
+        self.command("drain")
+        self.command("mirror", "on")
+        self.mirror_entry(2, "main", "old terminal answer")
+        self.mirror_entry(3, "main", "an operational or Slack wake response")
+        self.mirror_entry(4, "captain", "terminal question", identifier="turn-4")
+        self.command("drain")
+        self.assertEqual(self.calls, [])
+        self.mirror_entry(5, "main", "terminal answer", identifier="turn-4")
+        self.mirror_entry(6, "captain", "interrupted prompt", identifier="turn-6")
+        self.mirror_entry(7, "main", "other response", identifier="turn-7")
+        self.command("drain")
+        self.command("drain")
+        post, = self.posts()
+        self.assertEqual(post["text"], "*Terminal*\nterminal question\n\n*Firstmate*\nterminal answer")
+        self.assertNotIn("thread_ts", post)
+        self.command("mirror", "off")
+        self.mirror_entry(8, "captain", "private while off")
+        self.mirror_entry(9, "main", "private answer")
+        self.command("drain")
+        self.command("mirror", "on")
+        self.command("drain")
+        self.assertEqual(len(self.calls), 1)
+        self.assertFalse((self.state.parent / ".host-mirror-cursor").exists())
+
+    def test_mirror_resumes_when_the_host_recreates_its_dialog_mirror(self):
+        self.enable()
+        self.mirror_entry(1, "captain", "old terminal prompt")
+        self.mirror_entry(2, "main", "old terminal answer")
+        self.command("mirror", "on")
+        self.mirror.write_text("")
+        self.mirror_entry(1, "captain", "half turn after the host restarted")
+        self.command("drain")
+        self.assertEqual(self.calls, [])
+        self.mirror_entry(2, "captain", "terminal question", identifier="turn-2")
+        self.mirror_entry(3, "main", "terminal answer", identifier="turn-2")
+        self.command("drain")
+        post, = self.posts()
+        self.assertEqual(post["text"], "*Terminal*\nterminal question\n\n*Firstmate*\nterminal answer")
+
+    def test_queued_mirror_turn_is_retried_after_the_host_recreates_its_mirror(self):
+        self.enable()
+        self.command("mirror", "on")
+        self.mirror_entry(1, "captain", "terminal question", identifier="turn-1")
+        self.mirror_entry(2, "main", "terminal answer", identifier="turn-1")
+        self.behaviors[1] = (503, {})
+        self.command("drain", success=False)
+        self.assertEqual(len(list(self.spool.iterdir())), 1)
+        self.elapse_backoff()
+        self.mirror.write_text("")
+        self.mirror_entry(1, "captain", "half turn after the host restarted")
+        self.command("drain")
+        posts = self.posts()
+        self.assertEqual(len(posts), 2)
+        self.assertEqual(posts[-1]["text"],
+                         "*Terminal*\nterminal question\n\n*Firstmate*\nterminal answer")
+        self.assertEqual(list(self.spool.iterdir()), [])
+
+    def test_mirror_retry_is_discarded_after_toggle_off(self):
+        self.enable()
+        self.command("mirror", "on")
+        self.mirror_entry(1, "captain", "question")
+        self.mirror_entry(2, "main", "answer")
+        self.behaviors[1] = (503, {})
+        self.command("drain", success=False)
+        self.command("mirror", "off")
+        self.command("mirror", "on")
+        self.command("drain")
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(list(self.spool.iterdir()), [])
+
+
+unittest.main(verbosity=2)
+PY
