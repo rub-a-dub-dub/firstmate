@@ -27,6 +27,7 @@ CONFIG_FIELDS = {
     "SLACK_DM_CHANNEL_ID": r"D[A-Z0-9]+",
 }
 TOKEN_PREFIXES = {"app-token": "xapp", "bot-token": "xoxb"}
+BOT_SCOPES = ("im:history", "chat:write", "reactions:write", "files:read")
 KEYCHAIN = "/usr/bin/security"
 SERVICE = "firstmate-slack"
 PAIR_SECONDS = 120
@@ -173,7 +174,7 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def slack_api(method, token):
+def slack_api(method, token, *, required_scopes=()):
     request = Request(
         f"https://slack.com/api/{method}", data=b"",
         headers={"Authorization": f"Bearer {token}",
@@ -182,7 +183,11 @@ def slack_api(method, token):
     try:
         with build_opener(NoRedirect()).open(request, timeout=10) as response:
             result = json.loads(response.read(64 * 1024))
+            granted = {scope.strip() for scope in response.headers.get("x-oauth-scopes", "").split(",")}
         if isinstance(result, dict) and result.get("ok") is True:
+            missing = [scope for scope in required_scopes if scope not in granted]
+            if missing:
+                raise Refused("Slack bot token is missing scopes: " + ", ".join(missing))
             return result
     except (URLError, OSError, ValueError):
         pass
@@ -229,7 +234,7 @@ def pairing_candidate(tty, owner, app_token, bot_token):
     except ImportError:
         raise Refused("pairing requires the Python websocket-client package") from None
 
-    identity = slack_api("auth.test", bot_token)
+    identity = slack_api("auth.test", bot_token, required_scopes=BOT_SCOPES)
     team, bot = identity.get("team_id"), identity.get("user_id")
     if not all(isinstance(value, str) and value for value in (team, bot, identity.get("bot_id"))):
         raise Refused("the bot token did not identify a workspace bot")
@@ -405,6 +410,7 @@ class Bridge:
             print("pairing: " + ", ".join(read_binding(self.config).values()))
         except Refused:
             print("pairing: missing or invalid")
+        print("required bot scopes: " + ", ".join(BOT_SCOPES))
         try:
             status = json.loads(self.listener_status.read_text())
         except (OSError, ValueError):

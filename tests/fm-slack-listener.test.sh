@@ -12,7 +12,9 @@ export FM_WAKE_QUEUE="$work/state/.wake-queue" FM_WAKE_QUEUE_LOCK="$work/state/.
 python3 -I - "$ROOT" "$work" <<'PY'
 import asyncio
 from copy import deepcopy
+from email.message import Message
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -20,8 +22,11 @@ import runpy
 import shutil
 import subprocess
 import sys
-from threading import Thread
+from threading import Event, Thread
 import time
+from unittest.mock import patch
+from urllib.request import build_opener, HTTPSHandler, ProxyHandler
+from urllib.response import addinfourl
 
 root, home = map(Path, sys.argv[1:])
 listener = root / "bin/fm-slack-listen.py"
@@ -114,6 +119,7 @@ else:
 
 class SimulatedSlack(api["Slack"]):
     def __init__(self):
+        super().__init__("xapp-fixture", "xoxb-fixture")
         self.history = []
         self.replies = {}
         self.queries = []
@@ -134,6 +140,45 @@ class SimulatedSlack(api["Slack"]):
         if arguments["ts"] not in self.replies:
             raise api["SlackError"]("Slack conversations.replies failed.")
         return {"messages": self.replies[arguments["ts"]]}
+
+
+download_requests = []
+release_download = Event()
+image_bytes = bytes.fromhex(
+    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
+    "0000000b49444154789c6360000200000500017a5eab3f0000000049454e44ae426082"
+)
+
+
+class FileTransport(HTTPSHandler):
+    def https_open(self, request):
+        assert request.get_method() == "GET"
+        assert request.get_header("Authorization") == "Bearer xoxb-fixture"
+        assert request.host == "files.slack.com", request.full_url
+        download_requests.append(request.selector)
+        headers = Message()
+        headers["Content-Type"] = "image/png"
+        body, code = image_bytes, 200
+        if request.selector == "/denied":
+            code = 403
+        elif request.selector == "/redirect":
+            code = 302
+            headers["Location"] = "https://files.slack.com.example.test/secret-redirect"
+        elif request.selector == "/large":
+            body = b"\0" * 20_000_001
+        elif request.selector == "/stall":
+            assert release_download.wait(10), "the text did not arrive while the transfer was stalled"
+            code = 403
+        else:
+            assert request.selector == "/good", request.full_url
+        response = addinfourl(BytesIO(body), headers, request.full_url, code)
+        response.msg = "Fixture response"
+        return response
+
+
+def image(file_id, route, **metadata):
+    return {"id": file_id, "mimetype": "image/png", "name": "../unsafe-name.svg",
+            "url_private_download": f"https://files.slack.com/{route}", **metadata}
 
 class SimulatedSocket:
     def __init__(self, app="A123"):
@@ -208,7 +253,8 @@ def wakes():
 async def scenario():
     global readiness
     old_root = f"{enabled_at + 10:.6f}"
-    missed_reply = message("missed in old thread", f"{enabled_at + 210:.6f}", thread_ts=old_root)
+    missed_reply = message("missed in old thread", f"{enabled_at + 210:.6f}",
+                           thread_ts=old_root, files=[image("FOFF", "never-offline")])
     missed_top = message("missed root", f"{enabled_at + 211:.6f}")
     before_enable = message("sent while off", f"{enabled_at - 1:.6f}")
     thread = message("bot root", old_root, bot_id="B123", latest_reply=missed_reply["ts"], reply_count=1)
@@ -248,7 +294,7 @@ async def scenario():
         ("deleted", "event", "previous_message", {}),
     ]
     for name, section, key, value in rejected:
-        envelope = event(name, message("must not be admitted"))
+        envelope = event(name, message("must not be admitted", files=[image("FREJECT", "never-rejected")]))
         target = envelope["payload"]
         if section == "event":
             target = target["event"]
@@ -259,7 +305,7 @@ async def scenario():
     stale = next(record for record in inbox.records() if record["slack_event_id"] == "Evprior")
     assert stale["refuse_reason"] == "previous-enable" and stale["text"] == ""
     await until(lambda: (str(stale["n"]), "warning") in reactions())
-    assert not wakes()
+    assert not wakes() and not download_requests
 
     live = event("live", message("--flag &amp; <https://example.test|docs> &lt;word&gt;", thread_ts=old_root))
     records = await send(socket, live)
@@ -311,43 +357,83 @@ async def scenario():
     assert len(wakes()) == 1
 
     readiness = ("held", True)
-    queued = await send(socket, event("queued", message("still waiting when disconnected")))
+    queued_image = state / "slack/images/FQUEUED.png"
+    queued = await send(socket, event("queued", message("still waiting when disconnected",
+                                                         files=[image("FQUEUED", "good")])))
     old = next(record for record in queued if record["slack_event_id"] == "Evqueued")
     await until(lambda: len(wakes()) == 2)
 
     # A shared file and a thread broadcast are ordinary owner turns.
     shared = message("look at this", subtype="file_share", files=[
-        {"id": "F1", "name": "panic.png", "url_private": "https://files.slack.com/secret-one",
-         "preview": "secret caption text"},
-        {"id": "F2", "name": "trace.txt", "permalink": "https://example.slack.com/secret-two"}])
+        image("F1", "good", preview="secret caption text"),
+        {"id": "F2", "mimetype": "text/plain", "url_private_download": "https://files.slack.com/never-text"},
+        image("F3", "never-oversize", size=20_000_001),
+        image("F4", "denied"),
+        image("F5", "large"),
+        image("F6", "stall"),
+        image("F7", "redirect"),
+        {**image("F8", "never-lookalike"), "url_private_download": "https://files.slack.com.example.test/good"},
+        image("F9", "never-external", is_external=True),
+    ])
     records = await send(socket, event("fileShare", shared))
     attached = next(record for record in records if record["slack_event_id"] == "EvfileShare")
     assert attached["state"] == "saved"
-    assert attached["text"] == "look at this\n[Slack attachment not delivered]"
+    assert attached["text"] == "look at this"
     assert "files" not in attached, "the attachment itself never enters the record"
-    assert "secret" not in json.dumps(attached), "no upload URL or preview reaches the record"
+    assert "secret" not in json.dumps(attached) and "https://" not in json.dumps(attached)
     bare = await send(socket, event("bareFile", message("", subtype="file_share",
-                                                        files=[{"id": "F3", "name": "shot.png"}])))
+                                                        files=[{"id": "FBARE", "mimetype": "text/plain"}])))
     only = next(record for record in bare if record["slack_event_id"] == "EvbareFile")
-    assert only["state"] == "saved" and only["text"] == "[Slack attachment not delivered]"
+    assert only["state"] == "saved" and only["text"] == ""
     assert run(listener, "can-wake", only["n"]).returncode == 0
-    # Slack withholds name metadata from an app that holds no file scope.
+    # Slack can withhold details, and only the first ten attachments are eligible.
     limited = {"id": "F4", "file_access": "check_file_info"}
     records = await send(socket, event("limited", message("fix this", subtype="file_share",
-                                                          files=[limited, {"id": "F5"}])))
+                                                          files=[limited] * 10 + [image("F11", "never-eleventh")])))
     opaque = next(record for record in records if record["slack_event_id"] == "Evlimited")
     assert opaque["state"] == "saved"
-    assert opaque["text"] == "fix this\n[Slack attachment not delivered]"
-    assert "F4" not in json.dumps(opaque) and "F5" not in json.dumps(opaque)
+    assert opaque["text"] == "fix this"
+    assert "F4" not in json.dumps(opaque) and "F11" not in json.dumps(opaque)
     assert run(listener, "can-wake", opaque["n"]).returncode == 0
     broadcast = message("also to the DM", subtype="thread_broadcast", thread_ts=old_root)
     records = await send(socket, event("broadcast", broadcast))
     cast = next(record for record in records if record["slack_event_id"] == "Evbroadcast")
     assert cast["state"] == "saved" and cast["thread_ts"] == old_root
     await until(lambda: len(wakes()) == 6)
+    path = state / "slack/images/F1.png"
+    expected = [
+        "look at this",
+        f"[Slack image: {path}]",
+        "[Slack attachment not delivered: non-image file]",
+        "[Slack attachment not delivered: image exceeds 20 MB]",
+        "[Slack attachment not delivered: download denied (check files:read)]",
+        "[Slack attachment not delivered: image exceeds 20 MB]",
+        "[Slack attachment not delivered: download incomplete at collection]",
+        "[Slack attachment not delivered: download failed]",
+        "[Slack attachment not delivered: Slack download URL unavailable]",
+        "[Slack attachment not delivered: external file]",
+    ]
+    try:
+        await until(lambda: inbox.get(attached["n"])["attachment_notices"] == expected[1:])
+        await until(lambda: inbox.get(old["n"])["attachment_notices"] == [f"[Slack image: {queued_image}]"])
+        collected = json.loads(run(listener, "read", attached["n"]).stdout)
+        assert collected["text"].splitlines() == expected, collected
+        assert "attachment_notices" not in collected
+        assert not release_download.is_set(), "collection happened before the stalled request returned"
+        assert path.is_absolute() and path.read_bytes() == image_bytes
+        assert path.stat().st_mode & 0o777 == 0o600
+        assert path.parent.stat().st_mode & 0o777 == 0o700
+        assert set(path.parent.iterdir()) == {path, queued_image}
+        assert sorted(download_requests) == ["/denied", "/good", "/good", "/large", "/redirect", "/stall"]
+    finally:
+        release_download.set()
     collected = json.loads(run(listener, "read", only["n"]).stdout)
-    assert collected["text"] == "[Slack attachment not delivered]", \
+    assert collected["text"] == "[Slack attachment not delivered: non-image file]", \
         "the session collects the attachment notice as the turn it was handed"
+    collected = json.loads(run(listener, "read", opaque["n"]).stdout)
+    assert collected["text"].splitlines() == ["fix this"] + [
+        "[Slack attachment not delivered: file details unavailable]"] * 10 + [
+        "[Slack attachment not delivered: 1 over the 10-file limit]"]
 
     # Clock skew inside the tolerance is a live turn, not a silent drop.
     ahead = await send(socket, event("ahead", message("slightly ahead", f"{time.time() + 30:.6f}")))
@@ -457,6 +543,8 @@ async def scenario():
     assert run(listener, "read", old["n"]).returncode != 0
     assert inbox.get(old["n"])["state"] == "refused", "a cold start refuses an unclaimed turn"
     notice = next(body for body in posts() if "still waiting when disconnected" in body)
+    assert "[Slack attachment not delivered: message missed]" in notice
+    assert str(queued_image) not in notice and "[Slack image:" not in notice
     assert "sent while the clock ran fast" in notice, \
         "a turn admitted inside the skew allowance is named in the resend notice"
     assert inbox.get(future["n"])["state"] == "refused"
@@ -490,7 +578,12 @@ async def scenario():
     assert sleep_socket.acks.empty()
     assert not any(row["slack_event_id"] == "Evasleep" for row in inbox.records())
 
-asyncio.run(scenario())
+def file_opener(*handlers):
+    return build_opener(ProxyHandler({}), FileTransport(), *handlers)
+
+
+with patch.dict(api["Slack"].download_image.__globals__, build_opener=file_opener):
+    asyncio.run(scenario())
 
 # A routine socket refresh is not a sleep: a DM typed in the gap still runs,
 # whether Slack redelivers it or the bounded catch-up finds it.

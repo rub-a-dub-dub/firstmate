@@ -3280,13 +3280,18 @@ Run this once with the owner after the bridge lands, against the owner's relay:
 The Slack bridge is off by default and available only in the primary Firstmate home.
 It accepts direct messages from one paired Slack member in the existing workspace and sends replies under the dedicated Firstmate bot identity.
 Send `!help` in that direct message for the commands the listener answers itself, the `!` prefix that replaces `/` for Firstmate skills, and the controls that stay at the terminal; it answers those even when no session is reachable.
+The listener downloads images from accepted messages into the private `state/slack/images/` directory and includes their local paths in the collected message.
+It checks up to ten attachments per message and accepts images of up to 20 MB each.
+Collection proceeds immediately with a notice for skipped files and downloads that have failed or are still in progress.
 
 1. In the workspace, create a dedicated Slack app with Socket Mode and the App Home Messages tab enabled.
 2. Create an app-level token with `connections:write` and subscribe to the `message.im` bot event.
-3. Install the app with the bot scopes `im:history`, `chat:write`, and `reactions:write`.
+3. Install the app with the bot scopes `im:history`, `chat:write`, `reactions:write`, and `files:read`.
+   For an existing app, add `files:read` and reinstall it in the workspace to grant the scope.
+   If Slack issues a new bot token, disable the bridge and pair again with that token.
 4. Run `bin/fm-slack.sh pair` directly at the controlling terminal while the bridge is off.
    Enter your Slack member ID and the app-level and bot tokens at the prompts, send the displayed challenge as a direct message to the bot, and confirm the returned IDs before the pairing window closes.
-5. Run `bin/fm-slack.sh enable` at the terminal, then check `bin/fm-slack.sh status` for the pairing and listener state.
+5. Run `bin/fm-slack.sh enable` at the terminal, then check `bin/fm-slack.sh status` for the pairing, required bot scopes, and listener state.
 
 Pairing writes the four non-secret IDs to `config/slack-bridge.env` and stores the credentials separately in the macOS Keychain.
 The Keychain service is `firstmate-slack`, with accounts `app-token` and `bot-token`.
