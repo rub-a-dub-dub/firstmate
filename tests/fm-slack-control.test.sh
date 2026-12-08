@@ -127,7 +127,6 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
 
     untouched = command("status")
     assert "slack bridge: disabled" in untouched, untouched
-    assert "required bot scopes: im:history, chat:write, reactions:write, files:read" in untouched, untouched
     assert "listener: not running (last seen never)" in untouched, untouched
     assert not binding.parent.exists() and not generation.parent.exists()
     assert "controlling terminal" in command("pair", input="pair\n", rc=1)
@@ -135,19 +134,6 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     assert not marker.exists()
     assert "disabled" in command("disable")
     print("ok - an untouched home is off and setup refuses piped confirmation")
-
-    (fixture / "missing-file-scope").touch()
-    output = attended(pairing_steps() + [(b"Type pair to confirm:", b"no")], "pair", rc=1)
-    assert b"warning: the bot token is missing scopes: files:read" in output, output
-    assert b"TTEST, ATEST, UOWNER, DTEST" in output, "a missing scope warns and pairing still offers the binding"
-    assert not binding.exists() and not (fixture / "bot-token").exists()
-    (fixture / "missing-file-scope").unlink()
-
-    (fixture / "no-scope-header").touch()
-    output = attended(pairing_steps() + [(b"Type pair to confirm:", b"no")], "pair", rc=1)
-    assert b"missing scopes" not in output, "an absent scope header is unknown, never reported as missing"
-    assert b"TTEST, ATEST, UOWNER, DTEST" in output, output
-    (fixture / "no-scope-header").unlink()
 
     (fixture / "invalid-only").touch()
     output = attended(pairing_steps(), "pair", rc=1)

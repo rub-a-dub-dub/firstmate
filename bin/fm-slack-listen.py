@@ -46,9 +46,7 @@ IMAGE_DOWNLOADS = 2
 MAX_IMAGE_BYTES = 20_000_000
 IMAGE_IDLE_SECONDS = 15
 IMAGE_TOTAL_SECONDS = 120
-IMAGE_EXTENSIONS = {
-    "bmp": "bmp", "gif": "gif", "jpeg": "jpg", "png": "png", "tiff": "tiff", "webp": "webp",
-}
+IMAGE_EXTENSIONS = {"gif": "gif", "jpeg": "jpg", "png": "png", "webp": "webp"}
 # Slack's wire timestamps are decimal strings. Keep their precision for replay
 # identity and comparisons across a connection or enable boundary.
 TIMESTAMP = re.compile(r"[1-9][0-9]{0,11}\.[0-9]{6}")
@@ -207,14 +205,8 @@ def private_directory(path):
         raise Refused("Slack state directory must be private.")
 
 
-NOT_DELIVERED = "[Slack attachment not delivered: "
-
-
 def attachment_notice(reason):
-    return f"{NOT_DELIVERED}{reason}]"
-
-
-PENDING_ATTACHMENT = attachment_notice("download incomplete at collection")
+    return f"[Slack attachment not delivered: {reason}]"
 
 
 def message_text(text, notices):
@@ -416,6 +408,7 @@ class Inbox:
                 raise Refused(f"Slack message refused ({reason}).")
             if self.enabled() != enabled:
                 raise Refused("Slack switched off during collection.")
+            record.pop("attachment_images", None)
             notices = record.pop("attachment_notices", None)
             if notices:
                 record["text"] = message_text(record["text"], notices)
@@ -662,6 +655,7 @@ class Bridge:
         if files and not reason:
             notices, downloads = self.prepare_attachments(files)
             message["attachment_notices"] = notices
+            message["attachment_images"] = bool(downloads)
         if files and reason == "offline-unreported":
             message["attachment_notices"] = [attachment_notice("message missed")]
         record = self.inbox.save(message, self.enable, reason)
@@ -681,7 +675,7 @@ class Bridge:
             except ImageRefused as error:
                 notices.append(attachment_notice(error))
             else:
-                notices.append(PENDING_ATTACHMENT)
+                notices.append(attachment_notice("download incomplete at collection"))
                 downloads.append((index, file.get("url_private_download"), path))
         if len(files) > MAX_ATTACHMENTS:
             notices.append(attachment_notice(f"{len(files) - MAX_ATTACHMENTS} over the 10-file limit"))
@@ -781,9 +775,7 @@ class Bridge:
             self.defer(number)
             return
         local = record["text"].strip()
-        if local in ("!help", "!status", "!mirror on", "!mirror off") and all(
-                notice.startswith(NOT_DELIVERED) and notice != PENDING_ATTACHMENT
-                for notice in record.get("attachment_notices", ())):
+        if not record.get("attachment_images") and local in ("!help", "!status", "!mirror on", "!mirror off"):
             if not self.inbox.change(number, "saved", "read"):
                 return
             await self.effects("react", number, "eyes")

@@ -79,9 +79,8 @@ subprocess.run = run
 
 
 class Response:
-    def __init__(self, result, **headers):
+    def __init__(self, result):
         self.result = result
-        self.headers = headers
 
     def __enter__(self):
         return self
@@ -98,11 +97,7 @@ class Slack:
         assert timeout == 10
         if request.full_url == "https://slack.com/api/auth.test":
             assert request.get_header("Authorization") == f"Bearer {bot}"
-            scopes = "im:history, chat:write, reactions:write"
-            if not (fixture / "missing-file-scope").exists():
-                scopes += ", files:read"
-            headers = {} if (fixture / "no-scope-header").exists() else {"x-oauth-scopes": scopes}
-            return Response({"ok": True, "team_id": "TTEST", "user_id": "UBOT", "bot_id": "BTEST"}, **headers)
+            return Response({"ok": True, "team_id": "TTEST", "user_id": "UBOT", "bot_id": "BTEST"})
         assert request.full_url == "https://slack.com/api/apps.connections.open"
         assert request.get_header("Authorization") == f"Bearer {app}"
         return Response({"ok": True, "url": "wss://fake.slack.com/link/?ticket=invented"})

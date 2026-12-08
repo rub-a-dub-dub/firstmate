@@ -362,6 +362,8 @@ async def scenario():
     forwarded = next(record for record in pending if record["slack_event_id"] == "EvstatusImage")
     await until(lambda: inbox.get(forwarded["n"])["refuse_reason"] == "no-session")
     await until(lambda: download_requests.count("/denied") == 1)
+    assert inbox.get(forwarded["n"])["attachment_images"] is True, \
+        "the route follows what admission planned, not how the transfer ended"
     await until(lambda: sum(body.startswith("No Firstmate session is running.") for body in posts()) == 3)
     refused = await send(socket, event("statusText", message("!status", subtype="file_share",
                                                              files=[{"id": "FTXT", "mimetype": "text/plain"}])))
