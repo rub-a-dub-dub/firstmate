@@ -12,7 +12,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FM_HOME="${FM_HOME:-$(cd "$SCRIPT_DIR/.." && pwd -P)}"
 export FM_HOME
 MARKER="$FM_HOME/config/slack-bridge.enabled"
-LISTENER="$SCRIPT_DIR/fm-procevent-slack.sh"
+
+# shellcheck source=bin/fm-primary-scope-lib.sh
+. "$SCRIPT_DIR/fm-primary-scope-lib.sh" || exit 1
 
 usage() {
   cat <<'EOF'
@@ -31,22 +33,22 @@ case "${1:-}" in
   -h|--help) usage; exit 0 ;;
   '') usage >&2; exit 2 ;;
 esac
+refuse_home() {
+  echo "fm-slack: Slack is available only in the primary home" >&2
+  exit 1
+}
 for identity in "$FM_HOME/.fm-secondmate-home" "$FM_HOME/.fm-secondmate-parent"; do
   if [ -e "$identity" ] || [ -L "$identity" ]; then
-    echo "fm-slack: Slack is available only in the primary home" >&2
-    exit 1
+    refuse_home
   fi
 done
+fm_primary_root_matches "$FM_HOME" || refuse_home
 
 case "$1" in
   enable|disable|pair|status)
     [ "$#" -eq 1 ] || { usage >&2; exit 2; }
     if [ "$1" = disable ]; then
       rm -f -- "$MARKER" || { echo "fm-slack: could not remove the enable marker" >&2; exit 1; }
-      if [ ! -x "$LISTENER" ]; then
-        echo "slack bridge: disabled"
-        exit 0
-      fi
     fi
     exec python3 -B "$SCRIPT_DIR/fm-slack-control.py" "$1"
     ;;

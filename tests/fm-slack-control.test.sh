@@ -73,9 +73,17 @@ with tempfile.TemporaryDirectory(prefix="fm-slack-control.") as tmp:
     fixture.mkdir()
     bin_dir = home / "bin"
     bin_dir.mkdir()
-    for script in ("fm-slack.sh", "fm-slack-control.py"):
+    scripts = ("fm-slack.sh", "fm-slack-control.py", "fm-primary-scope-lib.sh")
+    for script in scripts:
         shutil.copy2(root / "bin" / script, bin_dir)
     cli = str(bin_dir / "fm-slack.sh")
+    # A primary home is a plain checkout carrying AGENTS.md and bin/.
+    (home / "AGENTS.md").write_text("# Slack control fixture primary home\n")
+    git = ["git", "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid",
+           "-c", "commit.gpgsign=false", "-C", tmp]
+    subprocess.run([*git, "init", "-q", "-b", "main"], check=True, capture_output=True)
+    subprocess.run([*git, "add", "AGENTS.md"], check=True, capture_output=True)
+    subprocess.run([*git, "commit", "-q", "-m", "init"], check=True, capture_output=True)
     marker = home / "config/slack-bridge.enabled"
     binding = home / "config/slack-bridge.env"
     generation = home / "state/slack/generation"
@@ -142,6 +150,20 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     assert b"disable Slack before pairing" in attended([], "pair", rc=1)
     assert b"enabled" in attended(confirm_enable.copy(), "enable")
     assert generation.read_text() == "3\n"
+
+    task = home / "task-worktree"
+    subprocess.run([*git, "worktree", "add", "-q", "-b", "task", str(task)], check=True, capture_output=True)
+    (task / "bin").mkdir(exist_ok=True)
+    for script in scripts:
+        shutil.copy2(root / "bin" / script, task / "bin")
+    linked = dict(env)
+    del linked["FM_HOME"]
+    result = subprocess.run([str(task / "bin/fm-slack.sh"), "disable"], env=linked,
+                            text=True, capture_output=True, timeout=10)
+    assert result.returncode == 1 and "only in the primary home" in result.stderr, result
+    assert marker.is_file() and "listener: connected" in command("status")
+    print("ok - a linked task worktree cannot report the primary home's switch off")
+
     (fixture / "fail-retire").touch()
     assert "could not retire" in command("disable", rc=1)
     assert not marker.exists() and binding.exists()

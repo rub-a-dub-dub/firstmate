@@ -356,7 +356,7 @@ class Bridge:
         print("slack bridge: disabled")
 
     def status(self):
-        enabled = self.marker.is_file() and not self.marker.is_symlink()
+        enabled = os.path.lexists(self.marker)
         print(f"slack bridge: {'enabled' if enabled else 'disabled'}")
         try:
             binding = read_binding(self.config)
