@@ -30,6 +30,7 @@ TOKEN_PREFIXES = {"app-token": "xapp", "bot-token": "xoxb"}
 KEYCHAIN = "/usr/bin/security"
 SERVICE = "firstmate-slack"
 PAIR_SECONDS = 120
+HEARTBEAT_SECONDS = 60
 BIN = Path(__file__).resolve().parent
 
 
@@ -150,6 +151,20 @@ def valid_binding(binding):
     return binding.keys() == CONFIG_FIELDS.keys() and all(
         re.fullmatch(pattern, binding[key]) for key, pattern in CONFIG_FIELDS.items()
     )
+
+
+def listener_running(pid, heartbeat):
+    if type(pid) is not int or pid < 1 or heartbeat is None:
+        return False
+    if time.time() - heartbeat > HEARTBEAT_SECONDS:
+        return False
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -273,19 +288,18 @@ class Bridge:
         self.listener = BIN / "fm-procevent-slack.sh"
 
     def listener_command(self, verb):
-        if verb != "retire" or self.listener.is_file():
-            try:
-                result = subprocess.run(
-                    [str(self.listener), verb], stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                    timeout=30, check=False,
-                )
-            except (OSError, subprocess.TimeoutExpired):
-                raise Refused(f"could not {verb} the Slack listener") from None
-            if result.returncode:
-                raise Refused(f"could not {verb} the Slack listener")
-        if verb == "retire":
-            self.listener_status.unlink(missing_ok=True)
+        if verb == "retire" and not self.listener.is_file():
+            return
+        try:
+            result = subprocess.run(
+                [str(self.listener), verb], stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=30, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            raise Refused(f"could not {verb} the Slack listener") from None
+        if result.returncode:
+            raise Refused(f"could not {verb} the Slack listener")
 
     def pair(self):
         with terminal() as tty, control_lock(self.pair_lock):
@@ -371,11 +385,17 @@ class Bridge:
             return
         except (OSError, ValueError):
             status = {}
-        connected = isinstance(status, dict) and status.get("connected") is True
-        print(f"listener: {'connected' if connected else 'disconnected'}")
-        if isinstance(status, dict) and type(status.get("last_event_at")) is int:
+        if not isinstance(status, dict):
+            status = {}
+        heartbeat = status.get("heartbeat_at") if type(status.get("heartbeat_at")) is int else None
+        if listener_running(status.get("pid"), heartbeat):
+            print(f"listener: {'connected' if status.get('connected') is True else 'disconnected'}")
+        else:
+            seen = f"{heartbeat} Unix seconds" if heartbeat is not None else "never"
+            print(f"listener: not running (last seen {seen})")
+        if type(status.get("last_event_at")) is int:
             print(f"last event (Unix seconds): {status['last_event_at']}")
-        if isinstance(status, dict) and status.get("last_error"):
+        if status.get("last_error"):
             print("listener reported an error")
 
 

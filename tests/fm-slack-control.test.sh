@@ -5,6 +5,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 python3 -B - "$ROOT" <<'PY'
 import errno
+import json
 import os
 from pathlib import Path
 import pty
@@ -94,21 +95,29 @@ case "$1" in
     test -f "$FM_HOME/config/slack-bridge.enabled"
     test -s "$FM_HOME/state/slack/generation"
     test ! -e "$SLACK_TEST_FIXTURE/fail-arm"
-    printf '{"connected":true}\n' > "$FM_HOME/state/slack/status.json"
+    printf '{"connected":true,"pid":%s,"heartbeat_at":%s}\n' \
+      "$SLACK_TEST_LISTENER_PID" "$(date +%s)" > "$FM_HOME/state/slack/status.json"
     ;;
   retire)
     test ! -e "$FM_HOME/config/slack-bridge.enabled"
     test ! -e "$SLACK_TEST_FIXTURE/fail-retire"
+    # The listener owns this file and stops refreshing its heartbeat when it exits.
+    printf '{"connected":true,"pid":%s,"heartbeat_at":%s}\n' \
+      "$SLACK_TEST_LISTENER_PID" "$(( $(date +%s) - 3600 ))" > "$FM_HOME/state/slack/status.json"
     ;;
   *) exit 1 ;;
 esac
 printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
 """)
     listener.chmod(0o700)
+    # This process stands in for the live listener the fixture's heartbeat names.
     env = dict(os.environ, FM_HOME=tmp, SLACK_TEST_FIXTURE=str(fixture),
+               SLACK_TEST_LISTENER_PID=str(os.getpid()),
                PYTHONPATH=str(root / "tests/fixtures/slack-control"))
+    status_file = generation.parent / "status.json"
 
-    assert "disabled" in command("status")
+    untouched = command("status")
+    assert "slack bridge: disabled" in untouched and "listener: stopped" in untouched, untouched
     assert not binding.parent.exists() and not generation.parent.exists()
     assert "controlling terminal" in command("pair", input="pair\n", rc=1)
     assert "controlling terminal" in command("enable", input="enable\n", rc=1)
@@ -173,10 +182,22 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     (fixture / "fail-retire").unlink()
     assert "disabled" in command("disable")
     assert not marker.exists() and binding.exists()
-    assert not (generation.parent / "status.json").exists()
-    assert "listener: stopped" in command("status")
+    stale = command("status")
+    assert "listener: not running (last seen " in stale and "Unix seconds)" in stale, stale
     assert (fixture / "lifecycle").read_text().splitlines() == ["retire", "arm", "retire", "arm", "retire"]
     print("ok - enable advances the generation and disable removes the marker before retirement")
+
+    reaped = subprocess.Popen([sys.executable, "-c", ""])
+    reaped.wait()
+    for pid, connected, expected in ((reaped.pid, True, "listener: not running (last seen "),
+                                     (os.getpid(), False, "listener: disconnected"),
+                                     (os.getpid(), True, "listener: connected")):
+        published = json.dumps({"connected": connected, "pid": pid, "heartbeat_at": int(time.time())})
+        status_file.write_text(published)
+        assert expected in command("status"), (pid, connected)
+        # The listener owns this file; reading its state must not rewrite it.
+        assert status_file.read_text() == published
+    print("ok - a dead pid or a stale heartbeat reads as not running, a fresh one as live")
 
     (fixture / "fail-rotation").touch()
     output = attended(pairing_steps() + [(b"Type pair to confirm:", b"pair")], "pair", rc=1)
