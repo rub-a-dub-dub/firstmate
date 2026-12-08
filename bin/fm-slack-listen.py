@@ -138,8 +138,6 @@ class Pairing:
         }
         thread, text = event.get("thread_ts", ts), event.get("text")
         shared = event.get("files") if isinstance(event.get("files"), list) else ()
-        names = [item["name"] for item in shared if isinstance(item, dict)
-                 and isinstance(item.get("name"), str) and item["name"].strip()]
         if (event.get("subtype") not in (None, *SUBTYPES)
                 or not isinstance(thread, str) or not TIMESTAMP.fullmatch(thread)
                 or Decimal(thread) > Decimal(ts) or not isinstance(text, str)
@@ -148,10 +146,7 @@ class Pairing:
         clean = re.sub(r"&(?:amp|lt|gt);", lambda match: ENTITIES[match[0]], LINK.sub(r"\1", text))
         if shared:
             # The session never sees the upload, so the turn says so in its text.
-            # Slack withholds names from an app holding no file scope; count those.
-            count = len(shared)
-            dropped = ", ".join(names) or f"{count} file{'' if count == 1 else 's'}"
-            notice = f"[Slack attachment not delivered: {dropped}]"
+            notice = "[Slack attachment not delivered]"
             clean = f"{clean}\n{notice}" if clean.strip() else notice
         fields.update(thread_ts=thread, text=clean)
         return fields, None
@@ -472,6 +467,9 @@ class Bridge:
         self.beat = beat
         self.connected = False
         self.pulse = None
+        # The refusal fence belongs to this process, not to one socket: a
+        # routine reconnect must not turn a live DM into an unrun one.
+        self.fence = clock()
         self.started = False
         self.waked = set()
         # A transport observation, not a published event time. It lives as long
@@ -547,22 +545,25 @@ class Bridge:
             pass
         return "unreachable"
 
-    async def admit(self, socket, envelope, fence, queue):
+    def refusal(self, message):
+        sent, observed = Decimal(message["slack_ts"]), now()
+        if sent < self.enable[1]:
+            return "previous-enable"
+        if sent - observed > SKEW:
+            return "expired"
+        if sent < self.fence or observed - sent > MAX_AGE:
+            return "offline-unreported"
+        return None
+
+    async def admit(self, socket, envelope, queue):
         envelope_id = envelope.get("envelope_id")
         if not isinstance(envelope_id, str) or not envelope_id:
             return
         message, reason = self.pairing.envelope_message(envelope)
         record = None
         if message and self.enabled():
-            sent = Decimal(message["slack_ts"])
-            observed = now()
             if not reason:
-                if sent < self.enable[1]:
-                    reason = "previous-enable"
-                elif sent - observed > SKEW:
-                    reason = "expired"
-                elif sent < fence or observed - sent > MAX_AGE:
-                    reason = "offline-unreported"
+                reason = self.refusal(message)
             if reason and reason != "offline-unreported":
                 message = {**message, "text": ""}
             record = self.save(message, reason)
@@ -662,18 +663,20 @@ class Bridge:
         floor = now() - RETENTION
         return {root for root, sent in active.items() if sent >= floor}
 
-    async def recover(self, fence):
+    async def recover(self, horizon, queue):
         start = max(self.enable[1], now() - RETENTION)
         if self.checkpoint:
             start = max(start, self.checkpoint)
-        async for event in self.slack.missed(self.pairing, start, fence, self.known_roots()):
+        async for event in self.slack.missed(self.pairing, start, horizon, self.known_roots()):
             if not self.enabled():
                 return
-            if not in_window(event.get("ts"), start, fence):
+            if not in_window(event.get("ts"), start, horizon):
                 continue
             message, reason = self.pairing.message(event)
             if message and not reason:
-                self.save(message, "offline-unreported")
+                record = self.save(message, self.refusal(message))
+                if record and record["state"] == "saved":
+                    queue.put_nowait(record)
 
     async def report_missed(self):
         batch = sorted(self.unreported)
@@ -700,10 +703,10 @@ class Bridge:
         while True:
             await self.deliver(await queue.get())
 
-    async def maintenance(self, fence):
+    async def maintenance(self, horizon, queue):
         while self.enabled() and not self.recovered:
             try:
-                await self.recover(fence)
+                await self.recover(horizon, queue)
             except SlackError:
                 # A Web API outage must not stop Socket Mode admissions or
                 # advance the catch-up checkpoint past any unexamined time.
@@ -728,7 +731,7 @@ class Bridge:
         info = hello.get("connection_info") if isinstance(hello, dict) else None
         if not isinstance(info, dict) or hello.get("type") != "hello" or info.get("app_id") != self.pairing.app:
             raise SlackError("Slack socket does not match the paired app.")
-        fence = last_poll = self.clock()
+        horizon = last_poll = self.clock()
         last_tick = time.monotonic()
         queue = asyncio.Queue()
         if self.started:
@@ -742,8 +745,8 @@ class Bridge:
         self.publish(connected=True)
         self.recovered = False
         tasks = [asyncio.create_task(work) for work in
-                 (self.process(queue), self.maintenance(fence), self.drain_outbox())]
-        last_write = fence
+                 (self.process(queue), self.maintenance(horizon, queue), self.drain_outbox())]
+        last_write = horizon
         try:
             while self.enabled():
                 if self.pulse is not None and self.pulse.done():
@@ -768,9 +771,9 @@ class Bridge:
                         continue
                     if envelope.get("type") == "disconnect":
                         raise Disconnected("Slack requested a reconnect.")
-                    await self.admit(socket, envelope, fence, queue)
+                    await self.admit(socket, envelope, queue)
                 if self.recovered and observed - last_write >= 10:
-                    self.checkpoint = max(self.checkpoint or fence, observed)
+                    self.checkpoint = max(self.checkpoint or horizon, observed)
                     self.publish(connected=True)
                     last_write = observed
         finally:

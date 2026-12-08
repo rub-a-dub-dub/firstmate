@@ -323,43 +323,37 @@ async def scenario():
     records = await send(socket, event("fileShare", shared))
     attached = next(record for record in records if record["slack_event_id"] == "EvfileShare")
     assert attached["state"] == "saved"
-    assert attached["text"] == "look at this\n[Slack attachment not delivered: panic.png, trace.txt]"
+    assert attached["text"] == "look at this\n[Slack attachment not delivered]"
     assert "files" not in attached, "the attachment itself never enters the record"
     assert "secret" not in json.dumps(attached), "no upload URL or preview reaches the record"
     bare = await send(socket, event("bareFile", message("", subtype="file_share",
                                                         files=[{"id": "F3", "name": "shot.png"}])))
     only = next(record for record in bare if record["slack_event_id"] == "EvbareFile")
-    assert only["state"] == "saved" and only["text"] == "[Slack attachment not delivered: shot.png]"
+    assert only["state"] == "saved" and only["text"] == "[Slack attachment not delivered]"
     assert run(listener, "can-wake", only["n"]).returncode == 0
     # Slack withholds name metadata from an app that holds no file scope.
     limited = {"id": "F4", "file_access": "check_file_info"}
     records = await send(socket, event("limited", message("fix this", subtype="file_share",
-                                                          files=[limited])))
+                                                          files=[limited, {"id": "F5"}])))
     opaque = next(record for record in records if record["slack_event_id"] == "Evlimited")
     assert opaque["state"] == "saved"
-    assert opaque["text"] == "fix this\n[Slack attachment not delivered: 1 file]"
+    assert opaque["text"] == "fix this\n[Slack attachment not delivered]"
+    assert "F4" not in json.dumps(opaque) and "F5" not in json.dumps(opaque)
     assert run(listener, "can-wake", opaque["n"]).returncode == 0
-    records = await send(socket, event("limitedBare", message("", subtype="file_share",
-                                                              files=[limited, {"id": "F5"}])))
-    pair = next(record for record in records if record["slack_event_id"] == "EvlimitedBare")
-    assert pair["state"] == "saved"
-    assert pair["text"] == "[Slack attachment not delivered: 2 files]"
-    assert "F4" not in pair["text"] and "F5" not in pair["text"]
-    assert run(listener, "can-wake", pair["n"]).returncode == 0
     broadcast = message("also to the DM", subtype="thread_broadcast", thread_ts=old_root)
     records = await send(socket, event("broadcast", broadcast))
     cast = next(record for record in records if record["slack_event_id"] == "Evbroadcast")
     assert cast["state"] == "saved" and cast["thread_ts"] == old_root
-    await until(lambda: len(wakes()) == 7)
-    collected = json.loads(run(listener, "read", pair["n"]).stdout)
-    assert collected["text"] == "[Slack attachment not delivered: 2 files]", \
+    await until(lambda: len(wakes()) == 6)
+    collected = json.loads(run(listener, "read", only["n"]).stdout)
+    assert collected["text"] == "[Slack attachment not delivered]", \
         "the session collects the attachment notice as the turn it was handed"
 
     # Clock skew inside the tolerance is a live turn, not a silent drop.
     ahead = await send(socket, event("ahead", message("slightly ahead", f"{time.time() + 30:.6f}")))
     early = next(record for record in ahead if record["slack_event_id"] == "Evahead")
     assert early["state"] == "saved"
-    await until(lambda: len(wakes()) == 8)
+    await until(lambda: len(wakes()) == 7)
     assert run(listener, "can-wake", early["n"]).returncode == 0
 
     # Lane C's thread bindings may hold any JSON; an owner DM still lands.
@@ -373,7 +367,7 @@ async def scenario():
     half = next(record for record in records if record["slack_event_id"] == "EvhalfWritten")
     assert half["state"] == "saved" and half["bound_kind"] is None
     assert run(listener, "can-wake", half["n"]).returncode == 0
-    await until(lambda: len(wakes()) == 10)
+    await until(lambda: len(wakes()) == 9)
     inbox.binding.write_text(json.dumps({"task:example": old_root}))
 
     # Any other refused owner DM is answered with the warning reaction.
@@ -385,7 +379,7 @@ async def scenario():
         refused = next(record for record in records if record["slack_event_id"] == "Ev" + name)
         assert refused["state"] == "refused" and refused["text"] == ""
         await until(lambda number=str(refused["n"]): (number, "warning") in reactions())
-    assert len(wakes()) == 10
+    assert len(wakes()) == 9
     assert {method for method, _ in slack.queries} <= {"conversations.history", "conversations.replies"}
 
     await socket.frames.put({"type": "disconnect"})
@@ -497,6 +491,67 @@ async def scenario():
     assert not any(row["slack_event_id"] == "Evasleep" for row in inbox.records())
 
 asyncio.run(scenario())
+
+# A routine socket refresh is not a sleep: a DM typed in the gap still runs,
+# whether Slack redelivers it or the bounded catch-up finds it.
+async def refresh_gap_runs_the_turn():
+    global readiness
+    readiness = ("held", True)
+    inbox.marker.touch()
+    os.utime(inbox.marker, (enabled_at, enabled_at))
+    gap_slack = SimulatedSlack()
+    gap_slack.history = []
+    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), gap_slack, call)
+    first = SimulatedSocket()
+    task = asyncio.create_task(bridge.run_socket(first))
+    await asyncio.wait_for(first.received.wait(), 3)
+    await until(lambda: bridge.recovered)
+    waves, notices = len(wakes()), len(posts())
+    await first.frames.put({"type": "disconnect"})
+    try:
+        await asyncio.wait_for(task, 3)
+    except api["Disconnected"]:
+        pass
+    else:
+        raise AssertionError("disconnect did not end the socket")
+
+    # The owner types while the listener is between sockets and the Mac awake.
+    redelivered = message("deploy it")
+    history_only = message("and tag the release")
+    gap_slack.history = [history_only, redelivered]
+    gap_slack.limit_next_page = False
+    bridge.checkpoint = api["now"]() - 10
+    second = SimulatedSocket()
+    task = asyncio.create_task(bridge.run_socket(second))
+    await asyncio.wait_for(second.received.wait(), 3)
+    # Slack buffers and redelivers the gap frame; the catch-up sees it too.
+    await send(second, event("gap", redelivered))
+    await until(lambda: bridge.recovered and len(wakes()) == waves + 2)
+
+    def saved(sent):
+        found = [record for record in inbox.records() if record["slack_ts"] == sent["ts"]]
+        assert len(found) == 1, found
+        return found[0]
+
+    for sent, text in ((redelivered, "deploy it"), (history_only, "and tag the release")):
+        record = saved(sent)
+        assert record["state"] == "saved", record
+        assert run(listener, "can-wake", record["n"]).returncode == 0
+        assert json.loads(run(listener, "read", record["n"]).stdout)["text"] == text
+    assert len(wakes()) == waves + 2, "a socket and history duplicate wakes the session once"
+    assert not any(text in body for body in posts()[notices:]
+                   for text in ("deploy it", "and tag the release")), \
+        "a turn that ran is never named in a resend notice"
+
+    await second.frames.put({"type": "disconnect"})
+    try:
+        await asyncio.wait_for(task, 3)
+    except api["Disconnected"]:
+        pass
+    else:
+        raise AssertionError("the second socket did not end")
+
+asyncio.run(refresh_gap_runs_the_turn())
 
 # Seed a fixture record directly to test a stale wake and the re-enable race
 # without waiting 90 seconds or holding a connection.
