@@ -733,6 +733,45 @@ test_away_wake_is_handled_on_the_engine_and_never_reaches_main() {
   pass "host: an away wake is handled on the engine through the branch contract and never reaches main"
 }
 
+test_enabled_slack_wake_reaches_main_while_away() {
+  local home
+  home=$(make_home away-slack-enabled away)
+  : > "$home/config/slack-bridge.enabled"
+  start_host "$home"
+  wait_until 150 watcher_live "$home" || fail "Slack: the host never started a watcher cycle"
+  FM_HOME="$home" bash -c '
+    . "$1"
+    fm_wake_append check slack-push "check: slack-message 42"
+  ' _ "$ROOT/bin/fm-wake-lib.sh" || fail "Slack: could not queue the fixture wake"
+  wait_until 600 host_exited "$home" || fail "Slack: the away host never handed the wake to main"
+  expect_code 0 "$(cat "$home/host.rc")" "the Slack hand-back must exit 0"
+  # An append between the watcher's queue scans can surface as recovery.
+  assert_re '^check: (slack-message 42|rearm-resurface)$' "$home/host.out" "the watcher close must reach main"
+  assert_no_re '^supervision-host:' "$home/host.out" "the hand-back must use ordinary routing"
+  assert_re $'pass-through\taway\tmain-only\tcheck: (slack-message 42|rearm-resurface)' "$home/state/.supervision-host.log" \
+    "the ledger must record the away routing decision"
+  [ "$(engine_calls "$home")" -eq 0 ] || fail "Slack: the away engine saw the message number"
+  assert_grep 'check: slack-message 42' "$home/state/.wake-queue" "the Slack wake must stay durable for main"
+  pass "host: an enabled Slack wake reaches main while away and stays queued for collection"
+}
+
+test_disabled_slack_keeps_the_existing_away_route() {
+  local home
+  home=$(make_home away-slack-disabled away)
+  # Submit the row shape before parking to make it part of the first away
+  # close. With the switch off, it still takes the generic recovery path.
+  FM_HOME="$home" bash -c '
+    . "$1"
+    fm_wake_append check slack-push "check: slack-message 42"
+  ' _ "$ROOT/bin/fm-wake-lib.sh" || fail "Slack off: could not queue the fixture wake"
+  start_host "$home"
+  wait_until 250 handled_at_least "$home" 1 || fail "Slack off: the away engine never handled the recovery close"
+  assert_grep 'check: rearm-resurface' "$home/engine-call.1" "Slack off must retain the generic recovery reason"
+  assert_grep 'check: slack-message 42' "$home/engine-drain.1" "Slack off must preserve the existing check-row scope"
+  [ ! -s "$home/host.rc" ] || fail "Slack off: the away close reached main"
+  pass "host: without the marker the same wake follows the existing away check path"
+}
+
 test_away_turn_without_a_report_hands_the_wake_to_main() {
   local home token
   home=$(make_home away-noreport away)
@@ -988,6 +1027,8 @@ fm_test_run \
   test_undelivered_dialog_is_fed_again_on_the_next_turn \
   test_attended_wake_with_an_unreadable_mirror_reaches_main \
   test_away_wake_is_handled_on_the_engine_and_never_reaches_main \
+  test_enabled_slack_wake_reaches_main_while_away \
+  test_disabled_slack_keeps_the_existing_away_route \
   test_away_turn_without_a_report_hands_the_wake_to_main \
   test_return_during_an_engine_turn_hands_its_outcomes_to_main \
   test_silent_outcomes_are_not_relayed_when_the_captain_returns \

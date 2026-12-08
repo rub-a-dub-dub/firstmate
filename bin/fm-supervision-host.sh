@@ -61,7 +61,8 @@
 #     session's next park without --restart requests a take-over of its cycle
 #     rather than an ordinary attach; bin/fm-watch-arm.sh's --take-over header owns the
 #     conditions under which that restores a single owner and the fallback;
-#   - away (an away record exists): every close goes to the engine.
+#   - away (an away record exists): the branch scope's main-only exception
+#     passes through to main, and all other closes go to the engine.
 # Every turn that starts attended meets that rule again at its start, so a
 # close accepted away whose turn starts attended (the captain returned in
 # between) or an attended close whose task turned main-only while the
@@ -1016,11 +1017,19 @@ health_record() {  # <engine-error 0|1> <reports>
   health_save
 }
 
+away_scope_for_wake() {
+  case "$1" in heartbeat*) set -- --heartbeat ;; *) set -- ;; esac
+  FM_CONFIG_OVERRIDE="$CONFIG" node "$SCRIPT_DIR/fm-branch-dispatch.mjs" scope "$@" --afk 2>/dev/null
+}
+
+scope_has_slack_for_main() {
+  grep -qx 'slack-for-main=1'
+}
+
 # Handle one close on the engine, in the posture the record gives when the
 # turn starts (TURN_POSTURE). Returns 0 when the wake is handled (or held
-# nothing the branch may claim), 2 with ATTENDED_WHY set when the turn starts
-# attended and the supervision session may not take the close
-# (attended_acceptor, whose offer scan is the turn's scope), else sets HANDLE_WHY and returns 1; sets ENGINE_ERROR
+# nothing the branch may claim), 2 with ATTENDED_WHY set for a main-only close
+# (attended_acceptor or the away scope), else sets HANDLE_WHY and returns 1; sets ENGINE_ERROR
 # when the turn failed on the engine itself. Runs in the host's own shell,
 # never a subshell, because it advances the host's grant and turn state.
 handle_wake() {  # <reason-lines>
@@ -1036,11 +1045,13 @@ handle_wake() {  # <reason-lines>
     attended_acceptor "$first" || return 2
     scope=$ATTENDED_OFFER
   else
-    set --
-    case "$first" in heartbeat*) set -- --heartbeat ;; esac
-    if ! scope=$(node "$SCRIPT_DIR/fm-branch-dispatch.mjs" scope "$@" --afk 2>/dev/null); then
+    if ! scope=$(away_scope_for_wake "$first"); then
       HANDLE_WHY="branch eligibility could not be computed"
       return 1
+    fi
+    if printf '%s\n' "$scope" | scope_has_slack_for_main; then
+      ATTENDED_WHY="main-only"
+      return 2
     fi
   fi
   status=$(printf '%s\n' "$scope" | sed -n 's/^status=//p')
@@ -1229,6 +1240,23 @@ attended_acceptor() {  # <first-reason-line>
   [ -z "$ATTENDED_WHY" ]
 }
 
+pass_through_close() {  # <posture> <why>
+  local rc
+  log_line "pass-through	$1	$2	$(printf '%s\n' "$REASON" | head -n 1)"
+  acknowledged_handback
+  if [ "$2" = main-only ]; then
+    leave_successor_for_main
+    rc=$?
+    if [ "$rc" -eq 2 ]; then
+      # A main rewake cannot commit while the marker reads handling.
+      printf 'watcher: FAILED - the main-only hand-back could not restore watcher downtime\n'
+      exit 1
+    fi
+  fi
+  emit
+  exit 0
+}
+
 # Ownership first: a host that does not own supervision leaves the owner's
 # host, processes, arms, and leases alone.
 if ! host_still_owner; then
@@ -1276,24 +1304,16 @@ while :; do
   # unless the supervision session may take it (attended_acceptor).
   if ! fm_afk_contract_away_present "$STATE"; then
     if ! attended_acceptor "$(printf '%s\n' "$REASON" | head -n 1)"; then
-      log_line "pass-through	attended	$ATTENDED_WHY	$(printf '%s\n' "$REASON" | head -n 1)"
-      acknowledged_handback
-      if [ "$ATTENDED_WHY" = main-only ]; then
-        leave_successor_for_main
-        PASS_THROUGH_RC=$?
-        if [ "$PASS_THROUGH_RC" -eq 2 ]; then
-          # An actionable banner cannot commit while the marker is handling
-          printf 'watcher: FAILED - the main-only hand-back could not restore watcher downtime\n'
-          exit 1
-        fi
-      fi
-      emit
-      exit 0
+      pass_through_close attended "$ATTENDED_WHY"
     fi
     host_still_owner || stand_down "this session no longer owns supervision"
   else
     if ! host_still_owner; then
       stand_down "this session no longer owns supervision"
+    fi
+    if [ -e "$CONFIG/slack-bridge.enabled" ] \
+      && away_scope_for_wake "$REASON" | scope_has_slack_for_main; then
+      pass_through_close away main-only
     fi
     if ! fm_supervision_host_config "$CONFIG" "$PRIMARY"; then
       exit_to_main "the home no longer runs the supervision host"
@@ -1325,7 +1345,7 @@ while :; do
   handle_wake "$REASON"
   HANDLE_RC=$?
   if [ "$HANDLE_RC" -eq 2 ]; then
-    log_line "pass-through	attended	$ATTENDED_WHY	$(printf '%s\n' "$REASON" | head -n 1)"
+    log_line "pass-through	$TURN_POSTURE	$ATTENDED_WHY	$(printf '%s\n' "$REASON" | head -n 1)"
     acknowledged_handback
     # The successor this turn already started and confirmed stays up. Retiring
     # it is what left no watcher after a close that became main-only.

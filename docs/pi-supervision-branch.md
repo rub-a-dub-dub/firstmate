@@ -46,7 +46,7 @@ Some wakes stay on main:
 - Every watcher-failure alarm also stays on main.
 
 All of that describes the attended posture.
-The away posture, recorded by `state/.afk-contract`, hands every row to the branch and parks main (see "Postures" below).
+The away posture, recorded by `state/.afk-contract`, follows the routing rules in [Postures](#postures).
 
 ### How outcomes reach main
 
@@ -101,7 +101,7 @@ What is never offered, or falls back to main:
 - When a triggering close has no acceptor (extension absent, branch broken), it keeps today's wake-to-main path.
 - Watcher-failure alarms always go to main, because only main can repair the watcher cycle.
 
-Under the away-posture record, the check-kind and decision-owned exclusions lift and every actionable row is offered ("Postures" below).
+Under the away-posture record, the dispatcher follows the [away routing rule](#while-the-record-exists).
 The no-acceptor fallback and the alarms still reach main in that posture.
 
 #### Decision-owned rows
@@ -567,12 +567,13 @@ A leftover `state/.afk` flag declines nothing.
 
 ### While the record exists
 
-- Every actionable row is branch-eligible.
-  Check rows, decision-owned signal and stale rows, and heartbeat rows are claimed by the branch on whatever wake finds them unread.
-  The trigger class no longer forces a batch to main.
+- Pending Slack checks are main-owned when `config/slack-bridge.enabled` is present.
+  The branch claims other check rows, decision-owned signal and stale rows, and heartbeat rows on whatever wake finds them unread.
+  When an enabled Slack check is pending, the dispatcher routes the close to main even when the watcher coalesces it with other rows.
   The fail-closed scope checks in [Decision-owned rows](#decision-owned-rows), including ambiguous metadata ownership, still apply, as does structural queue validation.
   A prompt that claims a check row is not scoped by task, so the branch may report it as `fleet`.
 - Main is parked, and reachable only for the classes only main can act on:
+  - A main-owned Slack check follows the rule above.
   - A watcher-failure alarm is delivered to main as always, because `fm_watch_arm_pi` lives there.
   - A wake the branch declines or cannot take (a broken branch inside its cooldown, an unresolvable or corrupt scan) falls back to main exactly as attended.
 
