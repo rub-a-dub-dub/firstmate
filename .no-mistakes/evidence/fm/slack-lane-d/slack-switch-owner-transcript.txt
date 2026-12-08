@@ -1,0 +1,124 @@
+=== 1. Slack starts off by default; status reports switch, pairing and listener ===
+$ bin/fm-slack.sh status
+  slack bridge: disabled
+  pairing: missing or invalid
+  listener: not running (last seen never)
+  [exit 0]
+
+=== 2. Switching on and pairing need the real terminal (a pipe is refused) ===
+$ bin/fm-slack.sh pair
+  fm-slack: run pair or enable directly at the controlling terminal
+  [exit 1]
+
+$ bin/fm-slack.sh enable
+  fm-slack: run pair or enable directly at the controlling terminal
+  [exit 1]
+
+=== 3. Attended pairing: owner DMs the bot, confirms at the terminal ===
+$ bin/fm-slack.sh pair   (at the controlling terminal)
+  Owner Slack member ID: UOWNER
+  Slack app-token (hidden): 
+  Slack bot-token (hidden): 
+  Within 120 seconds, DM the Firstmate bot exactly:
+  Firstmate pairing aaaaaaaaaaaaaaaaaaaaaaaa
+  Pair TTEST, ATEST, UOWNER, DTEST? Type pair to confirm: pair
+  slack bridge: paired; run enable at the terminal
+  [exit 0]
+
+config/slack-bridge.env  (non-secret IDs only, mode 600):
+  SLACK_WORKSPACE_ID=TTEST
+  SLACK_APP_ID=ATEST
+  SLACK_OWNER_USER_ID=UOWNER
+  SLACK_DM_CHANNEL_ID=DTEST
+Keychain service firstmate-slack (fixture stand-in for /usr/bin/security):
+  app-token: xapp-... (21 chars, never printed to the tty)
+  bot-token: xoxb-... (21 chars, never printed to the tty)
+
+=== 4. A redirected state directory is refused, owner data untouched ===
+# planted: state/slack -> /var/folders/f_/hcy8g0q91p9fdyghn_9ypx5r0000gn/T/fm-slack-laneD.kok1ymhp/simulated-service/owner-directory (holding keepsake.txt, subdir/)
+$ bin/fm-slack.sh enable   (at the controlling terminal)
+  Enable the Slack bridge? Type enable to confirm: enable
+  fm-slack: the Slack state path is not a real directory
+  [exit 1]
+
+  planted target still holds: ['keepsake.txt', 'subdir']
+  keepsake.txt: 'owner data'
+
+# planted: state -> /var/folders/f_/hcy8g0q91p9fdyghn_9ypx5r0000gn/T/fm-slack-laneD.kok1ymhp/simulated-service/owner-directory (holding keepsake.txt, subdir/)
+$ bin/fm-slack.sh enable   (at the controlling terminal)
+  Enable the Slack bridge? Type enable to confirm: enable
+  fm-slack: the Slack state path is not a real directory
+  [exit 1]
+
+  planted target still holds: ['keepsake.txt', 'subdir']
+  keepsake.txt: 'owner data'
+
+# planted: state/slack/venv -> /var/folders/f_/hcy8g0q91p9fdyghn_9ypx5r0000gn/T/fm-slack-laneD.kok1ymhp/simulated-service/owner-directory (holding keepsake.txt, subdir/)
+$ bin/fm-slack.sh enable   (at the controlling terminal)
+  Enable the Slack bridge? Type enable to confirm: enable
+  fm-slack: the Slack listener venv path is not a directory
+  [exit 1]
+
+  planted target still holds: ['keepsake.txt', 'subdir']
+  keepsake.txt: 'owner data'
+
+=== 5. Attended enable switches it on and persists; generation advances ===
+$ bin/fm-slack.sh enable   (at the controlling terminal)
+  Enable the Slack bridge? Type enable to confirm: enable
+  slack bridge: enabled
+  [exit 0]
+
+config/slack-bridge.enabled exists: True  (survives restarts)
+state/slack/generation: 1
+
+$ bin/fm-slack.sh status
+  slack bridge: enabled
+  pairing: TTEST, ATEST, UOWNER, DTEST
+  listener: running, connected
+  [exit 0]
+
+=== 6. status folds in the merged Lane C posting helper (quiet while clear) ===
+# the owner's posting helper gives up on a job and logs it to the shared outbox
+$ bin/fm-slack.sh status
+  slack bridge: enabled
+  pairing: TTEST, ATEST, UOWNER, DTEST
+  listener: running, connected
+  posting failing: channel_not_found
+  [exit 0]
+
+# a broken posting helper cannot invalidate the switch and listener lines
+$ bin/fm-slack.sh status
+  slack bridge: enabled
+  pairing: TTEST, ATEST, UOWNER, DTEST
+  listener: running, connected
+  posting: status unavailable
+  [exit 0]
+
+=== 7. Pairing is refused while the bridge is on ===
+$ bin/fm-slack.sh pair   (at the controlling terminal)
+  fm-slack: disable Slack before pairing
+  [exit 1]
+
+=== 8. Only the primary home may run the Slack source ===
+$ task-worktree/bin/fm-slack.sh disable   (linked task worktree, no FM_HOME)
+  fm-slack: Slack is available only in the primary home
+  [exit 1]
+
+primary home switch unchanged: enabled=True
+
+=== 9. Switching off works from any shell, marker first ===
+$ bin/fm-slack.sh disable
+  slack bridge: disabled
+  [exit 0]
+
+$ bin/fm-slack.sh status
+  slack bridge: disabled
+  pairing: TTEST, ATEST, UOWNER, DTEST
+  listener: not running (last seen 1796706075 Unix seconds)
+  posting failing: channel_not_found
+  [exit 0]
+
+pairing kept across the switch: True
+generation after the off/on cycle: 1
+
+ALL OWNER-FACING CHECKS PASSED

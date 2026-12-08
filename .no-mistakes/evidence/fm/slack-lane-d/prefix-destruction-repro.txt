@@ -1,0 +1,22 @@
+$ bin/fm-slack.sh pair  -> exit 0: slack bridge: paired; run enable at the terminal
+# planted state/slack -> /var/folders/f_/hcy8g0q91p9fdyghn_9ypx5r0000gn/T/fm-slack-prefix.i01ukxfz/simulated-service/owner-directory
+# before enable, the target holds: ['keepsake.txt', 'subdir']
+$ bin/fm-slack.sh enable  (pre-fix control script)
+  Enable the Slack bridge? Type enable to confirm: enable
+  slack bridge: enabled
+  [exit 0]
+# after enable, the target holds: ['generation', 'keepsake.txt', 'pair.lock', 'subdir', 'switch.lock', 'venv']
+# keepsake.txt still present: True
+# subdir/notes.md still present: True
+
+=== same sequence against the fixed control script (target commit 38c9c5e0) ===
+$ bin/fm-slack.sh pair  -> exit 0: slack bridge: paired; run enable at the terminal
+# planted state/slack -> owner-directory/ (an agent-writable path, not the home)
+# before enable, the target holds: ['keepsake.txt', 'subdir']
+$ bin/fm-slack.sh enable
+  Enable the Slack bridge? Type enable to confirm: enable
+  fm-slack: the Slack state path is not a real directory
+  [exit 1]
+# after enable, the target holds: ['keepsake.txt', 'subdir']
+# Firstmate state written outside the home: []
+# switch marker set: False
