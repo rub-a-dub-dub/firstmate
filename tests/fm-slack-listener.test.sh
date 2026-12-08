@@ -397,6 +397,15 @@ async def scenario():
     # The inbox outlives one socket: the same listener reconnects warm.
     waves = len(wakes())
     scans = len(windows("conversations.history"))
+    # A root the catch-up window can no longer reach is not worth a reply query;
+    # one whose thread saw a recent turn still is.
+    stale_root = f"{time.time() - 26 * 3600:.6f}"
+    inbox.save(pairing.message(message("spoken for long ago", stale_root), "Evstale")[0],
+               inbox.enabled(), "offline")
+    revived_root = f"{time.time() - 27 * 3600:.6f}"
+    inbox.save(pairing.message(message("old thread, new turn", f"{time.time() - 90:.6f}",
+                                       thread_ts=revived_root), "Evrevived")[0],
+               inbox.enabled(), "offline")
     second = inbox.save(pairing.message(message("actually, Y instead"), "Evsecond")[0],
                         inbox.enabled(), None)
     first = inbox.save(pairing.message(message("do X", f"{time.time() - 2:.6f}"), "Evfirst")[0],
@@ -428,6 +437,10 @@ async def scenario():
     assert scan["oldest"] == str(bridge.checkpoint)
     await until(lambda: any(arguments["oldest"] == scan["oldest"] and arguments["ts"] == old_root
                             for arguments in windows("conversations.replies")))
+    await until(lambda: bridge.recovered)
+    queried = {arguments["ts"] for arguments in windows("conversations.replies")}
+    assert revived_root in queried, "a root with a recent turn is still swept"
+    assert stale_root not in queried, "a root older than the catch-up window is not swept"
     assert not any("still waiting when disconnected" in body for body in posts()), \
         "a warm reconnect does not ask the owner to resend a turn it still holds"
 

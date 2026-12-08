@@ -475,7 +475,6 @@ class Bridge:
         self.error = None
         self.pulse = None
         self.started = False
-        self.roots = set()
         self.waked = set()
         # A transport observation, not a published event time. It lives as long
         # as this process and the enable/retention bounds cover a cold start.
@@ -491,10 +490,8 @@ class Bridge:
         if record["slack_event_id"]:
             self.event_ids.add(record["slack_event_id"])
         self.message_ids.add((record["channel"], record["slack_ts"]))
-        if record["generation"] == self.enable[0]:
-            self.roots.add(record["thread_ts"])
-            if record["refuse_reason"] == "offline-unreported":
-                self.unreported.add(int(record["n"]))
+        if record["generation"] == self.enable[0] and record["refuse_reason"] == "offline-unreported":
+            self.unreported.add(int(record["n"]))
 
     def defer(self, number):
         if self.inbox.change(number, "saved", "refused", "offline-unreported"):
@@ -648,8 +645,19 @@ class Bridge:
             self.defer(record["n"])
 
     def known_roots(self):
-        return self.roots | {thread for key, thread in self.inbox.bindings().items()
-                             if key.startswith(("task:", "decision:"))}
+        # A thread is worth a reply query while the catch-up window can still
+        # reach it: its newest local record, or its own root for a bare binding.
+        active = {}
+        for record in self.inbox.records():
+            root, sent = record["thread_ts"], Decimal(record["slack_ts"])
+            if record["generation"] == self.enable[0] and TIMESTAMP.fullmatch(root):
+                active[root] = max(sent, active.get(root, sent))
+        for key, thread in self.inbox.bindings().items():
+            if key.startswith(("task:", "decision:")) and isinstance(thread, str) \
+                    and TIMESTAMP.fullmatch(thread):
+                active.setdefault(thread, Decimal(thread))
+        floor = now() - RETENTION
+        return {root for root, sent in active.items() if sent >= floor}
 
     async def recover(self, fence):
         start = max(self.enable[1], now() - RETENTION)
