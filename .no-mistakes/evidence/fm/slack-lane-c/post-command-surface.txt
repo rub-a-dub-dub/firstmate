@@ -1,0 +1,19 @@
+One posting command: 'post update <key>' replaced the separate 'post question' subcommand.
+
+$ fm-slack-post.py post --help
+  usage: fm-slack-post.py post [-h] {reply,update} ...
+  
+  positional arguments:
+    {reply,update}
+  
+  options:
+    -h, --help      show this help message and exit
+
+$ fm-slack-post.py post question task:ship
+  fm-slack-post.py post: error: argument kind: invalid choice: 'question' (choose from 'reply', 'update')
+
+$ fm-slack-post.py post update not-a-key
+  fm-slack-post.py: error: expected task:<id> or decision:<id>
+
+$ fm-slack-post.py post update task:ship --from 2   (Slack off)
+  fm-slack-post: Slack bridge is off

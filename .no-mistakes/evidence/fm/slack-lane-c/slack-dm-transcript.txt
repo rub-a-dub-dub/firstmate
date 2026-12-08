@@ -1,0 +1,200 @@
+
+==============================================================================
+0  Switch off (the state this lane ships in)
+==============================================================================
+$ fm-slack-post status
+  exit 0
+$ fm-slack post-helper post update task:ship
+  stderr: fm-slack-post: Slack bridge is off
+  exit 1
+  home untouched: []
+  Slack API calls so far: 0
+
+==============================================================================
+1  Owner DMs Firstmate; the answer returns to that message's thread
+==============================================================================
+$ fm-slack-post react 1 eyes
+  exit 0
+$ fm-slack post-helper post reply 1
+  exit 0
+
+==============================================================================
+2  Work started from that thread reports back there (PR link, completion)
+==============================================================================
+$ fm-slack post-helper post update task:ship --from 1
+  exit 0
+$ fm-slack post-helper post update task:ship
+  exit 0
+
+==============================================================================
+3  A Firstmate question with no thread starts a new DM message, then keeps its thread
+==============================================================================
+$ fm-slack post-helper post update decision:rename-flag
+  exit 0
+$ fm-slack post-helper post update decision:rename-flag
+  exit 0
+  remembered threads: {'task:ship': '17650001.000000', 'decision:rename-flag': '1765000006.000100'}
+
+==============================================================================
+4  A long reply (>3900 chars) arrives as complete, readable parts
+==============================================================================
+  (reply is 9727 characters of Markdown)
+$ fm-slack post-helper post reply 3
+  exit 0
+
+==============================================================================
+5  !mirror on copies completed terminal turns into the DM
+==============================================================================
+$ fm-slack-post mirror on
+  exit 0
+$ fm-slack-post drain
+  exit 0
+
+==============================================================================
+6  A transient Slack refusal keeps the message queued, and a later sweep delivers it
+==============================================================================
+$ fm-slack post-helper post update task:ship
+  stderr: fm-slack-post: http_503; queued for retry
+  exit 1
+  jobs still queued: 1
+$ fm-slack-post status
+  exit 0
+$ fm-slack-post drain
+  exit 0
+  jobs still queued: 0
+
+==============================================================================
+7  Throttling (HTTP 429) only defers; the long reply keeps posting
+==============================================================================
+$ fm-slack post-helper post reply 4
+  stderr: fm-slack-post: http_429; queued for retry
+  exit 1
+  returned in 0.1s without holding the posting lock while waiting
+$ fm-slack-post drain
+  exit 0
+  jobs still queued: 0
+
+==============================================================================
+8  A revoked credential is terminal: stop retrying, say it failed, surface it in status
+==============================================================================
+$ fm-slack post-helper post update task:ship
+  stderr: fm-slack-post: invalid_auth; failed, no longer queued
+  exit 1
+  jobs still queued: 0
+$ fm-slack-post status
+  stdout: posting failing: invalid_auth
+  exit 0
+$ fm-slack-post drain
+  exit 0
+  further Slack API calls during drain: 0
+$ fm-slack post-helper post update task:ship
+  exit 0
+$ fm-slack-post status
+  exit 0
+
+==============================================================================
+THE OWNER'S SLACK DM  (Firstmate [APP] -> @owner, D01FMDM)
+==============================================================================
+
+  Firstmate [APP]   1765000006.000100
+  | Rename `--dry-run` to `--check`? It breaks the old flag.
+  +-- thread (1 replies)
+      Firstmate [APP]   1765000007.000100  (35 chars)
+      | Renamed. Old flag kept as an alias.
+
+  Firstmate [APP]   1765000012.000100
+  | *Terminal*
+  | what is left on the slack lane?
+  | 
+  | *Firstmate*
+  | Only the owner's real tokens.
+
+  @owner (saved message)   17650001.000000
+  reactions from Firstmate: :eyes: :white_check_mark:
+  +-- thread (5 replies)
+      Firstmate [APP]   1765000002.000100  (326 chars)
+      | *Done*
+      | *Ready* for <https://example.test/pr/42?base=main&amp;head=fm/slack-lane-c|review> with `--dry-run` and _one_ follow-up.
+      | - `fm-slack.sh status` now reports posting failures
+      | - &lt;@U01OWNER&gt; &amp; co. see the raw text, not a mention
+      | 
+      | ```
+      | fm-slack post update task:ship &lt;&lt;'EOF'
+      | **literal** stays literal
+      | EOF
+      | ```
+      Firstmate [APP]   1765000004.000100  (55 chars)
+      | Opened <https://example.test/pr/42|PR #42>. Running CI.
+      Firstmate [APP]   1765000005.000100  (17 chars)
+      | CI green. Merged.
+      Firstmate [APP]   1765000014.000100  (16 chars)
+      | Deploy finished.
+      Firstmate [APP]   1765000021.000100  (20 chars)
+      | Credential restored.
+
+  @owner (saved message)   1765000300.000000
+  reactions from Firstmate: (none)
+  +-- thread (3 replies)
+      Firstmate [APP]   1765000008.000100  (3241 chars)
+      | *part 1*
+      | line 1 of the log. line 1 of the log. line 1 of the log. line 1 of the log. line 1 of the log. line 1 of the log. line 1 of the log. line 1 of ... [elided, 3238 chars on this line]
+      | 
+      Firstmate [APP]   1765000009.000100  (3241 chars)
+      | *part 2*
+      | line 2 of the log. line 2 of the log. line 2 of the log. line 2 of the log. line 2 of the log. line 2 of the log. line 2 of the log. line 2 of ... [elided, 3238 chars on this line]
+      | 
+      Firstmate [APP]   1765000010.000100  (3239 chars)
+      | *part 3*
+      | line 3 of the log. line 3 of the log. line 3 of the log. line 3 of the log. line 3 of the log. line 3 of the log. line 3 of the log. line 3 of ... [elided, 3238 chars on this line]
+
+  @owner (saved message)   1765000400.000000
+  reactions from Firstmate: (none)
+  +-- thread (3 replies)
+      Firstmate [APP]   1765000015.000100  (3852 chars)
+      | *chunk 1*
+      | body 1. body 1. body 1. body 1. body 1. body 1. body 1. body 1. body 1. body 1. body 1. body 1. body 1. body 1. body 1. body 1. body 1. body 1 ... [elided, 3848 chars on this line]
+      | 
+      Firstmate [APP]   1765000017.000100  (3852 chars)
+      | *chunk 2*
+      | body 2. body 2. body 2. body 2. body 2. body 2. body 2. body 2. body 2. body 2. body 2. body 2. body 2. body 2. body 2. body 2. body 2. body 2 ... [elided, 3848 chars on this line]
+      | 
+      Firstmate [APP]   1765000018.000100  (3850 chars)
+      | *chunk 3*
+      | body 3. body 3. body 3. body 3. body 3. body 3. body 3. body 3. body 3. body 3. body 3. body 3. body 3. body 3. body 3. body 3. body 3. body 3 ... [elided, 3848 chars on this line]
+
+==============================================================================
+BOT STATUS REACTIONS (eyes = saved, check = answered, warning = not delivered)
+==============================================================================
+  17650001.000000  :eyes:
+  17650001.000000  :white_check_mark:
+  17650003.000000  :white_check_mark:
+  17650004.000000  :white_check_mark:
+
+==============================================================================
+OUTBOX LOG (no message bodies, no credentials)
+==============================================================================
+  {"kind": "reaction", "target": "msg:1", "thread_ts": "17650001.000000", "time": 1796706196, "ts": "17650001.000000"}
+  {"kind": "post", "target": "msg:1", "thread_ts": "17650001.000000", "time": 1796706196, "ts": "1765000002.000100"}
+  {"kind": "reaction", "target": "msg:1", "thread_ts": "17650001.000000", "time": 1796706196, "ts": "17650001.000000"}
+  {"kind": "post", "target": "task:ship", "thread_ts": "17650001.000000", "time": 1796706196, "ts": "1765000004.000100"}
+  {"kind": "post", "target": "task:ship", "thread_ts": "17650001.000000", "time": 1796706196, "ts": "1765000005.000100"}
+  {"kind": "post", "target": "decision:rename-flag", "thread_ts": null, "time": 1796706196, "ts": "1765000006.000100"}
+  {"kind": "post", "target": "decision:rename-flag", "thread_ts": "1765000006.000100", "time": 1796706196, "ts": "1765000007.000100"}
+  {"kind": "post", "target": "msg:3", "thread_ts": "1765000300.000000", "time": 1796706196, "ts": "1765000008.000100"}
+  {"kind": "post", "target": "msg:3", "thread_ts": "1765000300.000000", "time": 1796706196, "ts": "1765000009.000100"}
+  {"kind": "post", "target": "msg:3", "thread_ts": "1765000300.000000", "time": 1796706196, "ts": "1765000010.000100"}
+  {"kind": "reaction", "target": "msg:3", "thread_ts": "1765000300.000000", "time": 1796706196, "ts": "17650003.000000"}
+  {"kind": "post", "target": "mirror:2", "thread_ts": null, "time": 1796706197, "ts": "1765000012.000100"}
+  {"kind": "post", "target": "task:ship", "thread_ts": "17650001.000000", "time": 1796706197, "error": "http_503"}
+  {"kind": "post", "target": "task:ship", "thread_ts": "17650001.000000", "time": 1796706197, "ts": "1765000014.000100"}
+  {"kind": "post", "target": "msg:4", "thread_ts": "1765000400.000000", "time": 1796706197, "ts": "1765000015.000100"}
+  {"kind": "post", "target": "msg:4", "thread_ts": "1765000400.000000", "time": 1796706197, "error": "http_429"}
+  {"kind": "post", "target": "msg:4", "thread_ts": "1765000400.000000", "time": 1796706197, "ts": "1765000017.000100"}
+  {"kind": "post", "target": "msg:4", "thread_ts": "1765000400.000000", "time": 1796706197, "ts": "1765000018.000100"}
+  {"kind": "reaction", "target": "msg:4", "thread_ts": "1765000400.000000", "time": 1796706197, "ts": "17650004.000000"}
+  {"kind": "post", "target": "task:ship", "thread_ts": "17650001.000000", "time": 1796706197, "error": "invalid_auth"}
+  {"kind": "failed", "target": "task:ship", "terminal": true, "time": 1796706197, "error": "invalid_auth"}
+  {"kind": "post", "target": "task:ship", "thread_ts": "17650001.000000", "time": 1796706197, "ts": "1765000021.000100"}
+
+link unfurling disabled on every post: True
+every part within Slack's limit: 3852 <= 3900

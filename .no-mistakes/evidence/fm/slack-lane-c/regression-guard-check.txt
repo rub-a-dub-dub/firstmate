@@ -1,0 +1,25 @@
+Fail-before-fix check: each review-round fix in bin/fm-slack-post.py was reverted
+one at a time in a scratch copy, and tests/fm-slack-post.test.sh was re-run against
+that copy. Every revert is caught by a test, so the suite guards the behaviour and
+does not merely pass alongside it. Unmutated: 18 tests, OK.
+
+revert "reset the retry budget when a part is accepted"
+  ERROR test_long_reply_keeps_posting_through_repeated_throttling
+
+revert "throttling defers without spending an attempt"
+  FAIL  test_long_reply_keeps_posting_through_repeated_throttling
+  FAIL  test_rate_limit_defers_the_job_instead_of_waiting_under_the_lock
+
+revert "say 'failed, no longer queued' after a give-up"
+  FAIL  test_terminal_slack_error_is_given_up_and_reported_by_status
+  FAIL  test_transient_failures_are_given_up_after_the_retry_budget
+
+revert "classify credential/channel refusals as terminal"
+  FAIL  test_terminal_slack_error_is_given_up_and_reported_by_status
+
+revert "honour Retry-After / the backoff floor instead of retrying at once"
+  FAIL  test_long_reply_keeps_posting_through_repeated_throttling
+  FAIL  test_multipart_retry_keeps_confirmed_parts_and_waits_to_react
+  FAIL  test_queued_mirror_turn_is_retried_after_the_host_recreates_its_mirror
+  FAIL  test_rate_limit_defers_the_job_instead_of_waiting_under_the_lock
+  FAIL  test_transient_failures_are_given_up_after_the_retry_budget
