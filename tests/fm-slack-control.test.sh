@@ -174,7 +174,19 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     assert b"venv path is not a directory" in refused
     assert venv.is_symlink() and not provision.exists()
     venv.unlink()
-    print("ok - a symlinked venv path is refused instead of cleared")
+
+    slack_state = generation.parent
+    for redirected in (slack_state, slack_state.parent):
+        held = redirected.rename(redirected.parent / "held-aside")
+        redirected.symlink_to(planted)
+        refused = attended(confirm_enable.copy(), "enable", rc=1)
+        assert b"state path is not a real directory" in refused, refused
+        assert sorted(path.name for path in planted.iterdir()) == ["keepsake.txt"]
+        assert (planted / "keepsake.txt").read_text() == "owner data\n"
+        redirected.unlink()
+        held.rename(redirected)
+    assert not marker.exists() and not generation.exists() and not provision.exists()
+    print("ok - a symlinked venv path or state directory is refused instead of cleared")
 
     venv_python = generation.parent / "venv/bin/python3"
     (fixture / "fail-venv").touch()
@@ -292,12 +304,12 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
 
     echo_args = "import sys; print(sys.argv[1:]); print(sys.stdin.read())\n"
     (bin_dir / "fm-slack-listen.py").write_text(echo_args)
-    # Stands in for lane C: posting-status is quiet unless a failure is recorded.
+    # Stands in for lane C: status is quiet unless a failure is recorded.
     (bin_dir / "fm-slack-post.py").write_text(
         "import os, sys\n"
         "fixture = os.environ['SLACK_TEST_FIXTURE']\n"
         "recorded = os.path.join(fixture, 'posting-failure')\n"
-        "if sys.argv[1:] == ['posting-status']:\n"
+        "if sys.argv[1:] == ['status']:\n"
         "    if os.path.exists(os.path.join(fixture, 'broken-posting')):\n"
         "        sys.exit(1)\n"
         "    if os.path.exists(recorded):\n"

@@ -55,7 +55,7 @@ def run(argv, **kwargs):
         if not Path(argv[0]).is_file():
             raise FileNotFoundError(2, "No such file or directory", argv[0])
         return provision("pip", argv)
-    if argv[-1] == "posting-status" and (fixture / "stall-posting").exists():
+    if argv[-1] == "status" and (fixture / "stall-posting").exists():
         raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
     if argv[0] != "/usr/bin/security":
         return real_run(argv, **kwargs)

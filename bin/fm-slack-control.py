@@ -122,7 +122,10 @@ def atomic_write(path, text):
 
 @contextlib.contextmanager
 def control_lock(path, *, wait=False):
-    path.parent.mkdir(parents=True, exist_ok=True)
+    for directory in (path.parent.parent, path.parent):
+        if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+            raise Refused("the Slack state path is not a real directory")
+        directory.mkdir(exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
         try:
@@ -419,7 +422,7 @@ class Bridge:
             sys.stdout.flush()
             try:
                 result = subprocess.run(
-                    [sys.executable, str(self.poster), "posting-status"],
+                    [sys.executable, str(self.poster), "status"],
                     stdin=subprocess.DEVNULL, timeout=15, check=False,
                 )
             except (OSError, subprocess.SubprocessError):
