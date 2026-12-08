@@ -1,0 +1,407 @@
+#!/usr/bin/env python3
+"""Attended setup and home-local switch for bin/fm-slack.sh."""
+
+import contextlib
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import select
+import signal
+import subprocess
+import sys
+import tempfile
+import termios
+import time
+from urllib.error import URLError
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+
+CONFIG_FIELDS = {
+    "SLACK_WORKSPACE_ID": r"T[A-Z0-9]+",
+    "SLACK_APP_ID": r"A[A-Z0-9]+",
+    "SLACK_OWNER_USER_ID": r"[UW][A-Z0-9]+",
+    "SLACK_DM_CHANNEL_ID": r"D[A-Z0-9]+",
+}
+TOKEN_PREFIXES = {"app-token": "xapp", "bot-token": "xoxb"}
+KEYCHAIN = "/usr/bin/security"
+SERVICE = "firstmate-slack"
+PAIR_SECONDS = 120
+BIN = Path(__file__).resolve().parent
+
+
+class Refused(Exception):
+    """An expected failure whose message is safe to print."""
+
+
+def valid_token(account, token):
+    # This alphabet also makes the private security -i command unambiguous.
+    return re.fullmatch(TOKEN_PREFIXES[account] + r"-[A-Za-z0-9-]{1,1024}", token)
+
+
+def read_key(account):
+    result = subprocess.run(
+        [KEYCHAIN, "find-generic-password", "-s", SERVICE, "-a", account, "-w"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        text=True, timeout=15, check=False,
+    )
+    token = result.stdout.rstrip("\n")
+    if result.returncode or not valid_token(account, token):
+        raise Refused(f"Keychain item {account} is unavailable or invalid")
+    return token
+
+
+def write_key(account, token):
+    if not valid_token(account, token):
+        raise Refused(f"invalid Slack {account}")
+    # A single command on a private pipe, with no verbose or echo output.
+    # security -i returns the status of that command when the pipe closes.
+    result = subprocess.run(
+        [KEYCHAIN, "-i"],
+        input=f"add-generic-password -U -s {SERVICE} -a {account} -w {token}\n",
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        text=True, timeout=15, check=False,
+    )
+    if result.returncode or read_key(account) != token:
+        raise Refused(f"could not store and verify Keychain item {account}")
+
+
+@contextlib.contextmanager
+def terminal():
+    if not sys.stdin.isatty():
+        raise Refused("run pair or enable directly at the controlling terminal")
+    try:
+        tty = open("/dev/tty", "r+b", buffering=0)
+    except OSError:
+        raise Refused("run pair or enable directly at the controlling terminal") from None
+    with tty:
+        if os.tcgetpgrp(tty.fileno()) != os.getpgrp():
+            raise Refused("run pair or enable in the terminal foreground")
+        yield tty
+
+
+def tty_line(tty, prompt, *, hidden=False, deadline=None):
+    fd = tty.fileno()
+    previous = termios.tcgetattr(fd)
+    try:
+        if hidden:
+            no_echo = previous.copy()
+            no_echo[3] &= ~(termios.ECHO | termios.ECHONL)
+            termios.tcsetattr(fd, termios.TCSAFLUSH, no_echo)
+        else:
+            termios.tcflush(fd, termios.TCIFLUSH)
+        tty.write(prompt.encode())
+        if deadline is not None:
+            remaining = max(0, deadline - time.monotonic())
+            if not select.select([tty], [], [], remaining)[0]:
+                raise Refused("pairing window expired")
+        line = tty.readline(4096)
+    finally:
+        if hidden:
+            termios.tcsetattr(fd, termios.TCSAFLUSH, previous)
+            tty.write(b"\n")
+    if not line.endswith(b"\n"):
+        raise Refused("terminal input ended or exceeded its limit")
+    return line[:-1].decode("ascii", errors="replace")
+
+
+def atomic_write(path, text):
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as tmp:
+        temp_path = Path(tmp.name)
+        try:
+            tmp.write(text)
+            tmp.close()
+            temp_path.replace(path)
+        finally:
+            temp_path.unlink(missing_ok=True)
+
+
+@contextlib.contextmanager
+def control_lock(path, *, wait=False):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        except BlockingIOError:
+            raise Refused("another Slack setup command is running") from None
+        yield
+    finally:
+        os.close(fd)
+
+
+def read_binding(path):
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 4096:
+            raise ValueError
+        pairs = [line.split("=", 1) for line in path.read_text().splitlines()]
+        binding = dict(pairs)
+        if len(pairs) == len(CONFIG_FIELDS) and valid_binding(binding):
+            return binding
+    except (OSError, ValueError):
+        pass
+    raise Refused("Slack is unpaired or its binding is invalid; run pair")
+
+
+def valid_binding(binding):
+    return binding.keys() == CONFIG_FIELDS.keys() and all(
+        re.fullmatch(pattern, binding[key]) for key, pattern in CONFIG_FIELDS.items()
+    )
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def slack_api(method, token):
+    request = Request(
+        f"https://slack.com/api/{method}", data=b"",
+        headers={"Authorization": f"Bearer {token}",
+                 "Content-Type": "application/x-www-form-urlencoded"},
+    )
+    try:
+        with build_opener(NoRedirect()).open(request, timeout=10) as response:
+            result = json.loads(response.read(64 * 1024))
+        if isinstance(result, dict) and result.get("ok") is True:
+            return result
+    except (URLError, OSError, ValueError):
+        pass
+    raise Refused(f"Slack {method} failed; check the app and token setup")
+
+
+def pairing_channel(envelope, owner, challenge, team, bot):
+    if (envelope.get("type") != "events_api"
+            or not isinstance(envelope.get("envelope_id"), str) or not envelope["envelope_id"]):
+        return None
+    payload = envelope.get("payload")
+    if not isinstance(payload, dict) or payload.get("type") != "event_callback":
+        return None
+    if payload.get("team_id") != team or payload.get("is_ext_shared_channel"):
+        return None
+    authorizations = payload.get("authorizations")
+    if not isinstance(authorizations, list) or not any(
+        isinstance(auth, dict) and auth.get("team_id") == team
+        and auth.get("user_id") == bot and auth.get("is_bot") is True
+        for auth in authorizations
+    ):
+        return None
+    event = payload.get("event")
+    if not isinstance(event, dict) or (
+        event.get("type") != "message" or event.get("channel_type") != "im"
+        or event.get("user") != owner or owner == bot or event.get("text") != challenge
+        or any(field in event for field in ("subtype", "bot_id", "bot_profile", "app_id", "thread_ts"))
+    ):
+        return None
+    binding = {
+        "SLACK_WORKSPACE_ID": team,
+        "SLACK_APP_ID": payload.get("api_app_id"),
+        "SLACK_OWNER_USER_ID": owner,
+        "SLACK_DM_CHANNEL_ID": event.get("channel"),
+    }
+    if all(isinstance(value, str) for value in binding.values()) and valid_binding(binding):
+        return binding
+    return None
+
+
+def pairing_candidate(tty, owner, app_token, bot_token):
+    try:
+        import websocket
+    except ImportError:
+        raise Refused("pairing requires the Python websocket-client package") from None
+
+    identity = slack_api("auth.test", bot_token)
+    team, bot = identity.get("team_id"), identity.get("user_id")
+    if not all(isinstance(value, str) and value for value in (team, bot, identity.get("bot_id"))):
+        raise Refused("the bot token did not identify a workspace bot")
+    url = slack_api("apps.connections.open", app_token).get("url")
+    try:
+        parsed = urlsplit(url)
+        if (parsed.scheme != "wss" or not parsed.hostname.endswith(".slack.com")
+                or parsed.username is not None or parsed.port not in (None, 443)):
+            raise ValueError
+    except (AttributeError, ValueError):
+        raise Refused("Slack returned an invalid Socket Mode address") from None
+
+    deadline = time.monotonic() + 20
+    challenge = "Firstmate pairing " + secrets.token_hex(12)
+    try:
+        with contextlib.closing(websocket.create_connection(url, timeout=10, redirect_limit=0)) as ws:
+            announced = False
+            while (remaining := deadline - time.monotonic()) > 0:
+                ws.settimeout(remaining)
+                raw = ws.recv()
+                if not raw:
+                    break
+                try:
+                    envelope = json.loads(raw)
+                except ValueError:
+                    continue
+                if not isinstance(envelope, dict):
+                    continue
+                if envelope.get("type") == "hello" and not announced:
+                    deadline = time.monotonic() + PAIR_SECONDS
+                    tty.write(f"Within {PAIR_SECONDS} seconds, DM the Firstmate bot exactly:\n{challenge}\n".encode())
+                    announced = True
+                if envelope.get("type") == "disconnect":
+                    break
+                envelope_id = envelope.get("envelope_id")
+                if isinstance(envelope_id, str) and envelope_id:
+                    ws.send(json.dumps({"envelope_id": envelope_id}))
+                if announced:
+                    binding = pairing_channel(envelope, owner, challenge, team, bot)
+                    if binding:
+                        return binding, deadline
+    except websocket.WebSocketTimeoutException:
+        raise Refused("pairing window expired") from None
+    except (OSError, websocket.WebSocketException):
+        raise Refused("Slack pairing socket disconnected; run pair again") from None
+    raise Refused("Slack pairing ended without receiving the challenge")
+
+
+class Bridge:
+    def __init__(self, home):
+        self.marker = home / "config/slack-bridge.enabled"
+        self.config = home / "config/slack-bridge.env"
+        self.state = home / "state/slack"
+        self.switch_lock = self.state / "switch.lock"
+        self.pair_lock = self.state / "pair.lock"
+        self.listener = BIN / "fm-procevent-slack.sh"
+
+    def listener_command(self, verb):
+        if verb == "retire" and not self.listener.is_file():
+            return
+        try:
+            result = subprocess.run(
+                [str(self.listener), verb], stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=30, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            raise Refused(f"could not {verb} the Slack listener") from None
+        if result.returncode:
+            raise Refused(f"could not {verb} the Slack listener")
+
+    def pair(self):
+        with terminal() as tty, control_lock(self.pair_lock):
+            if os.path.lexists(self.marker):
+                raise Refused("disable Slack before pairing")
+            # Only retire an existing pairing; a first pairing has no source id.
+            if self.config.exists():
+                self.listener_command("retire")
+            owner = tty_line(tty, "Owner Slack member ID: ")
+            if not re.fullmatch(CONFIG_FIELDS["SLACK_OWNER_USER_ID"], owner):
+                raise Refused("invalid Slack member ID")
+            tokens = {}
+            for account in TOKEN_PREFIXES:
+                value = tty_line(tty, f"Slack {account} (hidden): ", hidden=True)
+                if not valid_token(account, value):
+                    raise Refused(f"invalid Slack {account}")
+                tokens[account] = value
+            binding, deadline = pairing_candidate(tty, owner, tokens["app-token"], tokens["bot-token"])
+            target = ", ".join(binding.values())
+            if tty_line(tty, f"Pair {target}? Type pair to confirm: ", deadline=deadline) != "pair":
+                raise Refused("pairing cancelled")
+            with control_lock(self.switch_lock):
+                self.config.parent.mkdir(parents=True, exist_ok=True)
+                # Unpublish the old binding before changing either fixed Keychain
+                # item. A failed or interrupted rotation remains off and unpaired.
+                self.config.unlink(missing_ok=True)
+                for account, value in tokens.items():
+                    write_key(account, value)
+                atomic_write(self.config, "".join(f"{key}={value}\n" for key, value in binding.items()))
+        print("slack bridge: paired; run enable at the terminal")
+
+    def enable(self):
+        if not os.access(self.listener, os.X_OK):
+            raise Refused("the Slack process-event adapter is unavailable")
+        with terminal() as tty:
+            if tty_line(tty, "Enable the Slack bridge? Type enable to confirm: ") != "enable":
+                raise Refused("enable cancelled")
+        with control_lock(self.pair_lock), control_lock(self.switch_lock):
+            read_binding(self.config)
+            for account in TOKEN_PREFIXES:
+                read_key(account)
+            path = self.state / "generation"
+            try:
+                previous = path.read_text().strip()
+            except FileNotFoundError:
+                previous = "0"
+            if not re.fullmatch(r"[0-9]{1,18}", previous) or int(previous) >= 999_999_999_999_999_999:
+                raise Refused("invalid Slack enable generation")
+            if os.path.lexists(self.marker):
+                self.marker.unlink()
+                self.listener_command("retire")
+            atomic_write(path, f"{int(previous) + 1}\n")
+            atomic_write(self.marker, "enabled\n")
+            try:
+                self.listener_command("arm")
+            except (Refused, KeyboardInterrupt) as error:
+                self.marker.unlink(missing_ok=True)
+                try:
+                    self.listener_command("retire")
+                except Refused:
+                    raise Refused("bridge disabled after an arm failure; listener retirement was not confirmed") from error
+                raise
+        print("slack bridge: enabled")
+
+    def disable(self):
+        with control_lock(self.switch_lock, wait=True):
+            self.marker.unlink(missing_ok=True)
+            if self.config.exists():
+                self.listener_command("retire")
+        print("slack bridge: disabled")
+
+    def status(self):
+        enabled = self.marker.is_file() and not self.marker.is_symlink()
+        print(f"slack bridge: {'enabled' if enabled else 'disabled'}")
+        try:
+            binding = read_binding(self.config)
+        except Refused:
+            print("pairing: missing or invalid")
+            return
+        print("pairing: " + ", ".join(binding.values()))
+        if not enabled:
+            print("listener: stopped")
+            return
+        try:
+            status = json.loads((self.state / "status.json").read_text())
+        except (OSError, ValueError):
+            status = {}
+        connected = isinstance(status, dict) and status.get("connected") is True
+        print(f"listener: {'connected' if connected else 'disconnected'}")
+        if isinstance(status, dict) and type(status.get("last_event_at")) is int:
+            print(f"last event (Unix seconds): {status['last_event_at']}")
+        if isinstance(status, dict) and status.get("last_error"):
+            print("listener reported an error")
+
+
+def interrupt(_signum, _frame):
+    raise KeyboardInterrupt
+
+
+def main():
+    os.umask(0o077)
+    for signum in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(signum, interrupt)
+    try:
+        command = sys.argv[1]
+        bridge = Bridge(Path(os.environ["FM_HOME"]).resolve(strict=True))
+        getattr(bridge, command)()
+    except Refused as error:
+        print(f"fm-slack: {error}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("fm-slack: interrupted", file=sys.stderr)
+        return 1
+    except (OSError, subprocess.SubprocessError, ValueError):
+        print("fm-slack: local setup operation failed", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

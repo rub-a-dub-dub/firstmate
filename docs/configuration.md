@@ -3275,6 +3275,28 @@ Run this once with the owner after the bridge lands, against the owner's relay:
 11. Confirm that read does not *under*-return, which is the direction rule 3 rests on: Firstmate only knows another member is in a thread from their post appearing in this read. Have a second channel member reply in that thread, run the step 10 command again, and confirm their post is in the result. If it is missing, leave the bridge disabled and do not ship implicit intake on this build: Firstmate would answer in a thread it cannot see the other member in, which is the case these rules exist to prevent. Then have the owner post an unaddressed reply in that shared thread and confirm no wake follows, and an explicit @Firstmate mention there and confirm that one is answered.
 12. In a different thread Firstmate has answered that no one else has posted in, the owner posts one reply with no @Firstmate mention, and confirm firstmate wakes and answers it. Then have the owner post an unaddressed reply in a thread Firstmate has never replied in, and confirm no wake follows.
 
+## Slack bridge
+
+The Slack bridge is off by default and available only in the primary Firstmate home.
+It accepts direct messages from one paired Slack member in the existing workspace and sends replies under the dedicated Firstmate bot identity.
+
+1. In the workspace, create a dedicated Slack app with Socket Mode and the App Home Messages tab enabled.
+2. Create an app-level token with `connections:write` and subscribe to the `message.im` bot event.
+3. Install the app with the bot scopes `im:history`, `chat:write`, and `reactions:write`.
+4. On the Mac, make `websocket-client` available to the `python3` used by Firstmate.
+5. Run `bin/fm-slack.sh pair` directly at the controlling terminal while the bridge is off.
+   Enter your Slack member ID and the app-level and bot tokens at the prompts, send the displayed challenge as a direct message to the bot, and confirm the returned IDs before the pairing window closes.
+6. Run `bin/fm-slack.sh enable` at the terminal, then check `bin/fm-slack.sh status` for the pairing and listener state.
+
+Pairing writes the four non-secret IDs to `config/slack-bridge.env` and stores the credentials separately in the macOS Keychain.
+The Keychain service is `firstmate-slack`, with accounts `app-token` and `bot-token`.
+Pairing leaves the bridge off.
+
+The file `config/slack-bridge.enabled` is the on/off switch.
+Each enable advances `state/slack/generation`, which prevents earlier saved messages from being collected after a switch cycle.
+Run `bin/fm-slack.sh disable` from any shell, including when Firstmate is stopped, to remove the marker before retiring the listener.
+The pairing and Keychain items stay available for the next attended enable.
+
 ## Trusted external process-event adapters (config/extensions.d)
 
 A home can explicitly enable a trusted external `process-event-adapter/1` package without adding package code to Firstmate.
