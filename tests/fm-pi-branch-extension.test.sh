@@ -5077,20 +5077,37 @@ if (heartbeatNothingOwnable.corrupted) {
 // eligible, so collection reads as the captain's return
 // (docs/pi-supervision-branch.md "While the record exists"). Attended it is
 // an ordinary main-only check row and never sets the flag.
-const slackRow = "1\t1\tcheck\tslack-push\tcheck: slack-message 42 (thread 1733)";
-const eligibleRow = "1\t2\tsignal\ttask-a.status\tsignal: task-a.status";
+const slackRow = "1\t3\tcheck\tslack-push\tcheck: slack-message 42 (thread 1733)";
+const eligibleRow = "1\t4\tsignal\ttask-a.status\tsignal: task-a.status";
 writeFileSync(`${state}/.wake-queue`, [slackRow, eligibleRow].join("\n"));
 const slackAway = scopeForUnreadWake(state, false, true);
-if (!slackAway.slackForMain || slackAway.eligibleSeqs.join(",") !== "2") {
+if (!slackAway.slackForMain || slackAway.eligibleSeqs.join(",") !== "4") {
   throw new Error(`an away slack-push row was not main-owned: ${JSON.stringify(slackAway)}`);
 }
 if (branchOfferForWake(state, "signal: task-a.status", true).eligible) {
   throw new Error("an away close holding a slack-push row was offered to the branch");
 }
 const slackAttended = scopeForUnreadWake(state, false, false);
-if (slackAttended.slackForMain || slackAttended.eligibleSeqs.join(",") !== "2") {
+if (slackAttended.slackForMain || slackAttended.eligibleSeqs.join(",") !== "4") {
   throw new Error(`an attended slack-push row changed classification: ${JSON.stringify(slackAttended)}`);
 }
+
+// A wake offered attended but settled away re-scans here with afk true, and
+// the grant that re-scan publishes is what the branch's drain and ack are
+// scoped to (bin/fm-wake-drain.sh). The slack-push row is never in it, so
+// that window cannot present, consume or acknowledge the DM.
+const slackGrant = await writeEligibleRowsSnapshot(state, slackAway.eligibleSeqs, process.env.GRANT, "fixture");
+if (slackGrant !== "published") {
+  throw new Error(`the away re-scan's grant was not published: ${slackGrant}`);
+}
+const slackSnapshot = readFileSync(`${state}/${BRANCH_ELIGIBLE_ROWS_FILE}`, "utf8").trim().split("\n");
+if (slackSnapshot.join(",") !== "4") {
+  throw new Error(`a published away grant named the slack-push row: ${slackSnapshot}`);
+}
+if (!(await releaseEligibleRowsSnapshot(state, process.env.GRANT, "fixture"))) {
+  throw new Error("away snapshot release failed");
+}
+
 writeFileSync(`${state}/.wake-queue`, eligibleRow);
 if (!branchOfferForWake(state, "signal: task-a.status", true).eligible) {
   throw new Error("the same away close without a slack-push row must stay branch-eligible");
