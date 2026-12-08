@@ -431,7 +431,7 @@ class Bridge:
         # The process-event runner guarantees one saving process for this app.
         self.event_ids = set()
         self.message_ids = set()
-        self.unreported = False
+        self.unreported = set()
         for record in inbox.records():
             self.remember(record)
         status = read_json(inbox.status_path, {})
@@ -443,11 +443,11 @@ class Bridge:
             self.event_ids.add(record["slack_event_id"])
         self.message_ids.add((record["channel"], record["slack_ts"]))
         if record["generation"] == self.enable[0] and record["refuse_reason"] == "offline-unreported":
-            self.unreported = True
+            self.unreported.add(int(record["n"]))
 
     def defer(self, number):
         if self.inbox.change(number, "saved", "refused", "offline-unreported"):
-            self.unreported = True
+            self.unreported.add(int(number))
 
     def enabled(self):
         return self.inbox.enabled() == self.enable
@@ -577,14 +577,13 @@ class Bridge:
                 self.save(message, "offline-unreported")
 
     async def report_missed(self):
-        if not self.unreported:
+        batch = sorted(self.unreported)
+        if not batch:
             return
-        missed = sorted((record for record in self.inbox.records()
-                         if record["generation"] == self.enable[0]
-                         and record["refuse_reason"] == "offline-unreported"),
+        missed = sorted((record for record in map(self.inbox.get, batch) if record),
                         key=lambda record: Decimal(record["slack_ts"]))
-        self.unreported = False
         if not missed:
+            self.unreported -= set(batch)
             return
         first, last = (datetime.fromtimestamp(float(record["slack_ts"])).astimezone().isoformat(timespec="seconds")
                        for record in (missed[0], missed[-1]))
@@ -596,8 +595,7 @@ class Bridge:
         if await self.effects("post", "reply", str(missed[-1]["n"]), body="\n".join(lines)):
             for record in missed:
                 self.inbox.change(record["n"], "refused", "refused", "offline")
-        else:
-            self.unreported = True
+            self.unreported -= set(batch)
 
     async def process(self, queue):
         while True:

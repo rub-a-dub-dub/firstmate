@@ -304,5 +304,31 @@ kept = inbox.get(highest)
 fresh = inbox.save(pairing.message(message("after counter loss"), "Evcounter"), inbox.enabled(), None)
 assert fresh["n"] == highest + 1
 assert inbox.get(highest) == kept
+# An interrupted reconnect notice must still be sent on the next pass.
+async def retry_after_interrupted_report():
+    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), slack, call)
+    unrun = inbox.save(pairing.message(message("missed while interrupted"), "Evinterrupted"),
+                       inbox.enabled(), "offline-unreported")
+    bridge.remember(unrun)
+    interrupt = True
+
+    async def flaky(script, *args, body=None):
+        if interrupt and args[:2] == ("post", "reply"):
+            raise asyncio.CancelledError
+        return await call(script, *args, body=body)
+
+    bridge.call = flaky
+    try:
+        await bridge.report_missed()
+    except asyncio.CancelledError:
+        pass
+    assert inbox.get(unrun["n"])["refuse_reason"] == "offline-unreported"
+    assert not any("missed while interrupted" in body for body in posts())
+    interrupt = False
+    await bridge.report_missed()
+    assert any("missed while interrupted" in body for body in posts())
+    assert inbox.get(unrun["n"])["refuse_reason"] == "offline"
+
+asyncio.run(retry_after_interrupted_report())
 print("Slack listener fixture passed")
 PY
