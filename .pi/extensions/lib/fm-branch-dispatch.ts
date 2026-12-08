@@ -22,10 +22,12 @@ import { runCommandAsync } from "./fm-async-exec.ts";
 // state/.afk-contract (owner: bin/fm-afk-contract.sh) is the posture; it is
 // read as a file at every routing decision, never inferred from chat. The
 // branch owns all actionable rows in this posture subject to the main-only
-// exception in the "While the record exists" section. The two vetoes that
-// describe a broken queue stay vetoes in both postures. Such a wake, like every watcher-failure alarm, still falls
-// back to main exactly as attended, because only main can repair supervision
-// itself; parking main is a cost measure, continuity is the safety property.
+// exception that doc's "While the record exists" section owns: a pending
+// SLACK_PUSH_KEY row keeps the whole close on main. The two vetoes that
+// describe a broken queue stay vetoes in both postures, and such a wake, like
+// every watcher-failure alarm, still falls back to main exactly as attended,
+// because only main can repair supervision itself; parking main is a cost
+// measure, continuity is the safety property.
 
 export const FM_BRANCH_DISPATCH_EVENT = "fm-branch-supervision:dispatch";
 
