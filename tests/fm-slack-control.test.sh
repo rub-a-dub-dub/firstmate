@@ -163,6 +163,19 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     assert not marker.exists() and not generation.exists() and not provision.exists()
     (bin_dir / "held-back.txt").rename(requirements)
 
+    planted = fixture / "owner-directory"
+    planted.mkdir()
+    (planted / "keepsake.txt").write_text("owner data\n")
+    venv = generation.parent / "venv"
+    venv.symlink_to(planted)
+    refused = attended(confirm_enable.copy(), "enable", rc=1)
+    assert sorted(path.name for path in planted.iterdir()) == ["keepsake.txt"]
+    assert (planted / "keepsake.txt").read_text() == "owner data\n"
+    assert b"venv path is not a directory" in refused
+    assert venv.is_symlink() and not provision.exists()
+    venv.unlink()
+    print("ok - a symlinked venv path is refused instead of cleared")
+
     venv_python = generation.parent / "venv/bin/python3"
     (fixture / "fail-venv").touch()
     assert b"could not prepare" in attended(confirm_enable.copy(), "enable", rc=1)
@@ -299,6 +312,13 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     piped = subprocess.run([cli, "status"], env=env, text=True, capture_output=True, timeout=10)
     reported = piped.stdout.splitlines()
     assert reported[0].startswith("slack bridge: ") and reported[-1] == "posting failing: channel refused the reply", reported
+    (fixture / "stall-posting").touch()
+    stalled = subprocess.run([cli, "status"], env=env, text=True, capture_output=True, timeout=10)
+    assert stalled.returncode == 0, stalled
+    held = stalled.stdout.splitlines()
+    assert held[0].startswith("slack bridge: ") and held[-1] == "posting: status unavailable", held
+    assert any(line.startswith("listener: ") for line in held), held
+    (fixture / "stall-posting").unlink()
     (home / ".fm-secondmate-parent").symlink_to(home / "absent")
     assert "only in the primary home" in command("status", rc=1)
     assert "only in the primary home" in command("read", "7", rc=1)

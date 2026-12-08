@@ -3297,6 +3297,7 @@ Each enable advances `state/slack/generation`, which prevents earlier saved mess
 Enable also needs the listener's pinned requirement list at `bin/fm-slack-requirements.txt`, and refuses without it.
 It creates or refreshes the private `state/slack/venv` and installs that list into it, before publishing the new generation and the marker or arming the listener, and it changes no Python package outside that venv.
 A venv missing its own interpreter or `pip` — an interrupted creation, or an interpreter the Mac has since moved — is rebuilt from scratch instead of reused, so repeating the attended enable is the whole repair.
+Because that rebuild clears the directory first, enable refuses outright when `state/slack/venv` is a symlink rather than the managed directory, and nothing is removed.
 Pairing, status and disable install nothing.
 Run `bin/fm-slack.sh disable` from any shell, including when Firstmate is stopped, to remove the marker before retiring the listener.
 The pairing and Keychain items stay available for the next attended enable.
@@ -3309,6 +3310,7 @@ Status reports the listener as running only while that heartbeat is under 60 sec
 A running listener reads as `running, connected` while `connected` is true and as `running, reconnecting` otherwise, so a process that is up with its socket down is not mistaken for live Slack intake.
 A record that is unreadable, omits either integer, or spells either one as a fraction or a string reads as not running.
 Once `bin/fm-slack-post.py` is installed, status also runs its `posting-status` entry, which stays quiet while posting is clear and otherwise reports the recorded posting failure.
+That entry is an addition and never invalidates the lines above it: if it cannot be reached or does not return, status reports `posting: status unavailable` and still succeeds.
 
 ## Trusted external process-event adapters (config/extensions.d)
 

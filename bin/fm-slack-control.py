@@ -305,6 +305,9 @@ class Bridge:
     def provision(self):
         if not self.requirements.is_file():
             raise Refused("the Slack listener requirement list is unavailable")
+        # A rebuild clears this path, so it may only ever be the managed directory.
+        if self.venv.is_symlink():
+            raise Refused("the Slack listener venv path is not a directory")
         python = self.venv / "bin/python3"
         commands = [[str(python), "-m", "pip", "install", "--disable-pip-version-check",
                      "--require-virtualenv", "-r", str(self.requirements)]]
@@ -414,10 +417,13 @@ class Bridge:
             print(f"listener: not running (last seen {seen})")
         if self.poster.is_file():
             sys.stdout.flush()
-            subprocess.run(
-                [sys.executable, str(self.poster), "posting-status"],
-                stdin=subprocess.DEVNULL, timeout=15, check=False,
-            )
+            try:
+                subprocess.run(
+                    [sys.executable, str(self.poster), "posting-status"],
+                    stdin=subprocess.DEVNULL, timeout=15, check=False,
+                )
+            except (OSError, subprocess.SubprocessError):
+                print("posting: status unavailable")
 
 
 def interrupt(_signum, _frame):

@@ -30,8 +30,14 @@ def provision(step, argv):
 def make_venv(argv):
     """Stand in for python -m venv: interpreter first, then ensurepip's bin/pip."""
     venv = Path(argv[-1])
-    if "--clear" in argv:
-        shutil.rmtree(venv, ignore_errors=True)
+    if "--clear" in argv and venv.exists():
+        # EnvBuilder.clear_directory lists the path, following a symlink to it.
+        for entry in venv.iterdir():
+            shutil.rmtree(entry) if entry.is_dir() and not entry.is_symlink() else entry.unlink()
+    if venv.is_symlink():
+        # Only afterwards does create_if_needed refuse the symlinked path.
+        provision("venv", argv)
+        return subprocess.CompletedProcess(argv, 1)
     (venv / "bin").mkdir(parents=True, exist_ok=True)
     # Without --clear, venv's symlink_or_copy leaves an existing symlink alone.
     if not (venv / "bin/python3").is_symlink():
@@ -49,6 +55,8 @@ def run(argv, **kwargs):
         if not Path(argv[0]).is_file():
             raise FileNotFoundError(2, "No such file or directory", argv[0])
         return provision("pip", argv)
+    if argv[-1] == "posting-status" and (fixture / "stall-posting").exists():
+        raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
     if argv[0] != "/usr/bin/security":
         return real_run(argv, **kwargs)
     if argv[1] == "-i":
