@@ -200,9 +200,7 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
                               "listener: not running (last seen "),
                              (dict(connected=True, heartbeat_at=now),
                               "listener: not running (last seen "),
-                             (dict(connected=False, pid=os.getpid(), heartbeat_at=now),
-                              "listener: disconnected"),
-                             (dict(connected=True, pid=os.getpid(), heartbeat_at=now),
+                             (dict(pid=os.getpid(), heartbeat_at=now),
                               "listener: connected")):
         published = json.dumps(record)
         status_file.write_text(published)
@@ -211,8 +209,9 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
         assert status_file.read_text() == published
     if os.geteuid() != 0:
         # pid 1 belongs to another user, so it is never this home's listener.
-        status_file.write_text(json.dumps({"connected": True, "pid": 1, "heartbeat_at": now}))
+        status_file.write_text(json.dumps({"pid": 1, "heartbeat_at": now}))
         assert "listener: not running (last seen " in command("status")
+    assert "posting" not in command("status")
     print("ok - only a live pid with a fresh whole-second heartbeat reads as running")
 
     (fixture / "fail-rotation").touch()
@@ -222,15 +221,28 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     assert b"Slack is unpaired" in attended(confirm_enable.copy(), "enable", rc=1)
     print("ok - an interrupted credential rotation cannot be enabled with a stale binding")
 
-    for script in ("fm-slack-listen.py", "fm-slack-post.py"):
-        (bin_dir / script).write_text("import sys; print(sys.argv[1:]); print(sys.stdin.read())\n")
+    echo_args = "import sys; print(sys.argv[1:]); print(sys.stdin.read())\n"
+    (bin_dir / "fm-slack-listen.py").write_text(echo_args)
+    # Stands in for lane C: posting-status is quiet unless a failure is recorded.
+    (bin_dir / "fm-slack-post.py").write_text(
+        "import os, sys\n"
+        "recorded = os.path.join(os.environ['SLACK_TEST_FIXTURE'], 'posting-failure')\n"
+        "if sys.argv[1:] == ['posting-status']:\n"
+        "    if os.path.exists(recorded):\n"
+        "        print('posting failing: ' + open(recorded).read().strip())\n"
+        "else:\n"
+        f"    {echo_args}")
     assert "['read', '7']" in command("read", "7")
     out = command("post", "update", "task:a", "--from", "7", input="hello\n")
     assert "['post', 'update', 'task:a', '--from', '7']" in out and "hello\n" in out
+    assert "['post', 'update', 'decision:b']" in command("post", "update", "decision:b", input="why\n")
     assert "['react', '7', 'eyes']" in command("react", "7", "eyes")
     assert "['mirror', 'on']" in command("mirror", "on")
+    assert "posting" not in command("status")
+    (fixture / "posting-failure").write_text("channel refused the reply\n")
+    assert "posting failing: channel refused the reply" in command("status")
     (home / ".fm-secondmate-parent").symlink_to(home / "absent")
     assert "only in the primary home" in command("status", rc=1)
     assert "only in the primary home" in command("read", "7", rc=1)
-    print("ok - dispatch preserves arguments and stdin and refuses a secondmate home")
+    print("ok - dispatch forwards to the posting helper, reports its failure, refuses a secondmate home")
 PY

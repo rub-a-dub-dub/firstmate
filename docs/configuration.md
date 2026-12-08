@@ -3300,8 +3300,9 @@ The pairing and Keychain items stay available for the next attended enable.
 `bin/fm-slack.sh status` reports the switch and the listener separately, so a disable whose retirement failed still shows the listener as running.
 The listener owns `state/slack/status.json` alone and carries two JSON integers in it: `pid`, its own process ID, and `heartbeat_at`, its last heartbeat in whole Unix seconds, refreshed at least every 30 seconds.
 The switch never writes or removes that file.
-Status reports the listener as connected only while that heartbeat is under 60 seconds old and the recorded process is alive, and otherwise as not running with the last heartbeat it saw.
+Status reports the listener as connected only while that heartbeat is under 60 seconds old and the recorded process is alive, and otherwise as not running with the last heartbeat it saw; it reads no other field.
 A record that is unreadable, omits either integer, or spells either one as a fraction or a string reads as not running.
+Once `bin/fm-slack-post.py` is installed, status also runs its `posting-status` entry, which stays quiet while posting is clear and otherwise reports the recorded posting failure.
 
 ## Trusted external process-event adapters (config/extensions.d)
 

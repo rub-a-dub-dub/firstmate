@@ -284,6 +284,7 @@ class Bridge:
         self.switch_lock = self.state / "switch.lock"
         self.pair_lock = self.state / "pair.lock"
         self.listener = BIN / "fm-procevent-slack.sh"
+        self.poster = BIN / "fm-slack-post.py"
 
     def listener_command(self, verb):
         if verb == "retire" and not self.listener.is_file():
@@ -384,14 +385,15 @@ class Bridge:
             status = {}
         heartbeat = status.get("heartbeat_at") if type(status.get("heartbeat_at")) is int else None
         if listener_running(status.get("pid"), heartbeat):
-            print(f"listener: {'connected' if status.get('connected') is True else 'disconnected'}")
+            print("listener: connected")
         else:
             seen = f"{heartbeat} Unix seconds" if heartbeat is not None else "never"
             print(f"listener: not running (last seen {seen})")
-        if type(status.get("last_event_at")) is int:
-            print(f"last event (Unix seconds): {status['last_event_at']}")
-        if status.get("last_error"):
-            print("listener reported an error")
+        if self.poster.is_file():
+            subprocess.run(
+                [sys.executable, str(self.poster), "posting-status"],
+                stdin=subprocess.DEVNULL, timeout=15, check=False,
+            )
 
 
 def interrupt(_signum, _frame):
