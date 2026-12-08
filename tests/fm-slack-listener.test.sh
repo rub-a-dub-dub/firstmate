@@ -710,6 +710,64 @@ async def sleep_gap_refuses_and_reports():
 
 asyncio.run(sleep_gap_refuses_and_reports())
 
+# A turn the owner sent while the Mac was awake belongs to the session once it
+# is waked, so a later resume fence neither refuses nor reports it.
+async def waked_turn_outlives_the_resume_fence():
+    global readiness
+    readiness = ("held", True)
+    inbox.marker.touch()
+    os.utime(inbox.marker, (enabled_at, enabled_at))
+    quiet = SimulatedSlack()
+    quiet.history = []
+    offset = 0
+    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), quiet, call,
+                           clock=lambda: api["now"]() + offset)
+    first = SimulatedSocket()
+    task = asyncio.create_task(bridge.run_socket(first))
+    await asyncio.wait_for(first.received.wait(), 3)
+    doorbells, notices = len(wakes()), len(posts())
+
+    awake = message("ship the release")
+    await send(first, event("preSleep", awake))
+    held = next(row for row in inbox.records() if row["slack_ts"] == awake["ts"])
+    await until(lambda: inbox.marked(held["n"], "waked"))
+    assert len(wakes()) == doorbells + 1, "a ready session is waked for the turn"
+
+    # The Mac sleeps with the turn still sitting in the session's wake queue.
+    offset = 3 * api["POLL"] + 24
+    await first.frames.put(event("preSleep", awake))
+    try:
+        await asyncio.wait_for(task, 3)
+    except api["Disconnected"]:
+        pass
+    else:
+        raise AssertionError("the sleep boundary did not end the socket")
+    assert float(bridge.fence) > float(awake["ts"]), "the resume fence is past the waked turn"
+
+    second = SimulatedSocket()
+    task = asyncio.create_task(bridge.run_socket(second))
+    await asyncio.wait_for(second.received.wait(), 3)
+    standing = next(row for row in inbox.records() if row["slack_ts"] == awake["ts"])
+    assert standing["state"] == "saved", standing
+    assert not inbox.marked(standing["n"], "unreported")
+    await bridge.report_missed()
+    assert not any("ship the release" in body for body in posts()[notices:]), \
+        "a waked turn is never named in a resend notice"
+    assert (str(standing["n"]), "warning") not in reactions()
+    assert len(wakes()) == doorbells + 1, "the new socket does not wake the turn again"
+    assert run(listener, "read", standing["n"]).returncode == 0, "the session still collects its turn"
+
+    await second.frames.put({"type": "disconnect"})
+    try:
+        await asyncio.wait_for(task, 3)
+    except api["Disconnected"]:
+        pass
+    else:
+        raise AssertionError("the second socket did not end")
+    bridge.publish(connected=False)
+
+asyncio.run(waked_turn_outlives_the_resume_fence())
+
 # A stall advances both clocks together, so it is not an interruption: the
 # socket stays up and the turn sent while the Mac was awake still stands.
 async def stall_keeps_the_socket_the_fence_and_the_turn():

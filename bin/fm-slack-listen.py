@@ -772,11 +772,15 @@ class Bridge:
         if self.started:
             # The inbox outlives one socket. A turn admitted but not yet handed
             # to the session is taken up again by this connection, unless the
-            # listener resumed from an interruption after it was sent.
+            # listener resumed from an interruption after it was sent. A waked
+            # turn is already the session's, whichever side of the resume it
+            # was sent from.
             for record in self.uncollected():
+                if self.inbox.marked(record["n"], "waked"):
+                    continue
                 if Decimal(record["slack_ts"]) < self.fence:
                     self.defer(record["n"])
-                elif not self.inbox.marked(record["n"], "waked"):
+                else:
                     queue.put_nowait(record)
         else:
             self.refuse_uncollected()
