@@ -3417,7 +3417,7 @@ procevent_surface_after_output() {
 }
 
 procevent_surface_queued() {
-  local key payload reason captured="" stranded="" unstarted="" push="" slack_enabled=0
+  local key payload reason captured="" stranded="" unstarted="" push=""
   PROCEVENT_SURFACED=
   [ -s "$FM_WAKE_QUEUE" ] || return 0
   fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK"
@@ -3435,15 +3435,13 @@ procevent_surface_queued() {
       *) captured="$captured $key" ;;
     esac
   done < <(fm_wake_queued_keys_locked check)
-  [ ! -e "$CONFIG/slack-bridge.enabled" ] || slack_enabled=1
   while IFS=$'\t' read -r key payload; do
     [ -e "$(procevent_surfaced_marker "$key")" ] && continue
     PROCEVENT_SURFACED="$PROCEVENT_SURFACED $key"
     push="${push}$payload"$'\n'
-  done < <(awk -F '\t' -v slack="$slack_enabled" '
-    NF >= 5 && $2 ~ /^[0-9]+$/ && $3 == "check" {
-      if ($4 == "buzz-push" || (slack && NF == 5 && $4 == "slack-push" && $5 ~ /^check: slack-message [1-9][0-9]*$/))
-        print $4 ":" $2 "\t" $5
+  done < <(awk -F '\t' '
+    NF >= 5 && $2 ~ /^[0-9]+$/ && $3 == "check" && ($4 == "buzz-push" || $4 == "slack-push") {
+      print $4 ":" $2 "\t" $5
     }' "$FM_WAKE_QUEUE" 2>/dev/null)
   if [ -z "$PROCEVENT_SURFACED" ]; then
     fm_lock_release "$FM_WAKE_QUEUE_LOCK"

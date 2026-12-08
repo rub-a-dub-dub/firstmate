@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { runCommandAsync } from "./fm-async-exec.ts";
 
@@ -33,6 +33,11 @@ export const FM_BRANCH_DISPATCH_EVENT = "fm-branch-supervision:dispatch";
 // bin/fm-afk-contract.sh writes it. Presence is the only fact read here; the
 // guarded scripts validate the record themselves (bin/fm-lease-lib.sh).
 export const AFK_CONTRACT_FILE = ".afk-contract";
+
+// The wake-queue key a Slack message row carries, exactly as the Slack
+// listener appends it. The key alone routes the row to main while away,
+// whatever its payload says (bin/fm-watch.sh surfaces it by the same key).
+export const SLACK_PUSH_KEY = "slack-push";
 
 export function afkPostureRecordPresent(state: string): boolean {
   try {
@@ -88,7 +93,7 @@ export type UnreadWakeScopeStatus = "safe" | "empty" | "unsafe";
 export interface UnreadWakeScope {
   status: UnreadWakeScopeStatus;
   eligible: boolean;
-  /** An enabled Slack check is owned by main even while away. */
+  /** A pending Slack check is owned by main even while away. */
   slackForMain: boolean;
   /** Exact project values touched by the currently eligible rows (context only). */
   projects: string[];
@@ -373,13 +378,7 @@ function spanIsDecisionOwned(
   return false;
 }
 
-export function scopeForUnreadWake(
-  state: string,
-  heartbeat: boolean,
-  afk = false,
-  attendedHost = false,
-  config = process.env.FM_CONFIG_OVERRIDE || join(state, "..", "config"),
-): UnreadWakeScope {
+export function scopeForUnreadWake(state: string, heartbeat: boolean, afk = false, attendedHost = false): UnreadWakeScope {
   let queue = "";
   try {
     queue = readFileSync(`${state}/.wake-queue`, "utf8");
@@ -391,7 +390,6 @@ export function scopeForUnreadWake(
   if (rows.length === 0) return EMPTY_SCOPE;
 
   const projects = new Set<string>();
-  const slackEnabled = afk && existsSync(join(config, "slack-bridge.enabled"));
   let slackForMain = false;
   const metadata = new Map<string, string>();
   const secondmates = new Set<string>();
@@ -453,7 +451,7 @@ export function scopeForUnreadWake(
       continue;
     }
     if (kind === "check") {
-      if (slackEnabled && key === "slack-push" && fields.length === 5 && /^check: slack-message [1-9][0-9]*$/.test(fields[4])) {
+      if (afk && key === SLACK_PUSH_KEY) {
         slackForMain = true;
         continue;
       }
@@ -621,12 +619,12 @@ export interface BranchOfferVerdict {
 // row: until that row is read, a later signal or stale trigger for the same
 // task stays on main. Other tasks and heartbeat handling remain independent.
 //
-// The away posture follows scopeForUnreadWake's per-row rule. An enabled
-// Slack row makes the whole close main's, even when it is not the trigger.
-export function branchOfferForWake(state: string, message: string, afk: boolean, attendedHost = false, config?: string): BranchOfferVerdict {
+// The away posture follows scopeForUnreadWake's per-row rule. A Slack row
+// makes the whole close main's, even when it is not the trigger.
+export function branchOfferForWake(state: string, message: string, afk: boolean, attendedHost = false): BranchOfferVerdict {
   const heartbeat = /^heartbeat($|:)/.test(message);
   const isCheckTrigger = /^check:/.test(message);
-  const scope = scopeForUnreadWake(state, heartbeat, afk, attendedHost && !afk, config);
+  const scope = scopeForUnreadWake(state, heartbeat, afk, attendedHost && !afk);
   const triggerKeys = /^signal:/.test(message)
     ? message
       .slice("signal:".length)

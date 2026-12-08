@@ -1580,7 +1580,7 @@ ${context.command}
         // mid-operation; every relocated action revalidates at its own gate;
         // rows are store-first and the durable queue keeps them.
         const afk = afkPostureRecordPresent(state);
-        const scope = scopeForUnreadWake(state, heartbeat, afk, false, config);
+        const scope = scopeForUnreadWake(state, heartbeat, afk);
         if (scope.slackForMain) throw new Error("Slack wake belongs to main");
         // A newly-arrived main-owned (check-kind) row never bounces this
         // whole recheck back to main - scopeForUnreadWake excludes it from

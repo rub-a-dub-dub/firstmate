@@ -16,7 +16,7 @@
 //       corrupted=0|1   1 only when the scan itself is untrustworthy
 //       rows=<seq> ...  the exact sequence numbers the branch may claim
 //       tasks=<id> ...  the task ids those rows resolve to
-//       slack-for-main=1  only when an enabled Slack wake needs main while away
+//       slack-for-main=1  only when a pending Slack wake needs main while away
 //       unscoped=0|1    1 when the claim names no task (a heartbeat review, or
 //                       a claimed heartbeat or check row), so a report on any
 //                       task or on fleet is in scope
@@ -61,10 +61,6 @@ function stateDir() {
   return path.join(home, "state");
 }
 
-function configDir() {
-  return process.env.FM_CONFIG_OVERRIDE || path.join(process.env.FM_HOME || process.env.FM_ROOT_OVERRIDE || root, "config");
-}
-
 function scopeLines(scope, heartbeat) {
   const unscoped = heartbeat || scope.checkSeqs.length > 0 || scope.heartbeatSeqs.length > 0;
   return (
@@ -96,7 +92,7 @@ if (command === "scope") {
     else if (arg === "--afk") afk = true;
     else usage();
   }
-  process.stdout.write(scopeLines(dispatch.scopeForUnreadWake(stateDir(), heartbeat, afk, false, configDir()), heartbeat));
+  process.stdout.write(scopeLines(dispatch.scopeForUnreadWake(stateDir(), heartbeat, afk), heartbeat));
 } else if (command === "offer") {
   let afk = false;
   for (const arg of args) {
@@ -104,7 +100,7 @@ if (command === "scope") {
     else usage();
   }
   const message = readFileSync(0, "utf8").split(/\r?\n/)[0] ?? "";
-  const verdict = dispatch.branchOfferForWake(stateDir(), message, afk, true, configDir());
+  const verdict = dispatch.branchOfferForWake(stateDir(), message, afk, true);
   process.stdout.write(`eligible=${verdict.eligible ? 1 : 0}\n${scopeLines(verdict.scope, verdict.heartbeat)}`);
 } else if (command === "wake-prompt") {
   let report = "";

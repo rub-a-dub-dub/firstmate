@@ -1017,15 +1017,6 @@ health_record() {  # <engine-error 0|1> <reports>
   health_save
 }
 
-away_scope_for_wake() {
-  case "$1" in heartbeat*) set -- --heartbeat ;; *) set -- ;; esac
-  FM_CONFIG_OVERRIDE="$CONFIG" node "$SCRIPT_DIR/fm-branch-dispatch.mjs" scope "$@" --afk 2>/dev/null
-}
-
-scope_has_slack_for_main() {
-  grep -qx 'slack-for-main=1'
-}
-
 # Handle one close on the engine, in the posture the record gives when the
 # turn starts (TURN_POSTURE). Returns 0 when the wake is handled (or held
 # nothing the branch may claim), 2 with ATTENDED_WHY set for a main-only close
@@ -1045,11 +1036,13 @@ handle_wake() {  # <reason-lines>
     attended_acceptor "$first" || return 2
     scope=$ATTENDED_OFFER
   else
-    if ! scope=$(away_scope_for_wake "$first"); then
+    set --
+    case "$first" in heartbeat*) set -- --heartbeat ;; esac
+    if ! scope=$(node "$SCRIPT_DIR/fm-branch-dispatch.mjs" scope "$@" --afk 2>/dev/null); then
       HANDLE_WHY="branch eligibility could not be computed"
       return 1
     fi
-    if printf '%s\n' "$scope" | scope_has_slack_for_main; then
+    if printf '%s\n' "$scope" | grep -qx 'slack-for-main=1'; then
       ATTENDED_WHY="main-only"
       return 2
     fi
@@ -1310,10 +1303,6 @@ while :; do
   else
     if ! host_still_owner; then
       stand_down "this session no longer owns supervision"
-    fi
-    if [ -e "$CONFIG/slack-bridge.enabled" ] \
-      && away_scope_for_wake "$REASON" | scope_has_slack_for_main; then
-      pass_through_close away main-only
     fi
     if ! fm_supervision_host_config "$CONFIG" "$PRIMARY"; then
       exit_to_main "the home no longer runs the supervision host"
