@@ -1,0 +1,39 @@
+Firstmate CI fix (2): the false failure in
+tests/fm-bootstrap.test.sh test_record_hygiene_absent_flag_is_inert
+
+$ # the committed test, seeded a minute before bootstrap runs (the hosted-runner condition)
+BEFORE (base 9a5bba42): not ok - bootstrap changed state or data records without config/record-hygiene
+AFTER  (fix  6e26d236): ok - bootstrap without config/record-hygiene reports nothing, moves nothing, and reads no backlog for it
+
+--------------- why, shown on one bootstrap run ---------------
+state/ mtime before bootstrap: 1796817560.000000000
+state/ mtime after  bootstrap: 1796817681.343732099   <- transient contributions observer lock
+
+Record hygiene is OFF, and nothing persistent moved:
+  RECORD_HYGIENE lines in bootstrap output: 0
+  state/orphan.status still present:        yes
+  In-flight backlog read for hygiene:       no
+
+OLD fixture check -- ls -laR, which carries mtimes:
+  CHANGED, and the whole change is the directory mtime ls renders:
+    8c8
+    < drwxr-xr-x@ 9 crossbow  staff  288 Dec  9 03:59 .
+    ---
+    > drwxr-xr-x@ 9 crossbow  staff  288 Dec  9 04:01 .
+    21c21
+    < drwxr-xr-x@ 9 crossbow  staff  288 Dec  9 03:59 ..
+    ---
+    > drwxr-xr-x@ 9 crossbow  staff  288 Dec  9 04:01 ..
+  -> this is the false CI failure: "bootstrap changed state or data records"
+
+NEW fixture check -- record_hygiene_snapshot (paths + cksums + link targets):
+  identical across the very same bootstrap run
+
+And it still notices every real change:
+  PASS  no further change                            -> same
+  PASS  directory mtime bumped again                 -> same
+  PASS  a record body changed                        -> differs
+  PASS  a persistent record removed                  -> differs
+  PASS  a symlink retargeted                         -> differs
+  PASS  a new directory appeared                     -> differs
+ok - probe complete

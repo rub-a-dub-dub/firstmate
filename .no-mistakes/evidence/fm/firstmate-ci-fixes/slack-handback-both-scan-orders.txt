@@ -1,0 +1,53 @@
+
+================ scan order: resurface_after_downtime ================
+$ FM_HOME=<fixture> bin/fm-supervision-host.sh park      # away record present, captain gone
+$ fm_wake_append check slack-push "check: slack-message 42"   # Slack row lands between the two scans
+
+--- what main receives (host stdout), host exit=0 ---
+watcher: started pid=26550 (beacon fresh)
+check: rearm-resurface
+
+--- the host ledger (state/.supervision-host.log) ---
+1796816689	pass-through	away	main-only	check: rearm-resurface
+1796816691	pass-through	successor-closed	check: rearm-resurface
+
+--- recovery marker episode (owner-parsed) ---
+downtime
+
+--- engine invocations on this close ---
+0
+
+--- queue still holding the Slack row for main ---
+1796816688	1	check	slack-push	check: slack-message 42
+
+$ FM_HOME=<fixture> bin/fm-wake-drain.sh        # main drains it
+1796816688	1	check	slack-push	check: slack-message 42
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 26866.1796816688.KFu6tF
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+
+================ scan order: procevent_surface_queued ================
+$ FM_HOME=<fixture> bin/fm-supervision-host.sh park      # away record present, captain gone
+$ fm_wake_append check slack-push "check: slack-message 42"   # Slack row lands between the two scans
+
+--- what main receives (host stdout), host exit=0 ---
+watcher: started pid=30855 (beacon fresh)
+check: slack-message 42
+
+--- the host ledger (state/.supervision-host.log) ---
+1796816695	pass-through	away	main-only	check: slack-message 42
+
+--- recovery marker episode (owner-parsed) ---
+downtime
+
+--- engine invocations on this close ---
+0
+
+--- queue still holding the Slack row for main ---
+1796816694	1	check	slack-push	check: slack-message 42
+
+$ FM_HOME=<fixture> bin/fm-wake-drain.sh        # main drains it
+1796816694	1	check	slack-push	check: slack-message 42
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 31284.1796816694.r0RSJG
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+
+EVIDENCE_RUN_COMPLETE

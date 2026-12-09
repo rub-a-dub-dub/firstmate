@@ -1,0 +1,24 @@
+Reproducing the reported regression with the committed test:
+tests/fm-supervision-host.test.sh test_slack_wake_reaches_main_while_away,
+run against the base commit's host logic (9a5bba42) and against the fix
+(6e26d236). Same test, same watcher, only bin/fm-supervision-host.sh differs.
+
+$ # BEFORE: base host logic
+HOST under test: /tmp/fm-mix/bin/fm-supervision-host.sh
+not ok - the hand-back must use ordinary routing
+--- /private/var/folders/f_/hcy8g0q91p9fdyghn_9ypx5r0000gn/T/fm-supervision-host.CLOnql/away-slack-resurface_after_downtime/host.out ---
+watcher: started pid=73979 (beacon fresh)
+check: rearm-resurface
+supervision-host: the successor watcher cycle could not be verified before handling; this wake is yours
+
+$ # AFTER: fixed host logic
+HOST under test: /Users/crossbow/.no-mistakes/worktrees/00644a303d6a/01M9CXPQ5A5DG6NWT1QPQBP6A7/bin/fm-supervision-host.sh
+ok - host: both Slack scan orders hand the wake to main with downtime and a drainable row
+
+Repeat runs (same two hosts, interleaved, this machine):
+  base-host  run 1: not ok - the hand-back must use ordinary routing
+  fixed-host run 1: not ok - the hand-back must use ordinary routing
+  base-host  run 2: not ok - the hand-back must use ordinary routing
+  fixed-host run 2: ok - host: both Slack scan orders hand the wake to main with downtime and a drainable row
+  base-host  run 3: not ok - the hand-back must use ordinary routing
+  fixed-host run 3: ok - host: both Slack scan orders hand the wake to main with downtime and a drainable row

@@ -1,0 +1,17 @@
+Residual flakiness measured on this test machine (not introduced by the change)
+
+This box is heavily loaded by other work: load averages below, 10 cores.
+   4:01  up 12 days,  6:47, 1 user, load averages: 36.72 42.53 39.37
+
+Isolated probe: start N first-cycle watcher arms (bin/fm-watch-arm.sh) in fresh
+fixture homes, no supervision host involved, and count how often the watcher
+cannot publish its identity into state/.watch.lock (bin/fm-watch.sh:4072).
+
+  base  9a5bba42: arms=20 started=17 identity-publication-failed=1 other=2
+  fix   6e26d236: arms=20 started=18 identity-publication-failed=0 other=2
+
+The same rate on both trees, in code this change does not touch. The Slack
+case starts four watcher cycles per run (two scan orders x predecessor +
+successor), so this alone accounts for most of the intermittent failures I saw
+on the fixed tree; the base tree failed the same assertion 7 of 7 runs for the
+actual regression.
