@@ -71,6 +71,8 @@ class PostingTest(unittest.TestCase):
                 if result is None:
                     if self.path.endswith("conversations.canvases.create"):
                         result = {"ok": True, "canvas_id": "FBEARINGS"}
+                    elif self.path.endswith("files.info"):
+                        result = {"ok": True, "file": {"id": payload.get("file"), "title": "Bearings"}}
                     else:
                         result = {"ok": True, "ts": f"2000.{index:06d}", "channel": "DTEST"}
                 raw = json.dumps(result).encode()
@@ -575,7 +577,7 @@ class PostingTest(unittest.TestCase):
             in_flight=[{"id": "busy-id", "name": "Stabilize the import", "state": "working",
                         "doing": "validating (fixing) internal status xoxb-secret"},
                        {"id": "ready-id", "name": "Ship the import", "state": "done",
-                        "doing": "checks green: PR ready for review"},
+                        "ready": True, "doing": "checks green: PR ready for review"},
                        {"id": "bare-id", "name": "Draft the change", "state": "working"},
                        {"id": "open-id", "name": "Close the migration", "state": "done",
                         "doing": "run passed: PR open"},
@@ -623,7 +625,7 @@ class PostingTest(unittest.TestCase):
         self.assertNotIn("pull/44", calls)
         self.assertIn(f"[{merge}]({merge})", remaining)
         self.assertIn("Stabilize the import · Running checks", remaining)
-        self.assertIn("Close the migration · Complete", remaining)
+        self.assertIn("Close the migration · PR open", remaining)
         self.assertNotIn("Land the reader", markdown)
         self.assertIn("Work item · Waiting", remaining)
         self.assertIn("Waiting until 2027-01-02", remaining)
@@ -636,34 +638,28 @@ class PostingTest(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(self.canvas.stat().st_mode), 0o600)
         self.assertNotIn("Stabilize the import", self.canvas.read_text())
 
-    def test_every_ready_delivery_report_reaches_captains_call(self):
+    def test_the_snapshot_verdict_decides_review_versus_a_neutral_pr_row(self):
         self.enable(canvas=True)
-        # The ready reports bin/fm-dod-lib.sh accepts, as bin/fm-crew-state.sh
-        # writes them to the status log, through the snapshot's 90-char bound.
-        long_url = "https://github.com/my-company-platform-team/internal-billing-service/pull/12345"
-        monitored = "https://github.com/org/repo/pull/42"
-        published = "https://gerrit.example.com/c/firstmate/+/7781"
-        uploaded = "https://review.example.com/changes/8821"
-        opened = "https://github.com/org/repo/pull/43"
-        rows = [("bounded-id", "Ship the billing fix", long_url, f"PR {long_url} checks green"),
-                ("monitored-id", "Ship the import", monitored,
-                 f"PR {monitored} checks green · run still monitoring PR"),
-                ("published-id", "Publish the change", published, f"PR {published} published for review"),
-                ("uploaded-id", "Upload the review", uploaded, f"review {uploaded} uploaded for review")]
+        green = "https://github.com/org/repo/pull/42"
+        amber = "https://github.com/org/repo/pull/43"
+        # fm-bearings-snapshot.sh bounds in_flight[].doing, so these two rows
+        # are indistinguishable by their note and only ready separates them.
+        note = bounded("PR https://github.com/my-company-platform-team/billing/pull/12345 checks green")
         self.set_snapshot(
-            in_flight=[{"id": task, "name": label, "state": "done", "doing": bounded(note)}
-                       for task, label, _, note in rows]
-                      + [{"id": "opened-id", "name": "Open the reader PR", "state": "done",
-                          "doing": bounded(f"PR {opened}")}],
-            recorded_prs=[{"id": task, "url": url} for task, _, url, _ in rows]
-                         + [{"id": "opened-id", "url": opened}],
+            in_flight=[{"id": "green-id", "name": "Ship the billing fix", "state": "done",
+                        "ready": True, "doing": note},
+                       {"id": "amber-id", "name": "Ship the reader fix", "state": "done",
+                        "ready": False, "doing": note},
+                       {"id": "local-id", "name": "Finish the notes", "state": "done",
+                        "ready": False, "doing": "merged locally"}],
+            recorded_prs=[{"id": "green-id", "url": green}, {"id": "amber-id", "url": amber}],
         )
         self.command("bearings")
         calls, remaining = self.canvas_body().split("## Recently Landed")
-        for _, label, url, _ in rows:
-            self.assertIn(f"Review {label} · [{url}]({url})", calls)
-        self.assertNotIn("Open the reader PR", calls)
-        self.assertIn(f"Open the reader PR · Complete · [{opened}]({opened})", remaining)
+        self.assertIn(f"Review Ship the billing fix · [{green}]({green})", calls)
+        self.assertNotIn("Ship the reader fix", calls)
+        self.assertIn(f"Ship the reader fix · PR open · [{amber}]({amber})", remaining)
+        self.assertIn("Finish the notes · Complete", remaining)
 
     def test_debounces_events_and_uses_periodic_backstop_without_rewriting_unchanged(self):
         self.enable(canvas=True)
@@ -741,9 +737,10 @@ class PostingTest(unittest.TestCase):
                 self.command("bearings")
                 self.assertEqual([call[0] for call in self.calls],
                                  ["/api/conversations.canvases.create", "/api/conversations.info",
-                                  "/api/canvases.edit"])
+                                  "/api/files.info", "/api/canvases.edit"])
                 self.assertEqual(self.calls[1][1], {"channel": "DTEST"})
-                self.assertEqual(self.calls[2][1]["canvas_id"], "FOWNER")
+                self.assertEqual(self.calls[2][1], {"file": "FOWNER"})
+                self.assertEqual(self.calls[3][1]["canvas_id"], "FOWNER")
                 self.assertIn("Nothing is underway", self.canvas_body())
                 self.assertEqual(json.loads(self.canvas.read_text())["canvas_id"], "FOWNER")
                 self.assertEqual(self.command("status").stdout, "")
@@ -770,11 +767,11 @@ class PostingTest(unittest.TestCase):
                 self.command("bearings")
                 self.assertEqual([call[0] for call in self.calls[2:]],
                                  ["/api/conversations.canvases.create", "/api/conversations.info",
-                                  "/api/canvases.edit"])
+                                  "/api/files.info", "/api/canvases.edit"])
                 self.assertEqual(self.calls[-1][1]["canvas_id"], "FOWNER")
                 self.assertEqual(self.command("status").stdout, "")
 
-    def test_a_refused_canvas_lookup_is_retried_on_the_ordinary_cadence(self):
+    def test_a_refused_lookup_reuses_the_canvas_slack_already_made(self):
         self.enable(canvas=True)
         self.set_snapshot()
         self.behaviors = {1: (200, self.UNATTACHED), 2: (503, {})}
@@ -782,11 +779,47 @@ class PostingTest(unittest.TestCase):
         self.assertEqual([call[0] for call in self.calls],
                          ["/api/conversations.canvases.create", "/api/conversations.info"])
         self.assertIn("did not confirm", self.command("status").stdout)
-        self.behaviors = {}
+        self.assertEqual(json.loads(self.canvas.read_text())["created"], "FSTRAY")
+        self.behaviors = {3: (200, {"ok": True, "channel": {"id": "DTEST", "properties": {
+            "canvas": {"file_id": "FSTRAY"}}}})}
         self.elapse_canvas_check(periodic=True)
         self.command("bearings")
         self.assertEqual([call[0] for call in self.calls[2:]],
+                         ["/api/conversations.info", "/api/canvases.edit"])
+        self.assertEqual(self.calls[-1][1]["canvas_id"], "FSTRAY")
+        self.assertEqual(self.command("status").stdout, "")
+
+    def test_a_canvas_that_is_not_firstmates_is_left_alone(self):
+        self.enable(canvas=True)
+        self.set_snapshot()
+        self.behaviors = {1: (200, self.CANVAS_EXISTS), 2: (200, self.DM_CANVAS),
+                          3: (200, {"ok": True, "file": {"id": "FOWNER", "title": "Captain's notes"}})}
+        self.command("bearings")
+        self.assertEqual([call[0] for call in self.calls],
+                         ["/api/conversations.canvases.create", "/api/conversations.info",
+                          "/api/files.info"])
+        self.assertNotIn("canvas_id", self.canvas.read_text())
+        self.assertIn("not Firstmate's", self.command("status").stdout)
+        self.elapse_canvas_check(periodic=True)
+        self.command("bearings")
+        self.assertEqual(len(self.calls), 3)
+
+    def test_a_canvas_slack_no_longer_resolves_is_made_again(self):
+        self.enable(canvas=True)
+        self.set_snapshot()
+        self.command("bearings")
+        self.set_snapshot(gates=[{"id": "new-id", "title": "Add an import"}])
+        self.behaviors = {3: (200, {"ok": False, "error": "canvas_not_found"})}
+        self.elapse_canvas_check(periodic=True)
+        self.command("bearings")
+        self.assertNotIn("canvas_id", self.canvas.read_text())
+        self.assertIn("did not confirm", self.command("status").stdout)
+        self.behaviors = {}
+        self.elapse_canvas_check(periodic=True)
+        self.command("bearings")
+        self.assertEqual([call[0] for call in self.calls[3:]],
                          ["/api/conversations.canvases.create", "/api/canvases.edit"])
+        self.assertIn("Add an import", self.canvas_body())
         self.assertEqual(self.command("status").stdout, "")
 
     def test_disable_between_create_and_edit_fences_the_body_and_keeps_the_canvas(self):

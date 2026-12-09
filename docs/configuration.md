@@ -3294,31 +3294,6 @@ Collection proceeds immediately with a notice for skipped files and downloads th
    Enter your Slack member ID and the app-level and bot tokens at the prompts, send the displayed challenge as a direct message to the bot, and confirm the returned IDs before the pairing window closes.
 5. Run `bin/fm-slack.sh enable` at the terminal, then check `bin/fm-slack.sh status` for the pairing and listener state.
 
-This Slack app manifest excerpt enables Socket Mode and sets the bot scopes and event subscription.
-
-```yaml
-features:
-  bot_user:
-    display_name: Firstmate
-  app_home:
-    messages_tab_enabled: true
-    messages_tab_read_only_enabled: false
-oauth_config:
-  scopes:
-    bot:
-      - im:history
-      - im:read
-      - chat:write
-      - reactions:write
-      - files:read
-      - canvases:write
-settings:
-  socket_mode_enabled: true
-  event_subscriptions:
-    bot_events:
-      - message.im
-```
-
 Pairing writes the four non-secret IDs to `config/slack-bridge.env` and stores the credentials separately in the macOS Keychain.
 The Keychain service is `firstmate-slack`, with accounts `app-token` and `bot-token`.
 Pairing leaves the bridge off.
@@ -3358,8 +3333,10 @@ Task status and backlog changes prompt a fresh Bearings check, with a 30-minute 
 The bridge replaces the canvas only when the rendered digest changes, at most once every five minutes.
 If Slack reports a missing scope, refreshes pause and `bin/fm-slack.sh status` reports which scopes to add.
 After adding them and reinstalling the app, run `bin/fm-slack.sh enable` again to resume checks.
-When the direct message already carries a canvas, or Slack creates one without attaching it, Firstmate reads that channel's own canvas record and maintains the canvas already there instead of a second one; no canvas is ever deleted.
-If Slack names no canvas on the paired direct message, refreshes pause and status asks for a canvas there, then resume on the next `bin/fm-slack.sh enable`.
+When Slack creates the canvas without attaching it to the direct message, Firstmate keeps that canvas and reuses it instead of creating another.
+It adopts a canvas already on the direct message only when that canvas is Firstmate's own **Bearings** canvas, because maintaining one replaces its whole body; any other canvas is left untouched and reported by status.
+If Slack names no canvas on the paired direct message, or only one that is not Firstmate's, refreshes pause and status names the step, then resume on the next `bin/fm-slack.sh enable`.
+Deleting the canvas is also a reset: once Slack stops resolving it, Firstmate drops the stored ID and the next check creates a new **Bearings** canvas.
 
 ## Trusted external process-event adapters (config/extensions.d)
 

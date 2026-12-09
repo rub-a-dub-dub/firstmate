@@ -23,11 +23,12 @@ bearings
     DM's Bearings canvas once and replace its body only when its rendered
     content differs from the last confirmed write.
     The home-local receipt keeps only the pairing IDs, canvas ID, digest,
-    cadence and diagnostic in state/slack/bearings.json. A canvas already on the
-    paired DM, or one Slack created without attaching, is adopted from that
-    channel's own canvas record. A missing scope, or no canvas Slack will name
-    there, suspends the check until the next enable generation and is named by
-    status.
+    cadence and diagnostic in state/slack/bearings.json. The canvas Slack
+    created is kept and reused, and a canvas already on the paired DM is adopted
+    only when it is Firstmate's own; any other canvas is left alone. A missing
+    scope, no canvas Slack will name there, or a canvas that is not Firstmate's
+    suspends the check until the next enable generation and is named by status.
+    A canvas Slack no longer resolves is dropped, and the next check makes one.
 status
     Private read-only diagnostic, safe to poll while the bridge is off. Print
     "posting failing: <error>" when a job was last given up, and any current
@@ -87,16 +88,22 @@ RETRY_FLOOR = 30
 BEARINGS_INTERVAL = 30 * 60
 BEARINGS_DEBOUNCE = 5 * 60
 BEARINGS_ERRORS = {
-    "missing_scope": "add the canvases:write and im:read bot scopes, reinstall the Slack app,"
-                     " and enable the bridge again",
+    "missing_scope": "add the canvases:write, im:read and files:read bot scopes, reinstall the"
+                     " Slack app, and enable the bridge again",
     "not_attached": "Slack reports no canvas on the paired DM; add a canvas to that direct"
                     " message, then enable the bridge again",
+    "not_ours": "the canvas on the paired DM is not Firstmate's and is left alone; move it"
+                " aside or retitle Firstmate's own, then enable the bridge again",
     "snapshot_unavailable": "could not read current Bearings",
     "update_failed": "Slack did not confirm the canvas update",
 }
 # Only a fresh enable can clear these, so they wait for the owner's next one.
-BEARINGS_ENABLE_ERRORS = {"missing_scope", "not_attached"}
-# Slack refuses a second channel canvas; the one already there is the owner's.
+BEARINGS_ENABLE_ERRORS = {"missing_scope", "not_attached", "not_ours"}
+# A canvas that no longer resolves is dropped so the next check makes a new one.
+CANVAS_GONE_ERRORS = {"canvas_not_found", "file_not_found"}
+CANVAS_TITLE = "Bearings"
+CANVAS_ID = re.compile(r"F[A-Z0-9]+")
+# Slack refuses a second channel canvas while the DM already carries one.
 CANVAS_EXISTS_ERRORS = {"channel_canvas_already_exists", "free_team_canvas_tab_already_exists"}
 
 
@@ -570,34 +577,47 @@ class Slack:
         receipt["next_event_check"] = now + max(BEARINGS_DEBOUNCE, retry_after)
 
     def open_canvas(self, receipt, pairing):
-        # Slack can report success with a warning that it did not add the tab,
-        # and refuses outright when the DM already carries one. Only the
-        # channel's own canvas record proves what the owner can actually open.
-        try:
-            result = self.api("conversations.canvases.create", {
-                "channel_id": pairing["SLACK_DM_CHANNEL_ID"], "title": "Bearings",
-                "document_content": {"type": "markdown", "markdown": "Bearings will appear here."},
-            }, receipt)
-        except DeliveryError as error:
-            if str(error) not in CANVAS_EXISTS_ERRORS:
-                raise
-            return self.attached_canvas(receipt, pairing)
-        warnings = (result.get("response_metadata") or {}).get("warnings") or []
-        if (result.get("warning") == "failed_adding_canvas_to_tab"
-                or "failed_adding_canvas_to_tab" in warnings):
-            return self.attached_canvas(receipt, pairing)
-        canvas_id = result.get("canvas_id")
-        if not isinstance(canvas_id, str) or not re.fullmatch(r"F[A-Z0-9]+", canvas_id):
-            raise DeliveryError("invalid_canvas_receipt")
-        return canvas_id
+        # Slack refuses outright when the DM already carries a canvas, and can
+        # report success with a warning that it did not add the tab. Keep the
+        # one it made either way: a second create would only leave it behind.
+        if not receipt.get("created"):
+            try:
+                result = self.api("conversations.canvases.create", {
+                    "channel_id": pairing["SLACK_DM_CHANNEL_ID"], "title": CANVAS_TITLE,
+                    "document_content": {"type": "markdown", "markdown": "Bearings will appear here."},
+                }, receipt)
+            except DeliveryError as error:
+                if str(error) not in CANVAS_EXISTS_ERRORS:
+                    raise
+            else:
+                canvas_id = result.get("canvas_id")
+                if not isinstance(canvas_id, str) or not CANVAS_ID.fullmatch(canvas_id):
+                    raise DeliveryError("invalid_canvas_receipt")
+                receipt["created"] = canvas_id
+                replace_json(self.bearings_record, receipt)
+                warnings = (result.get("response_metadata") or {}).get("warnings") or []
+                if not (result.get("warning") == "failed_adding_canvas_to_tab"
+                        or "failed_adding_canvas_to_tab" in warnings):
+                    return canvas_id
+        return self.attached_canvas(receipt, pairing)
 
     def attached_canvas(self, receipt, pairing):
+        # Only the channel's own canvas record proves what the owner can open,
+        # and only Firstmate's own canvas may have its body replaced.
         channel = pairing["SLACK_DM_CHANNEL_ID"]
         found = self.api("conversations.info", {"channel": channel}, receipt).get("channel") or {}
         canvas_id = ((found.get("properties") or {}).get("canvas") or {}).get("file_id")
-        if found.get("id") != channel or not isinstance(canvas_id, str):
+        if (found.get("id") != channel or not isinstance(canvas_id, str)
+                or not CANVAS_ID.fullmatch(canvas_id)):
             return None
-        return canvas_id if re.fullmatch(r"F[A-Z0-9]+", canvas_id) else None
+        if canvas_id == receipt.get("created") or self.firstmate_canvas(receipt, canvas_id):
+            return canvas_id
+        receipt["error"] = "not_ours"
+        return None
+
+    def firstmate_canvas(self, receipt, canvas_id):
+        found = self.api("files.info", {"file": canvas_id}, receipt).get("file") or {}
+        return found.get("id") == canvas_id and found.get("title") == CANVAS_TITLE
 
     def write_bearings(self, receipt, markdown):
         digest = sha256(markdown.encode()).hexdigest()
@@ -610,16 +630,17 @@ class Slack:
             if self.pairing() != pairing:
                 raise Refusal("Slack pairing changed")
             if not canvas_id:
+                receipt.pop("error", None)
                 canvas_id = self.open_canvas(receipt, pairing)
                 if not canvas_id:
-                    receipt["error"] = "not_attached"
+                    receipt.setdefault("error", "not_attached")
                     return
                 receipt["canvas_id"] = canvas_id
                 replace_json(self.bearings_record, receipt)
 
             if self.pairing() != pairing:
                 raise Refusal("Slack pairing changed")
-            if not isinstance(canvas_id, str) or not re.fullmatch(r"F[A-Z0-9]+", canvas_id):
+            if not isinstance(canvas_id, str) or not CANVAS_ID.fullmatch(canvas_id):
                 raise Refusal("Slack canvas receipt is invalid")
             # An interruption during replacement leaves the remote body
             # uncertain, even if the next snapshot renders the old digest.
@@ -631,6 +652,9 @@ class Slack:
             }]}, receipt)
         except DeliveryError as error:
             self.bearings_cooldown(receipt, error.retry_after)
+            if str(error) in CANVAS_GONE_ERRORS:
+                receipt.pop("canvas_id", None)
+                receipt.pop("created", None)
             receipt["error"] = "missing_scope" if str(error) == "missing_scope" else "update_failed"
         except Refusal:
             receipt["error"] = "update_failed"

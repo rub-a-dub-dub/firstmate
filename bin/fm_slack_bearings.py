@@ -11,12 +11,6 @@ PRIVATE_TEXT = re.compile(
     r"|bearer\s+\S+)|(?:~/|/(?=Users/|home/|var/|tmp/))\S+"
 )
 LINK = re.compile(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?/[A-Za-z0-9_./%~@+:-]+")
-READY = re.compile(r"^checks green: PR (?:ready for review|held for merge)\b")
-# The delivery reports bin/fm-dod-lib.sh accepts from a ship, and the shape its
-# status-log note takes: the report may carry trailing prose, and the snapshot's
-# bound may have cut its tail.
-REPORTS = ("checks green", "published for review", "uploaded for review")
-REPORT_NOTE = re.compile(r"^(?:PR|review) (\S+) (.+)$")
 WITH_DATE = re.compile(r"^until (\d{4}-\d{2}-\d{2})(?=[:T ]|$)")
 WITH_AGE = re.compile(r"^held (\d+)d(?=[: ]|$)")
 
@@ -82,15 +76,9 @@ def render(snapshot):
         doing = row.get("doing") or ""
         # Recently Landed already carries this work under its own record.
         landed_here = bool(url) and url in landed_links
-        cut = doing.endswith("…")
-        report = REPORT_NOTE.match(doing[:-1] if cut else doing)
-        # A recorded PR alone does not establish that it is ready for review:
-        # the note must name that PR and report its delivery as ready.
-        ready = state == "done" and (READY.match(doing) or bool(
-            report and report[1] == url
-            and any(report[2].startswith(shape) or (cut and shape.startswith(report[2]))
-                    for shape in REPORTS)))
-        if url and ready and not landed_here:
+        # The snapshot judges the delivery on the complete status note; the
+        # bounded text here cannot tell a green PR from a failing one.
+        if url and state == "done" and row.get("ready") is True and not landed_here:
             if row["id"] not in decision_ids and url not in call_links:
                 calls.append(linked(f"Review {name}", url))
                 call_links.add(url)
@@ -98,6 +86,8 @@ def render(snapshot):
             progress = status[state]
             if state == "working" and doing.startswith(("validating", "ci running")):
                 progress = "Running checks"
+            elif state == "done" and url:
+                progress = "PR open"
             underway.append(linked(f"{name} · {progress}", url))
 
     for row in actions:

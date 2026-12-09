@@ -2573,6 +2573,43 @@ EOF
 # A captain scanning Underway must be able to tell WHICH task a row is, and the
 # board orders Charted Next by the durable filed date, so both facts have to come
 # out of fleet state rather than being invented at render time.
+test_in_flight_ready_is_judged_on_the_complete_note() {
+  local home fakebin json url
+  home=$(make_home ready-verdict)
+  : > "$home/data/secondmates.md"
+  # Long enough that trunc(90) cuts the note's verdict off the doing text.
+  url="https://github.com/my-company-platform-team/internal-billing-service-frontend/pull/12345"
+  mkdir -p "$home/projects/green-wt" "$home/projects/amber-wt"
+  cat > "$home/data/backlog.md" <<'EOF'
+## In flight
+- [ ] green-ship - Ship the billing fix (repo: firstmate) (kind: ship) (since 2026-07-09)
+- [ ] amber-ship - Ship the reader fix (repo: firstmate) (kind: ship) (since 2026-07-09)
+
+## Queued
+
+## Done
+EOF
+  fm_write_meta "$home/state/green-ship.meta" \
+    "window=firstmate:fm-green-ship" "worktree=$home/projects/green-wt" "project=firstmate" \
+    "harness=claude" "kind=ship" "mode=no-mistakes" "pr=$url" "pr_head=deadbeefcafe"
+  fm_write_meta "$home/state/amber-ship.meta" \
+    "window=firstmate:fm-amber-ship" "worktree=$home/projects/amber-wt" "project=firstmate" \
+    "harness=claude" "kind=ship" "mode=no-mistakes"
+  record_claude_state "$home/state" green-ship idle
+  record_claude_state "$home/state" amber-ship busy
+  printf 'done: PR %s checks green\n' "$url" > "$home/state/green-ship.status"
+  printf 'working: PR %s checks still running, merge when green\n' "$url" \
+    > "$home/state/amber-ship.status"
+  fakebin=$(make_fakebin "$home")
+  json=$(run "$home" "$fakebin" --json)
+  printf '%s' "$json" | jq -e '
+    (.in_flight | any(.id == "green-ship" and .ready == true
+                      and (.doing | endswith("\u2026")) and (.doing | contains("checks green") | not)))
+      and (.in_flight | any(.id == "amber-ship" and .ready == false))
+  ' >/dev/null || fail "the in-flight ready verdict ignored the complete note: $json"
+  pass "in_flight.ready is judged on the complete note, not the bounded doing text"
+}
+
 test_underway_and_gate_rows_carry_the_durable_name_and_filed_date() {
   local home mate fakebin json
   home=$(make_home durable-name-filed)
@@ -3828,6 +3865,7 @@ fm_test_run \
   test_nameless_legacy_summary_uses_its_durable_identifier \
   test_newest_filed_gates_are_selected_before_snapshot_bounds \
   test_underway_and_gate_rows_carry_the_durable_name_and_filed_date \
+  test_in_flight_ready_is_judged_on_the_complete_note \
   test_mixed_secondmate_roles_partial_state_and_captain_readiness \
   test_main_captain_readiness_matches_secondmate_projection \
   test_completed_scout_report_not_pending \
