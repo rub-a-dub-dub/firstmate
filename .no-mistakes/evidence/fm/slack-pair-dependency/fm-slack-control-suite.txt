@@ -1,3 +1,4 @@
+$ bash tests/fm-slack-control.test.sh   # targeted suite, target commit 9441d0f4
 ok - an untouched home is off and setup refuses piped confirmation
 ok - invalid DMs and a cancelled terminal pairing leave config and Keychain untouched
 ok - pairing uses the private venv and a confirmed owner challenge publishes only IDs
@@ -10,3 +11,8 @@ ok - enable advances the generation and disable removes the marker before retire
 ok - only a live pid with a fresh whole-second heartbeat reads as running
 ok - an interrupted credential rotation cannot be enabled with a stale binding
 ok - dispatch forwards to the posting helper, reports its failure, refuses a secondmate home
+
+$ bash tests/fm-slack-control.test.sh   # same suite, pre-fix bin/fm-slack-control.py (9fa1bf9f)
+AssertionError: timeout in terminal fixture   (line 145: the new missing-requirements
+pair case - the pre-fix pair never checks the list and instead sits at the member ID
+prompt, so the regression coverage fails before the fix and passes after it)

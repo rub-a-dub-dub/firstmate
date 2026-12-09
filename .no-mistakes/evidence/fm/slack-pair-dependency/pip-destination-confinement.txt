@@ -1,0 +1,22 @@
+pip install destination confinement - exercised against REAL pip (26.2.1), not the fixture
+Fresh disposable FM_HOME per run; FM_HOME/bin/fm-slack.sh pair driven at a real tty.
+
+---------------- redirect via PIP_TARGET=<outside> ----------------
+slack bridge: preparing the pairing dependencies; this can take a minute^M
+fm-slack: could not prepare the Slack dependencies^M
+exit status: 1
+redirected target path exists afterwards: NO
+managed venv site-packages: pip pip-26.2.1.dist-info 
+credentials prompted: 0
+
+---------------- redirect via PIP_CONFIG_FILE=<pip.conf with [install] target=<outside>> ----------------
+slack bridge: preparing the pairing dependencies; this can take a minute^M
+fm-slack: could not prepare the Slack dependencies^M
+exit status: 1
+redirected target path exists afterwards: NO
+managed venv site-packages: pip pip-26.2.1.dist-info 
+credentials prompted: 0
+
+-> Real pip refuses the conflicting target instead of honouring it, the outside
+   path is never created, websockets never lands anywhere, and the owner is never
+   asked for a credential.

@@ -1,0 +1,42 @@
+fm-slack.sh pair on a fresh home - real venv, real pip/PyPI, real Slack API
+Disposable FM_HOME (plain git checkout + AGENTS.md + bin/), no test fixture,
+no PYTHONPATH shim. Driven at a real controlling terminal via pty.
+
+================ BEFORE (base commit 9fa1bf9f) ================
+$ FM_HOME=<fresh home> bin/fm-slack.sh pair
+Owner Slack member ID: UOWNER0DEMO^M
+Slack app-token (hidden): ^M
+Slack bot-token (hidden): ^M
+fm-slack: pairing requires the Python websocket-client package^M
+exit status: 1
+-> The reported failure, and only after all three credentials were typed.
+-> state/slack/ held just the lock file; no venv was ever created.
+
+================ AFTER (target commit 9441d0f4) ================
+$ FM_HOME=<fresh home> bin/fm-slack.sh pair
+slack bridge: preparing the pairing dependencies; this can take a minute^M
+Owner Slack member ID: UOWNER0DEMO^M
+Slack app-token (hidden): ^M
+Slack bot-token (hidden): ^M
+fm-slack: Slack auth.test failed; check the app and token setup^M
+exit status: 1
+-> No dependency refusal. The notice appears on the terminal before the silent
+   install, pairing then prompts for credentials and the only remaining stop is
+   the real Slack API rejecting the deliberately fake demo token.
+
+================ where the dependency landed ================
+$ ls state/slack/venv/lib/python3.14/site-packages/
+pip
+pip-26.2.1.dist-info
+websockets
+websockets-15.0.1.dist-info
+
+$ state/slack/venv/bin/python3 -I -c 'import websockets, websockets.sync.client as c; ...'
+websockets 15.0.1
+connect from /private/tmp/fm-slack-e2e.w39iX5/home-target/state/slack/venv/lib/python3.14/site-packages/websockets/sync/client.py
+
+$ python3 -I -c '<find_spec on the system interpreter>'
+websockets visible to system python3: False
+websocket (websocket-client) visible: False
+-> The pinned websockets==15.0.1 is confined to the managed venv; the system
+   interpreter is unchanged and still has neither package.
