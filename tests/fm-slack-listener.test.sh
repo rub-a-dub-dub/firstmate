@@ -1074,7 +1074,8 @@ async def offline_retention():
     recent_image = file(inbox.images, "FRECENT.png", recent)
     shared_image = file(inbox.images, "FRETAINED.png")
     orphan = file(inbox.images, "FORPHAN.png")
-    unrelated = file(inbox.images, "notes.txt")
+    partial = file(inbox.images, ".FPARTIAL.png.9zq1")
+    staging = file(inbox.images, ".FSTAGING.png.a4k7", recent)
     read_n, read = seed("handled", collect=True, attachment=image)
     inbox.mark(read_n, "waked")
     _, refused = seed("refused", reason="unsupported")
@@ -1129,7 +1130,9 @@ async def offline_retention():
             await until(lambda: not orphan.exists())
             assert not image.exists()
             assert recent_image.exists() and recent_read.exists() and shared_image.exists()
-            assert unrelated.exists() and old_link.is_symlink() and outside_image.exists()
+            assert not partial.exists(), "a killed download leaves no image bytes behind"
+            assert staging.exists(), "an in-flight download keeps its staged bytes"
+            assert old_link.is_symlink() and outside_image.exists()
             assert pending.exists() and inbox.marked(pending_n, "unreported")
             assert unread.exists() and unread_image.exists() and inbox.marked(unread_n, "waked")
             reply = run(listener, "read", unread_n)

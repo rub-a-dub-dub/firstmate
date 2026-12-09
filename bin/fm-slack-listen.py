@@ -399,9 +399,7 @@ class Inbox:
             fcntl.flock(images, fcntl.LOCK_EX | fcntl.LOCK_NB)
             with os.scandir(images) as entries:
                 for entry in entries:
-                    file_id, suffix = os.path.splitext(entry.name)
-                    if (entry.name in keep_images or not FILE_ID.fullmatch(file_id)
-                            or suffix[1:] not in IMAGE_EXTENSIONS.values()):
+                    if entry.name in keep_images:
                         continue
                     metadata = entry.stat(follow_symlinks=False)
                     if stat.S_ISREG(metadata.st_mode) and metadata.st_mtime < cutoff:
