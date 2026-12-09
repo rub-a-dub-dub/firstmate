@@ -307,7 +307,8 @@ class Slack:
             self.attempt("reaction", payload, job, parent)
         path.unlink()
         if job["reaction"] == "check":
-            # Finish the queued job before cleanup so removal cannot cause a retry.
+            # Finish the queued job before cleanup so removal cannot cause a retry,
+            # and drop a deferred eyes add that would re-react after this check.
             with suppress(OSError, ValueError):
                 for queued in self.pending.glob("*.json"):
                     waiting = read_json(queued, {})
