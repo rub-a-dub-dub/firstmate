@@ -1,0 +1,71 @@
+### 1. The owner reads two DMs through the bridge
+$ bin/fm-slack.sh read 1
+{
+  "n": 1,
+  "state": "read",
+  "text": "deploy the hotfix\n[Slack image: /tmp/fm-slack-retention.j6gGiN/state/slack/images/FOLDREAD.png]"
+}
+$ bin/fm-slack.sh read 2
+{
+  "n": 2,
+  "state": "read",
+  "text": "ship the release\n[Slack image: /tmp/fm-slack-retention.j6gGiN/state/slack/images/FSHARED.png]"
+}
+
+### 2. State on disk before any cleanup (DM 1 + 3 images are 31 days old)
+$ ls -l state/slack/inbox state/slack/images   # age in days
+  state/slack/inbox/
+    1.json                     383 bytes    31.0 days old
+    2.json                     380 bytes     0.0 days old
+    3.json                     396 bytes     0.0 days old
+  state/slack/images/
+    FOLDREAD.png                68 bytes    31.0 days old
+    FORPHAN.png                 68 bytes    31.0 days old
+    FSHARED.png                 68 bytes    31.0 days old
+    FUNREAD.png                 68 bytes     0.0 days old
+
+### 3. The owner switches the bridge off
+$ bin/fm-slack.sh disable
+slack bridge: disabled
+
+### 4. State on disk after the switch cleanup
+$ ls -l state/slack/inbox state/slack/images   # age in days
+  state/slack/inbox/
+    2.json                     380 bytes     0.0 days old
+    3.json                     396 bytes     0.0 days old
+  state/slack/images/
+    FSHARED.png                 68 bytes    31.0 days old
+    FUNREAD.png                 68 bytes     0.0 days old
+  state/slack/sweep.json: {"ok": true, "at": 1796834811}
+
+### 5. Status after a clean cleanup (no retention line)
+$ bin/fm-slack.sh status
+slack bridge: disabled
+pairing: T123, A123, U123, D123
+listener: not running (last seen never)
+
+### 6. A cleanup that cannot run is reported, never silent
+$ chmod 0707 state/slack   # storage the sweep must refuse
+$ bin/fm-slack.sh disable
+slack bridge: disabled
+$ bin/fm-slack.sh status
+slack bridge: disabled
+pairing: T123, A123, U123, D123
+listener: not running (last seen never)
+retention: the switch 30-day sweep could not run at 1796834811 Unix seconds
+
+### 7. The next clean switch clears that warning
+$ bin/fm-slack.sh disable && bin/fm-slack.sh status
+slack bridge: disabled
+slack bridge: disabled
+pairing: T123, A123, U123, D123
+listener: not running (last seen never)
+
+### 8. The same cleanup runs hourly while the bridge is on (no switch needed)
+  before: DM 4 read and 31 days old, image FHOURLY.png present -> True / True
+  after one hourly tick: DM 4 / FHOURLY.png -> False / False
+  state/slack/status.json: {"pid":57610,"heartbeat_at":1796834812,"connected":false,"retention_swept":true}
+$ bin/fm-slack.sh status   # while this listener is alive
+slack bridge: enabled
+pairing: T123, A123, U123, D123
+listener: running, reconnecting
