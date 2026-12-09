@@ -320,11 +320,12 @@ class Bridge:
             raise Refused("the Slack venv path is not a directory")
         return self.venv / "bin/python3"
 
-    def provision(self):
+    def provision(self, tty=None):
         if not self.requirements.is_file():
             raise Refused("the Slack requirement list is unavailable")
         python = self.venv_python()
-        print("slack bridge: preparing the Slack dependencies; this can take a minute", flush=True)
+        if tty is not None:
+            tty.write(b"slack bridge: preparing the pairing dependencies; this can take a minute\n")
         commands = [[str(python), "-m", "pip", "install", "--disable-pip-version-check",
                      "--require-virtualenv", "-r", str(self.requirements)]]
         if not (python.is_file() and (self.venv / "bin/pip").is_file()):
@@ -349,7 +350,7 @@ class Bridge:
                 # Only retire an existing pairing; a first pairing has no source id.
                 if self.config.exists():
                     self.listener_command("retire")
-                self.provision()
+                self.provision(tty)
                 # Keep the pair lock across exec and load packages only from the managed venv.
                 os.set_inheritable(fd, True)
                 os.execv(python, [str(python), "-IB", str(BIN / "fm-slack-control.py"), "pair", str(fd)])
