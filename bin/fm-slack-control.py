@@ -231,15 +231,15 @@ def pairing_channel(envelope, owner, challenge, team, bot):
 
 def pairing_socket():
     try:
-        from websockets.exceptions import ConnectionClosedOK, WebSocketException
+        from websockets.exceptions import WebSocketException
         from websockets.sync.client import connect
     except ImportError:
         raise Refused("could not load the private Slack pairing dependencies") from None
-    return connect, ConnectionClosedOK, WebSocketException
+    return connect, WebSocketException
 
 
 def pairing_candidate(tty, owner, app_token, bot_token):
-    connect, ConnectionClosedOK, WebSocketException = pairing_socket()
+    connect, WebSocketException = pairing_socket()
     identity = slack_api("auth.test", bot_token)
     team, bot = identity.get("team_id"), identity.get("user_id")
     if not all(isinstance(value, str) and value for value in (team, bot, identity.get("bot_id"))):
@@ -282,8 +282,6 @@ def pairing_candidate(tty, owner, app_token, bot_token):
                     binding = pairing_channel(envelope, owner, challenge, team, bot)
                     if binding:
                         return binding
-    except ConnectionClosedOK:
-        pass
     except TimeoutError:
         raise Refused("pairing window expired") from None
     except (OSError, WebSocketException):

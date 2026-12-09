@@ -178,6 +178,11 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     (fixture / "socket-timeout").touch()
     assert b"pairing window expired" in attended(pairing_steps(), "pair", rc=1)
     (fixture / "socket-timeout").unlink()
+
+    (fixture / "socket-closed").touch()
+    # A clean server close is a dropped socket, not a challenge the owner failed to send.
+    assert b"socket disconnected" in attended(pairing_steps(), "pair", rc=1)
+    (fixture / "socket-closed").unlink()
     output = attended(pairing_steps() + [(b"Type pair to confirm:", b"no")], "pair", rc=1)
     assert b"TTEST, ATEST, UOWNER, DTEST" in output and b"pairing cancelled" in output
     assert not binding.exists() and not (fixture / "app-token").exists()
@@ -195,7 +200,7 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     assert (fixture / "app-token").read_text() == "xapp-invented-fixture"
     assert (fixture / "bot-token").read_text() == "xoxb-invented-fixture"
     assert not marker.exists() and not generation.exists()
-    assert steps() == ["venv"] + ["pip"] * 6, steps()
+    assert steps() == ["venv"] + ["pip"] * 7, steps()
     assert "pairing: TTEST, ATEST, UOWNER, DTEST" in command("status")
     print("ok - pairing uses the private venv and a confirmed owner challenge publishes only IDs")
 

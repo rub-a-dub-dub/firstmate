@@ -153,6 +153,8 @@ class Socket:
         assert 0 < timeout <= 120
         if (fixture / "socket-timeout").exists():
             raise TimeoutError
+        if (fixture / "socket-closed").exists():
+            raise exceptions.ConnectionClosedOK
         return json.dumps(self.frames.popleft())
 
     def send(self, raw):
