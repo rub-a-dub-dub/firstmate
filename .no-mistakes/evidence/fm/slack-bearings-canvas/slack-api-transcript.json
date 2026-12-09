@@ -1,49 +1,53 @@
 [
   {
-    "api": "/api/conversations.canvases.create",
+    "endpoint": "conversations.canvases.create",
     "payload": {
-      "channel_id": "DTEST",
+      "channel_id": "D0FIRSTMATEDM",
       "title": "Bearings",
       "document_content": {
         "type": "markdown",
         "markdown": "Bearings will appear here."
       }
-    }
+    },
+    "auth": "Bearer xoxb-fixture"
   },
   {
-    "api": "/api/canvases.edit",
+    "endpoint": "canvases.edit",
     "payload": {
-      "canvas_id": "FBEARINGS",
+      "canvas_id": "FBEARINGSCANVAS",
       "changes": [
         {
           "operation": "replace",
           "document_content": {
             "type": "markdown",
-            "markdown": "## Captain's Call\n\n- Rollout\\: pick the staged window\n- Review Ship the billing fix \u00b7 [https://github.com/acme/billing/pull/412](https://github.com/acme/billing/pull/412)\n- Ship the inbox retry \u00b7 Ready for your review\n\nContributions checked: 6 of 6.\n\n## Recently Landed\n\n- Fixed the cache stampede \u00b7 [https://github.com/acme/billing/pull/408](https://github.com/acme/billing/pull/408)\n- Retired the legacy flags \u00b7 [https://github.com/acme/platform/pull/91](https://github.com/acme/platform/pull/91)\n\n## Underway\n\n- Land the operator docs \u00b7 Merged \u00b7 [https://github.com/acme/docs/pull/205](https://github.com/acme/docs/pull/205)\n- Stabilize the importer \u00b7 Running checks\n- Ship the reader fix \u00b7 PR recorded \u00b7 [https://github.com/acme/reader/pull/318](https://github.com/acme/reader/pull/318)\n- Rework the search index \u00b7 Blocked\n\n## Charted Next\n\n- Migrate the ledger tables \u00b7 Waiting until 2027-01-02\n- Change the schema \u00b7 Waiting on other work\n"
+            "markdown": "## Captain's Call\n\n- Review Ship the billing reconciliation fix \u00b7 [https://github.com/rub-a-dub-dub/firstmate/pull/901](https://github.com/rub-a-dub-dub/firstmate/pull/901)\n\nContributions checked: 0 of 4.\n\n## Recently Landed\n\n- Fixed the inbox badge count \u00b7 [https://github.com/rub-a-dub-dub/firstmate/pull/812](https://github.com/rub-a-dub-dub/firstmate/pull/812)\n\n## Underway\n\n- Stabilize the import pipeline \u00b7 In progress \u00b7 [https://github.com/rub-a-dub-dub/firstmate/pull/903](https://github.com/rub-a-dub-dub/firstmate/pull/903)\n- Land the reader documentation \u00b7 Merged \u00b7 [https://github.com/rub-a-dub-dub/firstmate/pull/902](https://github.com/rub-a-dub-dub/firstmate/pull/902)\n\n## Charted Next\n\n- Migrate the historical data \u00b7 Waiting on other work\n- Choose the staged rollout plan \u00b7 On hold for 161 days\n"
           }
         }
       ]
-    }
+    },
+    "auth": "Bearer xoxb-fixture"
   },
   {
-    "api": "/api/files.info",
+    "endpoint": "canvases.edit",
     "payload": {
-      "file": "FBEARINGS"
-    }
-  },
-  {
-    "api": "/api/canvases.edit",
-    "payload": {
-      "canvas_id": "FBEARINGS",
+      "canvas_id": "FBEARINGSCANVAS",
       "changes": [
         {
           "operation": "replace",
           "document_content": {
             "type": "markdown",
-            "markdown": "## Captain's Call\n\nNothing needs your action right now, captain.\n\nContributions checked: 1 of 1.\n\n## Recently Landed\n\n- Fixed the cache stampede \u00b7 [https://github.com/acme/billing/pull/408](https://github.com/acme/billing/pull/408)\n\n## Underway\n\n- Ship the inbox retry \u00b7 Merged \u00b7 [https://github.com/acme/inbox/pull/77](https://github.com/acme/inbox/pull/77)\n\n## Charted Next\n\nNothing is queued.\n"
+            "markdown": "## Captain's Call\n\n- Review Ship the billing reconciliation fix \u00b7 [https://github.com/rub-a-dub-dub/firstmate/pull/901](https://github.com/rub-a-dub-dub/firstmate/pull/901)\n- Review Stabilize the import pipeline \u00b7 [https://github.com/rub-a-dub-dub/firstmate/pull/903](https://github.com/rub-a-dub-dub/firstmate/pull/903)\n\nContributions checked: 0 of 4.\n\n## Recently Landed\n\n- Fixed the inbox badge count \u00b7 [https://github.com/rub-a-dub-dub/firstmate/pull/812](https://github.com/rub-a-dub-dub/firstmate/pull/812)\n\n## Underway\n\n- Land the reader documentation \u00b7 Merged \u00b7 [https://github.com/rub-a-dub-dub/firstmate/pull/902](https://github.com/rub-a-dub-dub/firstmate/pull/902)\n\n## Charted Next\n\n- Migrate the historical data \u00b7 Waiting on other work\n- Choose the staged rollout plan \u00b7 On hold for 161 days\n"
           }
         }
       ]
-    }
+    },
+    "auth": "Bearer xoxb-fixture"
+  },
+  {
+    "endpoint": "files.info",
+    "payload": {
+      "file": "FBEARINGSCANVAS"
+    },
+    "auth": "Bearer xoxb-fixture"
   }
 ]

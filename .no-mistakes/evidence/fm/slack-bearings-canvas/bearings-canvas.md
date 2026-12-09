@@ -1,24 +1,19 @@
 ## Captain's Call
 
-- Rollout\: pick the staged window
-- Review Ship the billing fix · [https://github.com/acme/billing/pull/412](https://github.com/acme/billing/pull/412)
-- Ship the inbox retry · Ready for your review
+- Review Ship the billing reconciliation fix · [https://github.com/rub-a-dub-dub/firstmate/pull/901](https://github.com/rub-a-dub-dub/firstmate/pull/901)
 
-Contributions checked: 6 of 6.
+Contributions checked: 0 of 4.
 
 ## Recently Landed
 
-- Fixed the cache stampede · [https://github.com/acme/billing/pull/408](https://github.com/acme/billing/pull/408)
-- Retired the legacy flags · [https://github.com/acme/platform/pull/91](https://github.com/acme/platform/pull/91)
+- Fixed the inbox badge count · [https://github.com/rub-a-dub-dub/firstmate/pull/812](https://github.com/rub-a-dub-dub/firstmate/pull/812)
 
 ## Underway
 
-- Land the operator docs · Merged · [https://github.com/acme/docs/pull/205](https://github.com/acme/docs/pull/205)
-- Stabilize the importer · Running checks
-- Ship the reader fix · PR recorded · [https://github.com/acme/reader/pull/318](https://github.com/acme/reader/pull/318)
-- Rework the search index · Blocked
+- Stabilize the import pipeline · In progress · [https://github.com/rub-a-dub-dub/firstmate/pull/903](https://github.com/rub-a-dub-dub/firstmate/pull/903)
+- Land the reader documentation · Merged · [https://github.com/rub-a-dub-dub/firstmate/pull/902](https://github.com/rub-a-dub-dub/firstmate/pull/902)
 
 ## Charted Next
 
-- Migrate the ledger tables · Waiting until 2027-01-02
-- Change the schema · Waiting on other work
+- Migrate the historical data · Waiting on other work
+- Choose the staged rollout plan · On hold for 161 days

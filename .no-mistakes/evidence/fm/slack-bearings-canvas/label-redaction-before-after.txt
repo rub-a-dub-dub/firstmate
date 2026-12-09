@@ -1,0 +1,15 @@
+=== BEFORE  (69d6901f, review round 12 report) ===
+    - choose the rollout plan
+    - Shipped the  export
+    - Fix the  reconciliation · In progress
+
+=== ROUND 12 fix (3b9a8dcc) ===
+    - choose the rollout plan
+    - Shipped the billing export
+    - Fix the reconciliation · In progress
+
+=== AFTER   (91f6acf0, target commit) ===
+    - Billing\: choose the rollout plan
+    - Shipped the billing export
+    - Fix the billing reconciliation · In progress
+

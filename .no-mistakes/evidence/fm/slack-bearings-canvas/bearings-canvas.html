@@ -1,56 +1,25 @@
-<!doctype html><meta charset="utf-8"><style>
-*{box-sizing:border-box}
-body{margin:0;background:#f8f8f8;font-family:'Slack-Lato',Lato,-apple-system,'Helvetica Neue',sans-serif;color:#1d1c1d}
-.win{width:980px;margin:0 auto;background:#fff}
-.hdr{display:flex;align-items:center;gap:10px;padding:14px 20px;border-bottom:1px solid #e8e8e8}
-.av{width:28px;height:28px;border-radius:6px;background:#4a154b;color:#fff;font-weight:700;
-    display:flex;align-items:center;justify-content:center;font-size:13px}
-.who{font-weight:700;font-size:15px}
-.tabs{display:flex;gap:22px;padding:0 20px;border-bottom:1px solid #e8e8e8;font-size:13px;color:#616061}
-.tabs div{padding:10px 0}
-.tabs .on{color:#1d1c1d;font-weight:700;box-shadow:inset 0 -2px 0 #1264a3}
-.canvas{padding:26px 44px 40px}
-.canvas h1{font-size:26px;margin:0 0 22px}
-.canvas h2{font-size:17px;margin:26px 0 8px;font-weight:700}
-.canvas ul{margin:0;padding-left:22px}
-.canvas li{margin:5px 0;font-size:14.5px;line-height:1.55}
-.canvas p{font-size:13.5px;color:#616061;margin:8px 0 0}
-.canvas a{color:#1264a3;text-decoration:none;word-break:break-all}
-.foot{padding:10px 20px;border-top:1px solid #e8e8e8;font-size:11.5px;color:#868686}
+<!doctype html><meta charset=utf-8><title>Bearings</title>
+<style>
+ body { margin:0; background:#f8f8f8; font:15px/1.5 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif; color:#1d1c1d; }
+ .frame { max-width:860px; margin:0 auto; background:#fff; min-height:100vh; border-left:1px solid #e8e8e8; border-right:1px solid #e8e8e8; }
+ .topbar { display:flex; align-items:center; gap:10px; padding:12px 24px; border-bottom:1px solid #e8e8e8; }
+ .avatar { width:26px; height:26px; border-radius:5px; background:#4a154b; color:#fff; font-weight:700; font-size:12px;
+            display:flex; align-items:center; justify-content:center; }
+ .who { font-weight:700; font-size:15px; }
+ .tabs { display:flex; gap:22px; padding:0 24px; border-bottom:1px solid #e8e8e8; font-size:13px; color:#616061; }
+ .tabs span { padding:10px 0; }
+ .tabs .on { color:#1d1c1d; font-weight:700; box-shadow:inset 0 -2px 0 #1264a3; }
+ .canvas { padding:28px 48px 56px; }
+ h1 { font-size:26px; margin:0 0 22px; }
+ h2 { font-size:16px; margin:26px 0 8px; padding-bottom:4px; border-bottom:1px solid #eee; }
+ ul { margin:0; padding-left:22px; }
+ li { margin:5px 0; }
+ a { color:#1264a3; text-decoration:none; word-break:break-all; }
+ .note { color:#616061; font-size:13px; margin:8px 0 0; }
 </style>
-<div class="win">
-  <div class="hdr"><div class="av">FM</div><div class="who">Firstmate</div>
-    <div style="font-size:12px;color:#616061">&middot; direct message</div></div>
-  <div class="tabs"><div>Messages</div><div class="on">Bearings</div><div>Files</div><div>Pins</div></div>
-  <div class="canvas"><h1>Bearings</h1><h2 id="captains-call">Captain’s Call</h2>
-<ul>
-<li>Rollout: pick the staged window</li>
-<li>Review Ship the billing fix · <a
-href="https://github.com/acme/billing/pull/412">https://github.com/acme/billing/pull/412</a></li>
-<li>Ship the inbox retry · Ready for your review</li>
-</ul>
-<p>Contributions checked: 6 of 6.</p>
-<h2 id="recently-landed">Recently Landed</h2>
-<ul>
-<li>Fixed the cache stampede · <a
-href="https://github.com/acme/billing/pull/408">https://github.com/acme/billing/pull/408</a></li>
-<li>Retired the legacy flags · <a
-href="https://github.com/acme/platform/pull/91">https://github.com/acme/platform/pull/91</a></li>
-</ul>
-<h2 id="underway">Underway</h2>
-<ul>
-<li>Land the operator docs · Merged · <a
-href="https://github.com/acme/docs/pull/205">https://github.com/acme/docs/pull/205</a></li>
-<li>Stabilize the importer · Running checks</li>
-<li>Ship the reader fix · PR recorded · <a
-href="https://github.com/acme/reader/pull/318">https://github.com/acme/reader/pull/318</a></li>
-<li>Rework the search index · Blocked</li>
-</ul>
-<h2 id="charted-next">Charted Next</h2>
-<ul>
-<li>Migrate the ledger tables · Waiting until 2027-01-02</li>
-<li>Change the schema · Waiting on other work</li>
-</ul>
-</div>
-  <div class="foot">Canvas tab on the owner's Firstmate DM &mdash; rewritten in place whenever a task changes state (debounced to one rewrite per 5 minutes), with a 30-minute backstop check.</div>
+<div class=frame>
+ <div class=topbar><div class=avatar>FM</div><div class=who>Firstmate</div>
+   <div style="color:#616061;font-size:13px">&nbsp;·&nbsp;direct message</div></div>
+ <div class=tabs><span>Messages</span><span class=on>Bearings</span><span>Pins</span><span>Files</span></div>
+ <div class=canvas><h1>Bearings</h1><h2>Captain&#x27;s Call</h2><ul><li>Review Ship the billing reconciliation fix · <a href="https://github.com/rub-a-dub-dub/firstmate/pull/901">https://github.com/rub-a-dub-dub/firstmate/pull/901</a></li></ul><p class=note>Contributions checked: 0 of 4.</p><h2>Recently Landed</h2><ul><li>Fixed the inbox badge count · <a href="https://github.com/rub-a-dub-dub/firstmate/pull/812">https://github.com/rub-a-dub-dub/firstmate/pull/812</a></li></ul><h2>Underway</h2><ul><li>Stabilize the import pipeline · In progress · <a href="https://github.com/rub-a-dub-dub/firstmate/pull/903">https://github.com/rub-a-dub-dub/firstmate/pull/903</a></li><li>Land the reader documentation · Merged · <a href="https://github.com/rub-a-dub-dub/firstmate/pull/902">https://github.com/rub-a-dub-dub/firstmate/pull/902</a></li></ul><h2>Charted Next</h2><ul><li>Migrate the historical data · Waiting on other work</li><li>Choose the staged rollout plan · On hold for 161 days</li></ul></div>
 </div>
