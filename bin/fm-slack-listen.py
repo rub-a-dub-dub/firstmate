@@ -10,6 +10,9 @@ it; no path here installs anything.
 All sends and reactions go through fm-slack.sh. Slack text and credentials
 never appear in a wake, the process-event output, or a process argument.
 Owner images are best-effort during delivery and stored in state/slack/images.
+The heartbeat expires handled records and unreferenced images after 30
+days; the enable and disable switch runs that same pass through the sweep
+verb, so retention does not depend on a live listener.
 """
 
 import asyncio
@@ -38,6 +41,8 @@ BIN = Path(__file__).resolve().parent
 MAX_AGE = 90
 SKEW = 300
 RETENTION = 24 * 60 * 60
+LOCAL_RETENTION = 30 * 24 * 60 * 60
+RETENTION_SWEEP_INTERVAL = 60 * 60
 HEARTBEAT = 10
 MISSED_BEATS = 3
 POLL = 2
@@ -47,6 +52,7 @@ MAX_IMAGE_BYTES = 20_000_000
 IMAGE_IDLE_SECONDS = 15
 IMAGE_TOTAL_SECONDS = 120
 IMAGE_EXTENSIONS = {"gif": "gif", "jpeg": "jpg", "png": "png", "webp": "webp"}
+IMAGE_NOTICE = "[Slack image: "
 # Slack's wire timestamps are decimal strings. Keep their precision for replay
 # identity and comparisons across a connection or enable boundary.
 TIMESTAMP = re.compile(r"[1-9][0-9]{0,11}\.[0-9]{6}")
@@ -190,8 +196,8 @@ def write_json(path, value):
 
 
 @contextmanager
-def directory_fd(path):
-    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+def directory_fd(path, *, dir_fd=None):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
     try:
         yield fd
     finally:
@@ -200,9 +206,18 @@ def directory_fd(path):
 
 def private_directory(path):
     path.mkdir(mode=0o700, exist_ok=True)
-    metadata = path.lstat()
+    require_private_directory(path.lstat())
+
+
+def require_private_directory(metadata):
     if not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != os.getuid() or metadata.st_mode & 0o077:
         raise Refused("Slack state directory must be private.")
+
+
+def entry_stat(directory, name):
+    with suppress(FileNotFoundError):
+        return os.stat(name, dir_fd=directory, follow_symlinks=False)
+    return None
 
 
 def attachment_notice(reason):
@@ -231,6 +246,14 @@ def image_destination(file, directory):
     if not isinstance(file_id, str) or not FILE_ID.fullmatch(file_id):
         raise ImageRefused("invalid file ID")
     return directory / f"{file_id}.{suffix}"
+
+
+def downloaded_image(name):
+    # download_image stages bytes as ".<published name>.<random>" and publishes
+    # them under the published name. Nothing else writes this directory.
+    published = name[1:].rsplit(".", 1)[0] if name.startswith(".") else name
+    file_id, suffix = os.path.splitext(published)
+    return bool(FILE_ID.fullmatch(file_id)) and suffix[1:] in IMAGE_EXTENSIONS.values()
 
 
 def slack_file_url(url):
@@ -312,8 +335,98 @@ class Inbox:
         return bound if isinstance(bound, dict) else {}
 
     def records(self):
+        # A sweep can retire a record between the lazy scan and this read.
         for number in self.numbers():
-            yield self.get(number)
+            record = self.get(number)
+            if record is not None:
+                yield record
+
+    def expire(self, cutoff):
+        # A saved record can only ever be collected by the generation that
+        # admitted it, so any other generation's saved records are expirable.
+        live = self.enabled()
+        # Anchor every cleanup operation to open directories. A redirected
+        # directory or entry must never send cleanup outside them.
+        with (directory_fd(self.root) as root,
+              directory_fd("inbox", dir_fd=root) as messages,
+              directory_fd("marks", dir_fd=root) as marks):
+            for directory in (root, messages, marks):
+                require_private_directory(os.fstat(directory))
+            fcntl.flock(messages, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            keep_images = self.expire_records(messages, marks, cutoff, live[0] if live else None)
+            self.expire_images(root, keep_images, cutoff)
+
+    def expire_records(self, messages, marks, cutoff, live):
+        keep_images = set()
+        with os.scandir(messages) as entries:
+            for entry in entries:
+                # atomic_write stages a record as ".<published name>.<random>";
+                # an orphaned stage is unreachable, so it owns no mark.
+                if entry.name.startswith("."):
+                    staged, suffix = os.path.splitext(entry.name[1:].rsplit(".", 1)[0])
+                    if suffix == ".json" and NUMBER.fullmatch(staged):
+                        metadata = entry_stat(messages, entry.name)
+                        if (metadata is not None and stat.S_ISREG(metadata.st_mode)
+                                and metadata.st_mtime < cutoff):
+                            with suppress(FileNotFoundError):
+                                os.unlink(entry.name, dir_fd=messages)
+                    continue
+                number, suffix = os.path.splitext(entry.name)
+                if suffix != ".json" or not NUMBER.fullmatch(number) or not entry.is_file(follow_symlinks=False):
+                    continue
+                record = metadata = None
+                try:
+                    fd = os.open(entry.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=messages)
+                    with os.fdopen(fd, encoding="utf-8") as handle:
+                        metadata = os.fstat(handle.fileno())
+                        if not stat.S_ISREG(metadata.st_mode):
+                            continue
+                        record = json.load(handle)
+                except (OSError, ValueError):
+                    metadata = entry_stat(messages, entry.name)
+                notices = record.get("attachment_notices", []) if isinstance(record, dict) else None
+                # A record the sweep cannot read can never be collected either,
+                # so it expires on age alone and holds no image back.
+                if (isinstance(record, dict) and record.get("n") == int(number)
+                        and isinstance(notices, list)):
+                    dead = record.get("generation") != live
+                    handled = dead or record.get("state") in ("read", "refused")
+                    owed = not dead and entry_stat(marks, f"{number}.unreported") is not None
+                else:
+                    notices, handled, owed = (), True, False
+                if metadata is None or not stat.S_ISREG(metadata.st_mode):
+                    continue
+                if metadata.st_mtime < cutoff and handled and not owed:
+                    os.unlink(entry.name, dir_fd=messages)
+                    for name in (f"{number}.waked", f"{number}.unreported"):
+                        mark = entry_stat(marks, name)
+                        if mark is not None and stat.S_ISREG(mark.st_mode):
+                            with suppress(FileNotFoundError):
+                                os.unlink(name, dir_fd=marks)
+                    continue
+                # The listener that wrote the notice may spell the home
+                # differently, so only the file name is comparable.
+                keep_images.update(os.path.basename(notice[len(IMAGE_NOTICE):-1]) for notice in notices
+                                   if isinstance(notice, str) and notice.startswith(IMAGE_NOTICE)
+                                   and notice.endswith("]"))
+        return keep_images
+
+    def expire_images(self, root, keep_images, cutoff):
+        if entry_stat(root, "images") is None:
+            return
+        with directory_fd("images", dir_fd=root) as images:
+            require_private_directory(os.fstat(images))
+            # A download stages its bytes before taking this lock to publish.
+            fcntl.flock(images, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with os.scandir(images) as entries:
+                for entry in entries:
+                    if entry.name in keep_images or not downloaded_image(entry.name):
+                        continue
+                    metadata = entry_stat(images, entry.name)
+                    if metadata is None or not stat.S_ISREG(metadata.st_mode) or metadata.st_mtime >= cutoff:
+                        continue
+                    with suppress(FileNotFoundError):
+                        os.unlink(entry.name, dir_fd=images)
 
     def put(self, record):
         write_json(self.messages / f"{record['n']}.json", record)
@@ -414,9 +527,10 @@ class Inbox:
                 record["text"] = message_text(record["text"], notices)
             return record
 
-    def status(self, *, connected):
+    def status(self, *, connected, swept=True):
         write_json(self.status_path,
-                   {"pid": os.getpid(), "heartbeat_at": int(now()), "connected": connected})
+                   {"pid": os.getpid(), "heartbeat_at": int(now()), "connected": connected,
+                    "retention_swept": swept})
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -459,7 +573,9 @@ class Slack:
                             raise ImageRefused("download timed out")
                         if not received or (length is not None and received != length):
                             raise ImageRefused("incomplete download")
-                    os.replace(name, path)
+                    with directory_fd(path.parent) as directory:
+                        fcntl.flock(directory, fcntl.LOCK_EX)
+                        os.replace(name, path)
                 finally:
                     Path(name).unlink(missing_ok=True)
         except HTTPError as error:
@@ -596,6 +712,7 @@ class Bridge:
         self.clock = clock
         self.beat = beat
         self.connected = False
+        self.swept = True
         self.pulse = None
         # The refusal fence belongs to this process, not to one socket: a
         # routine reconnect must not turn a live DM into an unrun one.
@@ -627,22 +744,40 @@ class Bridge:
 
     def publish(self, *, connected):
         self.connected = connected
-        self.inbox.status(connected=connected)
+        self.inbox.status(connected=connected, swept=self.swept)
 
     async def heartbeat(self):
         # A listener that cannot publish its liveness must stop admitting
         # rather than keep taking DMs while the status consumer reads it dead.
         failures = 0
+        next_sweep = 0
         while True:
             await asyncio.sleep(self.beat)
             try:
-                self.inbox.status(connected=self.connected)
+                self.inbox.status(connected=self.connected, swept=self.swept)
             except OSError:
                 failures += 1
                 if failures >= MISSED_BEATS:
                     raise
             else:
                 failures = 0
+            tick = time.monotonic()
+            if tick >= next_sweep and self.enabled():
+                # A sweep that cannot run is reported through status rather
+                # than left to keep expired DMs silently.
+                try:
+                    self.inbox.expire(time.time() - LOCAL_RETENTION)
+                except BlockingIOError:
+                    continue
+                except (OSError, Refused):
+                    swept = False
+                else:
+                    swept = True
+                next_sweep = tick + RETENTION_SWEEP_INTERVAL
+                if swept != self.swept:
+                    self.swept = swept
+                    with suppress(OSError):
+                        self.inbox.status(connected=self.connected, swept=swept)
 
     def save(self, message, reason=None):
         if (message["slack_event_id"] in self.event_ids
@@ -691,7 +826,7 @@ class Bridge:
             except ImageRefused as error:
                 notices[index] = attachment_notice(error)
             else:
-                notices[index] = f"[Slack image: {path}]"
+                notices[index] = f"{IMAGE_NOTICE}{path}]"
         with suppress(OSError):
             self.inbox.update_attachments(number, self.enable, notices)
 
@@ -1044,6 +1179,12 @@ def main(argv):
         return 0
     if len(argv) == 2 and argv[0] == "can-wake" and NUMBER.fullmatch(argv[1]):
         return 0 if inbox.can_wake(argv[1]) else 1
+    if argv == ["sweep"]:
+        # Nothing prepared to sweep, and a lock another holder owns, are both
+        # retention working as intended rather than a sweep that failed.
+        with suppress(FileNotFoundError, BlockingIOError):
+            inbox.expire(time.time() - LOCAL_RETENTION)
+        return 0
     if argv in (["source-id"], ["source-id", "--enabled"]):
         if len(argv) == 2 and not inbox.enabled():
             raise Refused("Slack is switched off.")
@@ -1063,7 +1204,7 @@ def main(argv):
         slack = Slack(keychain("app-token", "xapp-"), keychain("bot-token", "xoxb-"))
         asyncio.run(listen(Bridge(inbox, pairing, enable, slack), connect, socket_error))
         return 75
-    raise Refused("Usage: fm-slack-listen.py read <n> | --help")
+    raise Refused("Usage: fm-slack-listen.py read <n> | sweep | --help")
 
 
 if __name__ == "__main__":

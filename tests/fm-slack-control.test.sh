@@ -126,6 +126,17 @@ esac
 printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
 """)
     listener.chmod(0o700)
+    # The sweep records the switch state it ran under, so a switch that never
+    # sweeps and a sweep under the wrong state are both visible.
+    (bin_dir / "fm-slack-listen.py").write_text(
+        "import os, sys\n"
+        "fixture = os.environ['SLACK_TEST_FIXTURE']\n"
+        "if sys.argv[1:] != ['sweep']:\n"
+        "    sys.exit(2)\n"
+        "marker = os.path.join(os.environ['FM_HOME'], 'config/slack-bridge.enabled')\n"
+        "state = 'on' if os.path.exists(marker) else 'off'\n"
+        "open(os.path.join(fixture, 'sweeps'), 'a').write(state + '\\n')\n"
+        "sys.exit(1 if os.path.exists(os.path.join(fixture, 'fail-sweep')) else 0)\n")
     # This process stands in for the live listener the fixture's heartbeat names.
     env = dict(os.environ, FM_HOME=tmp, SLACK_TEST_FIXTURE=str(fixture),
                SLACK_TEST_LISTENER_PID=str(os.getpid()),
@@ -289,7 +300,7 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     refused = attended(confirm_enable.copy(), "enable", rc=1)
     # Enable provisions without the pairing notice.
     assert b"could not arm" in refused and b"preparing" not in refused, refused
-    assert not marker.exists()
+    assert not marker.exists() and not (fixture / "sweeps").exists()
     (fixture / "fail-arm").unlink()
     assert b"enabled" in attended(confirm_enable.copy(), "enable")
     assert marker.is_file() and generation.read_text() == "2\n"
@@ -342,6 +353,26 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     assert (fixture / "lifecycle").read_text().splitlines() == ["retire", "arm", "retire", "arm", "retire"]
     print("ok - enable advances the generation and disable removes the marker before retirement")
 
+    # One sweep per completed switch, under the state that switch just chose:
+    # both enables, the disable whose retirement failed after the marker was
+    # removed, and the clean disable. None for an enable that never armed.
+    assert (fixture / "sweeps").read_text().splitlines() == ["on", "on", "off", "off"]
+    print("ok - every completed switch runs the 30-day sweep under its own switch state")
+
+    sweep_file = generation.parent / "sweep.json"
+    assert json.loads(sweep_file.read_text())["ok"] is True
+    assert "retention:" not in command("status")
+    (fixture / "fail-sweep").touch()
+    assert "disabled" in command("disable")
+    recorded = json.loads(sweep_file.read_text())
+    assert recorded["ok"] is False and type(recorded["at"]) is int, recorded
+    warned = command("status")
+    assert "retention: the switch 30-day sweep could not run at " in warned, warned
+    (fixture / "fail-sweep").unlink()
+    assert "disabled" in command("disable")
+    assert "retention:" not in command("status")
+    print("ok - a failed switch sweep is recorded and reported, then cleared by a good one")
+
     reaped = subprocess.Popen([sys.executable, "-c", ""])
     reaped.wait()
     now = int(time.time())
@@ -371,6 +402,16 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
         assert "listener: not running (last seen " in command("status")
     assert "posting" not in command("status")
     print("ok - only a live pid with a fresh whole-second heartbeat reads as running")
+
+    live = dict(connected=True, pid=os.getpid(), heartbeat_at=now)
+    status_file.write_text(json.dumps(live))
+    assert "retention:" not in command("status"), "a record without the flag claims no failure"
+    status_file.write_text(json.dumps(dict(live, retention_swept=True)))
+    assert "retention:" not in command("status")
+    status_file.write_text(json.dumps(dict(live, retention_swept=False)))
+    warned = command("status")
+    assert "retention: the listener's last 30-day sweep could not run" in warned, warned
+    print("ok - a failed listener sweep is reported instead of passing silently")
 
     (fixture / "fail-rotation").touch()
     output = attended(pairing_steps() + [(b"Type pair to confirm:", b"pair")], "pair", rc=1)

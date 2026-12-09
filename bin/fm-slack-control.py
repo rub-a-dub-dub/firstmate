@@ -305,9 +305,11 @@ class Bridge:
         self.config = home / "config/slack-bridge.env"
         self.state = home / "state/slack"
         self.listener_status = self.state / "status.json"
+        self.switch_sweep = self.state / "sweep.json"
         self.switch_lock = self.state / "switch.lock"
         self.pair_lock = self.state / "pair.lock"
         self.listener = BIN / "fm-procevent-slack.sh"
+        self.sweeper = BIN / "fm-slack-listen.py"
         self.poster = BIN / "fm-slack-post.py"
         self.requirements = BIN / "fm-slack-requirements.txt"
         self.venv = self.state / "venv"
@@ -325,6 +327,22 @@ class Bridge:
             raise Refused(f"could not {verb} the Slack listener") from None
         if result.returncode:
             raise Refused(f"could not {verb} the Slack listener")
+
+    def sweep(self):
+        # Retention must not depend on a live listener, so each switch runs the
+        # same bounded sweep. A failure here never blocks the switch, so the
+        # result is recorded for status instead of raising.
+        if not self.sweeper.is_file():
+            return
+        ok = False
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            ok = not subprocess.run(
+                [sys.executable, "-I", str(self.sweeper), "sweep"], stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=30, check=False,
+            ).returncode
+        with contextlib.suppress(OSError):
+            atomic_write(self.switch_sweep, json.dumps({"ok": ok, "at": int(time.time())}) + "\n")
 
     def venv_python(self):
         # A rebuild clears this path, so it may only ever be the managed directory.
@@ -428,13 +446,17 @@ class Bridge:
                 except Refused:
                     raise Refused("bridge disabled after an arm failure; listener retirement was not confirmed") from error
                 raise
+            self.sweep()
         print("slack bridge: enabled")
 
     def disable(self):
         with control_lock(self.switch_lock, wait=True):
             self.marker.unlink(missing_ok=True)
-            if self.config.exists():
-                self.listener_command("retire")
+            try:
+                if self.config.exists():
+                    self.listener_command("retire")
+            finally:
+                self.sweep()
         print("slack bridge: disabled")
 
     def status(self):
@@ -456,6 +478,16 @@ class Bridge:
         else:
             seen = f"{heartbeat} Unix seconds" if heartbeat is not None else "never"
             print(f"listener: not running (last seen {seen})")
+        if status.get("retention_swept") is False:
+            print("retention: the listener's last 30-day sweep could not run")
+        try:
+            sweep = json.loads(self.switch_sweep.read_text())
+        except (OSError, ValueError):
+            sweep = {}
+        if isinstance(sweep, dict) and sweep.get("ok") is False:
+            when = sweep.get("at") if type(sweep.get("at")) is int else None
+            seen = f" at {when} Unix seconds" if when is not None else ""
+            print(f"retention: the switch 30-day sweep could not run{seen}")
         if self.poster.is_file():
             sys.stdout.flush()
             try:

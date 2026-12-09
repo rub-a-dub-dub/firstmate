@@ -13,6 +13,7 @@ python3 -I - "$ROOT" "$work" <<'PY'
 import asyncio
 from copy import deepcopy
 from email.message import Message
+import fcntl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 import json
@@ -1025,15 +1026,15 @@ async def status_heartbeat():
     task = asyncio.create_task(bridge.run(Reconnecting(sockets), SocketFailure))
     await until(lambda: inbox.status_path.exists() and status()["connected"] is True)
     live = status()
-    assert set(live) == {"pid", "heartbeat_at", "connected"}, live
-    assert live["pid"] == os.getpid()
+    assert set(live) == {"pid", "heartbeat_at", "connected", "retention_swept"}, live
+    assert live["pid"] == os.getpid() and live["retention_swept"] is True
     assert type(live["heartbeat_at"]) is int and abs(live["heartbeat_at"] - time.time()) < 5
     # A quiet connection still beats: no frame is sent while this waits.
     await until(lambda: status()["heartbeat_at"] > live["heartbeat_at"])
     await socket.frames.put({"type": "disconnect"})
     await until(lambda: status()["connected"] is False)
     offline = status()
-    assert set(offline) == {"pid", "heartbeat_at", "connected"}, offline
+    assert set(offline) == {"pid", "heartbeat_at", "connected", "retention_swept"}, offline
     await until(lambda: status()["heartbeat_at"] > offline["heartbeat_at"])
     assert status()["connected"] is False
     inbox.marker.unlink()
@@ -1041,6 +1042,288 @@ async def status_heartbeat():
     assert status()["connected"] is False and status()["pid"] == os.getpid()
 
 asyncio.run(status_heartbeat())
+
+# Retention is a listener job even without a Slack connection.
+async def offline_retention():
+    inbox.marker.touch()
+    os.utime(inbox.marker, (enabled_at, enabled_at))
+    enable = inbox.enabled()
+    timestamp = time.time()
+    old = timestamp - 30 * 86400 - 60
+    recent = timestamp - 30 * 86400 + 60
+
+    def age(path, when):
+        os.utime(path, (when, when))
+        return path
+
+    def seed(name, *, reason=None, collect=False, when=old, attachment=None):
+        fields = pairing.message(message(name), "Ev" + name)[0]
+        if attachment:
+            fields["attachment_notices"] = [f"[Slack image: {attachment}]"]
+        record = inbox.save(fields, enable, reason)
+        if collect:
+            assert run(listener, "read", record["n"]).returncode == 0
+        return record["n"], age(inbox.messages / f"{record['n']}.json", when)
+
+    def file(directory, name, when=old):
+        path = directory / name
+        path.write_bytes(image_bytes)
+        return age(path, when)
+
+    image = file(inbox.images, "FEXPIRED.png")
+    unread_image = file(inbox.images, "FUNREAD.png")
+    recent_image = file(inbox.images, "FRECENT.png", recent)
+    shared_image = file(inbox.images, "FRETAINED.png")
+    orphan = file(inbox.images, "FORPHAN.png")
+    partial = file(inbox.images, ".FPARTIAL.png.9zq1")
+    staging = file(inbox.images, ".FSTAGING.png.a4k7", timestamp)
+    unrelated = file(inbox.images, "notes.txt")
+    # The switch sweep and the listener can reach the same home by different
+    # paths, so a notice written through one must still be read by the other.
+    alias = inbox.root / "images-alias"
+    alias.symlink_to(inbox.images, target_is_directory=True)
+    spelled_image = file(inbox.images, "FSPELLED.png")
+    def unreadable(number, when):
+        path = inbox.messages / f"{number}.json"
+        path.write_text("{not json")
+        return age(path, when)
+
+    corrupt_image = file(inbox.images, "FCORRUPT.png")
+    young_image = file(inbox.images, "FYOUNG.png", recent)
+    read_n, read = seed("handled", collect=True, attachment=image)
+    inbox.mark(read_n, "waked")
+    _, refused = seed("refused", reason="unsupported")
+    _, recent_read = seed("recent", collect=True, when=recent, attachment=shared_image)
+    _, spelled_read = seed("spelled", collect=True, when=recent, attachment=alias / "FSPELLED.png")
+    unread_n, unread = seed("unread", attachment=unread_image)
+    inbox.mark(unread_n, "waked")
+    pending_n, pending = seed("pending", reason="offline-unreported")
+    killed_record = inbox.messages / f".{unread_n}.json.9zq1"
+    killed_record.write_text(unread.read_text())
+    age(killed_record, old)
+    staging_record = inbox.messages / ".424244.json.b7m2"
+    staging_record.write_text('{"n":424244')
+    age(staging_record, timestamp)
+    stale_image = file(inbox.images, "FSTALEGEN.png")
+    stale_n, stale = seed("stale-generation", attachment=stale_image)
+    inbox.mark(stale_n, "waked")
+    buried = json.loads(stale.read_text())
+    buried["generation"] = enable[0] - 1
+    stale.write_text(json.dumps(buried))
+    age(stale, old)
+    dead_image = file(inbox.images, "FDEADGEN.png")
+    dead_n, dead_pending = seed("dead-pending", reason="offline-unreported", attachment=dead_image)
+    expired_generation = json.loads(dead_pending.read_text())
+    expired_generation["generation"] = enable[0] - 1
+    dead_pending.write_text(json.dumps(expired_generation))
+    age(dead_pending, old)
+    outside = home / "outside-images"
+    outside.mkdir(0o700)
+    outside_image = file(outside, "FOUTSIDE.png")
+    old_link = inbox.images / "FLINK.png"
+    old_link.symlink_to(outside_image)
+
+    opened = asyncio.Event()
+
+    async def opener(_):
+        opened.set()
+        raise api["SlackError"]("Slack unreachable in fixture.")
+
+    quiet = SimulatedSlack()
+    quiet.open = opener
+    bridge = api["Bridge"](inbox, pairing, enable, quiet, call, beat=.02)
+    corrupt = unreadable(424242, old)
+    young = unreadable(424243, recent)
+    outside_record = outside / "record.json"
+    outside_record.write_bytes(read.read_bytes())
+    record_link = inbox.messages / "99999.json"
+    record_link.symlink_to(outside_record)
+    parked_images = inbox.root / "images-parked"
+    inbox.images.rename(parked_images)
+    inbox.images.symlink_to(outside, target_is_directory=True)
+    sequence = inbox.sequence.read_bytes()
+
+    with patch.dict(api["Bridge"].heartbeat.__globals__, RETENTION_SWEEP_INTERVAL=.05):
+        task = asyncio.create_task(bridge.run(Reconnecting([]), SocketFailure))
+        try:
+            await asyncio.wait_for(opened.wait(), 3)
+            await until(lambda: not read.exists() and not refused.exists())
+            # A sweep that cannot finish says so instead of going quiet.
+            await until(lambda: json.loads(inbox.status_path.read_text())["retention_swept"] is False)
+            assert not inbox.marked(read_n, "waked")
+            assert outside_image.read_bytes() == image_bytes
+            assert inbox.images.is_symlink() and record_link.is_symlink() and outside_record.exists()
+            assert inbox.sequence.read_bytes() == sequence
+            inbox.images.unlink()
+            parked_images.rename(inbox.images)
+
+            # A later tick retries the image sweep after storage is restored.
+            await until(lambda: not orphan.exists())
+            await until(lambda: json.loads(inbox.status_path.read_text())["retention_swept"] is True)
+            assert not image.exists()
+            assert recent_image.exists() and recent_read.exists() and shared_image.exists()
+            assert not partial.exists(), "a killed download leaves no image bytes behind"
+            assert staging.exists(), "an in-flight download keeps its staged bytes"
+            assert unrelated.exists(), "the sweep only unlinks the images it downloaded"
+            assert spelled_read.exists() and spelled_image.exists(), \
+                "a notice spelled through another path still keeps its image"
+            assert not corrupt.exists(), "an unreadable record expires on age alone"
+            assert not corrupt_image.exists(), "an unreadable record holds no image back"
+            assert young.exists() and young_image.exists(), "an unreadable record is not deleted early"
+            assert not stale.exists(), "a saved record from a dead generation expires"
+            assert not stale_image.exists() and not inbox.marked(stale_n, "waked")
+            assert old_link.is_symlink() and outside_image.exists()
+            assert not dead_pending.exists(), "a dead generation stops owing a missed-message notice"
+            assert not inbox.marked(dead_n, "unreported") and not dead_image.exists()
+            assert pending.exists() and inbox.marked(pending_n, "unreported")
+            assert unread.exists() and unread_image.exists() and inbox.marked(unread_n, "waked")
+            assert not killed_record.exists(), "a killed record write leaves no DM text behind"
+            assert staging_record.exists(), "an in-flight record write keeps its staged bytes"
+            reply = run(listener, "read", unread_n)
+            assert reply.returncode == 0 and str(unread_image) in json.loads(reply.stdout)["text"]
+            assert unread.stat().st_mode & 0o777 == 0o600
+            assert unread_image.exists(), "the image stays available while the session handles the read"
+
+            # Once reporting clears the last pending record, the next tick
+            # can expire it without starting a new socket or listener.
+            await bridge.report_missed()
+            await until(lambda: not pending.exists())
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            record_link.unlink()
+            young.unlink()
+            staging_record.unlink()
+
+asyncio.run(offline_retention())
+
+# Retention cannot depend on a live listener: the switch runs the same sweep,
+# so data does not outlive a bridge that is switched off.
+def switched_off_retention():
+    old = time.time() - 30 * 86400 - 60
+    fields = pairing.message(message("after disable"), "Evafterdisable")[0]
+    left_image = inbox.images / "FLEFTOVER.png"
+    left_image.write_bytes(image_bytes)
+    fields["attachment_notices"] = [f"[Slack image: {left_image}]"]
+    record = inbox.save(fields, inbox.enabled(), None)
+    path = inbox.messages / f"{record['n']}.json"
+    for target in (path, left_image):
+        os.utime(target, (old, old))
+    inbox.marker.unlink()
+    assert inbox.enabled() is None
+    assert run(listener, "sweep").returncode == 0
+    assert not path.exists(), "a switched-off bridge does not keep saved DMs forever"
+    assert not left_image.exists(), "a switched-off bridge does not keep images forever"
+
+switched_off_retention()
+
+# The switch records a nonzero sweep as a retention failure, so the verb must
+# keep that exit for a sweep that genuinely could not run.
+def benign_sweep_exits():
+    held = os.open(inbox.messages, os.O_RDONLY | os.O_DIRECTORY)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    try:
+        assert run(listener, "sweep").returncode == 0, "contention is not a failed sweep"
+    finally:
+        os.close(held)
+    parked = inbox.root / "inbox-parked"
+    inbox.messages.rename(parked)
+    try:
+        assert run(listener, "sweep").returncode == 0, "nothing prepared is not a failed sweep"
+    finally:
+        parked.rename(inbox.messages)
+    inbox.root.chmod(0o707)
+    try:
+        assert run(listener, "sweep").returncode == 1, "a sweep that cannot run still reports"
+    finally:
+        inbox.root.chmod(0o700)
+
+benign_sweep_exits()
+
+# The switch sweep retires records while a starting listener is still walking
+# them, so the walk must skip one that vanished rather than hand on a hole.
+def records_skip_a_retired_record():
+    inbox.marker.touch()
+    os.utime(inbox.marker, (enabled_at, enabled_at))
+    seeded = [inbox.save(pairing.message(message(name), "Ev" + name)[0], inbox.enabled(), None)["n"]
+              for name in ("walkone", "walktwo")]
+    walk = inbox.records()
+    first = next(walk)
+    retired = next(number for number in seeded if number != first["n"])
+    (inbox.messages / f"{retired}.json").unlink()
+    rest = list(walk)
+    assert None not in rest, "the walk handed on a record that vanished"
+    assert retired not in [record["n"] for record in rest]
+    # The real consumer of the walk must survive the same race.
+    api["Bridge"](inbox, pairing, inbox.enabled(), SimulatedSlack(), call, beat=.02)
+    for number in seeded:
+        (inbox.messages / f"{number}.json").unlink(missing_ok=True)
+
+records_skip_a_retired_record()
+
+# report_missed unmarks exactly the records the sweep is deleting, so a mark
+# another holder removes first must not truncate the rest of the pass.
+def vanishing_mark_does_not_truncate():
+    stale = time.time() - 30 * 86400 - 60
+    orphan = inbox.images / "FTRUNCATE.png"
+    orphan.write_bytes(image_bytes)
+    os.utime(orphan, (stale, stale))
+    fields = pairing.message(message("truncating"), "Evtruncating")[0]
+    number = inbox.save(fields, inbox.enabled(), None)["n"]
+    assert run(listener, "read", number).returncode == 0
+    record = inbox.messages / f"{number}.json"
+    os.utime(record, (stale, stale))
+    inbox.mark(number, "waked")
+    settled = api["entry_stat"]
+
+    def racing(directory, name):
+        found = settled(directory, name)
+        if name.endswith(".waked"):
+            (inbox.marks / name).unlink(missing_ok=True)
+        return found
+
+    with patch.dict(api["Inbox"].expire_records.__globals__, entry_stat=racing):
+        inbox.expire(time.time() - api["LOCAL_RETENTION"])
+    assert not record.exists() and not inbox.marked(number, "waked")
+    assert not orphan.exists(), "a mark that vanished does not truncate the pass"
+
+vanishing_mark_does_not_truncate()
+
+# A lock another holder owns is contention, not a broken sweep: the tick
+# retries on the next beat instead of warning and waiting a whole interval.
+async def contended_sweep_retries():
+    inbox.marker.touch()
+    os.utime(inbox.marker, (enabled_at, enabled_at))
+    fields = pairing.message(message("contended"), "Evcontended")[0]
+    record = inbox.save(fields, inbox.enabled(), None)
+    assert run(listener, "read", record["n"]).returncode == 0
+    path = inbox.messages / f"{record['n']}.json"
+    stale = time.time() - 30 * 86400 - 60
+    os.utime(path, (stale, stale))
+    quiet = SimulatedSlack()
+    quiet.history = []
+    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), quiet, call, beat=.02)
+    bridge.connected = True
+    held = os.open(inbox.messages, os.O_RDONLY | os.O_DIRECTORY)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    swept = lambda: json.loads(inbox.status_path.read_text())["retention_swept"]
+    # A whole interval away, so only a tick that never gave up can expire it.
+    with patch.dict(api["Bridge"].heartbeat.__globals__, RETENTION_SWEEP_INTERVAL=1000):
+        before = json.loads(inbox.status_path.read_text())["heartbeat_at"]
+        beat = asyncio.create_task(bridge.heartbeat())
+        try:
+            await until(lambda: json.loads(inbox.status_path.read_text())["heartbeat_at"] > before)
+            assert path.exists(), "a held lock does not expire the record"
+            assert swept() is True, "contention is not reported as a failed sweep"
+            fcntl.flock(held, fcntl.LOCK_UN)
+            await until(lambda: not path.exists())
+            assert swept() is True
+        finally:
+            beat.cancel()
+            await asyncio.gather(beat, return_exceptions=True)
+            os.close(held)
+
+asyncio.run(contended_sweep_retries())
 
 class StatusWriter:
     """An inbox whose first `allowed` status writes land, the next `failing` fail."""
