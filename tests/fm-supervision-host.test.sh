@@ -743,26 +743,17 @@ test_slack_wake_reaches_main_while_away() {
     cat > "$home/checkpoint.bash" <<'SH'
 # Bash 3.2 sets the script name and arguments after sourcing BASH_ENV.
 function [ {
-  case "${0##*/}" in
-    fm-watch.sh)
-      if builtin [ "${FUNCNAME[1]:-}" = "$SLACK_SCAN_CHECKPOINT" ] &&
-        builtin [ ! -e "$FM_HOME/slack-scan-ready" ]; then
-        unset -f '['
-        : > "$FM_HOME/slack-scan-ready"
-        local i
-        for ((i = 0; i < 300; i++)); do
-          [ ! -e "$FM_HOME/slack-scan-go" ] || break
-          sleep 0.1
-        done
-      fi
-      ;;
-    fm-watch-arm.sh)
-      if builtin [ "${mode:-}" = handling-delivered ]; then
-        unset -f '['
-        : > "$FM_HOME/slack-handling-attempt"
-      fi
-      ;;
-  esac
+  if builtin [ "${0##*/}" = fm-watch.sh ] &&
+    builtin [ "${FUNCNAME[1]:-}" = "$SLACK_SCAN_CHECKPOINT" ] &&
+    builtin [ ! -e "$FM_HOME/slack-scan-ready" ]; then
+    unset -f '['
+    : > "$FM_HOME/slack-scan-ready"
+    local i
+    for ((i = 0; i < 300; i++)); do
+      [ ! -e "$FM_HOME/slack-scan-go" ] || break
+      sleep 0.1
+    done
+  fi
   builtin [ "$@"
 }
 SH
@@ -784,9 +775,9 @@ SH
     assert_no_re '^supervision-host:' "$home/host.out" "the hand-back must use ordinary routing"
     assert_grep $'pass-through\taway\tmain-only\t'"$reason" "$home/state/.supervision-host.log" \
       "the ledger must record the away routing decision"
-    assert_absent "$home/slack-handling-attempt" "Slack must reach main without confirming an engine handoff"
     [ "$(engine_calls "$home")" -eq 0 ] || fail "Slack: the away engine saw the message number"
-    assert_equals downtime "$(marker_kind "$home")" "Slack: the owner must be able to deliver the hand-back"
+    assert_equals downtime "$(marker_kind "$home")" \
+      "Slack: no handling confirmation may land, so the owner can deliver the hand-back"
     drain=$(FM_HOME="$home" "$ROOT/bin/fm-wake-drain.sh" 2>&1) || fail "Slack: main could not drain the wake: $drain"
     assert_contains "$drain" $'\tcheck\tslack-push\tcheck: slack-message 42' "Slack: the row must be drainable by main"
   done

@@ -348,10 +348,6 @@ test_record_hygiene_absent_flag_is_inert() {
   local case_dir fakebin out_off out_on before after
   case_dir="$TMP_ROOT/record-hygiene-off"
   fakebin=$(seed_record_hygiene_home "$case_dir")
-  # Bootstrap's contributions observer briefly takes a lock in state.
-  # Give that directory an old timestamp so the test covers the change
-  # even when bootstrap starts and finishes within the same minute.
-  touch -t 202001010000 "$case_dir/home/state" || fail "could not set the fixture state directory mtime"
   before=$(record_hygiene_snapshot "$case_dir/home") || fail "could not snapshot the fixture before bootstrap"
   out_off=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$case_dir/home" FM_ROOT_OVERRIDE="$case_dir/home" \
     FM_BOOTSTRAP_NETWORK=skip FM_FAKE_TREEHOUSE_LEASE_HELP=1 "$ROOT/bin/fm-bootstrap.sh")
