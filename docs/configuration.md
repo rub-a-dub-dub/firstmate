@@ -3284,7 +3284,7 @@ The listener downloads images from accepted messages into the private `state/sla
 It checks up to ten attachments per message and accepts PNG, JPEG, GIF, and WebP images of up to 20 MB each; any other format is named in a notice instead.
 A transfer gets 15 seconds between reads and two minutes in total.
 Collection proceeds immediately with a notice for skipped files and downloads that have failed or are still in progress.
-Local cleanup runs hourly while the bridge is on, including while reconnecting, and again at every `bin/fm-slack.sh enable` and `disable`; while the bridge stays off nothing runs, so anything already past 30 days waits for the next switch to be removed.
+Local cleanup runs hourly while the bridge is on, including while reconnecting, and again after each completed switch: every `bin/fm-slack.sh disable`, including one whose listener retirement fails, and every `enable` that armed the listener, but not an enable refused before that; while the bridge stays off nothing runs, so anything already past 30 days waits for the next switch to be removed.
 A cleanup removes handled DM records and downloaded images after 30 days without an update, and keeps images still referenced by any retained record.
 An unread record, and a record awaiting a missed-message notice, are kept only while the enable that saved them can still collect them: once the bridge is switched off or a later enable advances the generation, they can never be read again and go after 30 days like everything else.
 A record the bridge can no longer read is removed on age alone and keeps no image.
