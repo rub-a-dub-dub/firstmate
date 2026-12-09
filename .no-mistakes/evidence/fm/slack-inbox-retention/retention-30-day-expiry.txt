@@ -1,0 +1,56 @@
+Slack retention: saved owner DMs and downloaded images auto-delete after 30 days
+Driven only through the real CLI verbs against a fixture primary home. No Slack credentials.
+Record/image ages are set with utime; 'read' DMs are collected through the real read verb.
+
+=== The owner's session collects two DMs through the real read verb ===
+read DM #1 (last touched 31 days ago): read | budget review notes
+read DM #2 (last touched 29 days ago): read | ship the slack bridge
+
+=== Saved DMs on disk before cleanup (age shown in days since last update) ===
+  1.json     age  31.0d  state=read    generation=2  'budget review notes'
+  2.json     age  29.0d  state=read    generation=2  'ship the slack bridge'
+  3.json     age  31.0d  state=saved   generation=1  'old enable leftover'
+  4.json     age  31.0d  state=saved   generation=2  'still unread and live'
+
+=== Downloaded images on disk before cleanup ===
+  FAAAAAAA1.png    age  31.0d  160 bytes
+  FBBBBBBB2.png    age  31.0d  160 bytes
+  FCCCCCCC3.png    age  31.0d  160 bytes
+  FDDDDDDD4.png    age  31.0d  160 bytes
+  FEEEEEEE5.png    age  31.0d  160 bytes
+  FFFFFFFF6.png    age  29.0d  160 bytes
+
+=== Run the retention cleanup the enable/disable switch and the hourly heartbeat both run ===
+sweep exit: 0 (retention ran)
+
+=== Saved DMs on disk after cleanup ===
+  2.json, 4.json
+  kept 2.json     age  29.0d  state=read    generation=2
+  kept 4.json     age  31.0d  state=saved   generation=2
+
+=== Downloaded images on disk after cleanup ===
+  FBBBBBBB2.png, FDDDDDDD4.png, FFFFFFFF6.png
+
+=== What the owner sees per scenario ===
+  OK  DM #1 read 31 days ago                           -> DELETED
+  OK    its image FAAAAAAA1.png                        -> DELETED
+  OK  DM #2 read 29 days ago                           -> kept
+  OK    its image FBBBBBBB2.png (31d, referenced)      -> kept
+  OK  DM #3 unread, previous enable, 31 days           -> DELETED
+  OK    its image FCCCCCCC3.png                        -> DELETED
+  OK  DM #4 unread, current enable, 31 days            -> kept
+  OK    its image FDDDDDDD4.png                        -> kept
+  OK  orphan image FEEEEEEE5.png (31d, no record)      -> DELETED
+  OK  orphan image FFFFFFFF6.png (29d, no record)      -> kept
+
+  all scenarios as documented
+
+=== An expired DM number can no longer be replied to or read ===
+  fm-slack-listen: Slack message is unavailable or was already read.
+  exit: 1
+
+=== Retention does not depend on a live listener: switch the bridge off, then sweep ===
+  bridge switched off; DM #4 (31 days old) can never be collected again
+  sweep exit: 0
+  inbox: 2.json
+  images: FBBBBBBB2.png, FFFFFFFF6.png

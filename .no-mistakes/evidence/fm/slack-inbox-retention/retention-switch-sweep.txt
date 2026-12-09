@@ -1,0 +1,33 @@
+A real 'fm-slack.sh disable' sweeps 30-day-old DMs and images with no listener running
+Fixture primary home with the real bin/ scripts; no listener process, no Slack credentials.
+
+=== No listener is running; the bridge is on and carries data past 30 days ===
+  slack bridge: enabled
+  pairing: T123, A123, U123, D123
+  listener: not running (last seen never)
+  inbox  : 1.json, 2.json, 3.json, 4.json
+           1.json           last updated  31.0 days ago
+           2.json           last updated  29.0 days ago
+           3.json           last updated  31.0 days ago
+           4.json           last updated  31.0 days ago
+  images : FAAAAAAA1.png, FBBBBBBB2.png, FCCCCCCC3.png, FDDDDDDD4.png, FEEEEEEE5.png, FFFFFFFF6.png
+           FAAAAAAA1.png    last updated  31.0 days ago
+           FBBBBBBB2.png    last updated  31.0 days ago
+           FCCCCCCC3.png    last updated  31.0 days ago
+           FDDDDDDD4.png    last updated  31.0 days ago
+           FEEEEEEE5.png    last updated  31.0 days ago
+           FFFFFFFF6.png    last updated  29.0 days ago
+
+=== The owner switches the bridge off ===
+  slack bridge: disabled
+
+=== The switch ran the 30-day cleanup even with no listener alive ===
+  inbox  : 2.json
+           2.json           last updated  29.0 days ago
+  images : FBBBBBBB2.png, FFFFFFFF6.png
+           FBBBBBBB2.png    last updated  31.0 days ago
+           FFFFFFFF6.png    last updated  29.0 days ago
+  sweep result recorded for status: {"ok": true, "at": 1796804371}
+  slack bridge: disabled
+  pairing: T123, A123, U123, D123
+  listener: not running (last seen never)

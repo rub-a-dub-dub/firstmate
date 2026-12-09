@@ -1,0 +1,18 @@
+fm-slack.sh status reports a 30-day cleanup that could not run
+
+=== fm-slack.sh status while retention is healthy ===
+  slack bridge: enabled
+  pairing: T123, A123, U123, D123
+  listener: running, connected
+
+=== fm-slack.sh status after the hourly cleanup could not run ===
+  slack bridge: enabled
+  pairing: T123, A123, U123, D123
+  listener: running, connected
+  retention: the listener's last 30-day sweep could not run
+
+=== fm-slack.sh status after an enable/disable cleanup could not run ===
+  slack bridge: enabled
+  pairing: T123, A123, U123, D123
+  listener: running, connected
+  retention: the switch 30-day sweep could not run at 1796804371 Unix seconds
