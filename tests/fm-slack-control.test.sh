@@ -5,6 +5,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 python3 -B - "$ROOT" <<'PY'
 import errno
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -40,7 +41,16 @@ def attended(steps, *args, rc=0):
                 break
             output += data
             if steps and steps[0][0] in output:
-                _, answer = steps.pop(0)
+                prompt, answer = steps.pop(0)
+                if prompt == b"member ID:":
+                    # The bootstrap's pair lock must still exclude another setup after exec.
+                    with (generation.parent / "pair.lock").open("rb") as lock:
+                        try:
+                            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        except BlockingIOError:
+                            pass
+                        else:
+                            raise AssertionError("pairing reached the prompt without its lock")
                 os.write(master, answer + b"\n")
         _, status = os.waitpid(pid, 0)
         completed = True
@@ -119,9 +129,8 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
                SLACK_TEST_LISTENER_PID=str(os.getpid()),
                PYTHONPATH=str(root / "tests/fixtures/slack-control"))
     status_file = generation.parent / "status.json"
-    # Stands in for the lane B requirement list; the fixture intercepts venv and pip.
     requirements = bin_dir / "fm-slack-requirements.txt"
-    requirements.write_text("websockets==15.0.1\n")
+    shutil.copy2(root / "bin" / requirements.name, requirements)
     provision = fixture / "provision"
     steps = lambda: [line.split(" ", 1)[0] for line in provision.read_text().splitlines()]
 
@@ -131,14 +140,24 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     assert not binding.parent.exists() and not generation.parent.exists()
     assert "controlling terminal" in command("pair", input="pair\n", rc=1)
     assert "controlling terminal" in command("enable", input="enable\n", rc=1)
-    assert not marker.exists()
-    assert "disabled" in command("disable")
+    assert not marker.exists() and not provision.exists() and not generation.parent.exists()
     print("ok - an untouched home is off and setup refuses piped confirmation")
 
     (fixture / "invalid-only").touch()
     output = attended(pairing_steps(), "pair", rc=1)
-    assert b"ended without receiving" in output
+    assert b"ended without receiving" in output, output
+    assert steps() == ["venv", "pip"], steps()
     (fixture / "invalid-only").unlink()
+
+    (fixture / "fail-pip").touch()
+    output = attended([], "pair", rc=1)
+    assert b"could not prepare" in output and b"member ID:" not in output
+    assert not binding.exists() and not (fixture / "app-token").exists()
+    (fixture / "fail-pip").unlink()
+
+    (fixture / "socket-timeout").touch()
+    assert b"pairing window expired" in attended(pairing_steps(), "pair", rc=1)
+    (fixture / "socket-timeout").unlink()
     output = attended(pairing_steps() + [(b"Type pair to confirm:", b"no")], "pair", rc=1)
     assert b"TTEST, ATEST, UOWNER, DTEST" in output and b"pairing cancelled" in output
     assert not binding.exists() and not (fixture / "app-token").exists()
@@ -154,25 +173,29 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     assert (fixture / "app-token").read_text() == "xapp-invented-fixture"
     assert (fixture / "bot-token").read_text() == "xoxb-invented-fixture"
     assert not marker.exists() and not generation.exists()
+    assert steps() == ["venv", "pip", "pip", "pip", "pip", "pip"], steps()
     assert "pairing: TTEST, ATEST, UOWNER, DTEST" in command("status")
-    print("ok - a confirmed owner challenge publishes only IDs and keeps two private Keychain items")
+    print("ok - pairing uses the private venv and a confirmed owner challenge publishes only IDs")
 
     confirm_enable = [(b"Type enable to confirm:", b"enable")]
+    pair_provision = steps()
     requirements.rename(bin_dir / "held-back.txt")
     assert b"requirement list is unavailable" in attended(confirm_enable.copy(), "enable", rc=1)
-    assert not marker.exists() and not generation.exists() and not provision.exists()
+    assert not marker.exists() and not generation.exists() and steps() == pair_provision
     (bin_dir / "held-back.txt").rename(requirements)
 
     planted = fixture / "owner-directory"
     planted.mkdir()
     (planted / "keepsake.txt").write_text("owner data\n")
     venv = generation.parent / "venv"
+    shutil.rmtree(venv)
     venv.symlink_to(planted)
     refused = attended(confirm_enable.copy(), "enable", rc=1)
+    pair_refused = attended([], "pair", rc=1)
     assert sorted(path.name for path in planted.iterdir()) == ["keepsake.txt"]
     assert (planted / "keepsake.txt").read_text() == "owner data\n"
-    assert b"venv path is not a directory" in refused
-    assert venv.is_symlink() and not provision.exists()
+    assert b"venv path is not a directory" in refused and b"venv path is not a directory" in pair_refused
+    assert venv.is_symlink() and steps() == pair_provision
     venv.unlink()
 
     slack_state = generation.parent
@@ -181,11 +204,13 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
         redirected.symlink_to(planted)
         refused = attended(confirm_enable.copy(), "enable", rc=1)
         assert b"state path is not a real directory" in refused, refused
+        pair_refused = attended([], "pair", rc=1)
+        assert b"state path is not a real directory" in pair_refused, pair_refused
         assert sorted(path.name for path in planted.iterdir()) == ["keepsake.txt"]
         assert (planted / "keepsake.txt").read_text() == "owner data\n"
         redirected.unlink()
         held.rename(redirected)
-    assert not marker.exists() and not generation.exists() and not provision.exists()
+    assert not marker.exists() and not generation.exists() and steps() == pair_provision
     print("ok - a symlinked venv path or state directory is refused instead of cleared")
 
     venv_python = generation.parent / "venv/bin/python3"
@@ -193,20 +218,20 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     assert b"could not prepare" in attended(confirm_enable.copy(), "enable", rc=1)
     # An interrupted creation leaves the interpreter behind without pip.
     assert venv_python.is_file() and not (venv_python.parent / "pip").exists()
-    assert steps() == ["venv"] and not (fixture / "lifecycle").exists()
+    assert steps() == pair_provision + ["venv"] and not (fixture / "lifecycle").exists()
     assert not marker.exists() and not generation.exists()
     (fixture / "fail-venv").unlink()
 
     (fixture / "fail-pip").touch()
     assert b"could not prepare" in attended(confirm_enable.copy(), "enable", rc=1)
-    assert steps() == ["venv", "venv", "pip"], steps()
+    assert steps() == pair_provision + ["venv", "venv", "pip"], steps()
     assert (venv_python.parent / "pip").is_file()
     assert not marker.exists() and not generation.exists()
 
     venv_python.unlink()
     venv_python.symlink_to(venv_python.parent / "upgraded-away")
     assert b"could not prepare" in attended(confirm_enable.copy(), "enable", rc=1)
-    assert steps() == ["venv", "venv", "pip", "venv", "pip"], steps()
+    assert steps() == pair_provision + ["venv", "venv", "pip", "venv", "pip"], steps()
     assert venv_python.is_file()
     assert not marker.exists() and not generation.exists() and not (fixture / "lifecycle").exists()
     (fixture / "fail-pip").unlink()
@@ -223,7 +248,7 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     assert b"enabled" in attended(confirm_enable.copy(), "enable")
     assert generation.read_text() == "3\n"
     # A usable venv is refreshed from the list, never rebuilt.
-    assert steps() == ["venv", "venv", "pip", "venv", "pip", "pip", "pip", "pip"], steps()
+    assert steps() == pair_provision + ["venv", "venv", "pip", "venv", "pip", "pip", "pip", "pip"], steps()
     real = home.resolve()
     lines = provision.read_text().splitlines()
     assert all(line.endswith(f"-m venv --clear {real}/state/slack/venv")
@@ -231,11 +256,11 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     installs = [line for line in lines if line.startswith("pip ")]
     assert all(line.split()[1] == str(real / "state/slack/venv/bin/python3") for line in installs)
     assert all(line.endswith(f"-r {real}/bin/fm-slack-requirements.txt") for line in installs)
-    assert "--require-virtualenv" in installs[0]
+    assert all("--require-virtualenv" in line for line in installs)
     before = provision.read_text()
     command("status")
     assert provision.read_text() == before
-    print("ok - enable installs the pinned list into the private venv and nothing else does")
+    print("ok - pair and enable install the pinned list into the same private venv")
 
     task = home / "task-worktree"
     subprocess.run([*git, "worktree", "add", "-q", "-b", "task", str(task)], check=True, capture_output=True)
@@ -258,7 +283,9 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     print("ok - status shows a switch left off while the listener is still armed")
 
     (fixture / "fail-retire").unlink()
+    before_disable = steps()
     assert "disabled" in command("disable")
+    assert steps() == before_disable
     assert not marker.exists() and binding.exists()
     stale = command("status")
     assert "listener: not running (last seen " in stale and "Unix seconds)" in stale, stale
