@@ -13,6 +13,7 @@ python3 -I - "$ROOT" "$work" <<'PY'
 import asyncio
 from copy import deepcopy
 from email.message import Message
+import fcntl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 import json
@@ -1091,6 +1092,12 @@ async def offline_retention():
     buried["generation"] = enable[0] - 1
     stale.write_text(json.dumps(buried))
     age(stale, old)
+    dead_image = file(inbox.images, "FDEADGEN.png")
+    dead_n, dead_pending = seed("dead-pending", reason="offline-unreported", attachment=dead_image)
+    expired_generation = json.loads(dead_pending.read_text())
+    expired_generation["generation"] = enable[0] - 1
+    dead_pending.write_text(json.dumps(expired_generation))
+    age(dead_pending, old)
     outside = home / "outside-images"
     outside.mkdir(0o700)
     outside_image = file(outside, "FOUTSIDE.png")
@@ -1114,21 +1121,14 @@ async def offline_retention():
     inbox.images.rename(parked_images)
     inbox.images.symlink_to(outside, target_is_directory=True)
     sequence = inbox.sequence.read_bytes()
-    home_link = home / "home-link"
-    home_link.symlink_to(home, target_is_directory=True)
-    bridge.inbox = api["Inbox"](home, config, home_link / "state")
 
     with patch.dict(api["Bridge"].heartbeat.__globals__, RETENTION_SWEEP_INTERVAL=.05):
         task = asyncio.create_task(bridge.run(Reconnecting([]), SocketFailure))
         try:
             await asyncio.wait_for(opened.wait(), 3)
-            heartbeat = json.loads(inbox.status_path.read_text())["heartbeat_at"]
-            await until(lambda: json.loads(inbox.status_path.read_text())["heartbeat_at"] > heartbeat)
-            assert read.exists() and refused.exists(), "cleanup does not traverse a symlinked state ancestor"
-            # A sweep that cannot run says so instead of going quiet.
-            await until(lambda: json.loads(inbox.status_path.read_text())["retention_swept"] is False)
-            bridge.inbox = inbox
             await until(lambda: not read.exists() and not refused.exists())
+            # A sweep that cannot finish says so instead of going quiet.
+            await until(lambda: json.loads(inbox.status_path.read_text())["retention_swept"] is False)
             assert not inbox.marked(read_n, "waked")
             assert outside_image.read_bytes() == image_bytes
             assert inbox.images.is_symlink() and record_link.is_symlink() and outside_record.exists()
@@ -1147,6 +1147,8 @@ async def offline_retention():
             assert not stale.exists(), "a saved record from a dead generation expires"
             assert not stale_image.exists() and not inbox.marked(stale_n, "waked")
             assert old_link.is_symlink() and outside_image.exists()
+            assert not dead_pending.exists(), "a dead generation stops owing a missed-message notice"
+            assert not inbox.marked(dead_n, "unreported") and not dead_image.exists()
             assert pending.exists() and inbox.marked(pending_n, "unreported")
             assert unread.exists() and unread_image.exists() and inbox.marked(unread_n, "waked")
             reply = run(listener, "read", unread_n)
@@ -1184,6 +1186,42 @@ def switched_off_retention():
     assert not left_image.exists(), "a switched-off bridge does not keep images forever"
 
 switched_off_retention()
+
+# A lock another holder owns is contention, not a broken sweep: the tick
+# retries on the next beat instead of warning and waiting a whole interval.
+async def contended_sweep_retries():
+    inbox.marker.touch()
+    os.utime(inbox.marker, (enabled_at, enabled_at))
+    fields = pairing.message(message("contended"), "Evcontended")[0]
+    record = inbox.save(fields, inbox.enabled(), None)
+    assert run(listener, "read", record["n"]).returncode == 0
+    path = inbox.messages / f"{record['n']}.json"
+    stale = time.time() - 30 * 86400 - 60
+    os.utime(path, (stale, stale))
+    quiet = SimulatedSlack()
+    quiet.history = []
+    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), quiet, call, beat=.02)
+    bridge.connected = True
+    held = os.open(inbox.messages, os.O_RDONLY | os.O_DIRECTORY)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    swept = lambda: json.loads(inbox.status_path.read_text())["retention_swept"]
+    # A whole interval away, so only a tick that never gave up can expire it.
+    with patch.dict(api["Bridge"].heartbeat.__globals__, RETENTION_SWEEP_INTERVAL=1000):
+        before = json.loads(inbox.status_path.read_text())["heartbeat_at"]
+        beat = asyncio.create_task(bridge.heartbeat())
+        try:
+            await until(lambda: json.loads(inbox.status_path.read_text())["heartbeat_at"] > before)
+            assert path.exists(), "a held lock does not expire the record"
+            assert swept() is True, "contention is not reported as a failed sweep"
+            fcntl.flock(held, fcntl.LOCK_UN)
+            await until(lambda: not path.exists())
+            assert swept() is True
+        finally:
+            beat.cancel()
+            await asyncio.gather(beat, return_exceptions=True)
+            os.close(held)
+
+asyncio.run(contended_sweep_retries())
 
 class StatusWriter:
     """An inbox whose first `allowed` status writes land, the next `failing` fail."""

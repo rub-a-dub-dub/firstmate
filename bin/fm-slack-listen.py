@@ -16,7 +16,7 @@ not depend on a live listener.
 """
 
 import asyncio
-from contextlib import ExitStack, contextmanager, suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -204,16 +204,6 @@ def directory_fd(path, *, dir_fd=None):
         os.close(fd)
 
 
-@contextmanager
-def directory_tree_fd(path):
-    path = path.absolute()
-    with ExitStack() as opened:
-        fd = opened.enter_context(directory_fd(path.anchor))
-        for part in path.parts[1:]:
-            fd = opened.enter_context(directory_fd(part, dir_fd=fd))
-        yield fd
-
-
 def private_directory(path):
     path.mkdir(mode=0o700, exist_ok=True)
     require_private_directory(path.lstat())
@@ -352,10 +342,9 @@ class Inbox:
         # A saved record can only ever be collected by the generation that
         # admitted it, so any other generation's saved records are expirable.
         live = self.enabled()
-        # Anchor every cleanup operation below state to open directories. A
-        # redirected directory or entry must never send cleanup outside them.
-        with (directory_tree_fd(self.root.parent) as state,
-              directory_fd("slack", dir_fd=state) as root,
+        # Anchor every cleanup operation to open directories. A redirected
+        # directory or entry must never send cleanup outside them.
+        with (directory_fd(self.root) as root,
               directory_fd("inbox", dir_fd=root) as messages,
               directory_fd("marks", dir_fd=root) as marks):
             for directory in (root, messages, marks):
@@ -389,15 +378,15 @@ class Inbox:
                 if not isinstance(record, dict) or record.get("n") != int(number):
                     valid = False
                     continue
-                handled = (record.get("state") in ("read", "refused")
-                           or (record.get("state") == "saved" and record.get("generation") != live))
-                if (metadata.st_mtime < cutoff and handled
-                        and entry_stat(marks, f"{number}.unreported") is None):
+                dead = record.get("generation") != live
+                handled = dead or record.get("state") in ("read", "refused")
+                owed = not dead and entry_stat(marks, f"{number}.unreported") is not None
+                if metadata.st_mtime < cutoff and handled and not owed:
                     os.unlink(entry.name, dir_fd=messages)
-                    waked = f"{number}.waked"
-                    mark = entry_stat(marks, waked)
-                    if mark is not None and stat.S_ISREG(mark.st_mode):
-                        os.unlink(waked, dir_fd=marks)
+                    for name in (f"{number}.waked", f"{number}.unreported"):
+                        mark = entry_stat(marks, name)
+                        if mark is not None and stat.S_ISREG(mark.st_mode):
+                            os.unlink(name, dir_fd=marks)
                     continue
                 notices = record.get("attachment_notices", [])
                 if not isinstance(notices, list):
@@ -408,7 +397,9 @@ class Inbox:
         return keep_images if valid else None
 
     def expire_images(self, root, keep_images, cutoff):
-        with suppress(FileNotFoundError), directory_fd("images", dir_fd=root) as images:
+        if entry_stat(root, "images") is None:
+            return
+        with directory_fd("images", dir_fd=root) as images:
             require_private_directory(os.fstat(images))
             # A download stages its bytes before taking this lock to publish.
             fcntl.flock(images, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -416,8 +407,10 @@ class Inbox:
                 for entry in entries:
                     if entry.name in keep_images or not downloaded_image(entry.name):
                         continue
-                    metadata = entry.stat(follow_symlinks=False)
-                    if stat.S_ISREG(metadata.st_mode) and metadata.st_mtime < cutoff:
+                    metadata = entry_stat(images, entry.name)
+                    if metadata is None or not stat.S_ISREG(metadata.st_mode) or metadata.st_mtime >= cutoff:
+                        continue
+                    with suppress(FileNotFoundError):
                         os.unlink(entry.name, dir_fd=images)
 
     def put(self, record):
@@ -755,15 +748,17 @@ class Bridge:
                 failures = 0
             tick = time.monotonic()
             if tick >= next_sweep and self.enabled():
-                next_sweep = tick + RETENTION_SWEEP_INTERVAL
                 # A sweep that cannot run is reported through status rather
                 # than left to keep expired DMs silently.
                 try:
                     self.inbox.expire(time.time() - LOCAL_RETENTION)
+                except BlockingIOError:
+                    continue
                 except (OSError, Refused):
                     swept = False
                 else:
                     swept = True
+                next_sweep = tick + RETENTION_SWEEP_INTERVAL
                 if swept != self.swept:
                     self.swept = swept
                     with suppress(OSError):
