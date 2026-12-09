@@ -20,6 +20,7 @@ import unittest
 
 
 HELPER = sys.argv.pop()
+TRUNCATED = object()
 PAIRING = """SLACK_WORKSPACE_ID='TTEST'
 SLACK_APP_ID='ATEST'
 SLACK_OWNER_USER_ID='UTEST'
@@ -53,6 +54,13 @@ class PostingTest(unittest.TestCase):
                 code, result = fixture.behaviors.get(index, (200, None))
                 if callable(result):
                     result = result()
+                if result is TRUNCATED:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", "64")
+                    self.end_headers()
+                    self.wfile.write(b'{"ok": tr')
+                    return
                 if result is None:
                     result = {"ok": True, "ts": f"2000.{index:06d}", "channel": "DTEST"}
                 raw = json.dumps(result).encode()
@@ -135,7 +143,8 @@ class PostingTest(unittest.TestCase):
             "```sh\necho '**literal**'\n```\n"
         ))
         self.assertEqual([path for path, _, _ in self.calls],
-                         ["/api/reactions.add", "/api/chat.postMessage", "/api/reactions.add"])
+                         ["/api/reactions.add", "/api/chat.postMessage",
+                          "/api/reactions.add", "/api/reactions.remove"])
         post, = self.posts()
         self.assertEqual(post["channel"], "DTEST")
         self.assertEqual(post["thread_ts"], "999.000001")
@@ -150,12 +159,124 @@ class PostingTest(unittest.TestCase):
         self.assertTrue(all(auth == "Bearer xoxb-fixture" for _, _, auth in self.calls))
         self.assertEqual([(r["name"], r["timestamp"]) for r in self.reactions()],
                          [("eyes", "1000.000001"), ("white_check_mark", "1000.000001")])
+        self.assertEqual(self.calls[-1][1],
+                         {"channel": "DTEST", "timestamp": "1000.000001", "name": "eyes"})
         self.assertFalse((self.state / "threads.json").exists())
         logs = [json.loads(line) for line in self.outbox.read_text().splitlines()]
         self.assertEqual([record["kind"] for record in logs], ["reaction", "post", "reaction"])
         self.assertEqual([record["target"] for record in logs], ["msg:1"] * 3)
         self.assertNotIn("Ready", self.outbox.read_text())
         self.assertEqual(stat.S_IMODE(self.outbox.stat().st_mode), 0o600)
+
+    def test_removal_waits_for_confirmed_check_and_never_retries(self):
+        self.enable()
+        removal_responses = [
+            (200, {"ok": False, "error": "no_reaction"}),
+            (200, {"ok": False, "error": "missing_scope"}),
+            (429, {}),
+        ]
+        for n, removal_response in enumerate(removal_responses, start=1):
+            with self.subTest(removal_response=removal_response):
+                self.calls.clear()
+                self.behaviors = {
+                    2: (503, {}),
+                    3: (200, {"ok": False, "error": "already_reacted"}),
+                    4: removal_response,
+                }
+                self.message(n)
+                self.command("post", "reply", str(n), body="Answered", success=False)
+                self.assertEqual([path for path, _, _ in self.calls],
+                                 ["/api/chat.postMessage", "/api/reactions.add"])
+                self.elapse_backoff()
+                result = self.command("drain")
+                self.assertEqual(result.stderr, "")
+                self.assertEqual(list(self.spool.iterdir()), [])
+                self.command("drain")
+                self.assertEqual([path for path, _, _ in self.calls], [
+                    "/api/chat.postMessage", "/api/reactions.add",
+                    "/api/reactions.add", "/api/reactions.remove",
+                ])
+                self.assertEqual(self.command("status").stdout, "")
+
+    def test_confirmed_check_cancels_a_queued_eyes_add(self):
+        self.enable()
+        self.message()
+        self.behaviors[1] = (503, {})
+        self.command("react", "1", "eyes", success=False)
+        self.assertEqual(len(list(self.spool.iterdir())), 1)
+        self.command("post", "reply", "1", body="Answered")
+        self.assertEqual(list(self.spool.iterdir()), [])
+        self.command("drain")
+        self.assertEqual([path for path, _, _ in self.calls], [
+            "/api/reactions.add", "/api/chat.postMessage",
+            "/api/reactions.add", "/api/reactions.remove",
+        ])
+        self.assertEqual([r["name"] for r in self.reactions()],
+                         ["eyes", "white_check_mark"])
+        self.assertEqual(self.calls[-1][1],
+                         {"channel": "DTEST", "timestamp": "1000.000001", "name": "eyes"})
+
+    def test_reply_covers_other_messages_and_retries_only_unconfirmed_checks(self):
+        self.enable()
+        self.message(thread_ts="999.000001")
+        self.message(2, thread_ts="999.000002")
+        self.message(3)
+        self.behaviors.update({1: (503, {}), 6: (429, {}), 7: (503, {})})
+        self.command("react", "2", "eyes", success=False)
+        result = self.command("post", "reply", "1", "--covers", "2,3,2,1",
+                              body="Answered all three", success=False)
+        self.assertIn("http_503; queued for retry", result.stderr)
+        self.elapse_backoff()
+        self.command("drain")
+        self.command("drain")
+        post, = self.posts()
+        self.assertEqual(post["thread_ts"], "999.000001")
+        self.assertEqual(post["text"], "Answered all three")
+        self.assertEqual(
+            [(path.rsplit(".", 1)[-1], payload["name"], payload["timestamp"])
+             for path, payload, _ in self.calls if path.startswith("/api/reactions.")],
+            [
+                ("add", "eyes", "1000.000002"),
+                ("add", "white_check_mark", "1000.000001"),
+                ("remove", "eyes", "1000.000001"),
+                ("add", "white_check_mark", "1000.000002"),
+                ("remove", "eyes", "1000.000002"),
+                ("add", "white_check_mark", "1000.000003"),
+                ("add", "white_check_mark", "1000.000003"),
+                ("remove", "eyes", "1000.000003"),
+            ],
+        )
+        self.assertEqual(list(self.spool.iterdir()), [])
+
+    def test_invalid_covered_messages_are_refused_before_posting(self):
+        self.enable()
+        self.message()
+        self.message(2, state="refused")
+        self.message(3, generation=0)
+        self.message(4, user="UOTHER")
+        self.message(5, channel="DOTHER")
+        self.message(7, state="saved")
+        for primary, covers in (("1", "2"), ("1", "3"), ("1", "4"), ("1", "5"),
+                                ("1", "6"), ("1", "7"), ("7", "1"), ("1", "1,"),
+                                ("2", "1")):
+            with self.subTest(primary=primary, covers=covers):
+                self.command("post", "reply", primary, "--covers", covers,
+                             body="Do not post", success=False)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(list(self.spool.iterdir()), [])
+
+    def test_truncated_api_response_is_queued_not_crashed(self):
+        self.enable()
+        self.message()
+        self.behaviors[1] = (200, TRUNCATED)
+        result = self.command("post", "reply", "1", body="Answered", success=False)
+        self.assertEqual(result.stderr,
+                         "fm-slack-post: unconfirmed_response; queued for retry\n")
+        self.elapse_backoff()
+        self.command("drain")
+        self.assertEqual([p["text"] for p in self.posts()[1:]], ["Answered"])
+        self.assertEqual([r["name"] for r in self.reactions()], ["white_check_mark"])
+        self.assertEqual(list(self.spool.iterdir()), [])
 
     def test_refused_reply_and_duplicate_eyes(self):
         self.enable()
@@ -165,6 +286,7 @@ class PostingTest(unittest.TestCase):
         self.command("post", "reply", "1", body="No Firstmate session is running. Send it again.")
         self.command("react", "1", "warning")
         self.assertEqual([r["name"] for r in self.reactions()], ["eyes", "warning"])
+        self.assertEqual(len(self.calls), 3)
         self.assertEqual(self.posts()[0]["thread_ts"], "1000.000001")
         self.assertEqual(list(self.spool.iterdir()), [])
 

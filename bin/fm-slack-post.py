@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Firstmate's outbound Slack helper, dispatched by bin/fm-slack.sh.
 
-post reply <n> | post update task:<id>|decision:<id> [--from <n>]
+post reply <n> [--covers <m>[,<k>...]] | post update task:<id>|decision:<id> [--from <n>]
     Read Markdown on stdin and persist a job before contacting the paired DM.
     Replies stay in the saved message's parent thread. A task or decision
     starts a thread if unbound and remembers its root. --from binds a new
@@ -9,7 +9,8 @@ post reply <n> | post update task:<id>|decision:<id> [--from <n>]
 react <n> eyes|check|warning
     React to the original message, not its parent. A successful reply adds
     check after its last part except for a refused record, for which the
-    listener requests warning.
+    listener requests warning. A confirmed check clears the bot's eyes
+    reaction on a best-effort basis.
 mirror on|off
     Copy subsequent completed terminal turns from the host dialog mirror.
 drain
@@ -34,7 +35,9 @@ synthetic bot credential.
 """
 
 import argparse
+from contextlib import suppress
 import fcntl
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -189,6 +192,14 @@ class Slack:
                 job["reaction"] = args.reaction
             elif state != "refused":
                 job["reaction"] = "check"
+            if args.covers:
+                timestamps = {ts: None}
+                for number in dict.fromkeys([args.message, *args.covers]):
+                    covered_state, covered_ts, _ = self.message(number, generation, pairing)
+                    if covered_state != "read":
+                        raise Refusal("a covered Slack message must be collected with read first")
+                    timestamps[covered_ts] = None
+                job["covered_ts"] = list(timestamps)[1:]
         if args.origin is not None and args.target not in read_json(self.threads, {}):
             state, _, parent = self.message(args.origin, job["generation"], pairing)
             if state != "read":
@@ -239,7 +250,7 @@ class Slack:
                 result = json.load(response)
         except HTTPError as error:
             raise DeliveryError(f"http_{error.code}", retry_delay(error.headers)) from None
-        except (URLError, OSError, ValueError):
+        except (URLError, HTTPException, OSError, ValueError):
             raise DeliveryError("unconfirmed_response") from None
         if not isinstance(result, dict):
             raise DeliveryError("invalid_response")
@@ -298,11 +309,38 @@ class Slack:
             job["sent"] += 1
             job["attempts"] = 0
             replace_json(path, job)
-        if job["reaction"]:
-            payload = {"channel": job["channel"], "timestamp": job["reaction_ts"],
-                       "name": REACTIONS[job["reaction"]]}
+        reaction = job["reaction"]
+        if not reaction:
+            path.unlink()
+            return
+        timestamps = [job["reaction_ts"], *job.get("covered_ts", [])]
+        reacted = job.get("reacted", 0)
+        for index, timestamp in enumerate(timestamps[reacted:], start=reacted + 1):
+            payload = {"channel": job["channel"], "timestamp": timestamp, "name": REACTIONS[reaction]}
             self.attempt("reaction", payload, job, parent)
-        path.unlink()
+            if reaction == "check":
+                self.cancel_queued_eyes(job, timestamp)
+            if index == len(timestamps):
+                path.unlink()
+            else:
+                job["reacted"] = index
+                job["attempts"] = 0
+                replace_json(path, job)
+            if reaction == "check":
+                # Advance the job before best-effort cleanup so only unconfirmed checks are retried.
+                with suppress(DeliveryError, Refusal, OSError, ValueError):
+                    self.api("reactions.remove", {**payload, "name": REACTIONS["eyes"]}, job)
+
+    def cancel_queued_eyes(self, job, timestamp):
+        # Drop deferred adds so they cannot restore eyes after the check.
+        for queued in self.pending.glob("*.json"):
+            with suppress(OSError, ValueError):
+                waiting = read_json(queued, {})
+                if (isinstance(waiting, dict) and waiting.get("reaction") == "eyes"
+                        and waiting.get("channel") == job["channel"]
+                        and waiting.get("generation") == job["generation"]
+                        and waiting.get("reaction_ts") == timestamp):
+                    queued.unlink(missing_ok=True)
 
     def mirror_entries(self):
         # The host atomically replaces this file. Consume one snapshot and keep
@@ -400,7 +438,9 @@ class Slack:
         except Refusal as error:
             failed = error
         for path in sorted(self.pending.glob("*.json")):
-            job = read_json(path)
+            job = read_json(path, {})
+            if not job:
+                continue
             if (job["generation"] != generation or job["channel"] != pairing["SLACK_DM_CHANNEL_ID"]
                     or (job.get("mirror") and job["mirror"] != read_json(self.mirror, {}).get("id"))):
                 path.unlink()
@@ -443,12 +483,18 @@ def message_number(value):
     return int(value)
 
 
+def message_numbers(value):
+    return [message_number(part) for part in value.split(",")]
+
+
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    parser.set_defaults(message=None, origin=None)
+    parser.set_defaults(message=None, origin=None, covers=[])
     commands = parser.add_subparsers(dest="command", required=True)
     post = commands.add_parser("post").add_subparsers(dest="kind", required=True)
-    post.add_parser("reply").add_argument("message", type=message_number)
+    reply = post.add_parser("reply")
+    reply.add_argument("message", type=message_number)
+    reply.add_argument("--covers", type=message_numbers, metavar="M[,K...]")
     update = post.add_parser("update")
     update.add_argument("target")
     update.add_argument("--from", dest="origin", type=message_number)
