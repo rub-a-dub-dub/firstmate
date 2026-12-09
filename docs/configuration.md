@@ -3306,6 +3306,9 @@ A turn refused for the sleep window, or refused when the collecting session read
 Refusal covers messages sent while the Mac was asleep or the listener was offline; a turn the owner sent while the Mac was awake that has already reached a session's queue is a live instruction and runs when that session next pauses, exactly like a terminal message typed before the lid closed.
 The bot marks an owner DM it collects with 👀, and adds ✅ to that same message after a successful reply.
 A confirmed ✅ then makes one best-effort attempt to remove the bot's own 👀 from that message, and drops a 👀 still queued for retry there, so no later retry can re-add it after the ✅.
+When one answer covers several owner messages, use `bin/fm-slack.sh post reply <n> --covers <m>[,<k>...]` with their saved message numbers.
+The reply stays in the thread of `<n>` and the same reaction swap applies to each listed message once all reply text has posted.
+Each listed message must belong to the active pairing and enable generation and be eligible for a reply.
 Enable also needs the listener's pinned requirement list at `bin/fm-slack-requirements.txt`, and refuses without it.
 It creates or refreshes the private `state/slack/venv` and installs that list into it, before publishing the new generation and the marker or arming the listener, and it changes no Python package outside that venv.
 A venv missing its own interpreter or `pip` — an interrupted creation, or an interpreter the Mac has since moved — is rebuilt from scratch instead of reused, so repeating the attended enable is the whole repair.

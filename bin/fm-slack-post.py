@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Firstmate's outbound Slack helper, dispatched by bin/fm-slack.sh.
 
-post reply <n> | post update task:<id>|decision:<id> [--from <n>]
+post reply <n> [--covers <m>[,<k>...]] | post update task:<id>|decision:<id> [--from <n>]
     Read Markdown on stdin and persist a job before contacting the paired DM.
     Replies stay in the saved message's parent thread. A task or decision
     starts a thread if unbound and remembers its root. --from binds a new
@@ -192,6 +192,16 @@ class Slack:
                 job["reaction"] = args.reaction
             elif state != "refused":
                 job["reaction"] = "check"
+            if args.covers:
+                if state == "refused":
+                    raise Refusal("a reply covering multiple messages cannot include a refused message")
+                timestamps = {ts: None}
+                for number in dict.fromkeys(args.covers):
+                    covered_state, covered_ts, _ = self.message(number, generation, pairing)
+                    if covered_state == "refused":
+                        raise Refusal("a reply covering multiple messages cannot include a refused message")
+                    timestamps[covered_ts] = None
+                job["covered_ts"] = list(timestamps)[1:]
         if args.origin is not None and args.target not in read_json(self.threads, {}):
             state, _, parent = self.message(args.origin, job["generation"], pairing)
             if state != "read":
@@ -301,22 +311,38 @@ class Slack:
             job["sent"] += 1
             job["attempts"] = 0
             replace_json(path, job)
-        if job["reaction"]:
-            payload = {"channel": job["channel"], "timestamp": job["reaction_ts"],
-                       "name": REACTIONS[job["reaction"]]}
+        reaction = job["reaction"]
+        if not reaction:
+            path.unlink()
+            return
+        timestamps = [job["reaction_ts"], *job.get("covered_ts", [])]
+        reacted = job.get("reacted", 0)
+        for index, timestamp in enumerate(timestamps[reacted:], start=reacted + 1):
+            payload = {"channel": job["channel"], "timestamp": timestamp, "name": REACTIONS[reaction]}
             self.attempt("reaction", payload, job, parent)
-        path.unlink()
-        if job["reaction"] == "check":
-            # Finish the queued job before cleanup so removal cannot cause a retry,
-            # and drop a deferred eyes add that would re-react after this check.
+            if reaction == "check":
+                self.cancel_queued_eyes(job, timestamp)
+            if index == len(timestamps):
+                path.unlink()
+            else:
+                job["reacted"] = index
+                job["attempts"] = 0
+                replace_json(path, job)
+            if reaction == "check":
+                # Advance the job before best-effort cleanup so only unconfirmed checks are retried.
+                with suppress(DeliveryError, Refusal, OSError, ValueError):
+                    self.api("reactions.remove", {**payload, "name": REACTIONS["eyes"]}, job)
+
+    def cancel_queued_eyes(self, job, timestamp):
+        # Drop deferred adds so they cannot restore eyes after the check.
+        for queued in self.pending.glob("*.json"):
             with suppress(OSError, ValueError):
-                for queued in self.pending.glob("*.json"):
-                    waiting = read_json(queued, {})
-                    if (waiting.get("reaction") == "eyes"
-                            and waiting.get("reaction_ts") == job["reaction_ts"]):
-                        queued.unlink(missing_ok=True)
-            with suppress(DeliveryError, Refusal, OSError, ValueError):
-                self.api("reactions.remove", {**payload, "name": REACTIONS["eyes"]}, job)
+                waiting = read_json(queued, {})
+                if (isinstance(waiting, dict) and waiting.get("reaction") == "eyes"
+                        and waiting.get("channel") == job["channel"]
+                        and waiting.get("generation") == job["generation"]
+                        and waiting.get("reaction_ts") == timestamp):
+                    queued.unlink(missing_ok=True)
 
     def mirror_entries(self):
         # The host atomically replaces this file. Consume one snapshot and keep
@@ -459,12 +485,18 @@ def message_number(value):
     return int(value)
 
 
+def message_numbers(value):
+    return [message_number(part) for part in value.split(",")]
+
+
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    parser.set_defaults(message=None, origin=None)
+    parser.set_defaults(message=None, origin=None, covers=[])
     commands = parser.add_subparsers(dest="command", required=True)
     post = commands.add_parser("post").add_subparsers(dest="kind", required=True)
-    post.add_parser("reply").add_argument("message", type=message_number)
+    reply = post.add_parser("reply")
+    reply.add_argument("message", type=message_number)
+    reply.add_argument("--covers", type=message_numbers, action="extend", metavar="M[,K...]")
     update = post.add_parser("update")
     update.add_argument("target")
     update.add_argument("--from", dest="origin", type=message_number)

@@ -20,7 +20,7 @@ usage() {
   cat <<'EOF'
 Usage: fm-slack.sh enable|disable|pair|status
        fm-slack.sh read <n>
-       fm-slack.sh post reply <n>
+       fm-slack.sh post reply <n> [--covers <m>[,<k>...]]
        fm-slack.sh post update task:<id>|decision:<id> [--from <n>]
        fm-slack.sh react <n> eyes|check|warning
        fm-slack.sh mirror on|off

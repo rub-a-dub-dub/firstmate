@@ -216,6 +216,53 @@ class PostingTest(unittest.TestCase):
         self.assertEqual(self.calls[-1][1],
                          {"channel": "DTEST", "timestamp": "1000.000001", "name": "eyes"})
 
+    def test_reply_covers_other_messages_and_retries_only_unconfirmed_checks(self):
+        self.enable()
+        self.message(thread_ts="999.000001")
+        self.message(2, thread_ts="999.000002")
+        self.message(3)
+        self.behaviors.update({1: (503, {}), 6: (429, {}), 7: (503, {})})
+        self.command("react", "2", "eyes", success=False)
+        result = self.command("post", "reply", "1", "--covers", "2,3,2,1",
+                              body="Answered all three", success=False)
+        self.assertIn("http_503; queued for retry", result.stderr)
+        self.elapse_backoff()
+        self.command("drain")
+        self.command("drain")
+        post, = self.posts()
+        self.assertEqual(post["thread_ts"], "999.000001")
+        self.assertEqual(post["text"], "Answered all three")
+        self.assertEqual(
+            [(path.rsplit(".", 1)[-1], payload["name"], payload["timestamp"])
+             for path, payload, _ in self.calls if path.startswith("/api/reactions.")],
+            [
+                ("add", "eyes", "1000.000002"),
+                ("add", "white_check_mark", "1000.000001"),
+                ("remove", "eyes", "1000.000001"),
+                ("add", "white_check_mark", "1000.000002"),
+                ("remove", "eyes", "1000.000002"),
+                ("add", "white_check_mark", "1000.000003"),
+                ("add", "white_check_mark", "1000.000003"),
+                ("remove", "eyes", "1000.000003"),
+            ],
+        )
+        self.assertEqual(list(self.spool.iterdir()), [])
+
+    def test_invalid_covered_messages_are_refused_before_posting(self):
+        self.enable()
+        self.message()
+        self.message(2, state="refused")
+        self.message(3, generation=0)
+        self.message(4, user="UOTHER")
+        self.message(5, channel="DOTHER")
+        for primary, covers in (("1", "2"), ("1", "3"), ("1", "4"), ("1", "5"),
+                                ("1", "6"), ("1", "1,"), ("2", "1")):
+            with self.subTest(primary=primary, covers=covers):
+                self.command("post", "reply", primary, "--covers", covers,
+                             body="Do not post", success=False)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(list(self.spool.iterdir()), [])
+
     def test_truncated_api_response_is_queued_not_crashed(self):
         self.enable()
         self.message()
