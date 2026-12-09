@@ -3326,11 +3326,13 @@ The pairing and Keychain items stay available for the next attended enable.
 
 `bin/fm-slack.sh status` reports the switch and the listener separately, so a disable whose retirement failed still shows the listener as running.
 The listener owns `state/slack/status.json` alone and publishes it by atomic replacement, writing a temporary file in `state/slack` and renaming that over the record, so a reader never sees a truncated or half-written one.
-The record carries two JSON integers — `pid`, its own process ID, and `heartbeat_at`, its last heartbeat in whole Unix seconds, refreshed at least every 30 seconds — and the JSON boolean `connected` for its Socket Mode connection.
+The record carries two JSON integers — `pid`, its own process ID, and `heartbeat_at`, its last heartbeat in whole Unix seconds, refreshed at least every 30 seconds — and the JSON booleans `connected` for its Socket Mode connection and `retention_swept` for whether its last hourly cleanup ran.
 The switch never writes or removes that file.
 Status reports the listener as running only while that heartbeat is under 60 seconds old and the recorded process is alive, and otherwise as not running with the last heartbeat it saw.
 A running listener reads as `running, connected` while `connected` is true and as `running, reconnecting` otherwise, so a process that is up with its socket down is not mistaken for live Slack intake.
 A record that is unreadable, omits either integer, or spells either one as a fraction or a string reads as not running.
+Status adds a `retention:` line whenever a cleanup could not run: one for the listener's last hourly cleanup when `retention_swept` is false, and one for the last `enable` or `disable` cleanup, which the switch records for status alone in `state/slack/sweep.json`.
+A cleanup that fails never blocks the switch or the listener; the records and images it would have removed wait for the next cleanup.
 Once `bin/fm-slack-post.py` is installed, status also runs its `status` entry, which stays quiet while posting and the Bearings canvas are clear and otherwise reports the recorded posting failure, the current canvas failure, or both.
 That entry exits 0 whenever it ran, whether it printed a failure or stayed quiet, so any nonzero exit means the helper itself is broken.
 That entry is an addition and never invalidates the lines above it: if it cannot be reached, does not return, or exits nonzero, status reports `posting: status unavailable` and still succeeds.
