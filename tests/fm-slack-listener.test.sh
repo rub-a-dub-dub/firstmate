@@ -1025,15 +1025,15 @@ async def status_heartbeat():
     task = asyncio.create_task(bridge.run(Reconnecting(sockets), SocketFailure))
     await until(lambda: inbox.status_path.exists() and status()["connected"] is True)
     live = status()
-    assert set(live) == {"pid", "heartbeat_at", "connected"}, live
-    assert live["pid"] == os.getpid()
+    assert set(live) == {"pid", "heartbeat_at", "connected", "retention_swept"}, live
+    assert live["pid"] == os.getpid() and live["retention_swept"] is True
     assert type(live["heartbeat_at"]) is int and abs(live["heartbeat_at"] - time.time()) < 5
     # A quiet connection still beats: no frame is sent while this waits.
     await until(lambda: status()["heartbeat_at"] > live["heartbeat_at"])
     await socket.frames.put({"type": "disconnect"})
     await until(lambda: status()["connected"] is False)
     offline = status()
-    assert set(offline) == {"pid", "heartbeat_at", "connected"}, offline
+    assert set(offline) == {"pid", "heartbeat_at", "connected", "retention_swept"}, offline
     await until(lambda: status()["heartbeat_at"] > offline["heartbeat_at"])
     assert status()["connected"] is False
     inbox.marker.unlink()
@@ -1075,7 +1075,8 @@ async def offline_retention():
     shared_image = file(inbox.images, "FRETAINED.png")
     orphan = file(inbox.images, "FORPHAN.png")
     partial = file(inbox.images, ".FPARTIAL.png.9zq1")
-    staging = file(inbox.images, ".FSTAGING.png.a4k7", recent)
+    staging = file(inbox.images, ".FSTAGING.png.a4k7", timestamp)
+    unrelated = file(inbox.images, "notes.txt")
     read_n, read = seed("handled", collect=True, attachment=image)
     inbox.mark(read_n, "waked")
     _, refused = seed("refused", reason="unsupported")
@@ -1083,6 +1084,13 @@ async def offline_retention():
     unread_n, unread = seed("unread", attachment=unread_image)
     inbox.mark(unread_n, "waked")
     pending_n, pending = seed("pending", reason="offline-unreported")
+    stale_image = file(inbox.images, "FSTALEGEN.png")
+    stale_n, stale = seed("stale-generation", attachment=stale_image)
+    inbox.mark(stale_n, "waked")
+    buried = json.loads(stale.read_text())
+    buried["generation"] = enable[0] - 1
+    stale.write_text(json.dumps(buried))
+    age(stale, old)
     outside = home / "outside-images"
     outside.mkdir(0o700)
     outside_image = file(outside, "FOUTSIDE.png")
@@ -1132,6 +1140,9 @@ async def offline_retention():
             assert recent_image.exists() and recent_read.exists() and shared_image.exists()
             assert not partial.exists(), "a killed download leaves no image bytes behind"
             assert staging.exists(), "an in-flight download keeps its staged bytes"
+            assert unrelated.exists(), "the sweep only unlinks the images it downloaded"
+            assert not stale.exists(), "a saved record from a dead generation expires"
+            assert not stale_image.exists() and not inbox.marked(stale_n, "waked")
             assert old_link.is_symlink() and outside_image.exists()
             assert pending.exists() and inbox.marked(pending_n, "unreported")
             assert unread.exists() and unread_image.exists() and inbox.marked(unread_n, "waked")
@@ -1150,6 +1161,26 @@ async def offline_retention():
             record_link.unlink()
 
 asyncio.run(offline_retention())
+
+# Retention cannot depend on a live listener: the switch runs the same sweep,
+# so data does not outlive a bridge that is switched off.
+def switched_off_retention():
+    old = time.time() - 30 * 86400 - 60
+    fields = pairing.message(message("after disable"), "Evafterdisable")[0]
+    left_image = inbox.images / "FLEFTOVER.png"
+    left_image.write_bytes(image_bytes)
+    fields["attachment_notices"] = [f"[Slack image: {left_image}]"]
+    record = inbox.save(fields, inbox.enabled(), None)
+    path = inbox.messages / f"{record['n']}.json"
+    for target in (path, left_image):
+        os.utime(target, (old, old))
+    inbox.marker.unlink()
+    assert inbox.enabled() is None
+    assert run(listener, "sweep").returncode == 0
+    assert not path.exists(), "a switched-off bridge does not keep saved DMs forever"
+    assert not left_image.exists(), "a switched-off bridge does not keep images forever"
+
+switched_off_retention()
 
 class StatusWriter:
     """An inbox whose first `allowed` status writes land, the next `failing` fail."""

@@ -308,6 +308,7 @@ class Bridge:
         self.switch_lock = self.state / "switch.lock"
         self.pair_lock = self.state / "pair.lock"
         self.listener = BIN / "fm-procevent-slack.sh"
+        self.sweeper = BIN / "fm-slack-listen.py"
         self.poster = BIN / "fm-slack-post.py"
         self.requirements = BIN / "fm-slack-requirements.txt"
         self.venv = self.state / "venv"
@@ -325,6 +326,18 @@ class Bridge:
             raise Refused(f"could not {verb} the Slack listener") from None
         if result.returncode:
             raise Refused(f"could not {verb} the Slack listener")
+
+    def sweep(self):
+        # Retention must not depend on a live listener, so each switch runs the
+        # same bounded sweep. A failure here never blocks the switch.
+        if not self.sweeper.is_file():
+            return
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            subprocess.run(
+                [sys.executable, "-I", str(self.sweeper), "sweep"], stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=30, check=False,
+            )
 
     def venv_python(self):
         # A rebuild clears this path, so it may only ever be the managed directory.
@@ -428,13 +441,17 @@ class Bridge:
                 except Refused:
                     raise Refused("bridge disabled after an arm failure; listener retirement was not confirmed") from error
                 raise
+            self.sweep()
         print("slack bridge: enabled")
 
     def disable(self):
         with control_lock(self.switch_lock, wait=True):
             self.marker.unlink(missing_ok=True)
-            if self.config.exists():
-                self.listener_command("retire")
+            try:
+                if self.config.exists():
+                    self.listener_command("retire")
+            finally:
+                self.sweep()
         print("slack bridge: disabled")
 
     def status(self):
@@ -456,6 +473,8 @@ class Bridge:
         else:
             seen = f"{heartbeat} Unix seconds" if heartbeat is not None else "never"
             print(f"listener: not running (last seen {seen})")
+        if status.get("retention_swept") is False:
+            print("retention: the 30-day sweep could not run; saved DMs and images are not expiring")
         if self.poster.is_file():
             sys.stdout.flush()
             try:

@@ -10,7 +10,9 @@ it; no path here installs anything.
 All sends and reactions go through fm-slack.sh. Slack text and credentials
 never appear in a wake, the process-event output, or a process argument.
 Owner images are best-effort during delivery and stored in state/slack/images.
-The heartbeat expires handled records and unreferenced images after 30 days.
+The heartbeat expires handled records and unreferenced images after 30
+days; the enable and disable switch runs the same sweep so retention does
+not depend on a live listener.
 """
 
 import asyncio
@@ -256,6 +258,14 @@ def image_destination(file, directory):
     return directory / f"{file_id}.{suffix}"
 
 
+def downloaded_image(name):
+    # download_image stages bytes as ".<published name>.<random>" and publishes
+    # them under the published name. Nothing else writes this directory.
+    published = name[1:].rsplit(".", 1)[0] if name.startswith(".") else name
+    file_id, suffix = os.path.splitext(published)
+    return bool(FILE_ID.fullmatch(file_id)) and suffix[1:] in IMAGE_EXTENSIONS.values()
+
+
 def slack_file_url(url):
     if not isinstance(url, str) or re.search(r"[\x00-\x20\x7f\\]", url):
         return False
@@ -339,6 +349,9 @@ class Inbox:
             yield self.get(number)
 
     def expire(self, cutoff):
+        # A saved record can only ever be collected by the generation that
+        # admitted it, so any other generation's saved records are expirable.
+        live = self.enabled()
         # Anchor every cleanup operation below state to open directories. A
         # redirected directory or entry must never send cleanup outside them.
         with (directory_tree_fd(self.root.parent) as state,
@@ -348,13 +361,13 @@ class Inbox:
             for directory in (root, messages, marks):
                 require_private_directory(os.fstat(directory))
             fcntl.flock(messages, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            keep_images = self.expire_records(messages, marks, cutoff)
+            keep_images = self.expire_records(messages, marks, cutoff, live[0] if live else None)
             # Corrupt records can hide attachment references. Still expire
             # handled records we could validate, but keep images on this pass.
             if keep_images is not None:
                 self.expire_images(root, keep_images, cutoff)
 
-    def expire_records(self, messages, marks, cutoff):
+    def expire_records(self, messages, marks, cutoff, live):
         keep_images = set()
         valid = True
         prefix = f"{IMAGE_NOTICE}{self.images}/"
@@ -376,7 +389,9 @@ class Inbox:
                 if not isinstance(record, dict) or record.get("n") != int(number):
                     valid = False
                     continue
-                if (metadata.st_mtime < cutoff and record.get("state") in ("read", "refused")
+                handled = (record.get("state") in ("read", "refused")
+                           or (record.get("state") == "saved" and record.get("generation") != live))
+                if (metadata.st_mtime < cutoff and handled
                         and entry_stat(marks, f"{number}.unreported") is None):
                     os.unlink(entry.name, dir_fd=messages)
                     waked = f"{number}.waked"
@@ -399,7 +414,7 @@ class Inbox:
             fcntl.flock(images, fcntl.LOCK_EX | fcntl.LOCK_NB)
             with os.scandir(images) as entries:
                 for entry in entries:
-                    if entry.name in keep_images:
+                    if entry.name in keep_images or not downloaded_image(entry.name):
                         continue
                     metadata = entry.stat(follow_symlinks=False)
                     if stat.S_ISREG(metadata.st_mode) and metadata.st_mtime < cutoff:
@@ -504,9 +519,10 @@ class Inbox:
                 record["text"] = message_text(record["text"], notices)
             return record
 
-    def status(self, *, connected):
+    def status(self, *, connected, swept=True):
         write_json(self.status_path,
-                   {"pid": os.getpid(), "heartbeat_at": int(now()), "connected": connected})
+                   {"pid": os.getpid(), "heartbeat_at": int(now()), "connected": connected,
+                    "retention_swept": swept})
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -688,6 +704,7 @@ class Bridge:
         self.clock = clock
         self.beat = beat
         self.connected = False
+        self.swept = True
         self.pulse = None
         # The refusal fence belongs to this process, not to one socket: a
         # routine reconnect must not turn a live DM into an unrun one.
@@ -719,7 +736,7 @@ class Bridge:
 
     def publish(self, *, connected):
         self.connected = connected
-        self.inbox.status(connected=connected)
+        self.inbox.status(connected=connected, swept=self.swept)
 
     async def heartbeat(self):
         # A listener that cannot publish its liveness must stop admitting
@@ -729,7 +746,7 @@ class Bridge:
         while True:
             await asyncio.sleep(self.beat)
             try:
-                self.inbox.status(connected=self.connected)
+                self.inbox.status(connected=self.connected, swept=self.swept)
             except OSError:
                 failures += 1
                 if failures >= MISSED_BEATS:
@@ -739,8 +756,18 @@ class Bridge:
             tick = time.monotonic()
             if tick >= next_sweep and self.enabled():
                 next_sweep = tick + RETENTION_SWEEP_INTERVAL
-                with suppress(OSError, Refused):
+                # A sweep that cannot run is reported through status rather
+                # than left to keep expired DMs silently.
+                try:
                     self.inbox.expire(time.time() - LOCAL_RETENTION)
+                except (OSError, Refused):
+                    swept = False
+                else:
+                    swept = True
+                if swept != self.swept:
+                    self.swept = swept
+                    with suppress(OSError):
+                        self.inbox.status(connected=self.connected, swept=swept)
 
     def save(self, message, reason=None):
         if (message["slack_event_id"] in self.event_ids
@@ -1142,6 +1169,9 @@ def main(argv):
         return 0
     if len(argv) == 2 and argv[0] == "can-wake" and NUMBER.fullmatch(argv[1]):
         return 0 if inbox.can_wake(argv[1]) else 1
+    if argv == ["sweep"]:
+        inbox.expire(time.time() - LOCAL_RETENTION)
+        return 0
     if argv in (["source-id"], ["source-id", "--enabled"]):
         if len(argv) == 2 and not inbox.enabled():
             raise Refused("Slack is switched off.")
@@ -1161,7 +1191,7 @@ def main(argv):
         slack = Slack(keychain("app-token", "xapp-"), keychain("bot-token", "xoxb-"))
         asyncio.run(listen(Bridge(inbox, pairing, enable, slack), connect, socket_error))
         return 75
-    raise Refused("Usage: fm-slack-listen.py read <n> | --help")
+    raise Refused("Usage: fm-slack-listen.py read <n> | sweep | --help")
 
 
 if __name__ == "__main__":
