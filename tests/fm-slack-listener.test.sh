@@ -1078,6 +1078,13 @@ async def offline_retention():
     partial = file(inbox.images, ".FPARTIAL.png.9zq1")
     staging = file(inbox.images, ".FSTAGING.png.a4k7", timestamp)
     unrelated = file(inbox.images, "notes.txt")
+    def unreadable(number, when):
+        path = inbox.messages / f"{number}.json"
+        path.write_text("{not json")
+        return age(path, when)
+
+    corrupt_image = file(inbox.images, "FCORRUPT.png")
+    young_image = file(inbox.images, "FYOUNG.png", recent)
     read_n, read = seed("handled", collect=True, attachment=image)
     inbox.mark(read_n, "waked")
     _, refused = seed("refused", reason="unsupported")
@@ -1113,6 +1120,8 @@ async def offline_retention():
     quiet = SimulatedSlack()
     quiet.open = opener
     bridge = api["Bridge"](inbox, pairing, enable, quiet, call, beat=.02)
+    corrupt = unreadable(424242, old)
+    young = unreadable(424243, recent)
     outside_record = outside / "record.json"
     outside_record.write_bytes(read.read_bytes())
     record_link = inbox.messages / "99999.json"
@@ -1144,6 +1153,9 @@ async def offline_retention():
             assert not partial.exists(), "a killed download leaves no image bytes behind"
             assert staging.exists(), "an in-flight download keeps its staged bytes"
             assert unrelated.exists(), "the sweep only unlinks the images it downloaded"
+            assert not corrupt.exists(), "an unreadable record expires on age alone"
+            assert not corrupt_image.exists(), "an unreadable record holds no image back"
+            assert young.exists() and young_image.exists(), "an unreadable record is not deleted early"
             assert not stale.exists(), "a saved record from a dead generation expires"
             assert not stale_image.exists() and not inbox.marked(stale_n, "waked")
             assert old_link.is_symlink() and outside_image.exists()
@@ -1164,6 +1176,7 @@ async def offline_retention():
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
             record_link.unlink()
+            young.unlink()
 
 asyncio.run(offline_retention())
 
@@ -1186,6 +1199,29 @@ def switched_off_retention():
     assert not left_image.exists(), "a switched-off bridge does not keep images forever"
 
 switched_off_retention()
+
+# The switch records a nonzero sweep as a retention failure, so the verb must
+# keep that exit for a sweep that genuinely could not run.
+def benign_sweep_exits():
+    held = os.open(inbox.messages, os.O_RDONLY | os.O_DIRECTORY)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    try:
+        assert run(listener, "sweep").returncode == 0, "contention is not a failed sweep"
+    finally:
+        os.close(held)
+    parked = inbox.root / "inbox-parked"
+    inbox.messages.rename(parked)
+    try:
+        assert run(listener, "sweep").returncode == 0, "nothing prepared is not a failed sweep"
+    finally:
+        parked.rename(inbox.messages)
+    inbox.root.chmod(0o707)
+    try:
+        assert run(listener, "sweep").returncode == 1, "a sweep that cannot run still reports"
+    finally:
+        inbox.root.chmod(0o700)
+
+benign_sweep_exits()
 
 # A lock another holder owns is contention, not a broken sweep: the tick
 # retries on the next beat instead of warning and waiting a whole interval.

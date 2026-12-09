@@ -351,20 +351,17 @@ class Inbox:
                 require_private_directory(os.fstat(directory))
             fcntl.flock(messages, fcntl.LOCK_EX | fcntl.LOCK_NB)
             keep_images = self.expire_records(messages, marks, cutoff, live[0] if live else None)
-            # Corrupt records can hide attachment references. Still expire
-            # handled records we could validate, but keep images on this pass.
-            if keep_images is not None:
-                self.expire_images(root, keep_images, cutoff)
+            self.expire_images(root, keep_images, cutoff)
 
     def expire_records(self, messages, marks, cutoff, live):
         keep_images = set()
-        valid = True
         prefix = f"{IMAGE_NOTICE}{self.images}/"
         with os.scandir(messages) as entries:
             for entry in entries:
                 number, suffix = os.path.splitext(entry.name)
                 if suffix != ".json" or not NUMBER.fullmatch(number) or not entry.is_file(follow_symlinks=False):
                     continue
+                record = metadata = None
                 try:
                     fd = os.open(entry.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=messages)
                     with os.fdopen(fd, encoding="utf-8") as handle:
@@ -373,14 +370,19 @@ class Inbox:
                             continue
                         record = json.load(handle)
                 except (OSError, ValueError):
-                    valid = False
+                    metadata = entry_stat(messages, entry.name)
+                notices = record.get("attachment_notices", []) if isinstance(record, dict) else None
+                # A record the sweep cannot read can never be collected either,
+                # so it expires on age alone and holds no image back.
+                if (isinstance(record, dict) and record.get("n") == int(number)
+                        and isinstance(notices, list)):
+                    dead = record.get("generation") != live
+                    handled = dead or record.get("state") in ("read", "refused")
+                    owed = not dead and entry_stat(marks, f"{number}.unreported") is not None
+                else:
+                    notices, handled, owed = (), True, False
+                if metadata is None or not stat.S_ISREG(metadata.st_mode):
                     continue
-                if not isinstance(record, dict) or record.get("n") != int(number):
-                    valid = False
-                    continue
-                dead = record.get("generation") != live
-                handled = dead or record.get("state") in ("read", "refused")
-                owed = not dead and entry_stat(marks, f"{number}.unreported") is not None
                 if metadata.st_mtime < cutoff and handled and not owed:
                     os.unlink(entry.name, dir_fd=messages)
                     for name in (f"{number}.waked", f"{number}.unreported"):
@@ -388,13 +390,9 @@ class Inbox:
                         if mark is not None and stat.S_ISREG(mark.st_mode):
                             os.unlink(name, dir_fd=marks)
                     continue
-                notices = record.get("attachment_notices", [])
-                if not isinstance(notices, list):
-                    valid = False
-                    continue
                 keep_images.update(notice[len(prefix):-1] for notice in notices if isinstance(notice, str)
                                    and notice.startswith(prefix) and notice.endswith("]"))
-        return keep_images if valid else None
+        return keep_images
 
     def expire_images(self, root, keep_images, cutoff):
         if entry_stat(root, "images") is None:
@@ -1165,7 +1163,10 @@ def main(argv):
     if len(argv) == 2 and argv[0] == "can-wake" and NUMBER.fullmatch(argv[1]):
         return 0 if inbox.can_wake(argv[1]) else 1
     if argv == ["sweep"]:
-        inbox.expire(time.time() - LOCAL_RETENTION)
+        # Nothing prepared to sweep, and a lock another holder owns, are both
+        # retention working as intended rather than a sweep that failed.
+        with suppress(FileNotFoundError, BlockingIOError):
+            inbox.expire(time.time() - LOCAL_RETENTION)
         return 0
     if argv in (["source-id"], ["source-id", "--enabled"]):
         if len(argv) == 2 and not inbox.enabled():
