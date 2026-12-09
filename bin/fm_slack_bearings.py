@@ -41,8 +41,10 @@ def render(snapshot):
 
     def title(value, fallback, ident):
         value = " ".join((value or "").split())
-        # A row's own id is never a label, but another row's is not its secret.
-        own = [part for part in str(ident or "").split("/") if part]
+        # A row's own id is never a label, but another row's - its home's
+        # included - is not its secret.
+        ident = str(ident or "")
+        own = [part for part in (ident, ident.rpartition("/")[2]) if part]
         if value and value.endswith("…") and any(part.startswith(value[:-1]) for part in own):
             return fallback
         value = PRIVATE_TEXT.sub("[private]", value)

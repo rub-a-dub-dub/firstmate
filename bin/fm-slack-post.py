@@ -763,10 +763,11 @@ def parse_args():
 def main():
     args = parse_args()
     home = Path(os.environ.get("FM_HOME") or Path(__file__).resolve().parent.parent)
+    mate = home / ".fm-secondmate-home"
     bridge = Slack(home)
     os.umask(0o077)
     try:
-        if any(os.path.lexists(home / name) for name in (".fm-secondmate-home", ".fm-secondmate-parent")):
+        if mate.exists() or mate.is_symlink():
             raise Refusal("the Slack bridge is primary-home only")
         if args.command == "status":
             bridge.status()

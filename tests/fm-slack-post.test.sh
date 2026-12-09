@@ -675,10 +675,15 @@ class PostingTest(unittest.TestCase):
         self.enable(canvas=True)
         self.set_snapshot(
             secondmates=[{"id": "billing", "state": "active_child_work"}],
-            in_flight=[{"id": "rework-import", "name": "Fix the billing reconciliation",
+            decisions_open=[{"id": "billing/choose-plan", "key": "choose-plan", "owner": "billing",
+                             "title": "Billing rollout: choose the plan"},
+                            {"id": "billing/nameless", "key": "nameless", "owner": "billing",
+                             "title": "nameless"}],
+            in_flight=[{"id": "billing/rework-import", "name": "Fix the billing reconciliation",
                         "state": "working", "doing": "editing"},
                        {"id": "digest", "name": "Post the slack digest", "state": "working",
                         "doing": "editing"},
+                       {"id": "billing/bare-child", "name": "billing/bare-child", "state": "blocked"},
                        {"id": "bare-id", "name": "bare-id", "state": "paused"}],
             landed=[{"id": "old-export", "what": "Shipped the billing export",
                      "artifact": "-", "owner": "(main)"}],
@@ -686,10 +691,14 @@ class PostingTest(unittest.TestCase):
         self.command("bearings")
         markdown = self.canvas_body()
         self.assertIn("Fix the billing reconciliation · In progress", markdown)
+        self.assertIn(r"Billing rollout\: choose the plan", markdown)
+        self.assertIn("Decision awaiting your input", markdown)
         self.assertIn("Shipped the billing export", markdown)
         self.assertIn("Post the slack · In progress", markdown)
+        self.assertIn("Work item · Blocked", markdown)
         self.assertIn("Work item · Waiting", markdown)
-        self.assertNotIn("bare-id", markdown)
+        for private in ("bare-id", "bare-child", "nameless", "choose-plan", "rework-import"):
+            self.assertNotIn(private, markdown)
 
     def test_debounces_events_and_uses_periodic_backstop_without_rewriting_unchanged(self):
         self.enable(canvas=True)
