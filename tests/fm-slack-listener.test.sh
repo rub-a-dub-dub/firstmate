@@ -1098,6 +1098,12 @@ async def offline_retention():
     unread_n, unread = seed("unread", attachment=unread_image)
     inbox.mark(unread_n, "waked")
     pending_n, pending = seed("pending", reason="offline-unreported")
+    killed_record = inbox.messages / f".{unread_n}.json.9zq1"
+    killed_record.write_text(unread.read_text())
+    age(killed_record, old)
+    staging_record = inbox.messages / ".424244.json.b7m2"
+    staging_record.write_text('{"n":424244')
+    age(staging_record, timestamp)
     stale_image = file(inbox.images, "FSTALEGEN.png")
     stale_n, stale = seed("stale-generation", attachment=stale_image)
     inbox.mark(stale_n, "waked")
@@ -1171,6 +1177,8 @@ async def offline_retention():
             assert not inbox.marked(dead_n, "unreported") and not dead_image.exists()
             assert pending.exists() and inbox.marked(pending_n, "unreported")
             assert unread.exists() and unread_image.exists() and inbox.marked(unread_n, "waked")
+            assert not killed_record.exists(), "a killed record write leaves no DM text behind"
+            assert staging_record.exists(), "an in-flight record write keeps its staged bytes"
             reply = run(listener, "read", unread_n)
             assert reply.returncode == 0 and str(unread_image) in json.loads(reply.stdout)["text"]
             assert unread.stat().st_mode & 0o777 == 0o600
@@ -1185,6 +1193,7 @@ async def offline_retention():
             await asyncio.gather(task, return_exceptions=True)
             record_link.unlink()
             young.unlink()
+            staging_record.unlink()
 
 asyncio.run(offline_retention())
 

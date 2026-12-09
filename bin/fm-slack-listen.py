@@ -360,6 +360,17 @@ class Inbox:
         keep_images = set()
         with os.scandir(messages) as entries:
             for entry in entries:
+                # atomic_write stages a record as ".<published name>.<random>";
+                # an orphaned stage is unreachable, so it owns no mark.
+                if entry.name.startswith("."):
+                    staged, suffix = os.path.splitext(entry.name[1:].rsplit(".", 1)[0])
+                    if suffix == ".json" and NUMBER.fullmatch(staged):
+                        metadata = entry_stat(messages, entry.name)
+                        if (metadata is not None and stat.S_ISREG(metadata.st_mode)
+                                and metadata.st_mtime < cutoff):
+                            with suppress(FileNotFoundError):
+                                os.unlink(entry.name, dir_fd=messages)
+                    continue
                 number, suffix = os.path.splitext(entry.name)
                 if suffix != ".json" or not NUMBER.fullmatch(number) or not entry.is_file(follow_symlinks=False):
                     continue
