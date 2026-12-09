@@ -1,0 +1,24 @@
+# AFTER (target af11d98b): persisted state of the fresh home from the run above.
+
+$ find state/slack -maxdepth 2 | sort   # fresh home after 'pair'
+state/slack
+state/slack/pair.lock
+state/slack/venv
+state/slack/venv/.gitignore
+state/slack/venv/bin
+state/slack/venv/include
+state/slack/venv/lib
+state/slack/venv/pyvenv.cfg
+
+$ state/slack/venv/bin/python3 -m pip list
+Package    Version
+---------- -------
+pip        26.2.1
+websockets 15.0.1
+
+$ state/slack/venv/bin/python3 -IB -c 'import websockets; print(websockets.version.version, websockets.__file__)'
+15.0.1
+/private/tmp/fm-slack-e2e-driver/home-target/state/slack/venv/lib/python3.14/site-packages/websockets/__init__.py
+
+$ ls config/ 2>&1   # nothing published by the refused run
+ls: config/: No such file or directory

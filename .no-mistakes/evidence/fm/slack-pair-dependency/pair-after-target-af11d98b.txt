@@ -1,0 +1,13 @@
+# AFTER (target af11d98b): same command on a new fresh disposable FM_HOME.
+# pair now announces provisioning, really creates state/slack/venv and pip-installs
+# the pinned websockets==15.0.1, re-execs into that venv and imports the pairing
+# dependency BEFORE prompting. No websocket-client refusal. The run was stopped
+# deliberately by typing a malformed bot-token, so no Slack call and nothing written.
+
+slack bridge: preparing the pairing dependencies; this can take a minute
+Owner Slack member ID: UOWNER123
+Slack app-token (hidden): 
+Slack bot-token (hidden): 
+fm-slack: invalid Slack bot-token
+
+[exit status 1]

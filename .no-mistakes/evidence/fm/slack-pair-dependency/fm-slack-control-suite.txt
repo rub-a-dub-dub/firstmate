@@ -1,0 +1,12 @@
+ok - an untouched home is off and setup refuses piped confirmation
+ok - invalid DMs and a cancelled terminal pairing leave config and Keychain untouched
+ok - pairing uses the private venv and a confirmed owner challenge publishes only IDs
+ok - a symlinked venv path or state directory is refused instead of cleared
+ok - a half-built venv or a stale interpreter is rebuilt, and no failure arms anything
+ok - pair and enable install the pinned list into the same private venv
+ok - a linked task worktree cannot report the primary home's switch off
+ok - status shows a switch left off while the listener is still armed
+ok - enable advances the generation and disable removes the marker before retirement
+ok - only a live pid with a fresh whole-second heartbeat reads as running
+ok - an interrupted credential rotation cannot be enabled with a stale binding
+ok - dispatch forwards to the posting helper, reports its failure, refuses a secondmate home

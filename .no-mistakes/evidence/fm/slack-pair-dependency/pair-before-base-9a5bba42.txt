@@ -1,0 +1,10 @@
+# BEFORE (base 9a5bba42): bin/fm-slack.sh pair on a fresh disposable FM_HOME,
+# real system python3 (3.14.7, no websocket-client installed), real pip, no network mocks.
+# The owner typed all three credentials and only then hit the reported refusal.
+
+Owner Slack member ID: UOWNER123
+Slack app-token (hidden): 
+Slack bot-token (hidden): 
+fm-slack: pairing requires the Python websocket-client package
+
+[exit status 1]
