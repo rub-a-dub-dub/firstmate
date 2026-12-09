@@ -737,34 +737,14 @@ test_slack_wake_reaches_main_while_away() {
   local home checkpoint reason drain
   for checkpoint in resurface_after_downtime procevent_surface_queued; do
     home=$(make_home "away-slack-$checkpoint" away)
-    # Publish while the first watcher is held immediately before one of its
-    # scans. The recovery order leaves the Slack row unsurfaced, so a handling
-    # successor can close on it before the host confirms the handoff.
-    cat > "$home/checkpoint.bash" <<'SH'
-# Bash 3.2 sets the script name and arguments after sourcing BASH_ENV, which
-# installs this in every bash process in the host's tree. Only the watcher
-# still waiting to reach the checkpoint needs it, so every other process drops
-# it on its first test rather than routing the rest of its tests through a
-# shell function: the successor cycle has a readiness budget to meet.
-function [ {
-  if builtin [ "${0##*/}" != fm-watch.sh ] || builtin [ -e "$FM_HOME/slack-scan-ready" ]; then
-    unset -f '['
-    builtin [ "$@"
-    return
-  fi
-  if builtin [ "${FUNCNAME[1]:-}" = "$SLACK_SCAN_CHECKPOINT" ]; then
-    unset -f '['
-    : > "$FM_HOME/slack-scan-ready"
-    local i
-    for ((i = 0; i < 300; i++)); do
-      [ ! -e "$FM_HOME/slack-scan-go" ] || break
-      sleep 0.1
-    done
-  fi
-  builtin [ "$@"
-}
-SH
-    BASH_ENV="$home/checkpoint.bash" SLACK_SCAN_CHECKPOINT="$checkpoint" start_host "$home"
+    # Publish while the first watcher is held at its named checkpoint,
+    # immediately before one of its scans. The recovery order leaves the Slack
+    # row unsurfaced, so a handling successor can close on it before the host
+    # confirms the handoff.
+    FM_WATCH_TEST_CHECKPOINT="$checkpoint" \
+      FM_WATCH_TEST_CHECKPOINT_READY="$home/slack-scan-ready" \
+      FM_WATCH_TEST_CHECKPOINT_GO="$home/slack-scan-go" \
+      start_host "$home"
     wait_until 250 test -e "$home/slack-scan-ready" \
       || fail "Slack: the watcher did not reach $checkpoint: $(cat "$home/host.out" 2>/dev/null)"
     FM_HOME="$home" bash -c '
@@ -836,6 +816,51 @@ test_away_slack_handback_reports_a_live_successor_it_could_not_record() {
   [ "$(engine_calls "$home")" -eq 0 ] || fail "Slack successor: the away engine saw the message number"
   assert_grep 'check: slack-message 42' "$home/state/.wake-queue" "the Slack wake must stay durable for main"
   pass "host: an away Slack hand-back that cannot record a live successor tells main its cycle is gone"
+}
+
+test_turn_time_away_handback_reports_a_successor_it_could_not_leave() {
+  local home real_node
+  home=$(make_home attended-turns-away attended)
+  real_node=$(command -v node)
+  # Two fixture moments on the one close: the loop has already taken the
+  # attended branch when it computes the offer, so leaving there opens the
+  # turn away; the turn's own scope then carries the Slack exception that
+  # routes the close to main at turn time.
+  cat > "$home/fakebin/node" <<SH
+#!/usr/bin/env bash
+case "\$*" in
+  *fm-branch-dispatch.mjs\ offer*)
+    "\$FM_REPO/bin/fm-afk-contract.sh" enter --words 'gone before the turn opens' \
+      >> "\$FM_HOME/turn-away.log" 2>&1 ;;
+  *fm-branch-dispatch.mjs\ scope*)
+    "$real_node" "\$@" || exit \$?
+    echo slack-for-main=1
+    exit 0 ;;
+esac
+exec "$real_node" "\$@"
+SH
+  chmod +x "$home/fakebin/node"
+  # The record path is a directory, so publishing the live successor this turn
+  # started genuinely fails and the turn-time hand-back leaves main no cycle.
+  mkdir "$home/state/.supervision-host-left" || fail "fixture: could not block the successor record"
+  start_host "$home"
+  wait_until 150 watcher_live "$home" || fail "turns-away: the host never started a watcher cycle"
+  append_status "$home" 'step one'
+  wait_until 600 host_exited "$home" \
+    || fail "turns-away: the close did not reach main: $(cat "$home/state/.supervision-host.log")"
+  [ -e "$home/state/.afk-contract" ] || fail "fixture: the captain did not leave before the turn"
+  expect_code 0 "$(cat "$home/host.rc")" "a successor the turn could not leave must not change the exit"
+  assert_re '	pass-through	away	main-only	signal:' "$home/state/.supervision-host.log" \
+    "fixture: the turn did not take the away main-only pass-through"
+  assert_re $'pass-through\tsuccessor-unrecorded\t' "$home/state/.supervision-host.log" \
+    "the ledger must record that the live successor was not left for main"
+  assert_re '^signal: .*demo.status' "$home/host.out" "the close must still reach main"
+  assert_re '^supervision-host: the successor watcher cycle could not be left for main; this wake is yours$' \
+    "$home/host.out" "a turn-time hand-back that leaves main no cycle must name it"
+  [ "$(engine_calls "$home")" -eq 0 ] || fail "turns-away: the engine ran on a main-only close"
+  assert_grep 'demo.status' "$home/state/.wake-queue" "the wake must stay durable for main"
+  watcher_live "$home" && fail "the host left the successor it could not record running"
+  pass "host: a turn-time away hand-back that cannot leave its successor names the missing cycle"
 }
 
 test_away_turn_without_a_report_hands_the_wake_to_main() {
@@ -1096,6 +1121,7 @@ fm_test_run \
   test_slack_wake_reaches_main_while_away \
   test_slack_wake_queued_before_the_close_reaches_main \
   test_away_slack_handback_reports_a_live_successor_it_could_not_record \
+  test_turn_time_away_handback_reports_a_successor_it_could_not_leave \
   test_away_turn_without_a_report_hands_the_wake_to_main \
   test_return_during_an_engine_turn_hands_its_outcomes_to_main \
   test_silent_outcomes_are_not_relayed_when_the_captain_returns \

@@ -663,8 +663,6 @@ mark_engine_compacted() {  # <ended>
   fi
 }
 
-# Wait for the current arm to close. Returns 0 with ARM_TEXT set,
-# or 1 when the park boundary arrives first.
 wake_reason_lines() {  # <arm output text>
   printf '%s\n' "$1" | grep -E '^(signal:|stale:|check:|heartbeat($|:))' || true
 }
@@ -683,6 +681,8 @@ successor_closed_on_its_own_wake() {
   ! printf '%s\n' "$out" | grep -q '^watcher: FAILED'
 }
 
+# Wait for the current arm to close. Returns 0 with ARM_TEXT set,
+# or 1 when the park boundary arrives first.
 await_close() {
   local i
   while fm_pid_alive "$ARM_PID"; do
@@ -1393,7 +1393,11 @@ while :; do
     acknowledged_handback
     # The successor this turn already started and confirmed stays up. Retiring
     # it is what left no watcher after a close that became main-only.
-    detach_successor
+    DETACH_RC=0
+    detach_successor || DETACH_RC=$?
+    if [ "$DETACH_RC" -eq 1 ] && [ "$TURN_POSTURE" = away ]; then
+      exit_to_main "the successor watcher cycle could not be left for main; this wake is yours"
+    fi
     # Main handles this close after all, so hand back the downtime the handoff
     # above consumed: the re-arm owner delivers the close only while the
     # recovery marker reads downtime (leave_successor_for_main). It is handed

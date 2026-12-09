@@ -144,6 +144,7 @@ A successor whose watcher delivered a wake and then died reports that wake ahead
 That is what the downtime recovery order produces when the successor surfaces the handed-back row and exits, whether it does so before the host could verify it or before the host could record it.
 Captain outcomes remain in the store until the return drain presents them (see [Captain outcomes](#captain-outcomes)).
 Every turn that starts attended meets the attended rule again at its start, and the offer's scan is the scope the turn claims: a close accepted away whose turn starts attended, because the captain returned in between, or an attended close whose task turned main-only (a decision appeared) while the successor started, reaches main unchanged and leaves that successor cycle running, with the handoff that turn had confirmed handed back to downtime as already announced, so that successor does not announce the same close again.
+An attended close whose turn starts away, because the captain left in between, takes the away hand-back at its turn instead, contract included: a successor it cannot leave for main is named to main there too.
 A captain who leaves while an attended turn runs turns its captain outcomes into away outcomes: they wait for the return too.
 
 ### Quiet mode
