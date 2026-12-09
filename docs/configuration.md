@@ -3304,7 +3304,7 @@ A turn refused because the bridge was switched off or the generation moved on is
 A turn refused because no session is running, or because the session is unreachable, gets the immediate reply and the warning reaction and no notice line.
 A turn refused for the sleep window, or refused when the collecting session reads it, gets the warning reaction and a line in the next missed-messages notice.
 The bot marks an owner DM it collects with 👀.
-After the bot adds ✅ to the original message, it makes one best-effort attempt to remove its own 👀 reaction from that message.
+After the bot adds ✅ to the original message, it makes one best-effort attempt to remove its own 👀 reaction from that message. It also drops a 👀 reaction still queued for retry on that message, so no later retry can re-add it after the ✅.
 Refusal covers messages sent while the Mac was asleep or the listener was offline; a turn the owner sent while the Mac was awake that has already reached a session's queue is a live instruction and runs when that session next pauses, exactly like a terminal message typed before the lid closed.
 Enable also needs the listener's pinned requirement list at `bin/fm-slack-requirements.txt`, and refuses without it.
 It creates or refreshes the private `state/slack/venv` and installs that list into it, before publishing the new generation and the marker or arming the listener, and it changes no Python package outside that venv.

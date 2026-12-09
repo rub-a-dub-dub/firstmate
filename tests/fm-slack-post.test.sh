@@ -198,6 +198,24 @@ class PostingTest(unittest.TestCase):
                 ])
                 self.assertEqual(self.command("status").stdout, "")
 
+    def test_confirmed_check_cancels_a_queued_eyes_add(self):
+        self.enable()
+        self.message()
+        self.behaviors[1] = (503, {})
+        self.command("react", "1", "eyes", success=False)
+        self.assertEqual(len(list(self.spool.iterdir())), 1)
+        self.command("post", "reply", "1", body="Answered")
+        self.assertEqual(list(self.spool.iterdir()), [])
+        self.command("drain")
+        self.assertEqual([path for path, _, _ in self.calls], [
+            "/api/reactions.add", "/api/chat.postMessage",
+            "/api/reactions.add", "/api/reactions.remove",
+        ])
+        self.assertEqual([r["name"] for r in self.reactions()],
+                         ["eyes", "white_check_mark"])
+        self.assertEqual(self.calls[-1][1],
+                         {"channel": "DTEST", "timestamp": "1000.000001", "name": "eyes"})
+
     def test_truncated_api_response_is_queued_not_crashed(self):
         self.enable()
         self.message()

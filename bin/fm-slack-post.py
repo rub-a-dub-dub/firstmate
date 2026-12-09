@@ -251,8 +251,6 @@ class Slack:
         error = result.get("error")
         if method == "reactions.add" and error == "already_reacted":
             return {}
-        if method == "reactions.remove" and error == "no_reaction":
-            return {}
         safe = isinstance(error, str) and re.fullmatch(r"[a-z_]{1,40}", error)
         raise DeliveryError(error if safe else "api_refused")
 
@@ -310,6 +308,12 @@ class Slack:
         path.unlink()
         if job["reaction"] == "check":
             # Finish the queued job before cleanup so removal cannot cause a retry.
+            with suppress(OSError, ValueError):
+                for queued in self.pending.glob("*.json"):
+                    waiting = read_json(queued, {})
+                    if (waiting.get("reaction") == "eyes"
+                            and waiting.get("reaction_ts") == job["reaction_ts"]):
+                        queued.unlink(missing_ok=True)
             with suppress(DeliveryError, Refusal, OSError, ValueError):
                 self.api("reactions.remove", {**payload, "name": REACTIONS["eyes"]}, job)
 
@@ -409,7 +413,9 @@ class Slack:
         except Refusal as error:
             failed = error
         for path in sorted(self.pending.glob("*.json")):
-            job = read_json(path)
+            job = read_json(path, {})
+            if not job:
+                continue
             if (job["generation"] != generation or job["channel"] != pairing["SLACK_DM_CHANNEL_ID"]
                     or (job.get("mirror") and job["mirror"] != read_json(self.mirror, {}).get("id"))):
                 path.unlink()
