@@ -193,10 +193,8 @@ class Slack:
             elif state != "refused":
                 job["reaction"] = "check"
             if args.covers:
-                if state == "refused":
-                    raise Refusal("a reply covering multiple messages cannot include a refused message")
                 timestamps = {ts: None}
-                for number in dict.fromkeys(args.covers):
+                for number in dict.fromkeys([args.message, *args.covers]):
                     covered_state, covered_ts, _ = self.message(number, generation, pairing)
                     if covered_state != "read":
                         raise Refusal("a covered Slack message must be collected with read first")

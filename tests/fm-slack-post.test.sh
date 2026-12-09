@@ -257,7 +257,8 @@ class PostingTest(unittest.TestCase):
         self.message(5, channel="DOTHER")
         self.message(7, state="saved")
         for primary, covers in (("1", "2"), ("1", "3"), ("1", "4"), ("1", "5"),
-                                ("1", "6"), ("1", "7"), ("1", "1,"), ("2", "1")):
+                                ("1", "6"), ("1", "7"), ("7", "1"), ("1", "1,"),
+                                ("2", "1")):
             with self.subTest(primary=primary, covers=covers):
                 self.command("post", "reply", primary, "--covers", covers,
                              body="Do not post", success=False)
