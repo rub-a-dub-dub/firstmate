@@ -198,8 +198,8 @@ class Slack:
                 timestamps = {ts: None}
                 for number in dict.fromkeys(args.covers):
                     covered_state, covered_ts, _ = self.message(number, generation, pairing)
-                    if covered_state == "refused":
-                        raise Refusal("a reply covering multiple messages cannot include a refused message")
+                    if covered_state != "read":
+                        raise Refusal("a covered Slack message must be collected with read first")
                     timestamps[covered_ts] = None
                 job["covered_ts"] = list(timestamps)[1:]
         if args.origin is not None and args.target not in read_json(self.threads, {}):
@@ -496,7 +496,7 @@ def parse_args():
     post = commands.add_parser("post").add_subparsers(dest="kind", required=True)
     reply = post.add_parser("reply")
     reply.add_argument("message", type=message_number)
-    reply.add_argument("--covers", type=message_numbers, action="extend", metavar="M[,K...]")
+    reply.add_argument("--covers", type=message_numbers, metavar="M[,K...]")
     update = post.add_parser("update")
     update.add_argument("target")
     update.add_argument("--from", dest="origin", type=message_number)
