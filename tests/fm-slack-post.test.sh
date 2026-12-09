@@ -733,6 +733,20 @@ class PostingTest(unittest.TestCase):
     CANVAS_EXISTS = {"ok": False, "error": "channel_canvas_already_exists"}
     DM_CANVAS = {"ok": True, "channel": {"id": "DTEST", "properties": {"canvas": {"file_id": "FOWNER"}}}}
 
+    def test_a_refused_lookup_never_makes_a_second_canvas_in_its_own_generation(self):
+        self.enable(canvas=True)
+        self.set_snapshot()
+        self.behaviors = {1: (200, self.UNATTACHED), 2: (503, {})}
+        self.command("bearings")
+        self.assertIn("did not confirm", self.command("status").stdout)
+        self.assertEqual(json.loads(self.canvas.read_text())["created"], "FSTRAY")
+        self.behaviors = {3: (200, {"ok": True, "channel": {"id": "DTEST", "properties": {}}})}
+        self.elapse_canvas_check(periodic=True)
+        self.command("bearings")
+        self.assertEqual([call[0] for call in self.calls[2:]], ["/api/conversations.info"])
+        self.assertEqual(json.loads(self.canvas.read_text())["created"], "FSTRAY")
+        self.assertIn("no canvas on the paired DM", self.command("status").stdout)
+
     def test_a_canvas_slack_never_names_on_the_dm_is_remade_on_the_next_enable(self):
         self.enable(canvas=True)
         self.set_snapshot()

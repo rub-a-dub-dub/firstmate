@@ -23,14 +23,14 @@ bearings
     DM's Bearings canvas once and replace its body only when its rendered
     content differs from the last confirmed write.
     The home-local receipt keeps only the pairing IDs, canvas ID, digest,
-    cadence and diagnostic in state/slack/bearings.json. The canvas Slack
-    created is kept and reused wherever Slack attached it, and replaced on the
-    next enable that still finds none there; a canvas Firstmate did not create
-    is left alone. A missing scope, no canvas Slack will name there, or a canvas
-    that is not Firstmate's suspends the check until the next enable generation
-    and is named by status. A check whose content is unchanged confirms the
-    canvas still resolves, and one that no longer does is dropped so the same
-    check makes a new one.
+    cadence, create generation and diagnostic in state/slack/bearings.json.
+    The canvas Slack created is kept and reused wherever Slack attached it, and
+    replaced only by an enable past the one that made it that still finds none
+    there; a canvas Firstmate did not create is left alone. A missing scope, no
+    canvas Slack will name there, or a canvas that is not Firstmate's suspends
+    the check until the next enable generation and is named by status. A check
+    whose content is unchanged confirms the canvas still resolves, and one that
+    no longer does is dropped so the same check makes a new one.
 status
     Private read-only diagnostic, safe to poll while the bridge is off. Print
     "posting failing: <error>" when a job was last given up, and any current
@@ -581,12 +581,14 @@ class Slack:
     def open_canvas(self, receipt, pairing):
         # Slack refuses outright when the DM already carries a canvas, and can
         # report success with a warning that it did not add the tab. Reuse the
-        # one it made wherever the DM names it; only a fresh enable reaches
-        # this again, so a canvas Slack never named there is left behind.
+        # one it made wherever the DM names it, and leave it behind for a new
+        # one only once an enable past the one that made it still finds none.
         if receipt.get("created"):
             canvas_id = self.attached_canvas(receipt, pairing)
             if canvas_id or receipt.get("error") == "not_ours":
                 return canvas_id
+            if receipt.get("created_generation") == receipt.get("generation"):
+                return None
         try:
             result = self.api("conversations.canvases.create", {
                 "channel_id": pairing["SLACK_DM_CHANNEL_ID"], "title": CANVAS_TITLE,
@@ -600,6 +602,7 @@ class Slack:
             if not isinstance(canvas_id, str) or not CANVAS_ID.fullmatch(canvas_id):
                 raise DeliveryError("invalid_canvas_receipt")
             receipt["created"] = canvas_id
+            receipt["created_generation"] = receipt.get("generation")
             replace_json(self.bearings_record, receipt)
             warnings = (result.get("response_metadata") or {}).get("warnings") or []
             if not (result.get("warning") == "failed_adding_canvas_to_tab"
@@ -645,7 +648,7 @@ class Slack:
                 if self.canvas_resolves(receipt, canvas_id):
                     receipt.pop("error", None)
                     return
-                for key in ("canvas_id", "created", "digest"):
+                for key in ("canvas_id", "created", "created_generation", "digest"):
                     receipt.pop(key, None)
                 canvas_id = None
             if not canvas_id:
@@ -672,8 +675,8 @@ class Slack:
                 }]}, receipt)
             except DeliveryError as error:
                 if str(error) in CANVAS_GONE_ERRORS:
-                    receipt.pop("canvas_id", None)
-                    receipt.pop("created", None)
+                    for key in ("canvas_id", "created", "created_generation"):
+                        receipt.pop(key, None)
                 raise
         except DeliveryError as error:
             self.bearings_cooldown(receipt, error.retry_after)
