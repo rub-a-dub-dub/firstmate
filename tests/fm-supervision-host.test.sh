@@ -734,24 +734,63 @@ test_away_wake_is_handled_on_the_engine_and_never_reaches_main() {
 }
 
 test_slack_wake_reaches_main_while_away() {
-  local home
-  home=$(make_home away-slack away)
-  start_host "$home"
-  wait_until 150 watcher_live "$home" || fail "Slack: the host never started a watcher cycle"
-  FM_HOME="$home" bash -c '
-    . "$1"
-    fm_wake_append check slack-push "check: slack-message 42"
-  ' _ "$ROOT/bin/fm-wake-lib.sh" || fail "Slack: could not queue the fixture wake"
-  wait_until 600 host_exited "$home" || fail "Slack: the away host never handed the wake to main"
-  expect_code 0 "$(cat "$home/host.rc")" "the Slack hand-back must exit 0"
-  # An append between the watcher's queue scans can surface as recovery.
-  assert_re '^check: (slack-message 42|rearm-resurface)$' "$home/host.out" "the watcher close must reach main"
-  assert_no_re '^supervision-host:' "$home/host.out" "the hand-back must use ordinary routing"
-  assert_re $'pass-through\taway\tmain-only\tcheck: (slack-message 42|rearm-resurface)' "$home/state/.supervision-host.log" \
-    "the ledger must record the away routing decision"
-  [ "$(engine_calls "$home")" -eq 0 ] || fail "Slack: the away engine saw the message number"
-  assert_grep 'check: slack-message 42' "$home/state/.wake-queue" "the Slack wake must stay durable for main"
-  pass "host: a Slack wake reaches main while away and stays queued for collection"
+  local home checkpoint reason drain
+  for checkpoint in resurface_after_downtime procevent_surface_queued; do
+    home=$(make_home "away-slack-$checkpoint" away)
+    # Publish while the first watcher is held immediately before one of its
+    # scans. The recovery order leaves the Slack row unsurfaced, so a handling
+    # successor can close on it before the host confirms the handoff.
+    cat > "$home/checkpoint.bash" <<'SH'
+# Bash 3.2 sets the script name and arguments after sourcing BASH_ENV.
+function [ {
+  case "${0##*/}" in
+    fm-watch.sh)
+      if builtin [ "${FUNCNAME[1]:-}" = "$SLACK_SCAN_CHECKPOINT" ] &&
+        builtin [ ! -e "$FM_HOME/slack-scan-ready" ]; then
+        unset -f '['
+        : > "$FM_HOME/slack-scan-ready"
+        local i
+        for ((i = 0; i < 300; i++)); do
+          [ ! -e "$FM_HOME/slack-scan-go" ] || break
+          sleep 0.1
+        done
+      fi
+      ;;
+    fm-watch-arm.sh)
+      if builtin [ "${mode:-}" = handling-delivered ]; then
+        unset -f '['
+        : > "$FM_HOME/slack-handling-attempt"
+      fi
+      ;;
+  esac
+  builtin [ "$@"
+}
+SH
+    BASH_ENV="$home/checkpoint.bash" SLACK_SCAN_CHECKPOINT="$checkpoint" start_host "$home"
+    wait_until 250 test -e "$home/slack-scan-ready" \
+      || fail "Slack: the watcher did not reach $checkpoint: $(cat "$home/host.out" 2>/dev/null)"
+    FM_HOME="$home" bash -c '
+      . "$1"
+      fm_wake_append check slack-push "check: slack-message 42"
+    ' _ "$ROOT/bin/fm-wake-lib.sh" || fail "Slack: could not queue the fixture wake"
+    : > "$home/slack-scan-go"
+    wait_until 600 host_exited "$home" || fail "Slack: the away host never handed the wake to main"
+    expect_code 0 "$(cat "$home/host.rc")" "the Slack hand-back must exit 0"
+    case "$checkpoint" in
+      procevent_surface_queued) reason='check: slack-message 42' ;;
+      resurface_after_downtime) reason='check: rearm-resurface' ;;
+    esac
+    assert_re "^${reason}\$" "$home/host.out" "the close for $checkpoint must reach main"
+    assert_no_re '^supervision-host:' "$home/host.out" "the hand-back must use ordinary routing"
+    assert_grep $'pass-through\taway\tmain-only\t'"$reason" "$home/state/.supervision-host.log" \
+      "the ledger must record the away routing decision"
+    assert_absent "$home/slack-handling-attempt" "Slack must reach main without confirming an engine handoff"
+    [ "$(engine_calls "$home")" -eq 0 ] || fail "Slack: the away engine saw the message number"
+    assert_equals downtime "$(marker_kind "$home")" "Slack: the owner must be able to deliver the hand-back"
+    drain=$(FM_HOME="$home" "$ROOT/bin/fm-wake-drain.sh" 2>&1) || fail "Slack: main could not drain the wake: $drain"
+    assert_contains "$drain" $'\tcheck\tslack-push\tcheck: slack-message 42' "Slack: the row must be drainable by main"
+  done
+  pass "host: both Slack scan orders hand the wake to main with downtime and a drainable row"
 }
 
 test_slack_wake_queued_before_the_close_reaches_main() {

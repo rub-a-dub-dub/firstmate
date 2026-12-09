@@ -329,14 +329,33 @@ test_record_hygiene_archives_old_orphan_status() {
   pass "bootstrap archives an old orphan status log and reports interleaved duplicates"
 }
 
+record_hygiene_snapshot() (  # <fixture home>
+  cd "$1" || return 1
+  set -o pipefail
+  find state data | LC_ALL=C sort | while IFS= read -r path; do
+    if [ -L "$path" ]; then
+      printf 'link %s\n' "$path"
+      readlink "$path" || return 1
+    elif [ -f "$path" ]; then
+      cksum "$path" || return 1
+    else
+      printf 'path %s\n' "$path"
+    fi
+  done
+)
+
 test_record_hygiene_absent_flag_is_inert() {
   local case_dir fakebin out_off out_on before after
   case_dir="$TMP_ROOT/record-hygiene-off"
   fakebin=$(seed_record_hygiene_home "$case_dir")
-  before=$(cd "$case_dir/home" && ls -laR state data)
+  # Bootstrap's contributions observer briefly takes a lock in state.
+  # Give that directory an old timestamp so the test covers the change
+  # even when bootstrap starts and finishes within the same minute.
+  touch -t 202001010000 "$case_dir/home/state" || fail "could not set the fixture state directory mtime"
+  before=$(record_hygiene_snapshot "$case_dir/home") || fail "could not snapshot the fixture before bootstrap"
   out_off=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$case_dir/home" FM_ROOT_OVERRIDE="$case_dir/home" \
     FM_BOOTSTRAP_NETWORK=skip FM_FAKE_TREEHOUSE_LEASE_HELP=1 "$ROOT/bin/fm-bootstrap.sh")
-  after=$(cd "$case_dir/home" && ls -laR state data)
+  after=$(record_hygiene_snapshot "$case_dir/home") || fail "could not snapshot the fixture after bootstrap"
   assert_not_contains "$out_off" 'RECORD_HYGIENE' "bootstrap reported record hygiene without config/record-hygiene"
   [ "$before" = "$after" ] || fail "bootstrap changed state or data records without config/record-hygiene"
   [ -f "$case_dir/home/state/orphan.status" ] || fail "bootstrap archived an orphan status log without config/record-hygiene"
