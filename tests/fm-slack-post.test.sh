@@ -135,7 +135,8 @@ class PostingTest(unittest.TestCase):
             "```sh\necho '**literal**'\n```\n"
         ))
         self.assertEqual([path for path, _, _ in self.calls],
-                         ["/api/reactions.add", "/api/chat.postMessage", "/api/reactions.add"])
+                         ["/api/reactions.add", "/api/chat.postMessage",
+                          "/api/reactions.add", "/api/reactions.remove"])
         post, = self.posts()
         self.assertEqual(post["channel"], "DTEST")
         self.assertEqual(post["thread_ts"], "999.000001")
@@ -150,12 +151,44 @@ class PostingTest(unittest.TestCase):
         self.assertTrue(all(auth == "Bearer xoxb-fixture" for _, _, auth in self.calls))
         self.assertEqual([(r["name"], r["timestamp"]) for r in self.reactions()],
                          [("eyes", "1000.000001"), ("white_check_mark", "1000.000001")])
+        self.assertEqual(self.calls[-1][1],
+                         {"channel": "DTEST", "timestamp": "1000.000001", "name": "eyes"})
         self.assertFalse((self.state / "threads.json").exists())
         logs = [json.loads(line) for line in self.outbox.read_text().splitlines()]
         self.assertEqual([record["kind"] for record in logs], ["reaction", "post", "reaction"])
         self.assertEqual([record["target"] for record in logs], ["msg:1"] * 3)
         self.assertNotIn("Ready", self.outbox.read_text())
         self.assertEqual(stat.S_IMODE(self.outbox.stat().st_mode), 0o600)
+
+    def test_removal_waits_for_confirmed_check_and_never_retries(self):
+        self.enable()
+        removal_responses = [
+            (200, {"ok": False, "error": "no_reaction"}),
+            (200, {"ok": False, "error": "missing_scope"}),
+            (429, {}),
+        ]
+        for n, removal_response in enumerate(removal_responses, start=1):
+            with self.subTest(removal_response=removal_response):
+                self.calls.clear()
+                self.behaviors = {
+                    2: (503, {}),
+                    3: (200, {"ok": False, "error": "already_reacted"}),
+                    4: removal_response,
+                }
+                self.message(n)
+                self.command("post", "reply", str(n), body="Answered", success=False)
+                self.assertEqual([path for path, _, _ in self.calls],
+                                 ["/api/chat.postMessage", "/api/reactions.add"])
+                self.elapse_backoff()
+                result = self.command("drain")
+                self.assertEqual(result.stderr, "")
+                self.assertEqual(list(self.spool.iterdir()), [])
+                self.command("drain")
+                self.assertEqual([path for path, _, _ in self.calls], [
+                    "/api/chat.postMessage", "/api/reactions.add",
+                    "/api/reactions.add", "/api/reactions.remove",
+                ])
+                self.assertEqual(self.command("status").stdout, "")
 
     def test_refused_reply_and_duplicate_eyes(self):
         self.enable()
@@ -165,6 +198,7 @@ class PostingTest(unittest.TestCase):
         self.command("post", "reply", "1", body="No Firstmate session is running. Send it again.")
         self.command("react", "1", "warning")
         self.assertEqual([r["name"] for r in self.reactions()], ["eyes", "warning"])
+        self.assertEqual(len(self.calls), 3)
         self.assertEqual(self.posts()[0]["thread_ts"], "1000.000001")
         self.assertEqual(list(self.spool.iterdir()), [])
 

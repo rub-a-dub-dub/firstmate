@@ -9,7 +9,8 @@ post reply <n> | post update task:<id>|decision:<id> [--from <n>]
 react <n> eyes|check|warning
     React to the original message, not its parent. A successful reply adds
     check after its last part except for a refused record, for which the
-    listener requests warning.
+    listener requests warning. A confirmed check clears the bot's eyes
+    reaction on a best-effort basis.
 mirror on|off
     Copy subsequent completed terminal turns from the host dialog mirror.
 drain
@@ -34,7 +35,9 @@ synthetic bot credential.
 """
 
 import argparse
+from contextlib import suppress
 import fcntl
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -248,6 +251,8 @@ class Slack:
         error = result.get("error")
         if method == "reactions.add" and error == "already_reacted":
             return {}
+        if method == "reactions.remove" and error == "no_reaction":
+            return {}
         safe = isinstance(error, str) and re.fullmatch(r"[a-z_]{1,40}", error)
         raise DeliveryError(error if safe else "api_refused")
 
@@ -303,6 +308,10 @@ class Slack:
                        "name": REACTIONS[job["reaction"]]}
             self.attempt("reaction", payload, job, parent)
         path.unlink()
+        if job["reaction"] == "check":
+            # Finish the queued job before cleanup so removal cannot cause a retry.
+            with suppress(DeliveryError, Refusal, HTTPException, OSError, ValueError):
+                self.api("reactions.remove", {**payload, "name": REACTIONS["eyes"]}, job)
 
     def mirror_entries(self):
         # The host atomically replaces this file. Consume one snapshot and keep

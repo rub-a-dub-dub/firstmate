@@ -1189,7 +1189,7 @@ async def lane_c_closes_the_turn():
     await bridge.deliver(inbox.get(answered["n"]))
     assert inbox.get(answered["n"])["state"] == "read"
     assert [path for path, _ in api_calls] == [
-        "/api/reactions.add", "/api/chat.postMessage", "/api/reactions.add",
+        "/api/reactions.add", "/api/chat.postMessage", "/api/reactions.add", "/api/reactions.remove",
     ]
     assert reacted() == ["eyes", "white_check_mark"], reacted()
     assert "Firstmate session:" in api_calls[1][1]["text"]
