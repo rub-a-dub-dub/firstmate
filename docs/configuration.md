@@ -3310,12 +3310,12 @@ A confirmed ✅ then makes one best-effort attempt to remove the bot's own 👀 
 When one answer covers several owner messages, use `bin/fm-slack.sh post reply <n> --covers <m>[,<k>...]` with their message numbers.
 The reply stays in the thread of `<n>` and the same reaction swap applies to each listed message once all reply text has posted.
 Each listed message, `<n>` included, must belong to the active pairing and enable generation, and must already be collected with `read`, so an uncollected message is refused instead of marked answered.
-Pair and enable both install the pinned dependency from `bin/fm-slack-requirements.txt` into the private `state/slack/venv` and refuse if the list is missing.
+Pair and enable both install the pinned dependency from `bin/fm-slack-requirements.txt` into the private `state/slack/venv`, change no Python package outside that venv, and refuse if the list is missing.
 A custom pip install target makes the dependency install fail without writing to that target.
 Enable prepares the venv before publishing the new generation and marker or arming the listener.
 If the venv interpreter or `pip` is missing, repeating pair or enable rebuilds the venv.
 Pair, enable and disable refuse to take the setup lock if `state` or `state/slack` points to a symlink or a non-directory.
-Pair and enable also refuse a symlink or non-directory at `state/slack/venv` before provisioning.
+Pair and enable also refuse a symlink or non-directory at `state/slack/venv` before provisioning, and no refused path is removed.
 Run `bin/fm-slack.sh disable` from any shell, including when Firstmate is stopped, to remove the marker before retiring the listener.
 The pairing and Keychain items stay available for the next attended enable.
 
