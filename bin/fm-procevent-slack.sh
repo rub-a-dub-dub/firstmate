@@ -3,9 +3,9 @@
 # runner owns the machine-wide claim for the pinned app, including across
 # home restarts. Lane A owns the routing of the numeric Slack wake.
 # The socket needs the fm-slack-requirements.txt pins in a private venv at
-# state/slack/venv, which fm-slack.sh enable provisions before arming. arm and
-# listen only verify that interpreter and start the socket with it; nothing
-# here installs anything or reaches the network.
+# state/slack/venv, which fm-slack.sh pair and enable both provision, enable
+# before arming. arm and listen only verify that interpreter and start the
+# socket with it; nothing here installs anything or reaches the network.
 # Usage: fm-procevent-slack.sh arm|retire
 # Internal: listen <source-id> (only inside the owning runner)
 set -u
