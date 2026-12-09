@@ -3287,8 +3287,8 @@ Collection proceeds immediately with a notice for skipped files and downloads th
 
 1. In the workspace, create a dedicated Slack app with Socket Mode and the App Home Messages tab enabled.
 2. Create an app-level token with `connections:write` and subscribe to the `message.im` bot event.
-3. Install the app with the bot scopes `im:history`, `chat:write`, `reactions:write`, and `files:read`.
-   For an existing app, add `files:read` and reinstall it in the workspace to grant the scope.
+3. Install the app with the bot scopes `im:history`, `im:read`, `chat:write`, `reactions:write`, `files:read`, and `canvases:write`.
+   For an existing app, add any missing scopes and reinstall it in the workspace to grant them.
    If Slack issues a new bot token, disable the bridge and pair again with that token.
 4. Run `bin/fm-slack.sh pair` directly at the controlling terminal while the bridge is off.
    The command prepares the private Python environment before it prompts for your credentials.
@@ -3326,9 +3326,19 @@ The switch never writes or removes that file.
 Status reports the listener as running only while that heartbeat is under 60 seconds old and the recorded process is alive, and otherwise as not running with the last heartbeat it saw.
 A running listener reads as `running, connected` while `connected` is true and as `running, reconnecting` otherwise, so a process that is up with its socket down is not mistaken for live Slack intake.
 A record that is unreadable, omits either integer, or spells either one as a fraction or a string reads as not running.
-Once `bin/fm-slack-post.py` is installed, status also runs its `status` entry, which stays quiet while posting is clear and otherwise reports the recorded posting failure.
+Once `bin/fm-slack-post.py` is installed, status also runs its `status` entry, which stays quiet while posting and the Bearings canvas are clear and otherwise reports the recorded posting failure, the current canvas failure, or both.
 That entry exits 0 whenever it ran, whether it printed a failure or stayed quiet, so any nonzero exit means the helper itself is broken.
 That entry is an addition and never invalidates the lines above it: if it cannot be reached, does not return, or exits nonzero, status reports `posting: status unavailable` and still succeeds.
+
+The enabled bridge maintains a **Bearings** canvas tab in the paired direct message under the Firstmate bot identity.
+Task status and backlog changes prompt a fresh Bearings check, with a 30-minute check as a backstop.
+The bridge replaces the canvas only when the rendered digest changes, at most once every five minutes.
+If Slack reports a missing scope, refreshes pause and `bin/fm-slack.sh status` reports which scopes to add.
+After adding them and reinstalling the app, run `bin/fm-slack.sh enable` again to resume checks.
+When Slack creates the canvas without attaching it to the direct message, Firstmate keeps that canvas and reuses it as soon as Slack names it on the direct message, and creates another only on the next `bin/fm-slack.sh enable` that still finds none there.
+It writes only to a canvas it created itself, because maintaining one replaces its whole body; a canvas the direct message already carries is left untouched and reported by status, and must be removed from that conversation before Firstmate can keep one there.
+If Slack names no canvas on the paired direct message, or only one Firstmate did not create, refreshes pause and status names the step, then resume on the next `bin/fm-slack.sh enable`.
+Deleting the canvas is a reset: a check with nothing new to write confirms the stored canvas still resolves and creates a new **Bearings** canvas in that same check, while a check that has new content discovers the deletion on the write, reports it once, and creates the new canvas on the following check.
 
 ## Trusted external process-event adapters (config/extensions.d)
 

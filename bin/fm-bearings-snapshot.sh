@@ -158,10 +158,10 @@ Default collection performs bounded concurrent remote-ledger reads for registere
 remote homes under one shared snapshot budget and may refresh the parent-side cache.
 --include-prs additionally performs live GitHub discovery and checks.
 
-Default fields: schema, home, generated, prs, in_flight{id,kind,state,repo,name,doing},
+Default fields: schema, home, generated, prs, in_flight{id,kind,state,repo,name,doing,ready,merged},
   secondmates{id,state,doing,provenance,freshness,age_seconds,contradiction,reason},
   secondmate_reconcile{id,spawn_gen,host,kind,ids},
-  decisions_open{id,key,verb,summary,question,owner}, landed{id,what,artifact,owner},
+  decisions_open{id,key,verb,title,summary,question,owner}, landed{id,what,artifact,owner},
   gates{id,title,blocked_by,reason,owner,filed},
   gates_retained{id,owner} (only when a bounded run retained a gate),
   reports{id,path}, recorded_prs{id,url},
@@ -169,8 +169,13 @@ Default fields: schema, home, generated, prs, in_flight{id,kind,state,repo,name,
 Default gates are selected newest filed first before their bound; undated gates
   retain input order after dated gates. A gate referenced by a captain hold in
   its own home survives that bound, capped by FM_BEARINGS_GATES_PINNED.
-Decision presentation uses question, the full title and hold reason; summary
-  remains a bounded overview and must not substitute for the question/options.
+in_flight.ready and in_flight.merged are the delivery verdicts judged on the
+  complete status note, so a consumer never re-derives them from the bounded
+  doing text. Secondmate children carry neither: their note is already bounded
+  when it arrives, and no consumer reads a verdict from a working child.
+Decision presentation uses question, the full title and hold reason; title is the
+  bare bounded task title, while summary remains a bounded overview and neither
+  substitutes for the question/options.
 landed merges this home's Done with registered secondmate homes' Done, bounded by
   a per-home cap (FM_BEARINGS_LANDED_PER_HOME) and an overall cap (FM_BEARINGS_LANDED),
   with omitted[] disclosure. Default selection is balanced across deterministic home
@@ -408,6 +413,21 @@ MODEL=$(printf '%s' "$SNAP" | jq \
       elif length > $n then (if $n == 1 then "…" else (.[:($n - 1)] + "…") end)
       else . end;
   def live_captain_call: .hold_bucket == "live";
+  # The ready-delivery reports bin/fm-dod-lib.sh accepts from a ship, plus the
+  # passed run bin/fm-crew-state.sh leaves on an open PR, judged on the complete
+  # note: the bounded projection below can cut the verdict off. A qualified
+  # disposition keeps its own words, so only the bare one counts as ready.
+  def reports_ready:
+    (test("checks green")
+     and (test("(^|[^[:alnum:]])PR[[:space:]]*#[0-9]+([^[:alnum:]]|$)")
+          or test("/(pull|pulls|merge_requests)/[0-9]+([^[:alnum:]]|$)")
+          or test("^checks green: PR (ready for review|held for merge)([^[:alnum:]]|$)")))
+    or test("^run passed: PR open[[:space:]]*(·|$)")
+    or test("(^|[^[:alnum:]])PR[[:space:]].*published for review")
+    or test("^review[[:space:]]+https?://[^[:space:]]+[[:space:]]+uploaded for review");
+  # The merged disposition bin/fm-crew-state.sh reports, judged on the same
+  # complete note, so a consumer never calls a merged PR open.
+  def reports_merged: test("(^|[^[:alnum:]])PR[[:space:]]+merged([^[:alnum:]]|$)");
   def projected_deferred_hold:
     .hold_bucket != null and .hold_bucket != "live";
   def bounded_blocker_note($n):
@@ -532,13 +552,16 @@ MODEL=$(printf '%s' "$SNAP" | jq \
        | select(.kind != "secondmate")
        | select(.backlog.current_role != "program")
        | select(.backlog.current_role != "held" or .current_state.state == "working")
+       | ((.current_state.detail // "") as $d
+          | (if $d != "" then $d else (.hints.last_event_text // "") end)) as $note
        | {id, kind,
         state: .current_state.state,
         repo:(.backlog.repo // .project // null),
         name:((.backlog.title // "") as $name
               | (if ($name | test("[^[:space:]]")) then $name else .id end) | trunc(70)),
-        doing: ((.current_state.detail // "") as $d
-                | (if $d != "" then $d else (.hints.last_event_text // "") end) | trunc(90))
+        doing: ($note | trunc(90)),
+        ready: ($note | reports_ready),
+        merged: ($note | reports_merged)
       } ]
      + [ $secondmate_views[] as $m
          | $m.active_children[]?
@@ -554,14 +577,14 @@ MODEL=$(printf '%s' "$SNAP" | jq \
          | . as $record
          | select(.structured and .hold_bucket != null)
          | select(($all_decisions == 1) or live_captain_call)
-         | {id,key:.id,verb:"captain-hold",
+         | {id,key:.id,verb:"captain-hold",title:(.title | trunc(70)),
             summary:hold_summary(.title; .hold_reason),
             question:(.title + ": " + .hold_reason),owner:"(main)"} ]
      + [ (.secondmate_current.records // [])[] as $m
          | ([ $m.decisions_open[]?
               | select(.source == "backlog" and .verb == "captain-hold")
               | select(($all_decisions == 1) or live_captain_call)
-              | {id:($m.id + "/" + .id),key,verb,
+              | {id:($m.id + "/" + .id),key,verb,title:((.summary // .id) | trunc(70)),
                  summary:hold_summary((.summary // .id);
                                       (.reason // "captain decision pending")),
                  question:(.question // ((.summary // .id) + ": " + (.reason // "captain decision pending"))),owner:$m.id} ]
@@ -572,7 +595,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
                             | select(.source == "backlog" and .verb == "captain-hold")
                             | .id]
                          | index($id) | not)
-                | {id:($m.id + "/" + .id),key:.id,verb:"captain-hold",
+                | {id:($m.id + "/" + .id),key:.id,verb:"captain-hold",title:((.title // .id) | trunc(70)),
                    summary:hold_summary((.title // .id);
                                         (.hold_reason // "captain decision pending")),
                    question:(.question // ((.title // .id) + ": " + (.hold_reason // "captain decision pending"))),owner:$m.id} ])[] ]) as $decisions_all

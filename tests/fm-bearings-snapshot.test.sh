@@ -1296,13 +1296,16 @@ EOF
       and (.decisions_open | any(.[]; .id == "due-superseded"))
       and (.decisions_open | any(.[]; .id == "future-parked") | not)
       and (.decisions_open | any(.[]; .id == "aging-mate/mate-due-parked"))
-      and (.decisions_open | any(.[]; .id == "aging-mate/mate-parked"))
+      and (.decisions_open | any(.[]; .id == "aging-mate/mate-parked"
+                        and .title == "Remote parked call"))
       and (.decisions_open | any(.[]; .id == "aging-mate/mate-due-not-required"))
       and (.decisions_open | any(.[]; .id == "aging-mate/mate-future-parked") | not)
       and (.decisions_open | any(.[]; .id == "contextual-call"))
       and (.decisions_open | any(.[]; .id == "contextual-not-urgent"))
       and (.decisions_open | any(.[]; .id == "contextual-comma" and .summary == "Comma context is not a deferral: not urgent, choose the launch route now"))
-      and (.decisions_open | any(.[]; .id == "metadata-context" and .summary == "Metadata-like context is not a deferral: not urgent, priority: decide P1 or P2"))
+      and (.decisions_open | any(.[]; .id == "metadata-context"
+                        and .summary == "Metadata-like context is not a deferral: not urgent, priority: decide P1 or P2"
+                        and .title == "Metadata-like context is not a deferral"))
       and (.decisions_open | any(.[]; .id == "contextual-opportunity"))
       and (.decisions_open | any(.[]; .id == "contextual-gated"))
       and (.decisions_open | any(.[]; .id == "reheld-current-call"))
@@ -2448,6 +2451,7 @@ EOF
     ([.in_flight[].id] | sort) == ["busy-hold/child-a", "busy-hold/child-b"]
       and ([.in_flight[].state] | unique) == ["working"]
       and ([.in_flight[].repo] | unique) == ["sample"]
+      and ([.in_flight[] | has("ready"), has("merged")] | any) == false
       and ([.in_flight[] | select(.id == "busy-hold")] | length) == 0
       and ([.decisions_open[] | select(.id == "busy-hold/release-call"
         and .verb == "captain-hold")] | length) == 1
@@ -2570,6 +2574,64 @@ EOF
 # A captain scanning Underway must be able to tell WHICH task a row is, and the
 # board orders Charted Next by the durable filed date, so both facts have to come
 # out of fleet state rather than being invented at render time.
+test_in_flight_ready_is_judged_on_the_complete_note() {
+  local home fakebin json url mate
+  home=$(make_home ready-verdict)
+  : > "$home/data/secondmates.md"
+  # Long enough that trunc(90) cuts the note's verdict off the doing text.
+  url="https://github.com/my-company-platform-team/internal-billing-service-frontend/pull/12345"
+  mkdir -p "$home/projects/green-wt" "$home/projects/amber-wt" "$home/projects/merged-wt" \
+    "$home/projects/held-wt" "$home/projects/skipped-wt"
+  cat > "$home/data/backlog.md" <<'EOF'
+## In flight
+- [ ] green-ship - Ship the billing fix (repo: firstmate) (kind: ship) (since 2026-07-09)
+- [ ] amber-ship - Ship the reader fix (repo: firstmate) (kind: ship) (since 2026-07-09)
+- [ ] merged-ship - Land the billing docs (repo: firstmate) (kind: ship) (since 2026-07-09)
+- [ ] held-ship - Merge the billing fix (repo: firstmate) (kind: ship) (since 2026-07-09)
+- [ ] skipped-ship - Ship the unverified fix (repo: firstmate) (kind: ship) (since 2026-07-09)
+
+## Queued
+
+## Done
+EOF
+  fm_write_meta "$home/state/green-ship.meta" \
+    "window=firstmate:fm-green-ship" "worktree=$home/projects/green-wt" "project=firstmate" \
+    "harness=claude" "kind=ship" "mode=no-mistakes" "pr=$url" "pr_head=deadbeefcafe"
+  fm_write_meta "$home/state/amber-ship.meta" \
+    "window=firstmate:fm-amber-ship" "worktree=$home/projects/amber-wt" "project=firstmate" \
+    "harness=claude" "kind=ship" "mode=no-mistakes"
+  fm_write_meta "$home/state/merged-ship.meta" \
+    "window=firstmate:fm-merged-ship" "worktree=$home/projects/merged-wt" "project=firstmate" \
+    "harness=claude" "kind=ship" "mode=no-mistakes" "pr=$url" "pr_head=deadbeefcafe"
+  for mate in held-ship skipped-ship; do
+    fm_write_meta "$home/state/$mate.meta" \
+      "window=firstmate:fm-$mate" "worktree=$home/projects/${mate%-ship}-wt" "project=firstmate" \
+      "harness=claude" "kind=ship" "mode=no-mistakes" "pr=$url" "pr_head=deadbeefcafe"
+    record_claude_state "$home/state" "$mate" idle
+  done
+  record_claude_state "$home/state" green-ship idle
+  record_claude_state "$home/state" merged-ship idle
+  record_claude_state "$home/state" amber-ship busy
+  printf 'done: PR %s checks green\n' "$url" > "$home/state/green-ship.status"
+  printf 'working: PR %s checks still running, merge when green\n' "$url" \
+    > "$home/state/amber-ship.status"
+  printf 'done: run passed: PR merged\n' > "$home/state/merged-ship.status"
+  printf 'done: run passed: PR open · run: 0199feed\n' > "$home/state/held-ship.status"
+  printf 'done: run passed: PR open (publication/CI verification skipped) · run: 0199feed\n' \
+    > "$home/state/skipped-ship.status"
+  fakebin=$(make_fakebin "$home")
+  json=$(run "$home" "$fakebin" --json)
+  printf '%s' "$json" | jq -e '
+    (.in_flight | any(.id == "green-ship" and .ready == true and .merged == false
+                      and (.doing | endswith("\u2026")) and (.doing | contains("checks green") | not)))
+      and (.in_flight | any(.id == "amber-ship" and .ready == false and .merged == false))
+      and (.in_flight | any(.id == "merged-ship" and .merged == true and .ready == false))
+      and (.in_flight | any(.id == "held-ship" and .ready == true and .merged == false))
+      and (.in_flight | any(.id == "skipped-ship" and .ready == false and .merged == false))
+  ' >/dev/null || fail "the in-flight delivery verdicts ignored the complete note: $json"
+  pass "in_flight.ready and .merged are judged on the complete note, not the bounded doing text"
+}
+
 test_underway_and_gate_rows_carry_the_durable_name_and_filed_date() {
   local home mate fakebin json
   home=$(make_home durable-name-filed)
@@ -3825,6 +3887,7 @@ fm_test_run \
   test_nameless_legacy_summary_uses_its_durable_identifier \
   test_newest_filed_gates_are_selected_before_snapshot_bounds \
   test_underway_and_gate_rows_carry_the_durable_name_and_filed_date \
+  test_in_flight_ready_is_judged_on_the_complete_note \
   test_mixed_secondmate_roles_partial_state_and_captain_readiness \
   test_main_captain_readiness_matches_secondmate_projection \
   test_completed_scout_report_not_pending \

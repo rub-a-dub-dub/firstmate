@@ -28,6 +28,11 @@ SLACK_DM_CHANNEL_ID='DTEST'
 """
 
 
+def bounded(note):
+    # fm-bearings-snapshot.sh projects in_flight[].doing through trunc(90).
+    return note if len(note) <= 90 else note[:90] + "\u2026"
+
+
 class PostingTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="fm-slack-post-")
@@ -39,6 +44,8 @@ class PostingTest(unittest.TestCase):
         self.spool = self.state / "pending-posts"
         self.outbox = self.state / "outbox.jsonl"
         self.mirror = self.state.parent / ".host-mirror.jsonl"
+        self.canvas = self.state / "bearings.json"
+        self.snapshot = self.home / "bearings-fixture.json"
         self.calls = []
         self.behaviors = {}
         fixture = self
@@ -62,7 +69,12 @@ class PostingTest(unittest.TestCase):
                     self.wfile.write(b'{"ok": tr')
                     return
                 if result is None:
-                    result = {"ok": True, "ts": f"2000.{index:06d}", "channel": "DTEST"}
+                    if self.path.endswith("conversations.canvases.create"):
+                        result = {"ok": True, "canvas_id": "FBEARINGS"}
+                    elif self.path.endswith("files.info"):
+                        result = {"ok": True, "file": {"id": payload.get("file")}}
+                    else:
+                        result = {"ok": True, "ts": f"2000.{index:06d}", "channel": "DTEST"}
                 raw = json.dumps(result).encode()
                 self.send_response(code)
                 if code == 429:
@@ -79,14 +91,22 @@ class PostingTest(unittest.TestCase):
         self.addCleanup(worker.join)
         self.addCleanup(server.shutdown)
         self.env = dict(os.environ, FM_HOME=str(self.home),
+                        FM_SLACK_TEST_BEARINGS_SNAPSHOT=str(self.snapshot),
                         FM_SLACK_TEST_API=f"http://127.0.0.1:{server.server_port}")
 
-    def enable(self, generation=1):
+    def enable(self, generation=1, canvas=False):
         self.config.mkdir(exist_ok=True)
         (self.state / "inbox").mkdir(parents=True, exist_ok=True)
         (self.config / "slack-bridge.env").write_text(PAIRING)
         (self.state / "generation").write_text(f"{generation}\n")
         self.marker.touch()
+        if not canvas:
+            # Existing posting cases have no Bearings check due during them.
+            self.canvas.write_text(json.dumps({
+                "pairing": dict(line.replace("'", "").split("=") for line in PAIRING.splitlines()),
+                "next_check": time.time() + 3600,
+                "next_event_check": time.time() + 3600,
+            }))
 
     def message(self, n=1, **fields):
         record = {"n": n, "generation": 1, "slack_event_id": f"Ev{n}",
@@ -122,6 +142,7 @@ class PostingTest(unittest.TestCase):
 
     def test_off_and_secondmate_leave_state_untouched(self):
         self.command("drain")
+        self.command("bearings")
         self.command("post", "update", "task:t", body="text", success=False)
         self.command("react", "1", "eyes", success=False)
         self.command("mirror", "on", success=False)
@@ -129,6 +150,7 @@ class PostingTest(unittest.TestCase):
         self.enable()
         (self.home / ".fm-secondmate-home").write_text("mate\n")
         self.command("drain", success=False)
+        self.command("bearings", success=False)
         self.command("post", "update", "decision:d", body="text", success=False)
         self.assertFalse(self.spool.exists())
         self.assertEqual(self.calls, [])
@@ -518,6 +540,397 @@ class PostingTest(unittest.TestCase):
         self.command("drain")
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(list(self.spool.iterdir()), [])
+
+    def set_snapshot(self, **fields):
+        snapshot = {"schema": "fm-bearings.v1", "generated": "initial", "decisions_open": [],
+                    "in_flight": [], "landed": [], "recorded_prs": [], "gates": [],
+                    "secondmates": [], "contributions": {"proven_clear": True}}
+        snapshot.update(fields)
+        self.snapshot.write_text(json.dumps(snapshot))
+
+    def elapse_canvas_check(self, *, periodic=False):
+        receipt = json.loads(self.canvas.read_text())
+        if periodic:
+            receipt["next_check"] = 0
+        receipt["next_event_check"] = 0
+        self.canvas.write_text(json.dumps(receipt))
+
+    def canvas_body(self):
+        return self.calls[-1][1]["changes"][0]["document_content"]["markdown"]
+
+    def wait_for_canvas_receipt(self):
+        for _ in range(150):
+            if self.canvas.exists() and json.loads(self.canvas.read_text()).get("digest"):
+                return
+            time.sleep(0.05)
+        self.fail("the outbox sweep did not publish a Bearings receipt")
+
+    def test_drain_creates_tab_with_four_section_digest_and_full_links(self):
+        self.enable(canvas=True)
+        merge = "https://github.com/org/repo/pull/42"
+        contribution = "https://github.com/org/other/issues/8"
+        self.set_snapshot(
+            decisions_open=[{"id": "held-id", "key": "held-id", "owner": "(main)",
+                             "title": "Rollout: approve the staged plan",
+                             "summary": "Rollout: approve the staged plan: options discussed privately",
+                             "question": "private question"}],
+            in_flight=[{"id": "busy-id", "name": "Stabilize the import", "state": "working",
+                        "doing": "validating (fixing) internal status xoxb-secret"},
+                       {"id": "ready-id", "name": "Ship the import", "state": "done",
+                        "ready": True, "doing": "checks green: PR ready for review"},
+                       {"id": "bare-id", "name": "Draft the change", "state": "working"},
+                       {"id": "open-id", "name": "Close the migration", "state": "done",
+                        "doing": "run passed: PR state unknown (unreadable)"},
+                       {"id": "merged-id", "name": "Land the reader", "state": "done",
+                        "doing": "run passed: PR merged"},
+                       {"id": "fallback-id", "name": "fallback-id", "state": "paused"}],
+            landed=[{"id": "landed-id", "what": "Fixed the build", "artifact": merge},
+                    {"id": "scout-id", "what": "Reviewed the model", "artifact": "/Users/test/private.md"}],
+            gates=[{"id": "future-id", "title": "Migrate the data", "reason": "until 2027-01-02: private note"},
+                   {"id": "gate-id", "title": 'Stage the release token: "never ship this"', "blocked_by": "busy-id"},
+                   {"id": "(main-inventory)", "title": "raw internal error"}],
+            recorded_prs=[{"id": "ready-id", "url": "https://github.com/org/repo/pull/43"},
+                          {"id": "bare-id", "url": "https://github.com/org/repo/pull/44"},
+                          {"id": "open-id", "url": "https://github.com/org/repo/pull/45"},
+                          {"id": "merged-id", "url": merge}],
+            secondmates=[{"id": "mate-id", "state": "unknown", "reason": "details"}],
+            contributions={"checked": 1, "known": 2, "stale_verdicts": 1, "unmeasured_homes": 1,
+                           "counts": {"captain": 1, "fleet": 2, "maintainer": 1, "nobody": 3},
+                           "captain": [{"task": "held-id", "owner": "(main)", "url": contribution},
+                                       {"task": "help-id", "owner": "(main)", "url": contribution}]},
+        )
+        self.command("drain")
+        self.wait_for_canvas_receipt()
+        create, edit = self.calls
+        self.assertEqual(create[0], "/api/conversations.canvases.create")
+        self.assertEqual(create[1]["channel_id"], "DTEST")
+        self.assertEqual(create[1]["title"], "Bearings")
+        self.assertNotIn(merge, create[1]["document_content"]["markdown"])
+        self.assertEqual(edit[0], "/api/canvases.edit")
+        self.assertEqual(edit[1]["canvas_id"], "FBEARINGS")
+        self.assertEqual(edit[1]["changes"][0]["operation"], "replace")
+        self.assertTrue(all(call[2] == "Bearer xoxb-fixture" for call in self.calls))
+        markdown = self.canvas_body()
+        self.assertEqual([line for line in markdown.splitlines() if line.startswith("## ")],
+                         ["## Captain's Call", "## Recently Landed", "## Underway", "## Charted Next"])
+        calls, remaining = markdown.split("## Recently Landed")
+        self.assertIn(r"Rollout\: approve the staged plan", calls)
+        self.assertIn("Review Ship the import", calls)
+        self.assertNotIn("Close the migration", calls)
+        self.assertEqual(calls.count(f"({contribution})"), 1)
+        self.assertIn("1 of 2", calls)
+        self.assertIn("Reviews out of date: 1", calls)
+        for actor in ("with the team", "with maintainers", "with no action"):
+            self.assertNotIn(actor, calls)
+        self.assertNotIn("pull/44", calls)
+        self.assertIn(f"[{merge}]({merge})", remaining)
+        self.assertIn("Stabilize the import · Running checks", remaining)
+        self.assertIn("Close the migration · PR recorded", remaining)
+        self.assertNotIn("Land the reader", markdown)
+        self.assertIn("Work item · Waiting", remaining)
+        self.assertIn("Waiting until 2027-01-02", remaining)
+        self.assertIn("Waiting on other work", remaining)
+        self.assertIn("Team status unavailable", remaining)
+        for private in ("held-id", "busy-id", "fallback-id", "mate-id", "private question", "private note",
+                        "raw internal error", "internal status", "xoxb-secret", "/Users/test", "never ship this",
+                        "options discussed privately"):
+            self.assertNotIn(private, markdown)
+        self.assertEqual(stat.S_IMODE(self.canvas.stat().st_mode), 0o600)
+        self.assertNotIn("Stabilize the import", self.canvas.read_text())
+
+    def test_the_snapshot_verdict_decides_review_versus_a_neutral_pr_row(self):
+        self.enable(canvas=True)
+        green = "https://github.com/org/repo/pull/42"
+        amber = "https://github.com/org/repo/pull/43"
+        landed = "https://github.com/org/repo/pull/44"
+        # fm-bearings-snapshot.sh bounds in_flight[].doing, so these two rows
+        # are indistinguishable by their note and only ready separates them.
+        note = bounded("PR https://github.com/my-company-platform-team/billing/pull/12345 checks green")
+        self.set_snapshot(
+            in_flight=[{"id": "green-id", "name": "Ship the billing fix", "state": "done",
+                        "ready": True, "doing": note},
+                       {"id": "amber-id", "name": "Ship the reader fix", "state": "done",
+                        "ready": False, "doing": note},
+                       {"id": "merged-id", "name": "Land the billing docs", "state": "done",
+                        "ready": True, "merged": True, "doing": note},
+                       {"id": "unregistered-id", "name": "Ship the inbox fix", "state": "done",
+                        "ready": True, "doing": note},
+                       {"id": "local-id", "name": "Finish the notes", "state": "done",
+                        "ready": False, "doing": "merged locally"}],
+            recorded_prs=[{"id": "green-id", "url": green}, {"id": "amber-id", "url": amber},
+                          {"id": "merged-id", "url": landed}],
+        )
+        self.command("bearings")
+        calls, remaining = self.canvas_body().split("## Recently Landed")
+        self.assertIn(f"Review Ship the billing fix · [{green}]({green})", calls)
+        self.assertNotIn("Ship the reader fix", calls)
+        self.assertIn(f"Ship the reader fix · PR recorded · [{amber}]({amber})", remaining)
+        self.assertNotIn("Land the billing docs", calls)
+        self.assertIn(f"Land the billing docs · Merged · [{landed}]({landed})", remaining)
+        self.assertIn("Ship the inbox fix · Ready for your review", calls)
+        self.assertNotIn("Ship the inbox fix", remaining)
+        self.assertIn("Finish the notes · Complete", remaining)
+
+    def test_a_label_keeps_words_that_only_match_another_rows_id(self):
+        self.enable(canvas=True)
+        self.set_snapshot(
+            secondmates=[{"id": "billing", "state": "active_child_work"}],
+            decisions_open=[{"id": "billing/choose-plan", "key": "choose-plan", "owner": "billing",
+                             "title": "Billing rollout: choose the plan"},
+                            {"id": "billing/nameless", "key": "nameless", "owner": "billing",
+                             "title": "nameless"}],
+            in_flight=[{"id": "billing/rework-import", "name": "Fix the billing reconciliation",
+                        "state": "working", "doing": "editing"},
+                       {"id": "digest", "name": "Post the slack digest", "state": "working",
+                        "doing": "editing"},
+                       {"id": "billing/bare-child", "name": "billing/bare-child", "state": "blocked"},
+                       {"id": "bare-id", "name": "bare-id", "state": "paused"}],
+            landed=[{"id": "old-export", "what": "Shipped the billing export",
+                     "artifact": "-", "owner": "(main)"}],
+        )
+        self.command("bearings")
+        markdown = self.canvas_body()
+        self.assertIn("Fix the billing reconciliation · In progress", markdown)
+        self.assertIn(r"Billing rollout\: choose the plan", markdown)
+        self.assertIn("Decision awaiting your input", markdown)
+        self.assertIn("Shipped the billing export", markdown)
+        self.assertIn("Post the slack · In progress", markdown)
+        self.assertIn("Work item · Blocked", markdown)
+        self.assertIn("Work item · Waiting", markdown)
+        for private in ("bare-id", "bare-child", "nameless", "choose-plan", "rework-import"):
+            self.assertNotIn(private, markdown)
+
+    def test_debounces_events_and_uses_periodic_backstop_without_rewriting_unchanged(self):
+        self.enable(canvas=True)
+        self.set_snapshot()
+        self.command("bearings")
+        for empty in ("Nothing needs your action right now", "No recent completions", "Nothing is underway",
+                      "Nothing is queued"):
+            self.assertIn(empty, self.canvas_body())
+        self.set_snapshot(generated="later")
+        self.elapse_canvas_check(periodic=True)
+        started_at = time.time()
+        self.command("bearings")
+        self.assertEqual([call[0] for call in self.calls[2:]], ["/api/files.info"])
+        self.assertEqual(self.calls[-1][1], {"file": "FBEARINGS"})
+        receipt = json.loads(self.canvas.read_text())
+        self.assertGreaterEqual(receipt["next_check"], started_at + 1800)
+        self.assertGreaterEqual(receipt["next_event_check"], started_at + 300)
+
+        self.set_snapshot(gates=[{"id": "new-id", "title": "Add an import"}])
+        (self.state / "bearings-changed").touch()
+        self.command("bearings")
+        self.assertEqual(len(self.calls), 3)
+        self.elapse_canvas_check()
+        with ThreadPoolExecutor(2) as workers:
+            list(workers.map(lambda _: self.command("bearings"), range(2)))
+        self.assertEqual(len(self.calls), 4)
+        self.assertEqual(self.calls[-1][1]["canvas_id"], "FBEARINGS")
+        self.assertIn("Add an import", self.canvas_body())
+        self.assertNotIn("new-id", self.canvas_body())
+
+        self.set_snapshot(generated="even later", gates=[{"id": "other-id", "title": "Build the reader"}])
+        self.elapse_canvas_check(periodic=True)
+        self.command("bearings")
+        self.assertEqual(len(self.calls), 5)
+        self.assertIn("Build the reader", self.canvas_body())
+
+        self.set_snapshot(landed=[{"id": "other-id", "what": "Built the reader"}])
+        self.elapse_canvas_check()
+        self.command("bearings")
+        self.assertEqual(len(self.calls), 5)
+        (self.home / "data").mkdir()
+        (self.home / "data" / "backlog.md").touch()
+        self.command("bearings")
+        self.assertEqual(len(self.calls), 6)
+        self.assertIn("Built the reader", self.canvas_body())
+
+    def test_missing_scope_is_reported_once_and_suspends_checks_until_reenable(self):
+        self.enable(canvas=True)
+        self.set_snapshot(contributions={"proven_clear": False, "checked": 0, "known": 1})
+        self.behaviors[1] = (200, {"ok": False, "error": "missing_scope"})
+        self.command("bearings")
+        self.elapse_canvas_check(periodic=True)
+        self.command("bearings")
+        self.command("drain")
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.command("status").stdout.count("canvases:write"), 1)
+        self.enable(2, canvas=True)
+        self.command("bearings")
+        self.assertEqual(len(self.calls), 3)
+        self.assertEqual(self.command("status").stdout, "")
+        self.assertIn("No decision is recorded", self.canvas_body())
+        self.assertIn("0 of 1", self.canvas_body())
+
+    UNATTACHED = {"ok": True, "canvas_id": "FSTRAY", "warning": "failed_adding_canvas_to_tab"}
+    CANVAS_EXISTS = {"ok": False, "error": "channel_canvas_already_exists"}
+    DM_CANVAS = {"ok": True, "channel": {"id": "DTEST", "properties": {"canvas": {"file_id": "FOWNER"}}}}
+
+    def test_a_refused_lookup_never_makes_a_second_canvas_in_its_own_generation(self):
+        self.enable(canvas=True)
+        self.set_snapshot()
+        self.behaviors = {1: (200, self.UNATTACHED), 2: (503, {})}
+        self.command("bearings")
+        self.assertIn("did not confirm", self.command("status").stdout)
+        self.assertEqual(json.loads(self.canvas.read_text())["created"], "FSTRAY")
+        self.behaviors = {3: (200, {"ok": True, "channel": {"id": "DTEST", "properties": {}}})}
+        self.elapse_canvas_check(periodic=True)
+        self.command("bearings")
+        self.assertEqual([call[0] for call in self.calls[2:]], ["/api/conversations.info"])
+        self.assertEqual(json.loads(self.canvas.read_text())["created"], "FSTRAY")
+        self.assertIn("no canvas on the paired DM", self.command("status").stdout)
+
+    def test_a_canvas_slack_never_names_on_the_dm_is_remade_on_the_next_enable(self):
+        self.enable(canvas=True)
+        self.set_snapshot()
+        bare = {"ok": True, "channel": {"id": "DTEST", "properties": {}}}
+        self.behaviors = {1: (200, self.UNATTACHED), 2: (200, bare)}
+        self.command("bearings")
+        self.assertEqual([call[0] for call in self.calls],
+                         ["/api/conversations.canvases.create", "/api/conversations.info"])
+        self.assertEqual(json.loads(self.canvas.read_text())["created"], "FSTRAY")
+        self.assertIn("no canvas on the paired DM", self.command("status").stdout)
+        self.behaviors = {3: (200, bare)}
+        self.enable(2, canvas=True)
+        self.command("bearings")
+        self.assertEqual([call[0] for call in self.calls[2:]],
+                         ["/api/conversations.info", "/api/conversations.canvases.create",
+                          "/api/canvases.edit"])
+        self.assertEqual(self.calls[-1][1]["canvas_id"], "FBEARINGS")
+        self.assertIn("Nothing is underway", self.canvas_body())
+        self.assertEqual(self.command("status").stdout, "")
+
+    def test_a_canvas_firstmate_did_not_create_is_left_alone(self):
+        self.enable(canvas=True)
+        self.set_snapshot()
+        for create in (self.UNATTACHED, self.CANVAS_EXISTS):
+            with self.subTest(create=create):
+                self.canvas.unlink(missing_ok=True)
+                self.calls.clear()
+                self.behaviors = {1: (200, create), 2: (200, self.DM_CANVAS)}
+                self.command("bearings")
+                self.assertEqual([call[0] for call in self.calls],
+                                 ["/api/conversations.canvases.create", "/api/conversations.info"])
+                self.assertEqual(self.calls[1][1], {"channel": "DTEST"})
+                self.assertNotIn("canvas_id", self.canvas.read_text())
+                self.assertIn("not Firstmate's", self.command("status").stdout)
+                self.elapse_canvas_check(periodic=True)
+                self.command("bearings")
+                self.assertEqual(len(self.calls), 2)
+
+    def test_a_dm_with_no_canvas_of_its_own_waits_for_the_next_enable(self):
+        self.enable(canvas=True)
+        self.set_snapshot()
+        for generation, info in enumerate((
+                {"ok": True, "channel": {"id": "DTEST", "properties": {}}},
+                {"ok": True, "channel": {"id": "DOTHER", "properties": {"canvas": {"file_id": "FOWNER"}}}}), start=2):
+            with self.subTest(info=info):
+                self.canvas.unlink(missing_ok=True)
+                self.calls.clear()
+                self.behaviors = {1: (200, self.CANVAS_EXISTS), 2: (200, info)}
+                self.command("bearings")
+                self.elapse_canvas_check(periodic=True)
+                self.command("bearings")
+                self.assertEqual(len(self.calls), 2)
+                self.assertNotIn("canvas_id", self.canvas.read_text())
+                self.assertIn("no canvas on the paired DM", self.command("status").stdout)
+                # Nothing blocks the DM now, so Slack makes Firstmate's own.
+                self.behaviors = {}
+                self.enable(generation, canvas=True)
+                self.command("bearings")
+                self.assertEqual([call[0] for call in self.calls[2:]],
+                                 ["/api/conversations.canvases.create", "/api/canvases.edit"])
+                self.assertEqual(self.calls[-1][1]["canvas_id"], "FBEARINGS")
+                self.assertEqual(self.command("status").stdout, "")
+
+    def test_a_refused_lookup_reuses_the_canvas_slack_already_made(self):
+        self.enable(canvas=True)
+        self.set_snapshot()
+        self.behaviors = {1: (200, self.UNATTACHED), 2: (503, {})}
+        self.command("bearings")
+        self.assertEqual([call[0] for call in self.calls],
+                         ["/api/conversations.canvases.create", "/api/conversations.info"])
+        self.assertIn("did not confirm", self.command("status").stdout)
+        self.assertEqual(json.loads(self.canvas.read_text())["created"], "FSTRAY")
+        self.behaviors = {3: (200, {"ok": True, "channel": {"id": "DTEST", "properties": {
+            "canvas": {"file_id": "FSTRAY"}}}})}
+        self.elapse_canvas_check(periodic=True)
+        self.command("bearings")
+        self.assertEqual([call[0] for call in self.calls[2:]],
+                         ["/api/conversations.info", "/api/canvases.edit"])
+        self.assertEqual(self.calls[-1][1]["canvas_id"], "FSTRAY")
+        self.assertEqual(self.command("status").stdout, "")
+
+    def test_a_canvas_slack_no_longer_resolves_is_made_again(self):
+        self.enable(canvas=True)
+        self.set_snapshot()
+        self.command("bearings")
+        self.set_snapshot(gates=[{"id": "new-id", "title": "Add an import"}])
+        self.behaviors = {3: (200, {"ok": False, "error": "canvas_not_found"})}
+        self.elapse_canvas_check(periodic=True)
+        self.command("bearings")
+        self.assertNotIn("canvas_id", self.canvas.read_text())
+        self.assertIn("did not confirm", self.command("status").stdout)
+        self.behaviors = {}
+        self.elapse_canvas_check(periodic=True)
+        self.command("bearings")
+        self.assertEqual([call[0] for call in self.calls[3:]],
+                         ["/api/conversations.canvases.create", "/api/canvases.edit"])
+        self.assertIn("Add an import", self.canvas_body())
+        self.assertEqual(self.command("status").stdout, "")
+
+    def test_a_deleted_canvas_is_remade_on_a_check_with_nothing_new_to_write(self):
+        self.enable(canvas=True)
+        self.set_snapshot()
+        self.command("bearings")
+        self.behaviors = {3: (200, {"ok": False, "error": "file_not_found"})}
+        self.elapse_canvas_check(periodic=True)
+        self.command("bearings")
+        self.assertEqual([call[0] for call in self.calls[2:]],
+                         ["/api/files.info", "/api/conversations.canvases.create",
+                          "/api/canvases.edit"])
+        self.assertEqual(self.calls[2][1], {"file": "FBEARINGS"})
+        self.assertEqual(self.calls[-1][1]["canvas_id"], "FBEARINGS")
+        self.assertIn("Nothing is underway", self.canvas_body())
+        self.assertEqual(self.command("status").stdout, "")
+
+    def test_disable_between_create_and_edit_fences_the_body_and_keeps_the_canvas(self):
+        self.enable(canvas=True)
+        self.set_snapshot()
+
+        def turn_off():
+            self.marker.unlink()
+            return {"ok": True, "canvas_id": "FBEARINGS"}
+
+        self.behaviors[1] = (200, turn_off)
+        self.command("bearings")
+        self.assertEqual(len(self.calls), 1)
+        self.command("bearings")
+        self.assertEqual(self.command("status").stdout, "")
+        self.enable(2, canvas=True)
+        self.elapse_canvas_check(periodic=True)
+        self.command("bearings")
+        self.assertEqual([call[0] for call in self.calls],
+                         ["/api/conversations.canvases.create", "/api/canvases.edit"])
+        self.assertEqual(self.calls[1][1]["canvas_id"], "FBEARINGS")
+
+    def test_ambiguous_edit_rechecks_the_same_canvas_even_when_the_digest_reverts(self):
+        self.enable(canvas=True)
+        self.set_snapshot()
+        self.command("bearings")
+        initial = self.canvas_body()
+        self.set_snapshot(gates=[{"id": "new-id", "title": "Add an import"}])
+        self.behaviors[3] = (503, {})
+        self.elapse_canvas_check(periodic=True)
+        self.command("bearings")
+        self.assertIn("did not confirm", self.command("status").stdout)
+        self.set_snapshot()
+        self.elapse_canvas_check(periodic=True)
+        self.command("bearings")
+        self.assertEqual([call[0] for call in self.calls],
+                         ["/api/conversations.canvases.create"] + ["/api/canvases.edit"] * 3)
+        self.assertEqual(self.canvas_body(), initial)
+        self.assertEqual(self.command("status").stdout, "")
 
 
 unittest.main(verbosity=2)

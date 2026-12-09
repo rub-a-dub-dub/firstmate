@@ -1970,6 +1970,28 @@ test_routine_signal_payload_not_marked_needs_decision() {
   pass "a routine event containing a needs-decision phrase keeps its ordinary payload, unmarked"
 }
 
+test_status_changes_signal_the_enabled_bearings_canvas() {
+  local dir state pid mode
+  for mode in off on; do
+    dir=$(make_case "slack-bearings-$mode"); state="$dir/state"
+    mkdir -p "$dir/config" "$state/slack"
+    [ "$mode" != on ] || touch "$dir/config/slack-bridge.enabled"
+    printf 'working: starting\nneeds-decision: select a rollout window\n' > "$state/task.status"
+    watch_bg "$state" "$dir/fakebin" "$dir/watch.out" env FM_HOME="$dir"
+    pid=$!
+    wait_for_exit "$pid" 100 || { reap "$pid"; fail "watcher did not exit for the decision signal"; }
+    grep -F "signal: $state/task.status" "$dir/watch.out" >/dev/null \
+      || fail "the decision no longer produced its normal wake"
+    if [ "$mode" = on ]; then
+      [ -f "$state/slack/bearings-changed" ] && [ ! -s "$state/slack/bearings-changed" ] \
+        || fail "the bridge did not receive a content-free signal"
+    else
+      [ ! -e "$state/slack/bearings-changed" ] || fail "a disabled bridge received a signal"
+    fi
+  done
+  pass "status wakes signal only the enabled Bearings canvas and carry no content"
+}
+
 # The reported bug, end to end through a real watcher: a crew reports something
 # the captain must act on and then keeps appending routine progress, which is
 # ordinary while the watcher lingers its signal grace window to coalesce a status
@@ -3498,6 +3520,7 @@ fm_test_run \
   test_pending_reply_escalation_signal_payload_marked_for_branch_exclusion \
   test_ordinary_blocked_signal_payload_remains_branch_eligible \
   test_routine_signal_payload_not_marked_needs_decision \
+  test_status_changes_signal_the_enabled_bearings_canvas \
   test_actionable_signal_survives_a_later_routine_append \
   test_keyed_decision_signal_reads_only_the_new_span \
   test_release_completion_survives_a_later_routine_append \
