@@ -4694,6 +4694,14 @@ EOF
     done <<EOF
 $pending
 EOF
+    # The Slack posting helper consumes this coalesced hint on its normal
+    # drain. Record no status text or task IDs and keep Slack I/O off the wake path.
+    if [ "$STATE" = "$FM_HOME/state" ] && [ -f "$FM_HOME/config/slack-bridge.enabled" ] \
+      && [ -d "$STATE/slack" ] && [ ! -L "$STATE/slack" ] && [ ! -L "$STATE/slack/bearings-changed" ]; then
+      case " $files " in
+        *'.status '*) touch "$STATE/slack/bearings-changed" 2>/dev/null || true ;;
+      esac
+    fi
     reason="signal:$files"
     # Triage: a signal is ACTIONABLE when any of these holds (cheapest first):
     #   - the away-mode daemon owns triage (afk) and wants every wake;

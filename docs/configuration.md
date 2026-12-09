@@ -3287,12 +3287,36 @@ Collection proceeds immediately with a notice for skipped files and downloads th
 
 1. In the workspace, create a dedicated Slack app with Socket Mode and the App Home Messages tab enabled.
 2. Create an app-level token with `connections:write` and subscribe to the `message.im` bot event.
-3. Install the app with the bot scopes `im:history`, `chat:write`, `reactions:write`, and `files:read`.
-   For an existing app, add `files:read` and reinstall it in the workspace to grant the scope.
+3. Install the app with the bot scopes `im:history`, `chat:write`, `reactions:write`, `files:read`, and `canvases:write`.
+   For an existing app, add any missing scopes and reinstall it in the workspace to grant them.
    If Slack issues a new bot token, disable the bridge and pair again with that token.
 4. Run `bin/fm-slack.sh pair` directly at the controlling terminal while the bridge is off.
    Enter your Slack member ID and the app-level and bot tokens at the prompts, send the displayed challenge as a direct message to the bot, and confirm the returned IDs before the pairing window closes.
 5. Run `bin/fm-slack.sh enable` at the terminal, then check `bin/fm-slack.sh status` for the pairing and listener state.
+
+This Slack app manifest excerpt enables Socket Mode and sets the bot scopes and event subscription.
+
+```yaml
+features:
+  bot_user:
+    display_name: Firstmate
+  app_home:
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
+oauth_config:
+  scopes:
+    bot:
+      - im:history
+      - chat:write
+      - reactions:write
+      - files:read
+      - canvases:write
+settings:
+  socket_mode_enabled: true
+  event_subscriptions:
+    bot_events:
+      - message.im
+```
 
 Pairing writes the four non-secret IDs to `config/slack-bridge.env` and stores the credentials separately in the macOS Keychain.
 The Keychain service is `firstmate-slack`, with accounts `app-token` and `bot-token`.
@@ -3327,6 +3351,13 @@ A record that is unreadable, omits either integer, or spells either one as a fra
 Once `bin/fm-slack-post.py` is installed, status also runs its `status` entry, which stays quiet while posting is clear and otherwise reports the recorded posting failure.
 That entry exits 0 whenever it ran, whether it printed a failure or stayed quiet, so any nonzero exit means the helper itself is broken.
 That entry is an addition and never invalidates the lines above it: if it cannot be reached, does not return, or exits nonzero, status reports `posting: status unavailable` and still succeeds.
+
+The enabled bridge maintains a **Bearings** canvas tab in the paired direct message under the Firstmate bot identity.
+Task status and backlog changes prompt a fresh Bearings check, with a 30-minute check as a backstop.
+The bridge replaces the canvas only when the rendered digest changes, at most once every five minutes.
+If Slack reports a missing `canvases:write` scope, refreshes pause and `bin/fm-slack.sh status` reports the missing scope.
+After adding the scope and reinstalling the app, run `bin/fm-slack.sh enable` again to resume checks.
+If Slack reports an existing canvas without a matching local receipt, status reports the conflict and Firstmate leaves the canvas alone.
 
 ## Trusted external process-event adapters (config/extensions.d)
 
