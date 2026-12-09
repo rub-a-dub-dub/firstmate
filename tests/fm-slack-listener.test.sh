@@ -1042,6 +1042,112 @@ async def status_heartbeat():
 
 asyncio.run(status_heartbeat())
 
+# Retention is a listener job even without a Slack connection.
+async def offline_retention():
+    inbox.marker.touch()
+    os.utime(inbox.marker, (enabled_at, enabled_at))
+    enable = inbox.enabled()
+    timestamp = time.time()
+    old = timestamp - 30 * 86400 - 60
+    recent = timestamp - 30 * 86400 + 60
+
+    def age(path, when):
+        os.utime(path, (when, when))
+        return path
+
+    def seed(name, *, reason=None, collect=False, when=old, attachment=None):
+        fields = pairing.message(message(name), "Ev" + name)[0]
+        if attachment:
+            fields["attachment_notices"] = [f"[Slack image: {attachment}]"]
+        record = inbox.save(fields, enable, reason)
+        if collect:
+            assert run(listener, "read", record["n"]).returncode == 0
+        return record["n"], age(inbox.messages / f"{record['n']}.json", when)
+
+    def file(directory, name, when=old):
+        path = directory / name
+        path.write_bytes(image_bytes)
+        return age(path, when)
+
+    image = file(inbox.images, "FEXPIRED.png")
+    unread_image = file(inbox.images, "FUNREAD.png")
+    recent_image = file(inbox.images, "FRECENT.png", recent)
+    shared_image = file(inbox.images, "FRETAINED.png")
+    orphan = file(inbox.images, "FORPHAN.png")
+    unrelated = file(inbox.images, "notes.txt")
+    read_n, read = seed("handled", collect=True, attachment=image)
+    inbox.mark(read_n, "waked")
+    _, refused = seed("refused", reason="unsupported")
+    _, recent_read = seed("recent", collect=True, when=recent, attachment=shared_image)
+    unread_n, unread = seed("unread", attachment=unread_image)
+    inbox.mark(unread_n, "waked")
+    pending_n, pending = seed("pending", reason="offline-unreported")
+    outside = home / "outside-images"
+    outside.mkdir(0o700)
+    outside_image = file(outside, "FOUTSIDE.png")
+    old_link = inbox.images / "FLINK.png"
+    old_link.symlink_to(outside_image)
+
+    opened = asyncio.Event()
+
+    async def opener(_):
+        opened.set()
+        raise api["SlackError"]("Slack unreachable in fixture.")
+
+    quiet = SimulatedSlack()
+    quiet.open = opener
+    bridge = api["Bridge"](inbox, pairing, enable, quiet, call, beat=.02)
+    outside_record = outside / "record.json"
+    outside_record.write_bytes(read.read_bytes())
+    record_link = inbox.messages / "99999.json"
+    record_link.symlink_to(outside_record)
+    parked_images = inbox.root / "images-parked"
+    inbox.images.rename(parked_images)
+    inbox.images.symlink_to(outside, target_is_directory=True)
+    sequence = inbox.sequence.read_bytes()
+    home_link = home / "home-link"
+    home_link.symlink_to(home, target_is_directory=True)
+    bridge.inbox = api["Inbox"](home, config, home_link / "state")
+
+    with patch.dict(api["Bridge"].heartbeat.__globals__, RETENTION_SWEEP_INTERVAL=.05):
+        task = asyncio.create_task(bridge.run(Reconnecting([]), SocketFailure))
+        try:
+            await asyncio.wait_for(opened.wait(), 3)
+            heartbeat = json.loads(inbox.status_path.read_text())["heartbeat_at"]
+            await until(lambda: json.loads(inbox.status_path.read_text())["heartbeat_at"] > heartbeat)
+            assert read.exists() and refused.exists(), "cleanup does not traverse a symlinked state ancestor"
+            bridge.inbox = inbox
+            await until(lambda: not read.exists() and not refused.exists())
+            assert not inbox.marked(read_n, "waked")
+            assert outside_image.read_bytes() == image_bytes
+            assert inbox.images.is_symlink() and record_link.is_symlink() and outside_record.exists()
+            assert inbox.sequence.read_bytes() == sequence
+            inbox.images.unlink()
+            parked_images.rename(inbox.images)
+
+            # A later tick retries the image sweep after storage is restored.
+            await until(lambda: not orphan.exists())
+            assert not image.exists()
+            assert recent_image.exists() and recent_read.exists() and shared_image.exists()
+            assert unrelated.exists() and old_link.is_symlink() and outside_image.exists()
+            assert pending.exists() and inbox.marked(pending_n, "unreported")
+            assert unread.exists() and unread_image.exists() and inbox.marked(unread_n, "waked")
+            reply = run(listener, "read", unread_n)
+            assert reply.returncode == 0 and str(unread_image) in json.loads(reply.stdout)["text"]
+            assert unread.stat().st_mode & 0o777 == 0o600
+            assert unread_image.exists(), "the image stays available while the session handles the read"
+
+            # Once reporting clears the last pending record, the next tick
+            # can expire it without starting a new socket or listener.
+            await bridge.report_missed()
+            await until(lambda: not pending.exists())
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            record_link.unlink()
+
+asyncio.run(offline_retention())
+
 class StatusWriter:
     """An inbox whose first `allowed` status writes land, the next `failing` fail."""
 

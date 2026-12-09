@@ -3284,6 +3284,9 @@ The listener downloads images from accepted messages into the private `state/sla
 It checks up to ten attachments per message and accepts PNG, JPEG, GIF, and WebP images of up to 20 MB each; any other format is named in a notice instead.
 A transfer gets 15 seconds between reads and two minutes in total.
 Collection proceeds immediately with a notice for skipped files and downloads that have failed or are still in progress.
+The listener checks local retention hourly, including while reconnecting, and removes handled DM records and downloaded images after 30 days without an update.
+It keeps unread records, records awaiting a missed-message notice, and images still referenced by any retained record.
+After a DM record expires, its number can no longer be used to reply or react.
 
 1. In the workspace, create a dedicated Slack app with Socket Mode and the App Home Messages tab enabled.
 2. Create an app-level token with `connections:write` and subscribe to the `message.im` bot event.

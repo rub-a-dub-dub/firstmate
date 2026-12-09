@@ -10,10 +10,11 @@ it; no path here installs anything.
 All sends and reactions go through fm-slack.sh. Slack text and credentials
 never appear in a wake, the process-event output, or a process argument.
 Owner images are best-effort during delivery and stored in state/slack/images.
+The heartbeat expires handled records and unreferenced images after 30 days.
 """
 
 import asyncio
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -38,6 +39,8 @@ BIN = Path(__file__).resolve().parent
 MAX_AGE = 90
 SKEW = 300
 RETENTION = 24 * 60 * 60
+LOCAL_RETENTION = 30 * 24 * 60 * 60
+RETENTION_SWEEP_INTERVAL = 60 * 60
 HEARTBEAT = 10
 MISSED_BEATS = 3
 POLL = 2
@@ -47,6 +50,7 @@ MAX_IMAGE_BYTES = 20_000_000
 IMAGE_IDLE_SECONDS = 15
 IMAGE_TOTAL_SECONDS = 120
 IMAGE_EXTENSIONS = {"gif": "gif", "jpeg": "jpg", "png": "png", "webp": "webp"}
+IMAGE_NOTICE = "[Slack image: "
 # Slack's wire timestamps are decimal strings. Keep their precision for replay
 # identity and comparisons across a connection or enable boundary.
 TIMESTAMP = re.compile(r"[1-9][0-9]{0,11}\.[0-9]{6}")
@@ -190,19 +194,38 @@ def write_json(path, value):
 
 
 @contextmanager
-def directory_fd(path):
-    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+def directory_fd(path, *, dir_fd=None):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
     try:
         yield fd
     finally:
         os.close(fd)
 
 
+@contextmanager
+def directory_tree_fd(path):
+    path = path.absolute()
+    with ExitStack() as opened:
+        fd = opened.enter_context(directory_fd(path.anchor))
+        for part in path.parts[1:]:
+            fd = opened.enter_context(directory_fd(part, dir_fd=fd))
+        yield fd
+
+
 def private_directory(path):
     path.mkdir(mode=0o700, exist_ok=True)
-    metadata = path.lstat()
+    require_private_directory(path.lstat())
+
+
+def require_private_directory(metadata):
     if not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != os.getuid() or metadata.st_mode & 0o077:
         raise Refused("Slack state directory must be private.")
+
+
+def entry_stat(directory, name):
+    with suppress(FileNotFoundError):
+        return os.stat(name, dir_fd=directory, follow_symlinks=False)
+    return None
 
 
 def attachment_notice(reason):
@@ -314,6 +337,75 @@ class Inbox:
     def records(self):
         for number in self.numbers():
             yield self.get(number)
+
+    def expire(self, cutoff):
+        # Anchor every cleanup operation below state to open directories. A
+        # redirected directory or entry must never send cleanup outside them.
+        with (directory_tree_fd(self.root.parent) as state,
+              directory_fd("slack", dir_fd=state) as root,
+              directory_fd("inbox", dir_fd=root) as messages,
+              directory_fd("marks", dir_fd=root) as marks):
+            for directory in (root, messages, marks):
+                require_private_directory(os.fstat(directory))
+            fcntl.flock(messages, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            keep_images = self.expire_records(messages, marks, cutoff)
+            # Corrupt records can hide attachment references. Still expire
+            # handled records we could validate, but keep images on this pass.
+            if keep_images is not None:
+                self.expire_images(root, keep_images, cutoff)
+
+    def expire_records(self, messages, marks, cutoff):
+        keep_images = set()
+        valid = True
+        prefix = f"{IMAGE_NOTICE}{self.images}/"
+        with os.scandir(messages) as entries:
+            for entry in entries:
+                number, suffix = os.path.splitext(entry.name)
+                if suffix != ".json" or not NUMBER.fullmatch(number) or not entry.is_file(follow_symlinks=False):
+                    continue
+                try:
+                    fd = os.open(entry.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=messages)
+                    with os.fdopen(fd, encoding="utf-8") as handle:
+                        metadata = os.fstat(handle.fileno())
+                        if not stat.S_ISREG(metadata.st_mode):
+                            continue
+                        record = json.load(handle)
+                except (OSError, ValueError):
+                    valid = False
+                    continue
+                if not isinstance(record, dict) or record.get("n") != int(number):
+                    valid = False
+                    continue
+                if (metadata.st_mtime < cutoff and record.get("state") in ("read", "refused")
+                        and entry_stat(marks, f"{number}.unreported") is None):
+                    os.unlink(entry.name, dir_fd=messages)
+                    waked = f"{number}.waked"
+                    mark = entry_stat(marks, waked)
+                    if mark is not None and stat.S_ISREG(mark.st_mode):
+                        os.unlink(waked, dir_fd=marks)
+                    continue
+                notices = record.get("attachment_notices", [])
+                if not isinstance(notices, list):
+                    valid = False
+                    continue
+                keep_images.update(notice[len(prefix):-1] for notice in notices if isinstance(notice, str)
+                                   and notice.startswith(prefix) and notice.endswith("]"))
+        return keep_images if valid else None
+
+    def expire_images(self, root, keep_images, cutoff):
+        with suppress(FileNotFoundError), directory_fd("images", dir_fd=root) as images:
+            require_private_directory(os.fstat(images))
+            # A download stages its bytes before taking this lock to publish.
+            fcntl.flock(images, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with os.scandir(images) as entries:
+                for entry in entries:
+                    file_id, suffix = os.path.splitext(entry.name)
+                    if (entry.name in keep_images or not FILE_ID.fullmatch(file_id)
+                            or suffix[1:] not in IMAGE_EXTENSIONS.values()):
+                        continue
+                    metadata = entry.stat(follow_symlinks=False)
+                    if stat.S_ISREG(metadata.st_mode) and metadata.st_mtime < cutoff:
+                        os.unlink(entry.name, dir_fd=images)
 
     def put(self, record):
         write_json(self.messages / f"{record['n']}.json", record)
@@ -459,7 +551,9 @@ class Slack:
                             raise ImageRefused("download timed out")
                         if not received or (length is not None and received != length):
                             raise ImageRefused("incomplete download")
-                    os.replace(name, path)
+                    with directory_fd(path.parent) as directory:
+                        fcntl.flock(directory, fcntl.LOCK_EX)
+                        os.replace(name, path)
                 finally:
                     Path(name).unlink(missing_ok=True)
         except HTTPError as error:
@@ -633,6 +727,7 @@ class Bridge:
         # A listener that cannot publish its liveness must stop admitting
         # rather than keep taking DMs while the status consumer reads it dead.
         failures = 0
+        next_sweep = 0
         while True:
             await asyncio.sleep(self.beat)
             try:
@@ -643,6 +738,11 @@ class Bridge:
                     raise
             else:
                 failures = 0
+            tick = time.monotonic()
+            if tick >= next_sweep and self.enabled():
+                next_sweep = tick + RETENTION_SWEEP_INTERVAL
+                with suppress(OSError, Refused):
+                    self.inbox.expire(time.time() - LOCAL_RETENTION)
 
     def save(self, message, reason=None):
         if (message["slack_event_id"] in self.event_ids
@@ -691,7 +791,7 @@ class Bridge:
             except ImageRefused as error:
                 notices[index] = attachment_notice(error)
             else:
-                notices[index] = f"[Slack image: {path}]"
+                notices[index] = f"{IMAGE_NOTICE}{path}]"
         with suppress(OSError):
             self.inbox.update_attachments(number, self.enable, notices)
 
