@@ -3287,7 +3287,7 @@ Collection proceeds immediately with a notice for skipped files and downloads th
 
 1. In the workspace, create a dedicated Slack app with Socket Mode and the App Home Messages tab enabled.
 2. Create an app-level token with `connections:write` and subscribe to the `message.im` bot event.
-3. Install the app with the bot scopes `im:history`, `chat:write`, `reactions:write`, `files:read`, and `canvases:write`.
+3. Install the app with the bot scopes `im:history`, `im:read`, `chat:write`, `reactions:write`, `files:read`, and `canvases:write`.
    For an existing app, add any missing scopes and reinstall it in the workspace to grant them.
    If Slack issues a new bot token, disable the bridge and pair again with that token.
 4. Run `bin/fm-slack.sh pair` directly at the controlling terminal while the bridge is off.
@@ -3307,6 +3307,7 @@ oauth_config:
   scopes:
     bot:
       - im:history
+      - im:read
       - chat:write
       - reactions:write
       - files:read
@@ -3355,10 +3356,10 @@ That entry is an addition and never invalidates the lines above it: if it cannot
 The enabled bridge maintains a **Bearings** canvas tab in the paired direct message under the Firstmate bot identity.
 Task status and backlog changes prompt a fresh Bearings check, with a 30-minute check as a backstop.
 The bridge replaces the canvas only when the rendered digest changes, at most once every five minutes.
-If Slack reports a missing `canvases:write` scope, refreshes pause and `bin/fm-slack.sh status` reports the missing scope.
-After adding the scope and reinstalling the app, run `bin/fm-slack.sh enable` again to resume checks.
-If Slack reports an existing canvas without a matching local receipt, or that it created the canvas without adding it to the direct message, refreshes pause and status names the recovery step.
-Firstmate keeps the canvas Slack created and addresses that same canvas again once the step is done and the bridge is enabled again.
+If Slack reports a missing scope, refreshes pause and `bin/fm-slack.sh status` reports which scopes to add.
+After adding them and reinstalling the app, run `bin/fm-slack.sh enable` again to resume checks.
+When the direct message already carries a canvas, or Slack creates one without attaching it, Firstmate reads that channel's own canvas record and maintains the canvas already there instead of a second one; no canvas is ever deleted.
+If Slack names no canvas on the paired direct message, refreshes pause and status asks for a canvas there, then resume on the next `bin/fm-slack.sh enable`.
 
 ## Trusted external process-event adapters (config/extensions.d)
 

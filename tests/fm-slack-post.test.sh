@@ -588,6 +588,7 @@ class PostingTest(unittest.TestCase):
                           {"id": "merged-id", "url": merge}],
             secondmates=[{"id": "mate-id", "state": "unknown", "reason": "details"}],
             contributions={"checked": 1, "known": 2, "stale_verdicts": 1, "unmeasured_homes": 1,
+                           "counts": {"captain": 1, "fleet": 2, "maintainer": 1, "nobody": 3},
                            "captain": [{"task": "held-id", "owner": "(main)", "url": contribution},
                                        {"task": "help-id", "owner": "(main)", "url": contribution}]},
         )
@@ -612,6 +613,8 @@ class PostingTest(unittest.TestCase):
         self.assertEqual(calls.count(f"({contribution})"), 1)
         self.assertIn("1 of 2", calls)
         self.assertIn("Reviews out of date: 1", calls)
+        for actor in ("with the team", "with maintainers", "with no action"):
+            self.assertNotIn(actor, calls)
         self.assertNotIn("pull/44", calls)
         self.assertIn(f"[{merge}]({merge})", remaining)
         self.assertIn("Stabilize the import · Running checks", remaining)
@@ -689,28 +692,66 @@ class PostingTest(unittest.TestCase):
         self.assertIn("No decision is recorded", self.canvas_body())
         self.assertIn("0 of 1", self.canvas_body())
 
-    def test_unattached_or_existing_canvas_waits_for_the_next_enable(self):
+    UNATTACHED = {"ok": True, "canvas_id": "FSTRAY", "warning": "failed_adding_canvas_to_tab"}
+    CANVAS_EXISTS = {"ok": False, "error": "channel_canvas_already_exists"}
+    DM_CANVAS = {"ok": True, "channel": {"id": "DTEST", "properties": {"canvas": {"file_id": "FOWNER"}}}}
+
+    def test_unattached_or_existing_canvas_is_adopted_from_the_paired_dm(self):
         self.enable(canvas=True)
         self.set_snapshot()
-        for generation, (reply, status, resumed) in enumerate((
-                ({"ok": True, "canvas_id": "FOTHER", "warning": "failed_adding_canvas_to_tab"},
-                 "without adding it", ["/api/canvases.edit"]),
-                ({"ok": False, "error": "channel_canvas_already_exists"},
-                 "already exists", ["/api/conversations.canvases.create", "/api/canvases.edit"])), start=2):
-            with self.subTest(reply=reply):
+        for create in (self.UNATTACHED, self.CANVAS_EXISTS):
+            with self.subTest(create=create):
                 self.canvas.unlink(missing_ok=True)
                 self.calls.clear()
-                self.behaviors[1] = (200, reply)
+                self.behaviors = {1: (200, create), 2: (200, self.DM_CANVAS)}
+                self.command("bearings")
+                self.assertEqual([call[0] for call in self.calls],
+                                 ["/api/conversations.canvases.create", "/api/conversations.info",
+                                  "/api/canvases.edit"])
+                self.assertEqual(self.calls[1][1], {"channel": "DTEST"})
+                self.assertEqual(self.calls[2][1]["canvas_id"], "FOWNER")
+                self.assertIn("Nothing is underway", self.canvas_body())
+                self.assertEqual(json.loads(self.canvas.read_text())["canvas_id"], "FOWNER")
+                self.assertEqual(self.command("status").stdout, "")
+
+    def test_a_dm_with_no_canvas_of_its_own_waits_for_the_next_enable(self):
+        self.enable(canvas=True)
+        self.set_snapshot()
+        for generation, info in enumerate((
+                {"ok": True, "channel": {"id": "DTEST", "properties": {}}},
+                {"ok": True, "channel": {"id": "DOTHER", "properties": {"canvas": {"file_id": "FOWNER"}}}}), start=2):
+            with self.subTest(info=info):
+                self.canvas.unlink(missing_ok=True)
+                self.calls.clear()
+                self.behaviors = {1: (200, self.CANVAS_EXISTS), 2: (200, info)}
                 self.command("bearings")
                 self.elapse_canvas_check(periodic=True)
                 self.command("bearings")
-                self.assertEqual(len(self.calls), 1)
-                self.assertIn(status, self.command("status").stdout)
+                self.assertEqual(len(self.calls), 2)
+                self.assertNotIn("canvas_id", self.canvas.read_text())
+                self.assertIn("no canvas on the paired DM", self.command("status").stdout)
+                self.behaviors = {}
                 self.enable(generation, canvas=True)
                 self.command("bearings")
-                self.assertEqual([call[0] for call in self.calls[1:]], resumed)
-                self.assertEqual(self.calls[-1][1]["canvas_id"], "FOTHER" if len(resumed) == 1 else "FBEARINGS")
+                self.assertEqual([call[0] for call in self.calls[2:]],
+                                 ["/api/conversations.canvases.create", "/api/canvases.edit"])
+                self.assertEqual(self.calls[-1][1]["canvas_id"], "FBEARINGS")
                 self.assertEqual(self.command("status").stdout, "")
+
+    def test_a_refused_canvas_lookup_is_retried_on_the_ordinary_cadence(self):
+        self.enable(canvas=True)
+        self.set_snapshot()
+        self.behaviors = {1: (200, self.UNATTACHED), 2: (503, {})}
+        self.command("bearings")
+        self.assertEqual([call[0] for call in self.calls],
+                         ["/api/conversations.canvases.create", "/api/conversations.info"])
+        self.assertIn("did not confirm", self.command("status").stdout)
+        self.behaviors = {}
+        self.elapse_canvas_check(periodic=True)
+        self.command("bearings")
+        self.assertEqual([call[0] for call in self.calls[2:]],
+                         ["/api/conversations.canvases.create", "/api/canvases.edit"])
+        self.assertEqual(self.command("status").stdout, "")
 
     def test_disable_between_create_and_edit_fences_the_body_and_keeps_the_canvas(self):
         self.enable(canvas=True)

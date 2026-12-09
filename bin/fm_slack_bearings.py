@@ -101,11 +101,6 @@ def render(snapshot):
         checked, known = contributions.get("checked"), contributions.get("known")
         coverage.append(f"Contributions checked: {checked} of {known}" if checked is not None
                         and known is not None else "Contribution coverage unavailable")
-    for key, description in (("fleet", "with the team"), ("maintainer", "with maintainers"),
-                             ("nobody", "with no action")):
-        count = (contributions.get("counts") or {}).get(key)
-        if count:
-            coverage.append(f"{count} {description}")
     for key, description in (("captain_omitted", "Additional items for you"),
                              ("unmeasured_homes", "Teams with no coverage"),
                              ("unmeasured", "Unchecked"), ("unreadable_records", "Unreadable"),
