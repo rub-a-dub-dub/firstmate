@@ -1,0 +1,89 @@
+fm-slack-post end-to-end reaction evidence
+helper: /tmp/fmslack-base-ZxM2gR/bin/fm-slack-post.py
+Loopback Slack API tracks real per-message reaction state (add/remove, already_reacted/no_reaction).
+
+==============================================================================
+A. Happy path: collect the DM, reply, then the check clears the eyes
+==============================================================================
+This is what the owner sees in Slack for a normal round trip.
+
+* owner sends a DM to the bot
+  Slack shows on the owner's message: (none)
+
+$ fm-slack-post react 1 eyes  (bot collects the DM)
+    -> Slack /api/reactions.add       'eyes'                 added :eyes:
+  Slack shows on the owner's message: 👀
+
+$ fm-slack-post post reply 1  (session answers)
+    -> Slack /api/chat.postMessage    'Rebased onto main; 3 commits replayed.' posted reply
+    -> Slack /api/reactions.add       'white_check_mark'     added :white_check_mark:
+  Slack shows on the owner's message: 👀 ✅
+
+thread replies delivered: ['Rebased onto main; 3 commits replayed.']
+FINAL reaction state: 👀 ✅   -> ['eyes', 'white_check_mark']
+
+==============================================================================
+B. Deferred eyes add cannot come back after the check
+==============================================================================
+The eyes add is rejected by Slack (503) and stays queued; the reply still
+lands and adds the check. The queued eyes job must be cancelled so a later
+drain cannot restore the both-reactions state.
+
+* owner sends a DM to the bot
+  Slack shows on the owner's message: (none)
+
+$ fm-slack-post react 1 eyes  (Slack 503 -> queued)
+  exit 1  stderr: fm-slack-post: http_503; queued for retry
+    -> Slack /api/reactions.add       'eyes'                 <- injected HTTP 503
+  Slack shows on the owner's message: (none)
+  still queued for retry: ['eyes']
+
+$ fm-slack-post post reply 1
+    -> Slack /api/chat.postMessage    'Done.'                posted reply
+    -> Slack /api/reactions.add       'white_check_mark'     added :white_check_mark:
+  Slack shows on the owner's message: ✅
+  still queued for retry: ['eyes']
+
+* retry backoff elapses (clock moved forward)
+  Slack shows on the owner's message: ✅
+  still queued for retry: ['eyes']
+
+$ fm-slack-post drain  (retry sweep)
+    -> Slack /api/reactions.add       'eyes'                 added :eyes:
+  Slack shows on the owner's message: ✅ 👀
+
+$ fm-slack-post drain  (again, nothing left)
+  Slack shows on the owner's message: ✅ 👀
+
+thread replies delivered: ['Done.']
+FINAL reaction state: ✅ 👀   -> ['white_check_mark', 'eyes']
+
+==============================================================================
+C. A failing removal is best-effort only: never retried, never reported
+==============================================================================
+Slack refuses the removal (missing_scope). The check stays, nothing is
+re-queued, and `status` reports no error to the owner.
+
+* owner sends a DM to the bot
+  Slack shows on the owner's message: (none)
+
+$ fm-slack-post react 1 eyes
+    -> Slack /api/reactions.add       'eyes'                 added :eyes:
+  Slack shows on the owner's message: 👀
+
+$ fm-slack-post post reply 1
+    -> Slack /api/chat.postMessage    'Done.'                posted reply
+    -> Slack /api/reactions.add       'white_check_mark'     added :white_check_mark:
+  Slack shows on the owner's message: 👀 ✅
+
+$ fm-slack-post status  (what the owner is told)
+  Slack shows on the owner's message: 👀 ✅
+
+thread replies delivered: ['Done.']
+FINAL reaction state: 👀 ✅   -> ['eyes', 'white_check_mark']
+`status` stdout: ''   (empty = nothing surfaced to the owner)
+
+------------------------------------------------------------------------------
+  FAIL  A: only the check remains after the reply
+  FAIL  B: eyes never reappears after the check, even via the retry sweep
+------------------------------------------------------------------------------
