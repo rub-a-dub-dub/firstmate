@@ -1,0 +1,11 @@
+# PIP_TARGET sends the install outside the managed venv: pip exits 0, the dependency never lands
+$ PIP_TARGET=/tmp/fm-slack-e2e/elsewhere FM_HOME=... bin/fm-slack.sh pair
+slack bridge: preparing the pairing dependencies; this can take a minute
+fm-slack: could not load the private Slack pairing dependencies
+
+[driver] pair with the dependency diverted: exit status 1
+
+$ ls /tmp/fm-slack-e2e/elsewhere   # pip really installed, just not where pairing loads from
+bin
+websockets
+websockets-15.0.1.dist-info

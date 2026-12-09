@@ -1,0 +1,8 @@
+# Target-commit tests run against the BASE-commit bin/ (regression check)
+$ bash tests/fm-slack-control.test.sh   # base source, new tests
+ok - an untouched home is off and setup refuses piped confirmation
+Traceback (most recent call last):
+  File "<stdin>", line 143, in <module>
+  File "<stdin>", line 29, in attended
+AssertionError: timeout in terminal fixture
+exit status 1

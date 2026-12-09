@@ -1,0 +1,20 @@
+# Managed venv created by `bin/fm-slack.sh pair` on a fresh home (target commit)
+
+$ ls ~/state/slack
+pair.lock
+venv
+
+$ state/slack/venv/bin/python3 -c 'import websockets, websockets.sync.client; print(...)'
+websockets 15.0.1 in /private/tmp/fm-slack-e2e/home-fixed/state/slack/venv
+
+$ state/slack/venv/bin/python3 -m pip list | grep -i websock
+websockets 15.0.1
+
+$ cat bin/fm-slack-requirements.txt
+websockets==15.0.1
+
+# system python3 still lacks the old dependency, and websockets is not installed outside the venv
+$ python3 -c 'import websocket'
+ModuleNotFoundError: No module named 'websocket'
+$ python3 -c 'import websockets'
+ModuleNotFoundError: No module named 'websockets'

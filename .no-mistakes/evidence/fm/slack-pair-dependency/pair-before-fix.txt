@@ -1,0 +1,6 @@
+Owner Slack member ID: U01OWNER99
+Slack app-token (hidden): 
+Slack bot-token (hidden): 
+fm-slack: pairing requires the Python websocket-client package
+
+[driver] base commit 9a5bba42 (before the fix): exit status 1

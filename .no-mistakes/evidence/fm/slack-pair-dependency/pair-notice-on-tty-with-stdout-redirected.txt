@@ -1,0 +1,12 @@
+# Round-3 behaviour: with stdout redirected to a file, the notice still reaches the controlling terminal
+$ bin/fm-slack.sh pair > pair.log      (terminal transcript below)
+slack bridge: preparing the pairing dependencies; this can take a minute
+Owner Slack member ID: U01OWNER99
+Slack app-token (hidden): 
+Slack bot-token (hidden): 
+fm-slack: Slack auth.test failed; check the app and token setup
+
+[driver] pair with stdout redirected: exit status 1
+
+$ cat pair.log    # stdout file: the notice is NOT here
+[end of pair.log; 0 bytes]

@@ -1,0 +1,7 @@
+slack bridge: preparing the pairing dependencies; this can take a minute
+Owner Slack member ID: U01OWNER99
+Slack app-token (hidden): 
+Slack bot-token (hidden): 
+fm-slack: Slack auth.test failed; check the app and token setup
+
+[driver] target commit 93c7fdb4 (after the fix): exit status 1
