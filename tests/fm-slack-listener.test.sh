@@ -1125,6 +1125,8 @@ async def offline_retention():
             heartbeat = json.loads(inbox.status_path.read_text())["heartbeat_at"]
             await until(lambda: json.loads(inbox.status_path.read_text())["heartbeat_at"] > heartbeat)
             assert read.exists() and refused.exists(), "cleanup does not traverse a symlinked state ancestor"
+            # A sweep that cannot run says so instead of going quiet.
+            await until(lambda: json.loads(inbox.status_path.read_text())["retention_swept"] is False)
             bridge.inbox = inbox
             await until(lambda: not read.exists() and not refused.exists())
             assert not inbox.marked(read_n, "waked")
@@ -1136,6 +1138,7 @@ async def offline_retention():
 
             # A later tick retries the image sweep after storage is restored.
             await until(lambda: not orphan.exists())
+            await until(lambda: json.loads(inbox.status_path.read_text())["retention_swept"] is True)
             assert not image.exists()
             assert recent_image.exists() and recent_read.exists() and shared_image.exists()
             assert not partial.exists(), "a killed download leaves no image bytes behind"

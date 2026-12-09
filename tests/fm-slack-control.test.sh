@@ -372,6 +372,17 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     assert "posting" not in command("status")
     print("ok - only a live pid with a fresh whole-second heartbeat reads as running")
 
+    live = dict(connected=True, pid=os.getpid(), heartbeat_at=now)
+    status_file.write_text(json.dumps(live))
+    assert "retention:" not in command("status"), "a record without the flag claims no failure"
+    status_file.write_text(json.dumps(dict(live, retention_swept=True)))
+    assert "retention:" not in command("status")
+    status_file.write_text(json.dumps(dict(live, retention_swept=False)))
+    warned = command("status")
+    assert "retention: the 30-day sweep could not run" in warned, warned
+    assert "saved DMs and images are not expiring" in warned, warned
+    print("ok - a failed retention sweep is reported instead of passing silently")
+
     (fixture / "fail-rotation").touch()
     output = attended(pairing_steps() + [(b"Type pair to confirm:", b"pair")], "pair", rc=1)
     assert b"could not store" in output
