@@ -159,7 +159,8 @@ class Socket:
         self.acks.append(json.loads(raw)["envelope_id"])
 
 private_venv = Path(os.environ["FM_HOME"]).resolve() / "state/slack/venv"
-if Path(sys.prefix) == private_venv and sys.flags.isolated:
+if (Path(sys.prefix) == private_venv and sys.flags.isolated
+        and not (fixture / "missing-dependency").exists()):
     package = ModuleType("websockets")
     package.__path__ = []
     sync = ModuleType("websockets.sync")

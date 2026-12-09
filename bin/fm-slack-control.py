@@ -229,13 +229,17 @@ def pairing_channel(envelope, owner, challenge, team, bot):
     return None
 
 
-def pairing_candidate(tty, owner, app_token, bot_token):
+def pairing_socket():
     try:
         from websockets.exceptions import ConnectionClosedOK, WebSocketException
         from websockets.sync.client import connect
     except ImportError:
         raise Refused("could not load the private Slack pairing dependencies") from None
+    return connect, ConnectionClosedOK, WebSocketException
 
+
+def pairing_candidate(tty, owner, app_token, bot_token):
+    connect, ConnectionClosedOK, WebSocketException = pairing_socket()
     identity = slack_api("auth.test", bot_token)
     team, bot = identity.get("team_id"), identity.get("user_id")
     if not all(isinstance(value, str) and value for value in (team, bot, identity.get("bot_id"))):
@@ -356,6 +360,7 @@ class Bridge:
                 os.execv(python, [str(python), "-IB", str(BIN / "fm-slack-control.py"), "pair", str(fd)])
             if Path(sys.prefix) != self.venv:
                 raise Refused("pairing must run in the private Slack venv")
+            pairing_socket()
             owner = tty_line(tty, "Owner Slack member ID: ")
             if not re.fullmatch(CONFIG_FIELDS["SLACK_OWNER_USER_ID"], owner):
                 raise Refused("invalid Slack member ID")

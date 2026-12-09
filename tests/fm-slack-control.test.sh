@@ -163,6 +163,12 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     assert steps() == ["venv", "pip"], steps()
     (fixture / "invalid-only").unlink()
 
+    (fixture / "missing-dependency").touch()
+    output = attended([], "pair", rc=1)
+    # A venv without the pairing dependency refuses before asking for any credential.
+    assert b"pairing dependencies" in output and b"member ID:" not in output, output
+    (fixture / "missing-dependency").unlink()
+
     (fixture / "fail-pip").touch()
     output = attended([], "pair", rc=1)
     assert b"could not prepare" in output and b"member ID:" not in output
@@ -189,7 +195,7 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     assert (fixture / "app-token").read_text() == "xapp-invented-fixture"
     assert (fixture / "bot-token").read_text() == "xoxb-invented-fixture"
     assert not marker.exists() and not generation.exists()
-    assert steps() == ["venv", "pip", "pip", "pip", "pip", "pip"], steps()
+    assert steps() == ["venv"] + ["pip"] * 6, steps()
     assert "pairing: TTEST, ATEST, UOWNER, DTEST" in command("status")
     print("ok - pairing uses the private venv and a confirmed owner challenge publishes only IDs")
 
