@@ -1,0 +1,56 @@
+<!doctype html><meta charset="utf-8"><style>
+*{box-sizing:border-box}
+body{margin:0;background:#f8f8f8;font-family:'Slack-Lato',Lato,-apple-system,'Helvetica Neue',sans-serif;color:#1d1c1d}
+.win{width:980px;margin:0 auto;background:#fff}
+.hdr{display:flex;align-items:center;gap:10px;padding:14px 20px;border-bottom:1px solid #e8e8e8}
+.av{width:28px;height:28px;border-radius:6px;background:#4a154b;color:#fff;font-weight:700;
+    display:flex;align-items:center;justify-content:center;font-size:13px}
+.who{font-weight:700;font-size:15px}
+.tabs{display:flex;gap:22px;padding:0 20px;border-bottom:1px solid #e8e8e8;font-size:13px;color:#616061}
+.tabs div{padding:10px 0}
+.tabs .on{color:#1d1c1d;font-weight:700;box-shadow:inset 0 -2px 0 #1264a3}
+.canvas{padding:26px 44px 40px}
+.canvas h1{font-size:26px;margin:0 0 22px}
+.canvas h2{font-size:17px;margin:26px 0 8px;font-weight:700}
+.canvas ul{margin:0;padding-left:22px}
+.canvas li{margin:5px 0;font-size:14.5px;line-height:1.55}
+.canvas p{font-size:13.5px;color:#616061;margin:8px 0 0}
+.canvas a{color:#1264a3;text-decoration:none;word-break:break-all}
+.foot{padding:10px 20px;border-top:1px solid #e8e8e8;font-size:11.5px;color:#868686}
+</style>
+<div class="win">
+  <div class="hdr"><div class="av">FM</div><div class="who">Firstmate</div>
+    <div style="font-size:12px;color:#616061">&middot; direct message</div></div>
+  <div class="tabs"><div>Messages</div><div class="on">Bearings</div><div>Files</div><div>Pins</div></div>
+  <div class="canvas"><h1>Bearings</h1><h2 id="captains-call">Captain’s Call</h2>
+<ul>
+<li>Rollout: pick the staged window</li>
+<li>Review Ship the billing fix · <a
+href="https://github.com/acme/billing/pull/412">https://github.com/acme/billing/pull/412</a></li>
+<li>Ship the inbox retry · Ready for your review</li>
+</ul>
+<p>Contributions checked: 6 of 6.</p>
+<h2 id="recently-landed">Recently Landed</h2>
+<ul>
+<li>Fixed the cache stampede · <a
+href="https://github.com/acme/billing/pull/408">https://github.com/acme/billing/pull/408</a></li>
+<li>Retired the legacy flags · <a
+href="https://github.com/acme/platform/pull/91">https://github.com/acme/platform/pull/91</a></li>
+</ul>
+<h2 id="underway">Underway</h2>
+<ul>
+<li>Land the operator docs · Merged · <a
+href="https://github.com/acme/docs/pull/205">https://github.com/acme/docs/pull/205</a></li>
+<li>Stabilize the importer · Running checks</li>
+<li>Ship the reader fix · PR recorded · <a
+href="https://github.com/acme/reader/pull/318">https://github.com/acme/reader/pull/318</a></li>
+<li>Rework the search index · Blocked</li>
+</ul>
+<h2 id="charted-next">Charted Next</h2>
+<ul>
+<li>Migrate the ledger tables · Waiting until 2027-01-02</li>
+<li>Change the schema · Waiting on other work</li>
+</ul>
+</div>
+  <div class="foot">Canvas tab on the owner's Firstmate DM &mdash; rewritten in place whenever a task changes state (debounced to one rewrite per 5 minutes), with a 30-minute backstop check.</div>
+</div>

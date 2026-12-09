@@ -1,0 +1,49 @@
+[
+  {
+    "api": "/api/conversations.canvases.create",
+    "payload": {
+      "channel_id": "DTEST",
+      "title": "Bearings",
+      "document_content": {
+        "type": "markdown",
+        "markdown": "Bearings will appear here."
+      }
+    }
+  },
+  {
+    "api": "/api/canvases.edit",
+    "payload": {
+      "canvas_id": "FBEARINGS",
+      "changes": [
+        {
+          "operation": "replace",
+          "document_content": {
+            "type": "markdown",
+            "markdown": "## Captain's Call\n\n- Rollout\\: pick the staged window\n- Review Ship the billing fix \u00b7 [https://github.com/acme/billing/pull/412](https://github.com/acme/billing/pull/412)\n- Ship the inbox retry \u00b7 Ready for your review\n\nContributions checked: 6 of 6.\n\n## Recently Landed\n\n- Fixed the cache stampede \u00b7 [https://github.com/acme/billing/pull/408](https://github.com/acme/billing/pull/408)\n- Retired the legacy flags \u00b7 [https://github.com/acme/platform/pull/91](https://github.com/acme/platform/pull/91)\n\n## Underway\n\n- Land the operator docs \u00b7 Merged \u00b7 [https://github.com/acme/docs/pull/205](https://github.com/acme/docs/pull/205)\n- Stabilize the importer \u00b7 Running checks\n- Ship the reader fix \u00b7 PR recorded \u00b7 [https://github.com/acme/reader/pull/318](https://github.com/acme/reader/pull/318)\n- Rework the search index \u00b7 Blocked\n\n## Charted Next\n\n- Migrate the ledger tables \u00b7 Waiting until 2027-01-02\n- Change the schema \u00b7 Waiting on other work\n"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "api": "/api/files.info",
+    "payload": {
+      "file": "FBEARINGS"
+    }
+  },
+  {
+    "api": "/api/canvases.edit",
+    "payload": {
+      "canvas_id": "FBEARINGS",
+      "changes": [
+        {
+          "operation": "replace",
+          "document_content": {
+            "type": "markdown",
+            "markdown": "## Captain's Call\n\nNothing needs your action right now, captain.\n\nContributions checked: 1 of 1.\n\n## Recently Landed\n\n- Fixed the cache stampede \u00b7 [https://github.com/acme/billing/pull/408](https://github.com/acme/billing/pull/408)\n\n## Underway\n\n- Ship the inbox retry \u00b7 Merged \u00b7 [https://github.com/acme/inbox/pull/77](https://github.com/acme/inbox/pull/77)\n\n## Charted Next\n\nNothing is queued.\n"
+          }
+        }
+      ]
+    }
+  }
+]

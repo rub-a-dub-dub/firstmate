@@ -1,0 +1,14 @@
+$ fm-slack-post.py bearings        # first check after `fm-slack.sh enable`
+  -> /api/conversations.canvases.create /api/canvases.edit
+  -> canvas title: "Bearings"
+  -> canvas tab created on channel DTEST (the owner's Firstmate DM)
+
+$ fm-slack-post.py bearings        # 30-minute backstop, nothing moved
+  -> /api/files.info   (liveness probe only, no rewrite)
+
+$ fm-slack-post.py bearings        # a task moved state: inbox PR merged
+  -> (no call)   debounce window still open: at most one rewrite every 5 minutes
+  -> /api/canvases.edit   debounce elapsed: the standing canvas is rewritten in place
+
+cadence recorded in state/slack/bearings.json:
+  next periodic check in 30 min · next event-driven rewrite no sooner than 5 min
