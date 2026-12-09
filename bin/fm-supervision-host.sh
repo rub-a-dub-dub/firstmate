@@ -61,13 +61,19 @@
 #     session's next park without --restart requests a take-over of its cycle
 #     rather than an ordinary attach; bin/fm-watch-arm.sh's --take-over header owns the
 #     conditions under which that restores a single owner and the fallback;
-#   - away (an away record exists): the branch scope's main-only exception
-#     passes through to main, and all other closes go to the engine.
+#   - away (an away record exists): a queued Slack wake keeps the close on
+#     main through the same pass-through, before any handling handoff.
+#     All other closes go to the engine.
 # Every turn that starts attended meets that rule again at its start, so a
 # close accepted away whose turn starts attended (the captain returned in
 # between) or an attended close whose task turned main-only while the
 # successor started reaches main exactly as the arm printed it, and that
-# successor cycle stays running.
+# successor cycle stays running. An away turn re-tests the Slack exception
+# against the scope the away pass-through already computed for this close, not
+# a fresh scan of the queue it is about to claim; it computes a scope of its
+# own only when the posture turned away after an attended offer. A Slack row
+# appended while the successor starts therefore stays queued for that
+# successor's next close rather than keeping this one on main.
 # A close the engine takes is handled in one order: it starts and verifies the
 # successor watcher cycle and confirms the handling handoff (the order
 # docs/watcher-continuity.md owns), computes the rows the branch may claim in
@@ -657,6 +663,24 @@ mark_engine_compacted() {  # <ended>
   fi
 }
 
+wake_reason_lines() {  # <arm output text>
+  printf '%s\n' "$1" | grep -E '^(signal:|stale:|check:|heartbeat($|:))' || true
+}
+
+# A successor that printed a wake reason and no failure delivered a close of
+# its own and ended its cycle for it. That row stays durable for main, so there
+# is no live cycle to leave behind and no record to publish. Both halves of the
+# arm's output contract (the status-line header in bin/fm-watch-arm.sh) are
+# needed: an arm whose watcher delivered a wake and then died reports the wake
+# ahead of its own FAILED line, and that is a lost cycle, not a clean close.
+successor_closed_on_its_own_wake() {
+  local out
+  [ -n "${SUCCESSOR_OUT:-}" ] || return 1
+  out=$(cat "$SUCCESSOR_OUT" 2>/dev/null || true)
+  [ -n "$(wake_reason_lines "$out")" ] || return 1
+  ! printf '%s\n' "$out" | grep -q '^watcher: FAILED'
+}
+
 # Wait for the current arm to close. Returns 0 with ARM_TEXT set,
 # or 1 when the park boundary arrives first.
 await_close() {
@@ -854,7 +878,9 @@ start_successor() {  # <predecessor-arm-pid>
 # host's cleanup without stopping it. A successor whose record does not read
 # back as a regular file holding exactly its pid and identity stays tracked,
 # so the cleanup stops it and main's next turn end arms a fresh cycle; that
-# returns 1. The shell signals background jobs when it exits, and this arm's
+# returns 1. A successor that already closed on a durable wake of its own has
+# no live cycle to leave and needs no record, so that is not a failure to
+# report. The shell signals background jobs when it exits, and this arm's
 # handler would then stop the watcher, so disown it first. The capture file
 # stays tracked so the EXIT trap unlinks it; the arm already holds that
 # descriptor and keeps waiting on the watcher.
@@ -868,6 +894,10 @@ detach_successor() {
     || [ -L "$LEFT_RECORD" ] || [ ! -f "$LEFT_RECORD" ] \
     || [ "$(cat "$LEFT_RECORD" 2>/dev/null)" != "$SUCCESSOR_PID"$'\t'"$identity" ]; then
     [ -z "$tmp" ] || rm -f "$tmp" "$LEFT_RECORD/${tmp##*/}" 2>/dev/null || true
+    if successor_closed_on_its_own_wake; then
+      log_line "pass-through	successor-closed	$(printf '%s\n' "$REASON" | head -n 1)"
+      return 0
+    fi
     log_line "pass-through	successor-unrecorded	$(printf '%s\n' "$REASON" | head -n 1)"
     return 1
   fi
@@ -878,9 +908,14 @@ detach_successor() {
 
 # Main receives this close only on downtime, even when a preceding engine
 # turn left handling behind (autoarm_commit in bin/fm-claude-stop-autoarm.sh)
-# Return 1 on successor failure, 2 on an undeliverable recovery marker
+# Return 1 when no live successor cycle was left for main, 2 on an
+# undeliverable recovery marker
 leave_successor_for_main() {
   if ! ARM_OWN_GROUP=1 start_successor "$CLOSED_ARM_PID"; then
+    if successor_closed_on_its_own_wake; then
+      log_line "pass-through	successor-closed	$(printf '%s\n' "$REASON" | head -n 1)"
+      return 0
+    fi
     log_line "pass-through	successor-unverified	$(printf '%s\n' "$REASON" | head -n 1)"
     return 1
   fi
@@ -890,6 +925,25 @@ leave_successor_for_main() {
     return 2
   fi
   detach_successor
+}
+
+pass_through_before_turn() {  # <posture> <why>
+  log_line "pass-through	$1	$2	$(printf '%s\n' "$REASON" | head -n 1)"
+  acknowledged_handback
+  if [ "$2" = main-only ]; then
+    local rc=0
+    leave_successor_for_main || rc=$?
+    if [ "$rc" -eq 2 ]; then
+      # An actionable banner cannot commit while the marker is handling
+      printf 'watcher: FAILED - the main-only hand-back could not restore watcher downtime\n'
+      exit 1
+    fi
+    if [ "$rc" -eq 1 ] && [ "$1" = away ]; then
+      exit_to_main "the successor watcher cycle could not be verified before handling; this wake is yours"
+    fi
+  fi
+  emit
+  exit 0
 }
 
 # The engine conversation for this turn: the recorded one while it belongs to
@@ -1017,6 +1071,18 @@ health_record() {  # <engine-error 0|1> <reports>
   health_save
 }
 
+away_scope() {  # <reason-lines>
+  case "$1" in
+    heartbeat*) set -- --heartbeat ;;
+    *) set -- ;;
+  esac
+  node "$SCRIPT_DIR/fm-branch-dispatch.mjs" scope "$@" --afk 2>/dev/null
+}
+
+scope_routes_slack_to_main() {  # <scope>
+  grep -qx 'slack-for-main=1' <<< "$1"
+}
+
 # Handle one close on the engine, in the posture the record gives when the
 # turn starts (TURN_POSTURE). Returns 0 when the wake is handled (or held
 # nothing the branch may claim), 2 with ATTENDED_WHY set for a main-only close
@@ -1036,13 +1102,12 @@ handle_wake() {  # <reason-lines>
     attended_acceptor "$first" || return 2
     scope=$ATTENDED_OFFER
   else
-    set --
-    case "$first" in heartbeat*) set -- --heartbeat ;; esac
-    if ! scope=$(node "$SCRIPT_DIR/fm-branch-dispatch.mjs" scope "$@" --afk 2>/dev/null); then
+    scope=$AWAY_SCOPE
+    if [ -z "$scope" ] && ! scope=$(away_scope "$first"); then
       HANDLE_WHY="branch eligibility could not be computed"
       return 1
     fi
-    if printf '%s\n' "$scope" | grep -qx 'slack-for-main=1'; then
+    if scope_routes_slack_to_main "$scope"; then
       ATTENDED_WHY="main-only"
       return 2
     fi
@@ -1260,7 +1325,8 @@ ARM_OUT=$STARTED_ARM_OUT
 while :; do
   boundary_reached && boundary_exit
   await_close || boundary_exit
-  REASON=$(printf '%s\n' "$ARM_TEXT" | grep -E '^(signal:|stale:|check:|heartbeat($|:))' || true)
+  REASON=$(wake_reason_lines "$ARM_TEXT")
+  AWAY_SCOPE=
 
   # The away daemon owns triage while its flag exists; the owner stands down.
   # A close with no wake is the arm's own failure or attach result, which the
@@ -1279,21 +1345,8 @@ while :; do
   # Attended: the close reaches main exactly as the plain arm delivers it,
   # unless the supervision session may take it (attended_acceptor).
   if ! fm_afk_contract_away_present "$STATE"; then
-    if ! attended_acceptor "$(printf '%s\n' "$REASON" | head -n 1)"; then
-      log_line "pass-through	attended	$ATTENDED_WHY	$(printf '%s\n' "$REASON" | head -n 1)"
-      acknowledged_handback
-      if [ "$ATTENDED_WHY" = main-only ]; then
-        leave_successor_for_main
-        PASS_THROUGH_RC=$?
-        if [ "$PASS_THROUGH_RC" -eq 2 ]; then
-          # An actionable banner cannot commit while the marker is handling
-          printf 'watcher: FAILED - the main-only hand-back could not restore watcher downtime\n'
-          exit 1
-        fi
-      fi
-      emit
-      exit 0
-    fi
+    attended_acceptor "$(printf '%s\n' "$REASON" | head -n 1)" \
+      || pass_through_before_turn attended "$ATTENDED_WHY"
     host_still_owner || stand_down "this session no longer owns supervision"
   else
     if ! host_still_owner; then
@@ -1310,6 +1363,13 @@ while :; do
     fi
     if health_cooling; then
       exit_to_main "the away session is paused after repeated engine errors until $(fm_supervision_host_clock "$HEALTH_RETRY"); this wake is yours"
+    fi
+    # A downtime close may leave a Slack row unsurfaced. The successor can
+    # itself close on that row before a handling handoff could be confirmed.
+    if ! AWAY_SCOPE=$(away_scope "$REASON"); then
+      AWAY_SCOPE=
+    elif scope_routes_slack_to_main "$AWAY_SCOPE"; then
+      pass_through_before_turn away main-only
     fi
   fi
 
@@ -1333,7 +1393,11 @@ while :; do
     acknowledged_handback
     # The successor this turn already started and confirmed stays up. Retiring
     # it is what left no watcher after a close that became main-only.
-    detach_successor
+    DETACH_RC=0
+    detach_successor || DETACH_RC=$?
+    if [ "$DETACH_RC" -eq 1 ] && [ "$TURN_POSTURE" = away ]; then
+      exit_to_main "the successor watcher cycle could not be left for main; this wake is yours"
+    fi
     # Main handles this close after all, so hand back the downtime the handoff
     # above consumed: the re-arm owner delivers the close only while the
     # recovery marker reads downtime (leave_successor_for_main). It is handed

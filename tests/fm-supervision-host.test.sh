@@ -734,24 +734,41 @@ test_away_wake_is_handled_on_the_engine_and_never_reaches_main() {
 }
 
 test_slack_wake_reaches_main_while_away() {
-  local home
-  home=$(make_home away-slack away)
-  start_host "$home"
-  wait_until 150 watcher_live "$home" || fail "Slack: the host never started a watcher cycle"
-  FM_HOME="$home" bash -c '
-    . "$1"
-    fm_wake_append check slack-push "check: slack-message 42"
-  ' _ "$ROOT/bin/fm-wake-lib.sh" || fail "Slack: could not queue the fixture wake"
-  wait_until 600 host_exited "$home" || fail "Slack: the away host never handed the wake to main"
-  expect_code 0 "$(cat "$home/host.rc")" "the Slack hand-back must exit 0"
-  # An append between the watcher's queue scans can surface as recovery.
-  assert_re '^check: (slack-message 42|rearm-resurface)$' "$home/host.out" "the watcher close must reach main"
-  assert_no_re '^supervision-host:' "$home/host.out" "the hand-back must use ordinary routing"
-  assert_re $'pass-through\taway\tmain-only\tcheck: (slack-message 42|rearm-resurface)' "$home/state/.supervision-host.log" \
-    "the ledger must record the away routing decision"
-  [ "$(engine_calls "$home")" -eq 0 ] || fail "Slack: the away engine saw the message number"
-  assert_grep 'check: slack-message 42' "$home/state/.wake-queue" "the Slack wake must stay durable for main"
-  pass "host: a Slack wake reaches main while away and stays queued for collection"
+  local home checkpoint reason drain
+  for checkpoint in resurface_after_downtime procevent_surface_queued; do
+    home=$(make_home "away-slack-$checkpoint" away)
+    # Publish while the first watcher is held at its named checkpoint,
+    # immediately before one of its scans. The recovery order leaves the Slack
+    # row unsurfaced, so a handling successor can close on it before the host
+    # confirms the handoff.
+    FM_WATCH_TEST_CHECKPOINT="$checkpoint" \
+      FM_WATCH_TEST_CHECKPOINT_READY="$home/slack-scan-ready" \
+      FM_WATCH_TEST_CHECKPOINT_GO="$home/slack-scan-go" \
+      start_host "$home"
+    wait_until 250 test -e "$home/slack-scan-ready" \
+      || fail "Slack: the watcher did not reach $checkpoint: $(cat "$home/host.out" 2>/dev/null)"
+    FM_HOME="$home" bash -c '
+      . "$1"
+      fm_wake_append check slack-push "check: slack-message 42"
+    ' _ "$ROOT/bin/fm-wake-lib.sh" || fail "Slack: could not queue the fixture wake"
+    : > "$home/slack-scan-go"
+    wait_until 600 host_exited "$home" || fail "Slack: the away host never handed the wake to main"
+    expect_code 0 "$(cat "$home/host.rc")" "the Slack hand-back must exit 0"
+    case "$checkpoint" in
+      procevent_surface_queued) reason='check: slack-message 42' ;;
+      resurface_after_downtime) reason='check: rearm-resurface' ;;
+    esac
+    assert_re "^${reason}\$" "$home/host.out" "the close for $checkpoint must reach main"
+    assert_no_re '^supervision-host:' "$home/host.out" "the hand-back must use ordinary routing"
+    assert_grep $'pass-through\taway\tmain-only\t'"$reason" "$home/state/.supervision-host.log" \
+      "the ledger must record the away routing decision"
+    [ "$(engine_calls "$home")" -eq 0 ] || fail "Slack: the away engine saw the message number"
+    assert_equals downtime "$(marker_kind "$home")" \
+      "Slack: no handling confirmation may land, so the owner can deliver the hand-back"
+    drain=$(FM_HOME="$home" "$ROOT/bin/fm-wake-drain.sh" 2>&1) || fail "Slack: main could not drain the wake: $drain"
+    assert_contains "$drain" $'\tcheck\tslack-push\tcheck: slack-message 42' "Slack: the row must be drainable by main"
+  done
+  pass "host: both Slack scan orders hand the wake to main with downtime and a drainable row"
 }
 
 test_slack_wake_queued_before_the_close_reaches_main() {
@@ -774,6 +791,76 @@ test_slack_wake_queued_before_the_close_reaches_main() {
   assert_grep 'check: slack-message 42 (thread 1733)' "$home/state/.wake-queue" \
     "the queued Slack wake must stay durable for main"
   pass "host: a Slack row queued before the close reaches main whatever its payload says"
+}
+
+test_away_slack_handback_reports_a_live_successor_it_could_not_record() {
+  local home
+  home=$(make_home away-slack-successor away)
+  FM_HOME="$home" bash -c '
+    . "$1"
+    fm_wake_append check slack-push "check: slack-message 42"
+  ' _ "$ROOT/bin/fm-wake-lib.sh" || fail "Slack successor: could not queue the fixture wake"
+  # Queued before parking, so the first watcher's typed scan surfaces the row
+  # and the successor it starts is still running. The record path is a
+  # directory, so publishing that live successor's record genuinely fails and
+  # main is left with no cycle, which it can only learn from the hand-back.
+  mkdir "$home/state/.supervision-host-left" || fail "fixture: could not block the successor record"
+  start_host "$home"
+  wait_until 600 host_exited "$home" || fail "Slack successor: the away host never handed the wake to main"
+  expect_code 0 "$(cat "$home/host.rc")" "an unrecorded successor must not change the hand-back's exit"
+  assert_grep 'check: slack-message 42' "$home/host.out" "the close must still reach main"
+  assert_re '^supervision-host: the successor watcher cycle could not be verified before handling; this wake is yours$' \
+    "$home/host.out" "a live successor the host could not record leaves main a cycle it must hear about"
+  assert_re $'pass-through\tsuccessor-unrecorded\t' "$home/state/.supervision-host.log" \
+    "the ledger must record that the live successor was not left for main"
+  [ "$(engine_calls "$home")" -eq 0 ] || fail "Slack successor: the away engine saw the message number"
+  assert_grep 'check: slack-message 42' "$home/state/.wake-queue" "the Slack wake must stay durable for main"
+  pass "host: an away Slack hand-back that cannot record a live successor tells main its cycle is gone"
+}
+
+test_turn_time_away_handback_reports_a_successor_it_could_not_leave() {
+  local home real_node
+  home=$(make_home attended-turns-away attended)
+  real_node=$(command -v node)
+  # Two fixture moments on the one close: the loop has already taken the
+  # attended branch when it computes the offer, so leaving there opens the
+  # turn away; the turn's own scope then carries the Slack exception that
+  # routes the close to main at turn time.
+  cat > "$home/fakebin/node" <<SH
+#!/usr/bin/env bash
+case "\$*" in
+  *fm-branch-dispatch.mjs\ offer*)
+    "\$FM_REPO/bin/fm-afk-contract.sh" enter --words 'gone before the turn opens' \
+      >> "\$FM_HOME/turn-away.log" 2>&1 ;;
+  *fm-branch-dispatch.mjs\ scope*)
+    "$real_node" "\$@" || exit \$?
+    echo slack-for-main=1
+    exit 0 ;;
+esac
+exec "$real_node" "\$@"
+SH
+  chmod +x "$home/fakebin/node"
+  # The record path is a directory, so publishing the live successor this turn
+  # started genuinely fails and the turn-time hand-back leaves main no cycle.
+  mkdir "$home/state/.supervision-host-left" || fail "fixture: could not block the successor record"
+  start_host "$home"
+  wait_until 150 watcher_live "$home" || fail "turns-away: the host never started a watcher cycle"
+  append_status "$home" 'step one'
+  wait_until 600 host_exited "$home" \
+    || fail "turns-away: the close did not reach main: $(cat "$home/state/.supervision-host.log")"
+  [ -e "$home/state/.afk-contract" ] || fail "fixture: the captain did not leave before the turn"
+  expect_code 0 "$(cat "$home/host.rc")" "a successor the turn could not leave must not change the exit"
+  assert_re '	pass-through	away	main-only	signal:' "$home/state/.supervision-host.log" \
+    "fixture: the turn did not take the away main-only pass-through"
+  assert_re $'pass-through\tsuccessor-unrecorded\t' "$home/state/.supervision-host.log" \
+    "the ledger must record that the live successor was not left for main"
+  assert_re '^signal: .*demo.status' "$home/host.out" "the close must still reach main"
+  assert_re '^supervision-host: the successor watcher cycle could not be left for main; this wake is yours$' \
+    "$home/host.out" "a turn-time hand-back that leaves main no cycle must name it"
+  [ "$(engine_calls "$home")" -eq 0 ] || fail "turns-away: the engine ran on a main-only close"
+  assert_grep 'demo.status' "$home/state/.wake-queue" "the wake must stay durable for main"
+  watcher_live "$home" && fail "the host left the successor it could not record running"
+  pass "host: a turn-time away hand-back that cannot leave its successor names the missing cycle"
 }
 
 test_away_turn_without_a_report_hands_the_wake_to_main() {
@@ -1033,6 +1120,8 @@ fm_test_run \
   test_away_wake_is_handled_on_the_engine_and_never_reaches_main \
   test_slack_wake_reaches_main_while_away \
   test_slack_wake_queued_before_the_close_reaches_main \
+  test_away_slack_handback_reports_a_live_successor_it_could_not_record \
+  test_turn_time_away_handback_reports_a_successor_it_could_not_leave \
   test_away_turn_without_a_report_hands_the_wake_to_main \
   test_return_during_an_engine_turn_hands_its_outcomes_to_main \
   test_silent_outcomes_are_not_relayed_when_the_captain_returns \

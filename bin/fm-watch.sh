@@ -3416,8 +3416,28 @@ procevent_surface_after_output() {
   return "$status"
 }
 
+# A named park point immediately before one of this cycle's queue scans, so a
+# test can publish a row into the window between two scans and cover both scan
+# orders deterministically. Inert unless FM_TEST_SEAM=1 and
+# FM_WATCH_TEST_CHECKPOINT names this point with both marker paths set; it then
+# publishes the ready marker once and waits, bounded, for the go marker.
+fm_watch_test_checkpoint() {  # <name>
+  local i=0
+  [ "${FM_TEST_SEAM:-}" = 1 ] || return 0
+  [ "${FM_WATCH_TEST_CHECKPOINT:-}" = "$1" ] || return 0
+  [ -n "${FM_WATCH_TEST_CHECKPOINT_READY:-}" ] || return 0
+  [ -n "${FM_WATCH_TEST_CHECKPOINT_GO:-}" ] || return 0
+  [ ! -e "$FM_WATCH_TEST_CHECKPOINT_READY" ] || return 0
+  : > "$FM_WATCH_TEST_CHECKPOINT_READY"
+  while [ "$i" -lt 300 ] && [ ! -e "$FM_WATCH_TEST_CHECKPOINT_GO" ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+}
+
 procevent_surface_queued() {
   local key payload reason captured="" stranded="" unstarted="" push=""
+  fm_watch_test_checkpoint procevent_surface_queued
   PROCEVENT_SURFACED=
   [ -s "$FM_WAKE_QUEUE" ] || return 0
   fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK"
@@ -4174,6 +4194,7 @@ rerecord_device_shifted_pr_poll() {  # <id>
 }
 
 resurface_after_downtime() {
+  fm_watch_test_checkpoint resurface_after_downtime
   # Handling successors already have a predecessor-delivered wake on the way.
   # Re-announcing from this cycle is what turned a lost handshake into an
   # unbounded recovery loop. A handled host turn explicitly settles its

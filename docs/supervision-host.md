@@ -137,9 +137,14 @@ The engine turn runs beside a captain who is present, so its guarded actions tak
 ### Away
 
 The host follows the [away routing rule](pi-supervision-branch.md#while-the-record-exists) when deciding whether to send a close to the engine or to main.
-An away close that rule keeps on main is passed through as a main-only close, leaving the successor cycle this turn already started running and handing its confirmed handoff back to downtime.
+An away close that rule keeps on main uses the [host's ordinary main-only hand-back](../bin/fm-supervision-host.sh), including when the close surfaces as downtime recovery.
+When that hand-back leaves main no live successor cycle — it could not start and verify one, or it could not record the running one it started — it names the missing cycle to main rather than passing the close through in silence, because an away main has nothing else to read it from.
+A successor that printed a wake reason of its own and no failure is not that case: it delivered a close and ended its cycle for a row that stays durable for main, so there is no live cycle to leave and no record to publish, and the hand-back stays ordinary routing.
+A successor whose watcher delivered a wake and then died reports that wake ahead of its own `watcher: FAILED` line, which is a lost cycle the hand-back still names to main.
+That is what the downtime recovery order produces when the successor surfaces the handed-back row and exits, whether it does so before the host could verify it or before the host could record it.
 Captain outcomes remain in the store until the return drain presents them (see [Captain outcomes](#captain-outcomes)).
 Every turn that starts attended meets the attended rule again at its start, and the offer's scan is the scope the turn claims: a close accepted away whose turn starts attended, because the captain returned in between, or an attended close whose task turned main-only (a decision appeared) while the successor started, reaches main unchanged and leaves that successor cycle running, with the handoff that turn had confirmed handed back to downtime as already announced, so that successor does not announce the same close again.
+An attended close whose turn starts away, because the captain left in between, takes the away hand-back at its turn instead, contract included: a successor it cannot leave for main is named to main there too.
 A captain who leaves while an attended turn runs turns its captain outcomes into away outcomes: they wait for the return too.
 
 ### Quiet mode
