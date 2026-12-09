@@ -4,7 +4,7 @@
 fm-procevent-slack.sh owns startup and one machine-wide source per Slack app.
 python3 -I fm-slack-listen.py read N prints one private record as JSON.
 The listener needs Python 3.10+ and the fm-slack-requirements.txt pins in
-the private venv at state/slack/venv, which fm-slack.sh enable provisions.
+the private venv at state/slack/venv, shared with attended pairing.
 fm-procevent-slack.sh verifies that interpreter and starts the socket with
 it; no path here installs anything.
 All sends and reactions go through fm-slack.sh. Slack text and credentials

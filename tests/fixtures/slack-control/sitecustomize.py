@@ -1,6 +1,7 @@
 """Synthetic Slack API, Socket Mode, and macOS Keychain for the CLI test."""
 
 from collections import deque
+from configparser import ConfigParser
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ import subprocess
 from types import ModuleType
 import sys
 import urllib.request
+import venv
 
 
 fixture = Path(os.environ["SLACK_TEST_FIXTURE"])
@@ -29,21 +31,18 @@ def provision(step, argv):
 
 def make_venv(argv):
     """Stand in for python -m venv: interpreter first, then ensurepip's bin/pip."""
-    venv = Path(argv[-1])
-    if "--clear" in argv and venv.exists():
+    target = Path(argv[-1])
+    if "--clear" in argv and target.exists():
         # EnvBuilder.clear_directory lists the path, following a symlink to it.
-        for entry in venv.iterdir():
+        for entry in target.iterdir():
             shutil.rmtree(entry) if entry.is_dir() and not entry.is_symlink() else entry.unlink()
-    if venv.is_symlink():
+    if target.is_symlink():
         # Only afterwards does create_if_needed refuse the symlinked path.
         provision("venv", argv)
         return subprocess.CompletedProcess(argv, 1)
-    (venv / "bin").mkdir(parents=True, exist_ok=True)
-    # Without --clear, venv's symlink_or_copy leaves an existing symlink alone.
-    if not (venv / "bin/python3").is_symlink():
-        (venv / "bin/python3").write_text("")
+    venv.create(target, symlinks=True)
     if not (fixture / "fail-venv").exists():
-        (venv / "bin/pip").write_text("")
+        (target / "bin/pip").touch()
     return provision("venv", argv)
 
 
@@ -51,10 +50,28 @@ def run(argv, **kwargs):
     assert all(app not in arg and bot not in arg for arg in argv)
     if argv[1:3] == ["-m", "venv"]:
         return make_venv(argv)
-    if argv[1:4] == ["-m", "pip", "install"]:
+    pip_args = argv[2:] if argv[1:2] == ["-I"] else argv[1:]
+    if pip_args[:3] == ["-m", "pip", "install"]:
         if not Path(argv[0]).is_file():
             raise FileNotFoundError(2, "No such file or directory", argv[0])
-        return provision("pip", argv)
+        result = provision("pip", argv)
+        config = ConfigParser()
+        config.read(os.environ.get("PIP_CONFIG_FILE", os.devnull))
+        target = os.environ.get("PIP_TARGET") or config.get("install", "target", fallback="")
+        if target:
+            if "--prefix" in pip_args:
+                return subprocess.CompletedProcess(argv, 1)
+            Path(target).mkdir()
+            return result
+        if not result.returncode:
+            location = Path(real_run(
+                [argv[0], "-IB", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+                check=True, capture_output=True, text=True,
+            ).stdout.strip())
+            # Python distributions may reserve sitecustomize in the standard library.
+            shutil.copyfile(__file__, location / "fm_slack_test_site.py")
+            (location / "fm_slack_test_site.pth").write_text("import fm_slack_test_site\n")
+        return result
     if argv[-1] == "status" and (fixture / "stall-posting").exists():
         raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
     if argv[0] != "/usr/bin/security":
@@ -109,7 +126,7 @@ urllib.request.build_opener = lambda _redirect: Slack()
 class Socket:
     def __init__(self, url, **kwargs):
         assert url == "wss://fake.slack.com/link/?ticket=invented"
-        assert kwargs["redirect_limit"] == 0
+        assert kwargs["open_timeout"] == 10
         self.frames = deque([{"type": "hello"}])
         self.event("wrong-user", user="USOMEONE")
         self.event("wrong-team", team="TOTHER")
@@ -136,21 +153,39 @@ class Socket:
             },
         })
 
-    def settimeout(self, timeout):
-        assert 0 < timeout <= 120
+    def __enter__(self):
+        return self
 
-    def recv(self):
+    def __exit__(self, *_args):
+        (fixture / "acks").write_text("\n".join(self.acks))
+
+    def recv(self, *, timeout):
+        assert 0 < timeout <= 120
+        if (fixture / "socket-timeout").exists():
+            raise TimeoutError
+        if (fixture / "socket-closed").exists():
+            raise exceptions.ConnectionClosedOK
         return json.dumps(self.frames.popleft())
 
     def send(self, raw):
         self.acks.append(json.loads(raw)["envelope_id"])
 
-    def close(self):
-        (fixture / "acks").write_text("\n".join(self.acks))
-
-
-websocket = ModuleType("websocket")
-websocket.create_connection = Socket
-websocket.WebSocketTimeoutException = type("WebSocketTimeoutException", (Exception,), {})
-websocket.WebSocketException = type("WebSocketException", (Exception,), {})
-sys.modules["websocket"] = websocket
+private_venv = Path(os.environ["FM_HOME"]).resolve() / "state/slack/venv"
+if (Path(sys.prefix) == private_venv and sys.flags.isolated
+        and not (fixture / "missing-dependency").exists()):
+    package = ModuleType("websockets")
+    package.__path__ = []
+    sync = ModuleType("websockets.sync")
+    sync.__path__ = []
+    exceptions = ModuleType("websockets.exceptions")
+    exceptions.WebSocketException = type("WebSocketException", (Exception,), {})
+    exceptions.ConnectionClosedOK = type("ConnectionClosedOK", (exceptions.WebSocketException,), {})
+    client = ModuleType("websockets.sync.client")
+    client.connect = Socket
+    for module in (package, sync, exceptions, client):
+        module.__file__ = __file__
+        sys.modules[module.__name__] = module
+    if (fixture / "foreign-dependency").exists():
+        client.__file__ = str(fixture / "foreign-dependency")
+else:
+    sys.modules["websockets"] = None

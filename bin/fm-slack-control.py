@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Attended setup and home-local switch for bin/fm-slack.sh."""
+"""Attended setup and home-local switch for bin/fm-slack.sh.
+
+Internal: pair <pair-lock-fd> (only the venv re-exec of an attended pair,
+which carries the held pair lock into the private Slack venv).
+"""
 
 import contextlib
 import fcntl
@@ -121,18 +125,24 @@ def atomic_write(path, text):
 
 
 @contextlib.contextmanager
-def control_lock(path, *, wait=False):
+def control_lock(path, *, wait=False, inherited_fd=None):
     for directory in (path.parent.parent, path.parent):
         if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
             raise Refused("the Slack state path is not a real directory")
         directory.mkdir(exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    fd = inherited_fd
+    if fd is None:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
+        if inherited_fd is not None:
+            if not os.path.samestat(os.fstat(fd), os.lstat(path)):
+                raise Refused("invalid Slack setup lock")
+            os.set_inheritable(fd, False)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
         except BlockingIOError:
             raise Refused("another Slack setup command is running") from None
-        yield
+        yield fd
     finally:
         os.close(fd)
 
@@ -223,12 +233,23 @@ def pairing_channel(envelope, owner, challenge, team, bot):
     return None
 
 
-def pairing_candidate(tty, owner, app_token, bot_token):
+def pairing_socket(venv):
     try:
-        import websocket
-    except ImportError:
-        raise Refused("pairing requires the Python websocket-client package") from None
+        import websockets
+        from websockets import exceptions
+        from websockets.sync import client
+        socket_api = client.connect, exceptions.WebSocketException
+    except (ImportError, AttributeError):
+        raise Refused("could not load the private Slack pairing dependencies") from None
+    for module in (websockets, exceptions, client):
+        path = getattr(module, "__file__", None)
+        if not path or not Path(path).resolve().is_relative_to(venv):
+            raise Refused("Slack pairing dependencies must come from the private Slack venv")
+    return socket_api
 
+
+def pairing_candidate(tty, owner, app_token, bot_token, socket_api):
+    connect, socket_error = socket_api
     identity = slack_api("auth.test", bot_token)
     team, bot = identity.get("team_id"), identity.get("user_id")
     if not all(isinstance(value, str) and value for value in (team, bot, identity.get("bot_id"))):
@@ -245,11 +266,11 @@ def pairing_candidate(tty, owner, app_token, bot_token):
     deadline = time.monotonic() + 20
     challenge = "Firstmate pairing " + secrets.token_hex(12)
     try:
-        with contextlib.closing(websocket.create_connection(url, timeout=10, redirect_limit=0)) as ws:
+        # The synchronous client makes a single handshake without following redirects.
+        with connect(url, open_timeout=10) as ws:
             announced = False
             while (remaining := deadline - time.monotonic()) > 0:
-                ws.settimeout(remaining)
-                raw = ws.recv()
+                raw = ws.recv(timeout=remaining)
                 if not raw:
                     break
                 try:
@@ -271,9 +292,9 @@ def pairing_candidate(tty, owner, app_token, bot_token):
                     binding = pairing_channel(envelope, owner, challenge, team, bot)
                     if binding:
                         return binding
-    except websocket.WebSocketTimeoutException:
+    except TimeoutError:
         raise Refused("pairing window expired") from None
-    except (OSError, websocket.WebSocketException):
+    except (OSError, socket_error):
         raise Refused("Slack pairing socket disconnected; run pair again") from None
     raise Refused("Slack pairing ended without receiving the challenge")
 
@@ -305,15 +326,23 @@ class Bridge:
         if result.returncode:
             raise Refused(f"could not {verb} the Slack listener")
 
-    def provision(self):
-        if not self.requirements.is_file():
-            raise Refused("the Slack listener requirement list is unavailable")
+    def venv_python(self):
         # A rebuild clears this path, so it may only ever be the managed directory.
-        if self.venv.is_symlink():
-            raise Refused("the Slack listener venv path is not a directory")
-        python = self.venv / "bin/python3"
-        commands = [[str(python), "-m", "pip", "install", "--disable-pip-version-check",
-                     "--require-virtualenv", "-r", str(self.requirements)]]
+        if self.venv.is_symlink() or (self.venv.exists() and not self.venv.is_dir()):
+            raise Refused("the Slack venv path is not a directory")
+        return self.venv / "bin/python3"
+
+    def provision(self, tty=None):
+        if not self.requirements.is_file():
+            raise Refused("the Slack requirement list is unavailable")
+        python = self.venv_python()
+        if tty is not None:
+            tty.write(b"slack bridge: preparing the pairing dependencies; this can take a minute\n")
+        # The explicit prefix rejects a conflicting pip target, and the root
+        # prevents pip configuration from relocating that prefix.
+        commands = [[str(python), "-I", "-m", "pip", "install", "--disable-pip-version-check",
+                     "--require-virtualenv", "--prefix", str(self.venv), "--root", "/",
+                     "-r", str(self.requirements)]]
         if not (python.is_file() and (self.venv / "bin/pip").is_file()):
             commands.insert(0, [sys.executable, "-m", "venv", "--clear", str(self.venv)])
         for command in commands:
@@ -323,17 +352,26 @@ class Bridge:
                     stderr=subprocess.DEVNULL, timeout=600, check=False,
                 )
             except (OSError, subprocess.TimeoutExpired):
-                raise Refused("could not prepare the Slack listener dependencies") from None
+                raise Refused("could not prepare the Slack dependencies") from None
             if result.returncode:
-                raise Refused("could not prepare the Slack listener dependencies")
+                raise Refused("could not prepare the Slack dependencies")
 
-    def pair(self):
-        with terminal() as tty, control_lock(self.pair_lock):
+    def pair(self, inherited_fd=None):
+        with terminal() as tty, control_lock(self.pair_lock, inherited_fd=inherited_fd) as fd:
             if os.path.lexists(self.marker):
                 raise Refused("disable Slack before pairing")
-            # Only retire an existing pairing; a first pairing has no source id.
-            if self.config.exists():
-                self.listener_command("retire")
+            python = self.venv_python()
+            if inherited_fd is None:
+                # Only retire an existing pairing; a first pairing has no source id.
+                if self.config.exists():
+                    self.listener_command("retire")
+                self.provision(tty)
+                # Keep the pair lock across exec and load packages only from the managed venv.
+                os.set_inheritable(fd, True)
+                os.execv(python, [str(python), "-IB", str(BIN / "fm-slack-control.py"), "pair", str(fd)])
+            if Path(sys.prefix) != self.venv:
+                raise Refused("pairing must run in the private Slack venv")
+            socket_api = pairing_socket(self.venv)
             owner = tty_line(tty, "Owner Slack member ID: ")
             if not re.fullmatch(CONFIG_FIELDS["SLACK_OWNER_USER_ID"], owner):
                 raise Refused("invalid Slack member ID")
@@ -343,7 +381,7 @@ class Bridge:
                 if not valid_token(account, value):
                     raise Refused(f"invalid Slack {account}")
                 tokens[account] = value
-            binding = pairing_candidate(tty, owner, tokens["app-token"], tokens["bot-token"])
+            binding = pairing_candidate(tty, owner, tokens["app-token"], tokens["bot-token"], socket_api)
             target = ", ".join(binding.values())
             if tty_line(tty, f"Pair {target}? Type pair to confirm: ",
                         deadline=time.monotonic() + PAIR_SECONDS) != "pair":
@@ -443,7 +481,10 @@ def main():
     try:
         command = sys.argv[1]
         bridge = Bridge(Path(os.environ["FM_HOME"]).resolve(strict=True))
-        getattr(bridge, command)()
+        if command == "pair":
+            bridge.pair(int(sys.argv[2]) if len(sys.argv) == 3 else None)
+        else:
+            getattr(bridge, command)()
     except Refused as error:
         print(f"fm-slack: {error}", file=sys.stderr)
         return 1
