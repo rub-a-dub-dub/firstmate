@@ -580,7 +580,7 @@ class PostingTest(unittest.TestCase):
                         "ready": True, "doing": "checks green: PR ready for review"},
                        {"id": "bare-id", "name": "Draft the change", "state": "working"},
                        {"id": "open-id", "name": "Close the migration", "state": "done",
-                        "doing": "run passed: PR open"},
+                        "doing": "run passed: PR state unknown (unreadable)"},
                        {"id": "merged-id", "name": "Land the reader", "state": "done",
                         "doing": "run passed: PR merged"},
                        {"id": "fallback-id", "name": "fallback-id", "state": "paused"}],

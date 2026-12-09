@@ -413,13 +413,16 @@ MODEL=$(printf '%s' "$SNAP" | jq \
       elif length > $n then (if $n == 1 then "…" else (.[:($n - 1)] + "…") end)
       else . end;
   def live_captain_call: .hold_bucket == "live";
-  # The ready-delivery reports bin/fm-dod-lib.sh accepts from a ship, judged on
-  # the complete note: the bounded projection below can cut the verdict off.
+  # The ready-delivery reports bin/fm-dod-lib.sh accepts from a ship, plus the
+  # passed run bin/fm-crew-state.sh leaves on an open PR, judged on the complete
+  # note: the bounded projection below can cut the verdict off. A qualified
+  # disposition keeps its own words, so only the bare one counts as ready.
   def reports_ready:
     (test("checks green")
      and (test("(^|[^[:alnum:]])PR[[:space:]]*#[0-9]+([^[:alnum:]]|$)")
           or test("/(pull|pulls|merge_requests)/[0-9]+([^[:alnum:]]|$)")
           or test("^checks green: PR (ready for review|held for merge)([^[:alnum:]]|$)")))
+    or test("^run passed: PR open[[:space:]]*(·|$)")
     or test("(^|[^[:alnum:]])PR[[:space:]].*published for review")
     or test("^review[[:space:]]+https?://[^[:space:]]+[[:space:]]+uploaded for review");
   # The merged disposition bin/fm-crew-state.sh reports, judged on the same
