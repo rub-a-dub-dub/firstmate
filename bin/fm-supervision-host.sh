@@ -661,6 +661,20 @@ mark_engine_compacted() {  # <ended>
 
 # Wait for the current arm to close. Returns 0 with ARM_TEXT set,
 # or 1 when the park boundary arrives first.
+wake_reason_lines() {  # <arm output text>
+  printf '%s\n' "$1" | grep -E '^(signal:|stale:|check:|heartbeat($|:))' || true
+}
+
+# A successor that printed a wake reason delivered a close of its own and ended
+# its cycle for it. That row stays durable for main, so there is no live cycle
+# to leave behind and no record to publish: the arm's output contract (the
+# status-line header in bin/fm-watch-arm.sh) is what distinguishes it from an
+# arm that never got a watcher up or died without delivering anything.
+successor_closed_on_its_own_wake() {
+  [ -n "${SUCCESSOR_OUT:-}" ] || return 1
+  [ -n "$(wake_reason_lines "$(cat "$SUCCESSOR_OUT" 2>/dev/null || true)")" ]
+}
+
 await_close() {
   local i
   while fm_pid_alive "$ARM_PID"; do
@@ -856,7 +870,9 @@ start_successor() {  # <predecessor-arm-pid>
 # host's cleanup without stopping it. A successor whose record does not read
 # back as a regular file holding exactly its pid and identity stays tracked,
 # so the cleanup stops it and main's next turn end arms a fresh cycle; that
-# returns 1. The shell signals background jobs when it exits, and this arm's
+# returns 1. A successor that already closed on a durable wake of its own has
+# no live cycle to leave and needs no record, so that is not a failure to
+# report. The shell signals background jobs when it exits, and this arm's
 # handler would then stop the watcher, so disown it first. The capture file
 # stays tracked so the EXIT trap unlinks it; the arm already holds that
 # descriptor and keeps waiting on the watcher.
@@ -870,6 +886,10 @@ detach_successor() {
     || [ -L "$LEFT_RECORD" ] || [ ! -f "$LEFT_RECORD" ] \
     || [ "$(cat "$LEFT_RECORD" 2>/dev/null)" != "$SUCCESSOR_PID"$'\t'"$identity" ]; then
     [ -z "$tmp" ] || rm -f "$tmp" "$LEFT_RECORD/${tmp##*/}" 2>/dev/null || true
+    if successor_closed_on_its_own_wake; then
+      log_line "pass-through	successor-closed	$(printf '%s\n' "$REASON" | head -n 1)"
+      return 0
+    fi
     log_line "pass-through	successor-unrecorded	$(printf '%s\n' "$REASON" | head -n 1)"
     return 1
   fi
@@ -880,13 +900,16 @@ detach_successor() {
 
 # Main receives this close only on downtime, even when a preceding engine
 # turn left handling behind (autoarm_commit in bin/fm-claude-stop-autoarm.sh)
-# Return 1 when the successor could not be recorded (it may have closed on this
-# very row and exited), 2 on an undeliverable recovery marker, 3 when no
-# successor cycle could be started and verified at all
+# Return 1 when no live successor cycle was left for main, 2 on an
+# undeliverable recovery marker
 leave_successor_for_main() {
   if ! ARM_OWN_GROUP=1 start_successor "$CLOSED_ARM_PID"; then
+    if successor_closed_on_its_own_wake; then
+      log_line "pass-through	successor-closed	$(printf '%s\n' "$REASON" | head -n 1)"
+      return 0
+    fi
     log_line "pass-through	successor-unverified	$(printf '%s\n' "$REASON" | head -n 1)"
-    return 3
+    return 1
   fi
   if [ -n "$SUCCESSOR_GENERATION" ] \
     && ! fm_recovery_marker_publish "$STATE/.watcher-down" downtime >/dev/null 2>&1; then
@@ -907,7 +930,7 @@ pass_through_before_turn() {  # <posture> <why>
       printf 'watcher: FAILED - the main-only hand-back could not restore watcher downtime\n'
       exit 1
     fi
-    if [ "$rc" -eq 3 ] && [ "$1" = away ]; then
+    if [ "$rc" -eq 1 ] && [ "$1" = away ]; then
       exit_to_main "the successor watcher cycle could not be verified before handling; this wake is yours"
     fi
   fi
@@ -1071,7 +1094,8 @@ handle_wake() {  # <reason-lines>
     attended_acceptor "$first" || return 2
     scope=$ATTENDED_OFFER
   else
-    if ! scope=$(away_scope "$first"); then
+    scope=$AWAY_SCOPE
+    if [ -z "$scope" ] && ! scope=$(away_scope "$first"); then
       HANDLE_WHY="branch eligibility could not be computed"
       return 1
     fi
@@ -1293,7 +1317,8 @@ ARM_OUT=$STARTED_ARM_OUT
 while :; do
   boundary_reached && boundary_exit
   await_close || boundary_exit
-  REASON=$(printf '%s\n' "$ARM_TEXT" | grep -E '^(signal:|stale:|check:|heartbeat($|:))' || true)
+  REASON=$(wake_reason_lines "$ARM_TEXT")
+  AWAY_SCOPE=
 
   # The away daemon owns triage while its flag exists; the owner stands down.
   # A close with no wake is the arm's own failure or attach result, which the
@@ -1333,7 +1358,9 @@ while :; do
     fi
     # A downtime close may leave a Slack row unsurfaced. The successor can
     # itself close on that row before a handling handoff could be confirmed.
-    if AWAY_SCOPE=$(away_scope "$REASON") && scope_routes_slack_to_main "$AWAY_SCOPE"; then
+    if ! AWAY_SCOPE=$(away_scope "$REASON"); then
+      AWAY_SCOPE=
+    elif scope_routes_slack_to_main "$AWAY_SCOPE"; then
       pass_through_before_turn away main-only
     fi
   fi

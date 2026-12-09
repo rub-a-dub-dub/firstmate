@@ -813,29 +813,29 @@ test_slack_wake_queued_before_the_close_reaches_main() {
   pass "host: a Slack row queued before the close reaches main whatever its payload says"
 }
 
-test_away_slack_handback_survives_a_successor_it_could_not_record() {
+test_away_slack_handback_reports_a_live_successor_it_could_not_record() {
   local home
   home=$(make_home away-slack-successor away)
   FM_HOME="$home" bash -c '
     . "$1"
     fm_wake_append check slack-push "check: slack-message 42"
   ' _ "$ROOT/bin/fm-wake-lib.sh" || fail "Slack successor: could not queue the fixture wake"
-  # The record path is a directory, so the started successor cannot be recorded
-  # for main's take-over. In the downtime recovery order that successor may
-  # also have closed on this very row and exited, which is the same failure, so
-  # the hand-back must stay ordinary routing rather than report a lost cycle.
+  # Queued before parking, so the first watcher's typed scan surfaces the row
+  # and the successor it starts is still running. The record path is a
+  # directory, so publishing that live successor's record genuinely fails and
+  # main is left with no cycle, which it can only learn from the hand-back.
   mkdir "$home/state/.supervision-host-left" || fail "fixture: could not block the successor record"
   start_host "$home"
   wait_until 600 host_exited "$home" || fail "Slack successor: the away host never handed the wake to main"
   expect_code 0 "$(cat "$home/host.rc")" "an unrecorded successor must not change the hand-back's exit"
-  assert_grep 'check: slack-message 42' "$home/host.out" "the close must still reach main unchanged"
-  assert_no_re '^supervision-host:' "$home/host.out" \
-    "a successor that closed on the handed-back row is not a lost cycle to report"
+  assert_grep 'check: slack-message 42' "$home/host.out" "the close must still reach main"
+  assert_re '^supervision-host: the successor watcher cycle could not be verified before handling; this wake is yours$' \
+    "$home/host.out" "a live successor the host could not record leaves main a cycle it must hear about"
   assert_re $'pass-through\tsuccessor-unrecorded\t' "$home/state/.supervision-host.log" \
-    "the ledger must still record that the successor was not left for main"
+    "the ledger must record that the live successor was not left for main"
   [ "$(engine_calls "$home")" -eq 0 ] || fail "Slack successor: the away engine saw the message number"
   assert_grep 'check: slack-message 42' "$home/state/.wake-queue" "the Slack wake must stay durable for main"
-  pass "host: an away Slack hand-back whose successor cannot be recorded still uses ordinary routing"
+  pass "host: an away Slack hand-back that cannot record a live successor tells main its cycle is gone"
 }
 
 test_away_turn_without_a_report_hands_the_wake_to_main() {
@@ -1095,7 +1095,7 @@ fm_test_run \
   test_away_wake_is_handled_on_the_engine_and_never_reaches_main \
   test_slack_wake_reaches_main_while_away \
   test_slack_wake_queued_before_the_close_reaches_main \
-  test_away_slack_handback_survives_a_successor_it_could_not_record \
+  test_away_slack_handback_reports_a_live_successor_it_could_not_record \
   test_away_turn_without_a_report_hands_the_wake_to_main \
   test_return_during_an_engine_turn_hands_its_outcomes_to_main \
   test_silent_outcomes_are_not_relayed_when_the_captain_returns \
