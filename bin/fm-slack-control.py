@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Attended setup and home-local switch for bin/fm-slack.sh."""
+"""Attended setup and home-local switch for bin/fm-slack.sh.
+
+Internal: pair <pair-lock-fd> (only the venv re-exec of an attended pair,
+which carries the held pair lock into the private Slack venv).
+"""
 
 import contextlib
 import fcntl
