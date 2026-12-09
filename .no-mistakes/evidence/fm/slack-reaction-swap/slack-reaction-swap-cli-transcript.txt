@@ -1,0 +1,92 @@
+=== 1. the owner's three related DMs are collected by the session ===
+
+$ fm-slack.sh read 1
+  {"n": 1, "generation": 1, "slack_event_id": "Ev1", "slack_ts": "1796804003.601479", "channel": "DTEST", "thread_ts": null, "user": "UTEST", "text": "can you fix the flaky login test?", "saved_at": 1796804001, "state": "read", "refuse_reason": null, "bound_kind": null, "bound_id": null}
+  [exit 0]
+
+$ fm-slack.sh read 2
+  {"n": 2, "generation": 1, "slack_event_id": "Ev2", "slack_ts": "1796804004.601479", "channel": "DTEST", "thread_ts": null, "user": "UTEST", "text": "...and the same flake in signup?", "saved_at": 1796804001, "state": "read", "refuse_reason": null, "bound_kind": null, "bound_id": null}
+  [exit 0]
+
+$ fm-slack.sh read 3
+  {"n": 3, "generation": 1, "slack_event_id": "Ev3", "slack_ts": "1796804005.601479", "channel": "DTEST", "thread_ts": null, "user": "UTEST", "text": "also the logout one, same cause I think", "saved_at": 1796804001, "state": "read", "refuse_reason": null, "bound_kind": null, "bound_id": null}
+  [exit 0]
+
+=== 2. the bot marks each collected DM with eyes (the add for #3 hits a 503 and is queued for retry) ===
+
+$ fm-slack.sh react 1 eyes
+  [exit 0]
+
+$ fm-slack.sh react 2 eyes
+  [exit 0]
+
+$ fm-slack.sh react 3 eyes
+  fm-slack-post: http_503; queued for retry
+  [exit 1]
+
+  queued retry jobs: ['000001796804002399565000-47677f3c98d74ca9ba4cf46b86dc22f1.json']
+
+----- Slack DM with the bot: before the reply -----
+  owner  #1  'can you fix the flaky login test?'
+              👀
+  owner  #2  '...and the same flake in signup?'
+              👀
+  owner  #3  'also the logout one, same cause I think'
+              (no reactions)
+  owner  #4  'unrelated: bump the node version sometime'
+              (no reactions)
+----------------------------------------------------
+
+=== 3. one reply answers all three ===
+
+$ fm-slack.sh post reply 1 --covers 2,3  <<< reply text
+  [exit 0]
+
+----- Slack DM with the bot: after the reply -----
+  owner  #1  'can you fix the flaky login test?'
+              ✅
+  owner  #2  '...and the same flake in signup?'
+              ✅
+  owner  #3  'also the logout one, same cause I think'
+              ✅
+  owner  #4  'unrelated: bump the node version sometime'
+              (no reactions)
+  bot    reply in thread 1796804003.601479: 'Fixed: all three flakes shared one cause.\n'
+---------------------------------------------------
+
+  queued retry jobs after the reply: []
+
+=== 4. the listener's later retry sweep cannot resurrect the cancelled eyes add ===
+
+$ fm-slack-post.py drain
+  [exit 0]
+
+----- Slack DM with the bot: after drain -----
+  owner  #1  'can you fix the flaky login test?'
+              ✅
+  owner  #2  '...and the same flake in signup?'
+              ✅
+  owner  #3  'also the logout one, same cause I think'
+              ✅
+  owner  #4  'unrelated: bump the node version sometime'
+              (no reactions)
+  bot    reply in thread 1796804003.601479: 'Fixed: all three flakes shared one cause.\n'
+-----------------------------------------------
+
+=== 5. an uncovered message must be collected with read first ===
+
+$ fm-slack.sh post reply 1 --covers 4  <<< reply text
+  fm-slack-post: a covered Slack message must be collected with read first
+  [exit 1]
+
+----- Slack DM with the bot: unchanged after the refusal -----
+  owner  #1  'can you fix the flaky login test?'
+              ✅
+  owner  #2  '...and the same flake in signup?'
+              ✅
+  owner  #3  'also the logout one, same cause I think'
+              ✅
+  owner  #4  'unrelated: bump the node version sometime'
+              (no reactions)
+  bot    reply in thread 1796804003.601479: 'Fixed: all three flakes shared one cause.\n'
+---------------------------------------------------------------
