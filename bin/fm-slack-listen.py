@@ -335,8 +335,11 @@ class Inbox:
         return bound if isinstance(bound, dict) else {}
 
     def records(self):
+        # A sweep can retire a record between the lazy scan and this read.
         for number in self.numbers():
-            yield self.get(number)
+            record = self.get(number)
+            if record is not None:
+                yield record
 
     def expire(self, cutoff):
         # A saved record can only ever be collected by the generation that
@@ -388,7 +391,8 @@ class Inbox:
                     for name in (f"{number}.waked", f"{number}.unreported"):
                         mark = entry_stat(marks, name)
                         if mark is not None and stat.S_ISREG(mark.st_mode):
-                            os.unlink(name, dir_fd=marks)
+                            with suppress(FileNotFoundError):
+                                os.unlink(name, dir_fd=marks)
                     continue
                 keep_images.update(notice[len(prefix):-1] for notice in notices if isinstance(notice, str)
                                    and notice.startswith(prefix) and notice.endswith("]"))

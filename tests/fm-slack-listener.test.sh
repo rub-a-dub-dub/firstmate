@@ -1223,6 +1223,55 @@ def benign_sweep_exits():
 
 benign_sweep_exits()
 
+# The switch sweep retires records while a starting listener is still walking
+# them, so the walk must skip one that vanished rather than hand on a hole.
+def records_skip_a_retired_record():
+    inbox.marker.touch()
+    os.utime(inbox.marker, (enabled_at, enabled_at))
+    seeded = [inbox.save(pairing.message(message(name), "Ev" + name)[0], inbox.enabled(), None)["n"]
+              for name in ("walkone", "walktwo")]
+    walk = inbox.records()
+    first = next(walk)
+    retired = next(number for number in seeded if number != first["n"])
+    (inbox.messages / f"{retired}.json").unlink()
+    rest = list(walk)
+    assert None not in rest, "the walk handed on a record that vanished"
+    assert retired not in [record["n"] for record in rest]
+    # The real consumer of the walk must survive the same race.
+    api["Bridge"](inbox, pairing, inbox.enabled(), SimulatedSlack(), call, beat=.02)
+    for number in seeded:
+        (inbox.messages / f"{number}.json").unlink(missing_ok=True)
+
+records_skip_a_retired_record()
+
+# report_missed unmarks exactly the records the sweep is deleting, so a mark
+# another holder removes first must not truncate the rest of the pass.
+def vanishing_mark_does_not_truncate():
+    stale = time.time() - 30 * 86400 - 60
+    orphan = inbox.images / "FTRUNCATE.png"
+    orphan.write_bytes(image_bytes)
+    os.utime(orphan, (stale, stale))
+    fields = pairing.message(message("truncating"), "Evtruncating")[0]
+    number = inbox.save(fields, inbox.enabled(), None)["n"]
+    assert run(listener, "read", number).returncode == 0
+    record = inbox.messages / f"{number}.json"
+    os.utime(record, (stale, stale))
+    inbox.mark(number, "waked")
+    settled = api["entry_stat"]
+
+    def racing(directory, name):
+        found = settled(directory, name)
+        if name.endswith(".waked"):
+            (inbox.marks / name).unlink(missing_ok=True)
+        return found
+
+    with patch.dict(api["Inbox"].expire_records.__globals__, entry_stat=racing):
+        inbox.expire(time.time() - api["LOCAL_RETENTION"])
+    assert not record.exists() and not inbox.marked(number, "waked")
+    assert not orphan.exists(), "a mark that vanished does not truncate the pass"
+
+vanishing_mark_does_not_truncate()
+
 # A lock another holder owns is contention, not a broken sweep: the tick
 # retries on the next beat instead of warning and waiting a whole interval.
 async def contended_sweep_retries():
