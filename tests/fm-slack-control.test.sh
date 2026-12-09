@@ -23,8 +23,7 @@ def attended(steps, *args, rc=0, stdout=None):
     pid, master = pty.fork()
     if pid == 0:
         if stdout is not None:
-            os.close(1)
-            os.open(stdout, os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
+            os.dup2(os.open(stdout, os.O_WRONLY | os.O_CREAT | os.O_TRUNC), 1)
         os.execve(cli, [cli, *args], env)
     output = b""
     deadline = time.monotonic() + 10
@@ -154,19 +153,16 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     (bin_dir / "held-back.txt").rename(requirements)
 
     (fixture / "invalid-only").touch()
-    redirected = home / "pair.log"
-    output = attended(pairing_steps(), "pair", rc=1, stdout=str(redirected))
+    output = attended(pairing_steps(), "pair", rc=1)
     assert b"ended without receiving" in output, output
-    # The notice reaches the controlling terminal even when stdout is a file.
-    assert b"preparing the pairing dependencies" in output, output
-    assert not redirected.read_text()
     assert steps() == ["venv", "pip"], steps()
     (fixture / "invalid-only").unlink()
 
     (fixture / "missing-dependency").touch()
     output = attended([], "pair", rc=1)
     # A venv without the pairing dependency refuses before asking for any credential.
-    assert b"pairing dependencies" in output and b"member ID:" not in output, output
+    assert b"could not load the private Slack pairing dependencies" in output, output
+    assert b"member ID:" not in output, output
     (fixture / "missing-dependency").unlink()
 
     (fixture / "fail-pip").touch()
@@ -189,8 +185,11 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     assert not marker.exists()
     print("ok - invalid DMs and a cancelled terminal pairing leave config and Keychain untouched")
 
-    output = attended(pairing_steps() + [(b"Type pair to confirm:", b"pair")], "pair")
-    assert b"paired" in output
+    redirected = home / "pair.log"
+    output = attended(pairing_steps() + [(b"Type pair to confirm:", b"pair")], "pair", stdout=str(redirected))
+    # Redirecting stdout moves the result line off the terminal but not the notice.
+    assert redirected.read_text() == "slack bridge: paired; run enable at the terminal\n"
+    assert b"paired" not in output, output
     # The terminal says it is provisioning before the silent install, not after it.
     assert output.index(b"preparing the pairing dependencies") < output.index(b"member ID:"), output
     assert binding.read_text() == ("SLACK_WORKSPACE_ID=TTEST\nSLACK_APP_ID=ATEST\n"
