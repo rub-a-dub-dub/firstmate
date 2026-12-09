@@ -229,17 +229,23 @@ def pairing_channel(envelope, owner, challenge, team, bot):
     return None
 
 
-def pairing_socket():
+def pairing_socket(venv):
     try:
-        from websockets.exceptions import WebSocketException
-        from websockets.sync.client import connect
-    except ImportError:
+        import websockets
+        from websockets import exceptions
+        from websockets.sync import client
+        socket_api = client.connect, exceptions.WebSocketException
+    except (ImportError, AttributeError):
         raise Refused("could not load the private Slack pairing dependencies") from None
-    return connect, WebSocketException
+    for module in (websockets, exceptions, client):
+        path = getattr(module, "__file__", None)
+        if not path or not Path(path).resolve().is_relative_to(venv):
+            raise Refused("Slack pairing dependencies must come from the private Slack venv")
+    return socket_api
 
 
-def pairing_candidate(tty, owner, app_token, bot_token):
-    connect, WebSocketException = pairing_socket()
+def pairing_candidate(tty, owner, app_token, bot_token, socket_api):
+    connect, socket_error = socket_api
     identity = slack_api("auth.test", bot_token)
     team, bot = identity.get("team_id"), identity.get("user_id")
     if not all(isinstance(value, str) and value for value in (team, bot, identity.get("bot_id"))):
@@ -284,7 +290,7 @@ def pairing_candidate(tty, owner, app_token, bot_token):
                         return binding
     except TimeoutError:
         raise Refused("pairing window expired") from None
-    except (OSError, WebSocketException):
+    except (OSError, socket_error):
         raise Refused("Slack pairing socket disconnected; run pair again") from None
     raise Refused("Slack pairing ended without receiving the challenge")
 
@@ -328,8 +334,11 @@ class Bridge:
         python = self.venv_python()
         if tty is not None:
             tty.write(b"slack bridge: preparing the pairing dependencies; this can take a minute\n")
-        commands = [[str(python), "-m", "pip", "install", "--disable-pip-version-check",
-                     "--require-virtualenv", "-r", str(self.requirements)]]
+        # The explicit prefix rejects a conflicting pip target, and the root
+        # prevents pip configuration from relocating that prefix.
+        commands = [[str(python), "-I", "-m", "pip", "install", "--disable-pip-version-check",
+                     "--require-virtualenv", "--prefix", str(self.venv), "--root", "/",
+                     "-r", str(self.requirements)]]
         if not (python.is_file() and (self.venv / "bin/pip").is_file()):
             commands.insert(0, [sys.executable, "-m", "venv", "--clear", str(self.venv)])
         for command in commands:
@@ -358,7 +367,7 @@ class Bridge:
                 os.execv(python, [str(python), "-IB", str(BIN / "fm-slack-control.py"), "pair", str(fd)])
             if Path(sys.prefix) != self.venv:
                 raise Refused("pairing must run in the private Slack venv")
-            pairing_socket()
+            socket_api = pairing_socket(self.venv)
             owner = tty_line(tty, "Owner Slack member ID: ")
             if not re.fullmatch(CONFIG_FIELDS["SLACK_OWNER_USER_ID"], owner):
                 raise Refused("invalid Slack member ID")
@@ -368,7 +377,7 @@ class Bridge:
                 if not valid_token(account, value):
                     raise Refused(f"invalid Slack {account}")
                 tokens[account] = value
-            binding = pairing_candidate(tty, owner, tokens["app-token"], tokens["bot-token"])
+            binding = pairing_candidate(tty, owner, tokens["app-token"], tokens["bot-token"], socket_api)
             target = ", ".join(binding.values())
             if tty_line(tty, f"Pair {target}? Type pair to confirm: ",
                         deadline=time.monotonic() + PAIR_SECONDS) != "pair":

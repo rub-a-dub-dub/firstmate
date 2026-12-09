@@ -1,6 +1,7 @@
 """Synthetic Slack API, Socket Mode, and macOS Keychain for the CLI test."""
 
 from collections import deque
+from configparser import ConfigParser
 import json
 import os
 from pathlib import Path
@@ -49,10 +50,19 @@ def run(argv, **kwargs):
     assert all(app not in arg and bot not in arg for arg in argv)
     if argv[1:3] == ["-m", "venv"]:
         return make_venv(argv)
-    if argv[1:4] == ["-m", "pip", "install"]:
+    pip_args = argv[2:] if argv[1:2] == ["-I"] else argv[1:]
+    if pip_args[:3] == ["-m", "pip", "install"]:
         if not Path(argv[0]).is_file():
             raise FileNotFoundError(2, "No such file or directory", argv[0])
         result = provision("pip", argv)
+        config = ConfigParser()
+        config.read(os.environ.get("PIP_CONFIG_FILE", os.devnull))
+        target = os.environ.get("PIP_TARGET") or config.get("install", "target", fallback="")
+        if target:
+            if "--prefix" in pip_args:
+                return subprocess.CompletedProcess(argv, 1)
+            Path(target).mkdir()
+            return result
         if not result.returncode:
             location = Path(real_run(
                 [argv[0], "-IB", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
@@ -173,6 +183,9 @@ if (Path(sys.prefix) == private_venv and sys.flags.isolated
     client = ModuleType("websockets.sync.client")
     client.connect = Socket
     for module in (package, sync, exceptions, client):
+        module.__file__ = __file__
         sys.modules[module.__name__] = module
+    if (fixture / "foreign-dependency").exists():
+        client.__file__ = str(fixture / "foreign-dependency")
 else:
     sys.modules["websockets"] = None

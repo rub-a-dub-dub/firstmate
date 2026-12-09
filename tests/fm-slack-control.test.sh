@@ -129,7 +129,9 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     # This process stands in for the live listener the fixture's heartbeat names.
     env = dict(os.environ, FM_HOME=tmp, SLACK_TEST_FIXTURE=str(fixture),
                SLACK_TEST_LISTENER_PID=str(os.getpid()),
-               PYTHONPATH=str(root / "tests/fixtures/slack-control"))
+               PYTHONPATH=str(root / "tests/fixtures/slack-control"),
+               PIP_CONFIG_FILE=os.devnull)
+    env.pop("PIP_TARGET", None)
     status_file = generation.parent / "status.json"
     requirements = bin_dir / "fm-slack-requirements.txt"
     shutil.copy2(root / "bin" / requirements.name, requirements)
@@ -157,6 +159,25 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     assert b"ended without receiving" in output, output
     assert steps() == ["venv", "pip"], steps()
     (fixture / "invalid-only").unlink()
+
+    outside = fixture / "outside-install"
+    pip_config = fixture / "pip.conf"
+    pip_config.write_text(f"[install]\ntarget = {outside}\n")
+    for settings in ({"PIP_TARGET": str(outside), "PIP_CONFIG_FILE": os.devnull},
+                     {"PIP_CONFIG_FILE": str(pip_config)}):
+        original_env = env.copy()
+        env.update(settings)
+        output = attended([], "pair", rc=1)
+        assert b"could not prepare" in output and b"member ID:" not in output, output
+        assert not outside.exists() and not binding.exists()
+        env.clear()
+        env.update(original_env)
+
+    (fixture / "foreign-dependency").touch()
+    output = attended([], "pair", rc=1)
+    assert b"Slack pairing dependencies must come from the private Slack venv" in output, output
+    assert b"member ID:" not in output and not binding.exists(), output
+    (fixture / "foreign-dependency").unlink()
 
     (fixture / "missing-dependency").touch()
     output = attended([], "pair", rc=1)
@@ -199,7 +220,7 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
     assert (fixture / "app-token").read_text() == "xapp-invented-fixture"
     assert (fixture / "bot-token").read_text() == "xoxb-invented-fixture"
     assert not marker.exists() and not generation.exists()
-    assert steps() == ["venv"] + ["pip"] * 7, steps()
+    assert steps() == ["venv"] + ["pip"] * 10, steps()
     assert "pairing: TTEST, ATEST, UOWNER, DTEST" in command("status")
     print("ok - pairing uses the private venv and a confirmed owner challenge publishes only IDs")
 
