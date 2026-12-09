@@ -68,8 +68,12 @@
 # close accepted away whose turn starts attended (the captain returned in
 # between) or an attended close whose task turned main-only while the
 # successor started reaches main exactly as the arm printed it, and that
-# successor cycle stays running. An away turn checks the Slack exception
-# again against the queue it is about to claim.
+# successor cycle stays running. An away turn re-tests the Slack exception
+# against the scope the away pass-through already computed for this close, not
+# a fresh scan of the queue it is about to claim; it computes a scope of its
+# own only when the posture turned away after an attended offer. A Slack row
+# appended while the successor starts therefore stays queued for that
+# successor's next close rather than keeping this one on main.
 # A close the engine takes is handled in one order: it starts and verifies the
 # successor watcher cycle and confirms the handling handoff (the order
 # docs/watcher-continuity.md owns), computes the rows the branch may claim in
