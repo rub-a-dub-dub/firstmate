@@ -669,14 +669,18 @@ wake_reason_lines() {  # <arm output text>
   printf '%s\n' "$1" | grep -E '^(signal:|stale:|check:|heartbeat($|:))' || true
 }
 
-# A successor that printed a wake reason delivered a close of its own and ended
-# its cycle for it. That row stays durable for main, so there is no live cycle
-# to leave behind and no record to publish: the arm's output contract (the
-# status-line header in bin/fm-watch-arm.sh) is what distinguishes it from an
-# arm that never got a watcher up or died without delivering anything.
+# A successor that printed a wake reason and no failure delivered a close of
+# its own and ended its cycle for it. That row stays durable for main, so there
+# is no live cycle to leave behind and no record to publish. Both halves of the
+# arm's output contract (the status-line header in bin/fm-watch-arm.sh) are
+# needed: an arm whose watcher delivered a wake and then died reports the wake
+# ahead of its own FAILED line, and that is a lost cycle, not a clean close.
 successor_closed_on_its_own_wake() {
+  local out
   [ -n "${SUCCESSOR_OUT:-}" ] || return 1
-  [ -n "$(wake_reason_lines "$(cat "$SUCCESSOR_OUT" 2>/dev/null || true)")" ]
+  out=$(cat "$SUCCESSOR_OUT" 2>/dev/null || true)
+  [ -n "$(wake_reason_lines "$out")" ] || return 1
+  ! printf '%s\n' "$out" | grep -q '^watcher: FAILED'
 }
 
 await_close() {
