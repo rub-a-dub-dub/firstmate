@@ -24,12 +24,13 @@ bearings
     content differs from the last confirmed write.
     The home-local receipt keeps only the pairing IDs, canvas ID, digest,
     cadence and diagnostic in state/slack/bearings.json. The canvas Slack
-    created is kept and reused wherever Slack attached it; a canvas Firstmate
-    did not create is left alone. A missing scope, no canvas Slack will name
-    there, or a canvas that is not Firstmate's suspends the check until the next
-    enable generation and is named by status. A check whose content is unchanged
-    confirms the canvas still resolves, and one that no longer does is dropped
-    so the same check makes a new one.
+    created is kept and reused wherever Slack attached it, and replaced on the
+    next enable that still finds none there; a canvas Firstmate did not create
+    is left alone. A missing scope, no canvas Slack will name there, or a canvas
+    that is not Firstmate's suspends the check until the next enable generation
+    and is named by status. A check whose content is unchanged confirms the
+    canvas still resolves, and one that no longer does is dropped so the same
+    check makes a new one.
 status
     Private read-only diagnostic, safe to poll while the bridge is off. Print
     "posting failing: <error>" when a job was last given up, and any current
@@ -579,27 +580,31 @@ class Slack:
 
     def open_canvas(self, receipt, pairing):
         # Slack refuses outright when the DM already carries a canvas, and can
-        # report success with a warning that it did not add the tab. Keep the
-        # one it made either way: a second create would only leave it behind.
-        if not receipt.get("created"):
-            try:
-                result = self.api("conversations.canvases.create", {
-                    "channel_id": pairing["SLACK_DM_CHANNEL_ID"], "title": CANVAS_TITLE,
-                    "document_content": {"type": "markdown", "markdown": "Bearings will appear here."},
-                }, receipt)
-            except DeliveryError as error:
-                if str(error) not in CANVAS_EXISTS_ERRORS:
-                    raise
-            else:
-                canvas_id = result.get("canvas_id")
-                if not isinstance(canvas_id, str) or not CANVAS_ID.fullmatch(canvas_id):
-                    raise DeliveryError("invalid_canvas_receipt")
-                receipt["created"] = canvas_id
-                replace_json(self.bearings_record, receipt)
-                warnings = (result.get("response_metadata") or {}).get("warnings") or []
-                if not (result.get("warning") == "failed_adding_canvas_to_tab"
-                        or "failed_adding_canvas_to_tab" in warnings):
-                    return canvas_id
+        # report success with a warning that it did not add the tab. Reuse the
+        # one it made wherever the DM names it; only a fresh enable reaches
+        # this again, so a canvas Slack never named there is left behind.
+        if receipt.get("created"):
+            canvas_id = self.attached_canvas(receipt, pairing)
+            if canvas_id or receipt.get("error") == "not_ours":
+                return canvas_id
+        try:
+            result = self.api("conversations.canvases.create", {
+                "channel_id": pairing["SLACK_DM_CHANNEL_ID"], "title": CANVAS_TITLE,
+                "document_content": {"type": "markdown", "markdown": "Bearings will appear here."},
+            }, receipt)
+        except DeliveryError as error:
+            if str(error) not in CANVAS_EXISTS_ERRORS:
+                raise
+        else:
+            canvas_id = result.get("canvas_id")
+            if not isinstance(canvas_id, str) or not CANVAS_ID.fullmatch(canvas_id):
+                raise DeliveryError("invalid_canvas_receipt")
+            receipt["created"] = canvas_id
+            replace_json(self.bearings_record, receipt)
+            warnings = (result.get("response_metadata") or {}).get("warnings") or []
+            if not (result.get("warning") == "failed_adding_canvas_to_tab"
+                    or "failed_adding_canvas_to_tab" in warnings):
+                return canvas_id
         return self.attached_canvas(receipt, pairing)
 
     def attached_canvas(self, receipt, pairing):

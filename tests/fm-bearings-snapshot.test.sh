@@ -2451,6 +2451,7 @@ EOF
     ([.in_flight[].id] | sort) == ["busy-hold/child-a", "busy-hold/child-b"]
       and ([.in_flight[].state] | unique) == ["working"]
       and ([.in_flight[].repo] | unique) == ["sample"]
+      and ([.in_flight[] | has("ready"), has("merged")] | any) == false
       and ([.in_flight[] | select(.id == "busy-hold")] | length) == 0
       and ([.decisions_open[] | select(.id == "busy-hold/release-call"
         and .verb == "captain-hold")] | length) == 1
@@ -2579,11 +2580,12 @@ test_in_flight_ready_is_judged_on_the_complete_note() {
   : > "$home/data/secondmates.md"
   # Long enough that trunc(90) cuts the note's verdict off the doing text.
   url="https://github.com/my-company-platform-team/internal-billing-service-frontend/pull/12345"
-  mkdir -p "$home/projects/green-wt" "$home/projects/amber-wt"
+  mkdir -p "$home/projects/green-wt" "$home/projects/amber-wt" "$home/projects/merged-wt"
   cat > "$home/data/backlog.md" <<'EOF'
 ## In flight
 - [ ] green-ship - Ship the billing fix (repo: firstmate) (kind: ship) (since 2026-07-09)
 - [ ] amber-ship - Ship the reader fix (repo: firstmate) (kind: ship) (since 2026-07-09)
+- [ ] merged-ship - Land the billing docs (repo: firstmate) (kind: ship) (since 2026-07-09)
 
 ## Queued
 
@@ -2595,19 +2597,25 @@ EOF
   fm_write_meta "$home/state/amber-ship.meta" \
     "window=firstmate:fm-amber-ship" "worktree=$home/projects/amber-wt" "project=firstmate" \
     "harness=claude" "kind=ship" "mode=no-mistakes"
+  fm_write_meta "$home/state/merged-ship.meta" \
+    "window=firstmate:fm-merged-ship" "worktree=$home/projects/merged-wt" "project=firstmate" \
+    "harness=claude" "kind=ship" "mode=no-mistakes" "pr=$url" "pr_head=deadbeefcafe"
   record_claude_state "$home/state" green-ship idle
+  record_claude_state "$home/state" merged-ship idle
   record_claude_state "$home/state" amber-ship busy
   printf 'done: PR %s checks green\n' "$url" > "$home/state/green-ship.status"
   printf 'working: PR %s checks still running, merge when green\n' "$url" \
     > "$home/state/amber-ship.status"
+  printf 'done: run passed: PR merged\n' > "$home/state/merged-ship.status"
   fakebin=$(make_fakebin "$home")
   json=$(run "$home" "$fakebin" --json)
   printf '%s' "$json" | jq -e '
-    (.in_flight | any(.id == "green-ship" and .ready == true
+    (.in_flight | any(.id == "green-ship" and .ready == true and .merged == false
                       and (.doing | endswith("\u2026")) and (.doing | contains("checks green") | not)))
-      and (.in_flight | any(.id == "amber-ship" and .ready == false))
-  ' >/dev/null || fail "the in-flight ready verdict ignored the complete note: $json"
-  pass "in_flight.ready is judged on the complete note, not the bounded doing text"
+      and (.in_flight | any(.id == "amber-ship" and .ready == false and .merged == false))
+      and (.in_flight | any(.id == "merged-ship" and .merged == true and .ready == false))
+  ' >/dev/null || fail "the in-flight delivery verdicts ignored the complete note: $json"
+  pass "in_flight.ready and .merged are judged on the complete note, not the bounded doing text"
 }
 
 test_underway_and_gate_rows_carry_the_durable_name_and_filed_date() {

@@ -78,7 +78,8 @@ def render(snapshot):
         landed_here = bool(url) and url in landed_links
         # The snapshot judges the delivery on the complete status note; the
         # bounded text here cannot tell a green PR from a failing one.
-        if url and state == "done" and row.get("ready") is True and not landed_here:
+        merged = row.get("merged") is True
+        if url and state == "done" and row.get("ready") is True and not merged and not landed_here:
             if row["id"] not in decision_ids and url not in call_links:
                 calls.append(linked(f"Review {name}", url))
                 call_links.add(url)
@@ -86,8 +87,10 @@ def render(snapshot):
             progress = status[state]
             if state == "working" and doing.startswith(("validating", "ci running")):
                 progress = "Running checks"
+            elif state == "done" and merged:
+                progress = "Merged"
             elif state == "done" and url:
-                progress = "PR open"
+                progress = "PR recorded"
             underway.append(linked(f"{name} · {progress}", url))
 
     for row in actions:

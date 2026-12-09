@@ -158,7 +158,7 @@ Default collection performs bounded concurrent remote-ledger reads for registere
 remote homes under one shared snapshot budget and may refresh the parent-side cache.
 --include-prs additionally performs live GitHub discovery and checks.
 
-Default fields: schema, home, generated, prs, in_flight{id,kind,state,repo,name,doing,ready},
+Default fields: schema, home, generated, prs, in_flight{id,kind,state,repo,name,doing,ready,merged},
   secondmates{id,state,doing,provenance,freshness,age_seconds,contradiction,reason},
   secondmate_reconcile{id,spawn_gen,host,kind,ids},
   decisions_open{id,key,verb,title,summary,question,owner}, landed{id,what,artifact,owner},
@@ -169,8 +169,10 @@ Default fields: schema, home, generated, prs, in_flight{id,kind,state,repo,name,
 Default gates are selected newest filed first before their bound; undated gates
   retain input order after dated gates. A gate referenced by a captain hold in
   its own home survives that bound, capped by FM_BEARINGS_GATES_PINNED.
-in_flight.ready is the delivery verdict judged on the complete status note, so a
-  consumer never re-derives it from the bounded doing text.
+in_flight.ready and in_flight.merged are the delivery verdicts judged on the
+  complete status note, so a consumer never re-derives them from the bounded
+  doing text. Secondmate children carry neither: their note is already bounded
+  when it arrives, and no consumer reads a verdict from a working child.
 Decision presentation uses question, the full title and hold reason; title is the
   bare bounded task title, while summary remains a bounded overview and neither
   substitutes for the question/options.
@@ -420,6 +422,9 @@ MODEL=$(printf '%s' "$SNAP" | jq \
           or test("^checks green: PR (ready for review|held for merge)([^[:alnum:]]|$)")))
     or test("(^|[^[:alnum:]])PR[[:space:]].*published for review")
     or test("^review[[:space:]]+https?://[^[:space:]]+[[:space:]]+uploaded for review");
+  # The merged disposition bin/fm-crew-state.sh reports, judged on the same
+  # complete note, so a consumer never calls a merged PR open.
+  def reports_merged: test("(^|[^[:alnum:]])PR[[:space:]]+merged([^[:alnum:]]|$)");
   def projected_deferred_hold:
     .hold_bucket != null and .hold_bucket != "live";
   def bounded_blocker_note($n):
@@ -552,7 +557,8 @@ MODEL=$(printf '%s' "$SNAP" | jq \
         name:((.backlog.title // "") as $name
               | (if ($name | test("[^[:space:]]")) then $name else .id end) | trunc(70)),
         doing: ($note | trunc(90)),
-        ready: ($note | reports_ready)
+        ready: ($note | reports_ready),
+        merged: ($note | reports_merged)
       } ]
      + [ $secondmate_views[] as $m
          | $m.active_children[]?
@@ -563,8 +569,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
             name:((.name // "") as $name
                   | (if (($name | type) == "string" and ($name | test("[^[:space:]]")))
                      then $name else ($m.id + "/" + .id) end) | trunc(70)),
-            doing:((.doing // .state) | trunc(90)),
-            ready:((.doing // .state // "") | reports_ready)} ]) as $in_flight_all
+            doing:((.doing // .state) | trunc(90))} ]) as $in_flight_all
   | ([ .backlog.records[]
          | . as $record
          | select(.structured and .hold_bucket != null)

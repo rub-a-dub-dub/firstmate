@@ -3333,10 +3333,10 @@ Task status and backlog changes prompt a fresh Bearings check, with a 30-minute 
 The bridge replaces the canvas only when the rendered digest changes, at most once every five minutes.
 If Slack reports a missing scope, refreshes pause and `bin/fm-slack.sh status` reports which scopes to add.
 After adding them and reinstalling the app, run `bin/fm-slack.sh enable` again to resume checks.
-When Slack creates the canvas without attaching it to the direct message, Firstmate keeps that canvas and reuses it instead of creating another.
+When Slack creates the canvas without attaching it to the direct message, Firstmate keeps that canvas and reuses it as soon as Slack names it on the direct message, and creates another only on the next `bin/fm-slack.sh enable` that still finds none there.
 It writes only to a canvas it created itself, because maintaining one replaces its whole body; a canvas the direct message already carries is left untouched and reported by status, and must be removed from that conversation before Firstmate can keep one there.
 If Slack names no canvas on the paired direct message, or only one Firstmate did not create, refreshes pause and status names the step, then resume on the next `bin/fm-slack.sh enable`.
-Deleting the canvas is a reset: every check confirms the stored canvas still resolves, even one with nothing new to write, and once Slack stops resolving it that same check creates a new **Bearings** canvas.
+Deleting the canvas is a reset: a check with nothing new to write confirms the stored canvas still resolves and creates a new **Bearings** canvas in that same check, while a check that has new content discovers the deletion on the write, reports it once, and creates the new canvas on the following check.
 
 ## Trusted external process-event adapters (config/extensions.d)
 

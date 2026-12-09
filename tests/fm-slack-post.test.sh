@@ -625,7 +625,7 @@ class PostingTest(unittest.TestCase):
         self.assertNotIn("pull/44", calls)
         self.assertIn(f"[{merge}]({merge})", remaining)
         self.assertIn("Stabilize the import · Running checks", remaining)
-        self.assertIn("Close the migration · PR open", remaining)
+        self.assertIn("Close the migration · PR recorded", remaining)
         self.assertNotIn("Land the reader", markdown)
         self.assertIn("Work item · Waiting", remaining)
         self.assertIn("Waiting until 2027-01-02", remaining)
@@ -642,6 +642,7 @@ class PostingTest(unittest.TestCase):
         self.enable(canvas=True)
         green = "https://github.com/org/repo/pull/42"
         amber = "https://github.com/org/repo/pull/43"
+        landed = "https://github.com/org/repo/pull/44"
         # fm-bearings-snapshot.sh bounds in_flight[].doing, so these two rows
         # are indistinguishable by their note and only ready separates them.
         note = bounded("PR https://github.com/my-company-platform-team/billing/pull/12345 checks green")
@@ -650,15 +651,20 @@ class PostingTest(unittest.TestCase):
                         "ready": True, "doing": note},
                        {"id": "amber-id", "name": "Ship the reader fix", "state": "done",
                         "ready": False, "doing": note},
+                       {"id": "merged-id", "name": "Land the billing docs", "state": "done",
+                        "ready": True, "merged": True, "doing": note},
                        {"id": "local-id", "name": "Finish the notes", "state": "done",
                         "ready": False, "doing": "merged locally"}],
-            recorded_prs=[{"id": "green-id", "url": green}, {"id": "amber-id", "url": amber}],
+            recorded_prs=[{"id": "green-id", "url": green}, {"id": "amber-id", "url": amber},
+                          {"id": "merged-id", "url": landed}],
         )
         self.command("bearings")
         calls, remaining = self.canvas_body().split("## Recently Landed")
         self.assertIn(f"Review Ship the billing fix · [{green}]({green})", calls)
         self.assertNotIn("Ship the reader fix", calls)
-        self.assertIn(f"Ship the reader fix · PR open · [{amber}]({amber})", remaining)
+        self.assertIn(f"Ship the reader fix · PR recorded · [{amber}]({amber})", remaining)
+        self.assertNotIn("Land the billing docs", calls)
+        self.assertIn(f"Land the billing docs · Merged · [{landed}]({landed})", remaining)
         self.assertIn("Finish the notes · Complete", remaining)
 
     def test_debounces_events_and_uses_periodic_backstop_without_rewriting_unchanged(self):
@@ -726,6 +732,26 @@ class PostingTest(unittest.TestCase):
     UNATTACHED = {"ok": True, "canvas_id": "FSTRAY", "warning": "failed_adding_canvas_to_tab"}
     CANVAS_EXISTS = {"ok": False, "error": "channel_canvas_already_exists"}
     DM_CANVAS = {"ok": True, "channel": {"id": "DTEST", "properties": {"canvas": {"file_id": "FOWNER"}}}}
+
+    def test_a_canvas_slack_never_names_on_the_dm_is_remade_on_the_next_enable(self):
+        self.enable(canvas=True)
+        self.set_snapshot()
+        bare = {"ok": True, "channel": {"id": "DTEST", "properties": {}}}
+        self.behaviors = {1: (200, self.UNATTACHED), 2: (200, bare)}
+        self.command("bearings")
+        self.assertEqual([call[0] for call in self.calls],
+                         ["/api/conversations.canvases.create", "/api/conversations.info"])
+        self.assertEqual(json.loads(self.canvas.read_text())["created"], "FSTRAY")
+        self.assertIn("no canvas on the paired DM", self.command("status").stdout)
+        self.behaviors = {3: (200, bare)}
+        self.enable(2, canvas=True)
+        self.command("bearings")
+        self.assertEqual([call[0] for call in self.calls[2:]],
+                         ["/api/conversations.info", "/api/conversations.canvases.create",
+                          "/api/canvases.edit"])
+        self.assertEqual(self.calls[-1][1]["canvas_id"], "FBEARINGS")
+        self.assertIn("Nothing is underway", self.canvas_body())
+        self.assertEqual(self.command("status").stdout, "")
 
     def test_a_canvas_firstmate_did_not_create_is_left_alone(self):
         self.enable(canvas=True)
