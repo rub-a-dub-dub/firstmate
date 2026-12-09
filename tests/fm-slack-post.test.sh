@@ -653,6 +653,8 @@ class PostingTest(unittest.TestCase):
                         "ready": False, "doing": note},
                        {"id": "merged-id", "name": "Land the billing docs", "state": "done",
                         "ready": True, "merged": True, "doing": note},
+                       {"id": "unregistered-id", "name": "Ship the inbox fix", "state": "done",
+                        "ready": True, "doing": note},
                        {"id": "local-id", "name": "Finish the notes", "state": "done",
                         "ready": False, "doing": "merged locally"}],
             recorded_prs=[{"id": "green-id", "url": green}, {"id": "amber-id", "url": amber},
@@ -665,6 +667,8 @@ class PostingTest(unittest.TestCase):
         self.assertIn(f"Ship the reader fix · PR recorded · [{amber}]({amber})", remaining)
         self.assertNotIn("Land the billing docs", calls)
         self.assertIn(f"Land the billing docs · Merged · [{landed}]({landed})", remaining)
+        self.assertIn("Ship the inbox fix · Ready for your review", calls)
+        self.assertNotIn("Ship the inbox fix", remaining)
         self.assertIn("Finish the notes · Complete", remaining)
 
     def test_debounces_events_and_uses_periodic_backstop_without_rewriting_unchanged(self):

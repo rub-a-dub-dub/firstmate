@@ -1,4 +1,8 @@
-"""Render the Slack canvas using the Bearings skill's chat-response contract."""
+"""Render the Slack canvas adapted from the Bearings chat-response contract.
+
+The four sections and their order are that contract's; the coverage line keeps
+the checked/known total alone, without its per-actor contribution counts.
+"""
 
 import re
 
@@ -79,10 +83,12 @@ def render(snapshot):
         # The snapshot judges the delivery on the complete status note; the
         # bounded text here cannot tell a green PR from a failing one.
         merged = row.get("merged") is True
-        if url and state == "done" and row.get("ready") is True and not merged and not landed_here:
+        if state == "done" and row.get("ready") is True and not merged and not landed_here:
             if row["id"] not in decision_ids and url not in call_links:
-                calls.append(linked(f"Review {name}", url))
-                call_links.add(url)
+                calls.append(linked(f"Review {name}", url) if url
+                             else f"{name} · Ready for your review")
+                if url:
+                    call_links.add(url)
         elif state in status and not (state == "done" and landed_here):
             progress = status[state]
             if state == "working" and doing.startswith(("validating", "ci running")):
