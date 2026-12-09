@@ -3334,9 +3334,9 @@ The bridge replaces the canvas only when the rendered digest changes, at most on
 If Slack reports a missing scope, refreshes pause and `bin/fm-slack.sh status` reports which scopes to add.
 After adding them and reinstalling the app, run `bin/fm-slack.sh enable` again to resume checks.
 When Slack creates the canvas without attaching it to the direct message, Firstmate keeps that canvas and reuses it instead of creating another.
-It adopts a canvas already on the direct message only when that canvas is Firstmate's own **Bearings** canvas, because maintaining one replaces its whole body; any other canvas is left untouched and reported by status.
-If Slack names no canvas on the paired direct message, or only one that is not Firstmate's, refreshes pause and status names the step, then resume on the next `bin/fm-slack.sh enable`.
-Deleting the canvas is also a reset: once Slack stops resolving it, Firstmate drops the stored ID and the next check creates a new **Bearings** canvas.
+It writes only to a canvas it created itself, because maintaining one replaces its whole body; a canvas the direct message already carries is left untouched and reported by status, and must be removed from that conversation before Firstmate can keep one there.
+If Slack names no canvas on the paired direct message, or only one Firstmate did not create, refreshes pause and status names the step, then resume on the next `bin/fm-slack.sh enable`.
+Deleting the canvas is a reset: every check confirms the stored canvas still resolves, even one with nothing new to write, and once Slack stops resolving it that same check creates a new **Bearings** canvas.
 
 ## Trusted external process-event adapters (config/extensions.d)
 

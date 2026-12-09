@@ -72,7 +72,7 @@ class PostingTest(unittest.TestCase):
                     if self.path.endswith("conversations.canvases.create"):
                         result = {"ok": True, "canvas_id": "FBEARINGS"}
                     elif self.path.endswith("files.info"):
-                        result = {"ok": True, "file": {"id": payload.get("file"), "title": "Bearings"}}
+                        result = {"ok": True, "file": {"id": payload.get("file")}}
                     else:
                         result = {"ok": True, "ts": f"2000.{index:06d}", "channel": "DTEST"}
                 raw = json.dumps(result).encode()
@@ -672,7 +672,8 @@ class PostingTest(unittest.TestCase):
         self.elapse_canvas_check(periodic=True)
         started_at = time.time()
         self.command("bearings")
-        self.assertEqual(len(self.calls), 2)
+        self.assertEqual([call[0] for call in self.calls[2:]], ["/api/files.info"])
+        self.assertEqual(self.calls[-1][1], {"file": "FBEARINGS"})
         receipt = json.loads(self.canvas.read_text())
         self.assertGreaterEqual(receipt["next_check"], started_at + 1800)
         self.assertGreaterEqual(receipt["next_event_check"], started_at + 300)
@@ -680,11 +681,11 @@ class PostingTest(unittest.TestCase):
         self.set_snapshot(gates=[{"id": "new-id", "title": "Add an import"}])
         (self.state / "bearings-changed").touch()
         self.command("bearings")
-        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(len(self.calls), 3)
         self.elapse_canvas_check()
         with ThreadPoolExecutor(2) as workers:
             list(workers.map(lambda _: self.command("bearings"), range(2)))
-        self.assertEqual(len(self.calls), 3)
+        self.assertEqual(len(self.calls), 4)
         self.assertEqual(self.calls[-1][1]["canvas_id"], "FBEARINGS")
         self.assertIn("Add an import", self.canvas_body())
         self.assertNotIn("new-id", self.canvas_body())
@@ -692,17 +693,17 @@ class PostingTest(unittest.TestCase):
         self.set_snapshot(generated="even later", gates=[{"id": "other-id", "title": "Build the reader"}])
         self.elapse_canvas_check(periodic=True)
         self.command("bearings")
-        self.assertEqual(len(self.calls), 4)
+        self.assertEqual(len(self.calls), 5)
         self.assertIn("Build the reader", self.canvas_body())
 
         self.set_snapshot(landed=[{"id": "other-id", "what": "Built the reader"}])
         self.elapse_canvas_check()
         self.command("bearings")
-        self.assertEqual(len(self.calls), 4)
+        self.assertEqual(len(self.calls), 5)
         (self.home / "data").mkdir()
         (self.home / "data" / "backlog.md").touch()
         self.command("bearings")
-        self.assertEqual(len(self.calls), 5)
+        self.assertEqual(len(self.calls), 6)
         self.assertIn("Built the reader", self.canvas_body())
 
     def test_missing_scope_is_reported_once_and_suspends_checks_until_reenable(self):
@@ -726,7 +727,7 @@ class PostingTest(unittest.TestCase):
     CANVAS_EXISTS = {"ok": False, "error": "channel_canvas_already_exists"}
     DM_CANVAS = {"ok": True, "channel": {"id": "DTEST", "properties": {"canvas": {"file_id": "FOWNER"}}}}
 
-    def test_unattached_or_existing_canvas_is_adopted_from_the_paired_dm(self):
+    def test_a_canvas_firstmate_did_not_create_is_left_alone(self):
         self.enable(canvas=True)
         self.set_snapshot()
         for create in (self.UNATTACHED, self.CANVAS_EXISTS):
@@ -736,14 +737,13 @@ class PostingTest(unittest.TestCase):
                 self.behaviors = {1: (200, create), 2: (200, self.DM_CANVAS)}
                 self.command("bearings")
                 self.assertEqual([call[0] for call in self.calls],
-                                 ["/api/conversations.canvases.create", "/api/conversations.info",
-                                  "/api/files.info", "/api/canvases.edit"])
+                                 ["/api/conversations.canvases.create", "/api/conversations.info"])
                 self.assertEqual(self.calls[1][1], {"channel": "DTEST"})
-                self.assertEqual(self.calls[2][1], {"file": "FOWNER"})
-                self.assertEqual(self.calls[3][1]["canvas_id"], "FOWNER")
-                self.assertIn("Nothing is underway", self.canvas_body())
-                self.assertEqual(json.loads(self.canvas.read_text())["canvas_id"], "FOWNER")
-                self.assertEqual(self.command("status").stdout, "")
+                self.assertNotIn("canvas_id", self.canvas.read_text())
+                self.assertIn("not Firstmate's", self.command("status").stdout)
+                self.elapse_canvas_check(periodic=True)
+                self.command("bearings")
+                self.assertEqual(len(self.calls), 2)
 
     def test_a_dm_with_no_canvas_of_its_own_waits_for_the_next_enable(self):
         self.enable(canvas=True)
@@ -761,14 +761,13 @@ class PostingTest(unittest.TestCase):
                 self.assertEqual(len(self.calls), 2)
                 self.assertNotIn("canvas_id", self.canvas.read_text())
                 self.assertIn("no canvas on the paired DM", self.command("status").stdout)
-                # The DM still refuses a second canvas; the owner added one.
-                self.behaviors = {3: (200, self.CANVAS_EXISTS), 4: (200, self.DM_CANVAS)}
+                # Nothing blocks the DM now, so Slack makes Firstmate's own.
+                self.behaviors = {}
                 self.enable(generation, canvas=True)
                 self.command("bearings")
                 self.assertEqual([call[0] for call in self.calls[2:]],
-                                 ["/api/conversations.canvases.create", "/api/conversations.info",
-                                  "/api/files.info", "/api/canvases.edit"])
-                self.assertEqual(self.calls[-1][1]["canvas_id"], "FOWNER")
+                                 ["/api/conversations.canvases.create", "/api/canvases.edit"])
+                self.assertEqual(self.calls[-1][1]["canvas_id"], "FBEARINGS")
                 self.assertEqual(self.command("status").stdout, "")
 
     def test_a_refused_lookup_reuses_the_canvas_slack_already_made(self):
@@ -789,21 +788,6 @@ class PostingTest(unittest.TestCase):
         self.assertEqual(self.calls[-1][1]["canvas_id"], "FSTRAY")
         self.assertEqual(self.command("status").stdout, "")
 
-    def test_a_canvas_that_is_not_firstmates_is_left_alone(self):
-        self.enable(canvas=True)
-        self.set_snapshot()
-        self.behaviors = {1: (200, self.CANVAS_EXISTS), 2: (200, self.DM_CANVAS),
-                          3: (200, {"ok": True, "file": {"id": "FOWNER", "title": "Captain's notes"}})}
-        self.command("bearings")
-        self.assertEqual([call[0] for call in self.calls],
-                         ["/api/conversations.canvases.create", "/api/conversations.info",
-                          "/api/files.info"])
-        self.assertNotIn("canvas_id", self.canvas.read_text())
-        self.assertIn("not Firstmate's", self.command("status").stdout)
-        self.elapse_canvas_check(periodic=True)
-        self.command("bearings")
-        self.assertEqual(len(self.calls), 3)
-
     def test_a_canvas_slack_no_longer_resolves_is_made_again(self):
         self.enable(canvas=True)
         self.set_snapshot()
@@ -820,6 +804,21 @@ class PostingTest(unittest.TestCase):
         self.assertEqual([call[0] for call in self.calls[3:]],
                          ["/api/conversations.canvases.create", "/api/canvases.edit"])
         self.assertIn("Add an import", self.canvas_body())
+        self.assertEqual(self.command("status").stdout, "")
+
+    def test_a_deleted_canvas_is_remade_on_a_check_with_nothing_new_to_write(self):
+        self.enable(canvas=True)
+        self.set_snapshot()
+        self.command("bearings")
+        self.behaviors = {3: (200, {"ok": False, "error": "file_not_found"})}
+        self.elapse_canvas_check(periodic=True)
+        self.command("bearings")
+        self.assertEqual([call[0] for call in self.calls[2:]],
+                         ["/api/files.info", "/api/conversations.canvases.create",
+                          "/api/canvases.edit"])
+        self.assertEqual(self.calls[2][1], {"file": "FBEARINGS"})
+        self.assertEqual(self.calls[-1][1]["canvas_id"], "FBEARINGS")
+        self.assertIn("Nothing is underway", self.canvas_body())
         self.assertEqual(self.command("status").stdout, "")
 
     def test_disable_between_create_and_edit_fences_the_body_and_keeps_the_canvas(self):
