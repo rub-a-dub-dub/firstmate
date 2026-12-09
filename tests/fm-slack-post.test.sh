@@ -671,6 +671,26 @@ class PostingTest(unittest.TestCase):
         self.assertNotIn("Ship the inbox fix", remaining)
         self.assertIn("Finish the notes · Complete", remaining)
 
+    def test_a_label_keeps_words_that_only_match_another_rows_id(self):
+        self.enable(canvas=True)
+        self.set_snapshot(
+            secondmates=[{"id": "billing", "state": "active_child_work"}],
+            in_flight=[{"id": "rework-import", "name": "Fix the billing reconciliation",
+                        "state": "working", "doing": "editing"},
+                       {"id": "digest", "name": "Post the slack digest", "state": "working",
+                        "doing": "editing"},
+                       {"id": "bare-id", "name": "bare-id", "state": "paused"}],
+            landed=[{"id": "old-export", "what": "Shipped the billing export",
+                     "artifact": "-", "owner": "(main)"}],
+        )
+        self.command("bearings")
+        markdown = self.canvas_body()
+        self.assertIn("Fix the billing reconciliation · In progress", markdown)
+        self.assertIn("Shipped the billing export", markdown)
+        self.assertIn("Post the slack · In progress", markdown)
+        self.assertIn("Work item · Waiting", markdown)
+        self.assertNotIn("bare-id", markdown)
+
     def test_debounces_events_and_uses_periodic_backstop_without_rewriting_unchanged(self):
         self.enable(canvas=True)
         self.set_snapshot()

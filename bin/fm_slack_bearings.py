@@ -38,22 +38,18 @@ def render(snapshot):
     contributions = snapshot.get("contributions") or {}
     actions = contributions.get("captain", [])
     recorded = {row["id"]: row["url"] for row in snapshot["recorded_prs"]}
-    private_ids = {part for rows in (decisions, current, landed, gates, homes, actions)
-                   for row in rows for part in (row.get("id") or row.get("task") or "").split("/")
-                   if part}
-    private_ids.update(part for row in gates for part in (row.get("blocked_by") or "").split(",")
-                       if part and part != "-")
-    id_pattern = re.compile(r"(?<![\w-])(?:" + "|".join(map(re.escape, sorted(private_ids)))
-                            + r")(?![\w-])", re.IGNORECASE) if private_ids else None
 
-    def title(value, fallback):
+    def title(value, fallback, ident):
         value = " ".join((value or "").split())
-        if value and value.endswith("…") and any(i.startswith(value[:-1]) for i in private_ids):
+        # A row's own id is never a label, but another row's is not its secret.
+        own = [part for part in str(ident or "").split("/") if part]
+        if value and value.endswith("…") and any(part.startswith(value[:-1]) for part in own):
             return fallback
         value = PRIVATE_TEXT.sub("[private]", value)
-        if id_pattern:
-            value = id_pattern.sub("", value)
-        value = value.strip(" /:-")
+        if own:
+            value = re.sub(r"(?<![\w-])(?:" + "|".join(map(re.escape, own)) + r")(?![\w-])",
+                           "", value, flags=re.IGNORECASE)
+        value = " ".join(value.split()).strip(" /:-")
         # Preserve literal labels without allowing links, mentions, or formatting.
         return re.sub(r"([\\`*_\[\]<>@!~&#:])", r"\\\1", value) if value else fallback
 
@@ -64,7 +60,7 @@ def render(snapshot):
     call_links = set()
     for row in decisions:
         url = recorded.get(row["id"]) or action_links.get((row["owner"], row.get("key")))
-        calls.append(linked(title(row.get("title"), "Decision awaiting your input"), url))
+        calls.append(linked(title(row.get("title"), "Decision awaiting your input", row["id"]), url))
         if url:
             call_links.add(url)
     landed_links = {row.get("artifact") for row in landed}
@@ -74,7 +70,7 @@ def render(snapshot):
               "blocked": "Blocked", "failed": "Needs attention", "done": "Complete",
               "unknown": "Status unavailable"}
     for row in current:
-        name = title(row.get("name"), "Work item")
+        name = title(row.get("name"), "Work item", row["id"])
         state = row.get("state")
         url = recorded.get(row["id"])
         doing = row.get("doing") or ""
@@ -126,7 +122,7 @@ def render(snapshot):
         if row["id"] == "(return-catchup)":
             charted.append("The return check is still in progress.")
             continue
-        name = title(row.get("title"), "Work item")
+        name = title(row.get("title"), "Work item", row["id"])
         reason = row.get("reason") or ""
         date = WITH_DATE.match(reason)
         age = WITH_AGE.match(reason)
@@ -154,8 +150,9 @@ def render(snapshot):
         call_section += "\n\n" + " · ".join(coverage) + "."
     return "\n\n".join((
         call_section,
-        section("Recently Landed", [linked(title(row.get("what"), "Completed work"), row.get("artifact"))
-                                    for row in landed], "No recent completions are in the current baseline."),
+        section("Recently Landed",
+                [linked(title(row.get("what"), "Completed work", row.get("id")), row.get("artifact"))
+                 for row in landed], "No recent completions are in the current baseline."),
         section("Underway", underway, "Nothing is underway."),
         section("Charted Next", charted, "Nothing is queued."),
     )) + "\n"
