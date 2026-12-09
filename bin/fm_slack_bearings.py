@@ -12,6 +12,11 @@ PRIVATE_TEXT = re.compile(
 )
 LINK = re.compile(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?/[A-Za-z0-9_./%~@+:-]+")
 READY = re.compile(r"^checks green: PR (?:ready for review|held for merge)\b")
+# The delivery reports bin/fm-dod-lib.sh accepts from a ship, and the shape its
+# status-log note takes: the report may carry trailing prose, and the snapshot's
+# bound may have cut its tail.
+REPORTS = ("checks green", "published for review", "uploaded for review")
+REPORT_NOTE = re.compile(r"^(?:PR|review) (\S+) (.+)$")
 WITH_DATE = re.compile(r"^until (\d{4}-\d{2}-\d{2})(?=[:T ]|$)")
 WITH_AGE = re.compile(r"^held (\d+)d(?=[: ]|$)")
 
@@ -77,13 +82,14 @@ def render(snapshot):
         doing = row.get("doing") or ""
         # Recently Landed already carries this work under its own record.
         landed_here = bool(url) and url in landed_links
-        green = f"PR {url} checks green"
-        seen = doing[:-1] if doing.endswith("…") else doing
-        # A recorded PR alone does not establish that it is ready for review,
-        # and the bounded note proves the signal only while what survives of it
-        # still reaches past the PR URL into "checks green".
-        ready = state == "done" and (READY.match(doing) or (
-            green.startswith(seen) and len(seen) > len(green) - len("checks green")))
+        cut = doing.endswith("…")
+        report = REPORT_NOTE.match(doing[:-1] if cut else doing)
+        # A recorded PR alone does not establish that it is ready for review:
+        # the note must name that PR and report its delivery as ready.
+        ready = state == "done" and (READY.match(doing) or bool(
+            report and report[1] == url
+            and any(report[2].startswith(shape) or (cut and shape.startswith(report[2]))
+                    for shape in REPORTS)))
         if url and ready and not landed_here:
             if row["id"] not in decision_ids and url not in call_links:
                 calls.append(linked(f"Review {name}", url))

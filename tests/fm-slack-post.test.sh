@@ -636,20 +636,32 @@ class PostingTest(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(self.canvas.stat().st_mode), 0o600)
         self.assertNotIn("Stabilize the import", self.canvas.read_text())
 
-    def test_a_ready_note_bounded_by_the_snapshot_still_reaches_captains_call(self):
+    def test_every_ready_delivery_report_reaches_captains_call(self):
         self.enable(canvas=True)
-        ready = "https://github.com/my-company-platform-team/internal-billing-service/pull/12345"
-        opened = "https://github.com/my-company-platform-team/internal-reader-service/pull/67890"
+        # The ready reports bin/fm-dod-lib.sh accepts, as bin/fm-crew-state.sh
+        # writes them to the status log, through the snapshot's 90-char bound.
+        long_url = "https://github.com/my-company-platform-team/internal-billing-service/pull/12345"
+        monitored = "https://github.com/org/repo/pull/42"
+        published = "https://gerrit.example.com/c/firstmate/+/7781"
+        uploaded = "https://review.example.com/changes/8821"
+        opened = "https://github.com/org/repo/pull/43"
+        rows = [("bounded-id", "Ship the billing fix", long_url, f"PR {long_url} checks green"),
+                ("monitored-id", "Ship the import", monitored,
+                 f"PR {monitored} checks green · run still monitoring PR"),
+                ("published-id", "Publish the change", published, f"PR {published} published for review"),
+                ("uploaded-id", "Upload the review", uploaded, f"review {uploaded} uploaded for review")]
         self.set_snapshot(
-            in_flight=[{"id": "green-id", "name": "Ship the billing fix", "state": "done",
-                        "doing": bounded(f"PR {ready} checks green")},
-                       {"id": "opened-id", "name": "Open the reader PR", "state": "done",
-                        "doing": bounded(f"PR {opened}")}],
-            recorded_prs=[{"id": "green-id", "url": ready}, {"id": "opened-id", "url": opened}],
+            in_flight=[{"id": task, "name": label, "state": "done", "doing": bounded(note)}
+                       for task, label, _, note in rows]
+                      + [{"id": "opened-id", "name": "Open the reader PR", "state": "done",
+                          "doing": bounded(f"PR {opened}")}],
+            recorded_prs=[{"id": task, "url": url} for task, _, url, _ in rows]
+                         + [{"id": "opened-id", "url": opened}],
         )
         self.command("bearings")
         calls, remaining = self.canvas_body().split("## Recently Landed")
-        self.assertIn(f"Review Ship the billing fix · [{ready}]({ready})", calls)
+        for _, label, url, _ in rows:
+            self.assertIn(f"Review {label} · [{url}]({url})", calls)
         self.assertNotIn("Open the reader PR", calls)
         self.assertIn(f"Open the reader PR · Complete · [{opened}]({opened})", remaining)
 
@@ -752,12 +764,14 @@ class PostingTest(unittest.TestCase):
                 self.assertEqual(len(self.calls), 2)
                 self.assertNotIn("canvas_id", self.canvas.read_text())
                 self.assertIn("no canvas on the paired DM", self.command("status").stdout)
-                self.behaviors = {}
+                # The DM still refuses a second canvas; the owner added one.
+                self.behaviors = {3: (200, self.CANVAS_EXISTS), 4: (200, self.DM_CANVAS)}
                 self.enable(generation, canvas=True)
                 self.command("bearings")
                 self.assertEqual([call[0] for call in self.calls[2:]],
-                                 ["/api/conversations.canvases.create", "/api/canvases.edit"])
-                self.assertEqual(self.calls[-1][1]["canvas_id"], "FBEARINGS")
+                                 ["/api/conversations.canvases.create", "/api/conversations.info",
+                                  "/api/canvases.edit"])
+                self.assertEqual(self.calls[-1][1]["canvas_id"], "FOWNER")
                 self.assertEqual(self.command("status").stdout, "")
 
     def test_a_refused_canvas_lookup_is_retried_on_the_ordinary_cadence(self):
