@@ -20,6 +20,7 @@ import unittest
 
 
 HELPER = sys.argv.pop()
+TRUNCATED = object()
 PAIRING = """SLACK_WORKSPACE_ID='TTEST'
 SLACK_APP_ID='ATEST'
 SLACK_OWNER_USER_ID='UTEST'
@@ -53,6 +54,13 @@ class PostingTest(unittest.TestCase):
                 code, result = fixture.behaviors.get(index, (200, None))
                 if callable(result):
                     result = result()
+                if result is TRUNCATED:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", "64")
+                    self.end_headers()
+                    self.wfile.write(b'{"ok": tr')
+                    return
                 if result is None:
                     result = {"ok": True, "ts": f"2000.{index:06d}", "channel": "DTEST"}
                 raw = json.dumps(result).encode()
@@ -189,6 +197,19 @@ class PostingTest(unittest.TestCase):
                     "/api/reactions.add", "/api/reactions.remove",
                 ])
                 self.assertEqual(self.command("status").stdout, "")
+
+    def test_truncated_api_response_is_queued_not_crashed(self):
+        self.enable()
+        self.message()
+        self.behaviors[1] = (200, TRUNCATED)
+        result = self.command("post", "reply", "1", body="Answered", success=False)
+        self.assertEqual(result.stderr,
+                         "fm-slack-post: unconfirmed_response; queued for retry\n")
+        self.elapse_backoff()
+        self.command("drain")
+        self.assertEqual([p["text"] for p in self.posts()[1:]], ["Answered"])
+        self.assertEqual([r["name"] for r in self.reactions()], ["white_check_mark"])
+        self.assertEqual(list(self.spool.iterdir()), [])
 
     def test_refused_reply_and_duplicate_eyes(self):
         self.enable()

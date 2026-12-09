@@ -242,7 +242,7 @@ class Slack:
                 result = json.load(response)
         except HTTPError as error:
             raise DeliveryError(f"http_{error.code}", retry_delay(error.headers)) from None
-        except (URLError, OSError, ValueError):
+        except (URLError, HTTPException, OSError, ValueError):
             raise DeliveryError("unconfirmed_response") from None
         if not isinstance(result, dict):
             raise DeliveryError("invalid_response")
@@ -310,7 +310,7 @@ class Slack:
         path.unlink()
         if job["reaction"] == "check":
             # Finish the queued job before cleanup so removal cannot cause a retry.
-            with suppress(DeliveryError, Refusal, HTTPException, OSError, ValueError):
+            with suppress(DeliveryError, Refusal, OSError, ValueError):
                 self.api("reactions.remove", {**payload, "name": REACTIONS["eyes"]}, job)
 
     def mirror_entries(self):
