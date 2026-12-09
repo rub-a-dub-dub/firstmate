@@ -1078,6 +1078,11 @@ async def offline_retention():
     partial = file(inbox.images, ".FPARTIAL.png.9zq1")
     staging = file(inbox.images, ".FSTAGING.png.a4k7", timestamp)
     unrelated = file(inbox.images, "notes.txt")
+    # The switch sweep and the listener can reach the same home by different
+    # paths, so a notice written through one must still be read by the other.
+    alias = inbox.root / "images-alias"
+    alias.symlink_to(inbox.images, target_is_directory=True)
+    spelled_image = file(inbox.images, "FSPELLED.png")
     def unreadable(number, when):
         path = inbox.messages / f"{number}.json"
         path.write_text("{not json")
@@ -1089,6 +1094,7 @@ async def offline_retention():
     inbox.mark(read_n, "waked")
     _, refused = seed("refused", reason="unsupported")
     _, recent_read = seed("recent", collect=True, when=recent, attachment=shared_image)
+    _, spelled_read = seed("spelled", collect=True, when=recent, attachment=alias / "FSPELLED.png")
     unread_n, unread = seed("unread", attachment=unread_image)
     inbox.mark(unread_n, "waked")
     pending_n, pending = seed("pending", reason="offline-unreported")
@@ -1153,6 +1159,8 @@ async def offline_retention():
             assert not partial.exists(), "a killed download leaves no image bytes behind"
             assert staging.exists(), "an in-flight download keeps its staged bytes"
             assert unrelated.exists(), "the sweep only unlinks the images it downloaded"
+            assert spelled_read.exists() and spelled_image.exists(), \
+                "a notice spelled through another path still keeps its image"
             assert not corrupt.exists(), "an unreadable record expires on age alone"
             assert not corrupt_image.exists(), "an unreadable record holds no image back"
             assert young.exists() and young_image.exists(), "an unreadable record is not deleted early"

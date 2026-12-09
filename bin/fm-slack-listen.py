@@ -358,7 +358,6 @@ class Inbox:
 
     def expire_records(self, messages, marks, cutoff, live):
         keep_images = set()
-        prefix = f"{IMAGE_NOTICE}{self.images}/"
         with os.scandir(messages) as entries:
             for entry in entries:
                 number, suffix = os.path.splitext(entry.name)
@@ -394,8 +393,11 @@ class Inbox:
                             with suppress(FileNotFoundError):
                                 os.unlink(name, dir_fd=marks)
                     continue
-                keep_images.update(notice[len(prefix):-1] for notice in notices if isinstance(notice, str)
-                                   and notice.startswith(prefix) and notice.endswith("]"))
+                # The listener that wrote the notice may spell the home
+                # differently, so only the file name is comparable.
+                keep_images.update(os.path.basename(notice[len(IMAGE_NOTICE):-1]) for notice in notices
+                                   if isinstance(notice, str) and notice.startswith(IMAGE_NOTICE)
+                                   and notice.endswith("]"))
         return keep_images
 
     def expire_images(self, root, keep_images, cutoff):
