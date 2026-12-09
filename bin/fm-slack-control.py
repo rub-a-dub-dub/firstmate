@@ -348,6 +348,7 @@ class Bridge:
                 # Only retire an existing pairing; a first pairing has no source id.
                 if self.config.exists():
                     self.listener_command("retire")
+                tty.write(b"slack bridge: preparing the pairing dependencies; this can take a minute\n")
                 self.provision()
                 # Keep the pair lock across exec and load packages only from the managed venv.
                 os.set_inheritable(fd, True)

@@ -166,6 +166,8 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
 
     output = attended(pairing_steps() + [(b"Type pair to confirm:", b"pair")], "pair")
     assert b"paired" in output
+    # The terminal says it is provisioning before the silent install, not after it.
+    assert output.index(b"preparing the pairing dependencies") < output.index(b"member ID:"), output
     assert binding.read_text() == ("SLACK_WORKSPACE_ID=TTEST\nSLACK_APP_ID=ATEST\n"
                                    "SLACK_OWNER_USER_ID=UOWNER\nSLACK_DM_CHANNEL_ID=DTEST\n")
     assert binding.stat().st_mode & 0o777 == 0o600
