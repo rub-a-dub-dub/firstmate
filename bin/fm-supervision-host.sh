@@ -880,11 +880,13 @@ detach_successor() {
 
 # Main receives this close only on downtime, even when a preceding engine
 # turn left handling behind (autoarm_commit in bin/fm-claude-stop-autoarm.sh)
-# Return 1 on successor failure, 2 on an undeliverable recovery marker
+# Return 1 when the successor could not be recorded (it may have closed on this
+# very row and exited), 2 on an undeliverable recovery marker, 3 when no
+# successor cycle could be started and verified at all
 leave_successor_for_main() {
   if ! ARM_OWN_GROUP=1 start_successor "$CLOSED_ARM_PID"; then
     log_line "pass-through	successor-unverified	$(printf '%s\n' "$REASON" | head -n 1)"
-    return 1
+    return 3
   fi
   if [ -n "$SUCCESSOR_GENERATION" ] \
     && ! fm_recovery_marker_publish "$STATE/.watcher-down" downtime >/dev/null 2>&1; then
@@ -904,6 +906,9 @@ pass_through_before_turn() {  # <posture> <why>
       # An actionable banner cannot commit while the marker is handling
       printf 'watcher: FAILED - the main-only hand-back could not restore watcher downtime\n'
       exit 1
+    fi
+    if [ "$rc" -eq 3 ] && [ "$1" = away ]; then
+      exit_to_main "the successor watcher cycle could not be verified before handling; this wake is yours"
     fi
   fi
   emit

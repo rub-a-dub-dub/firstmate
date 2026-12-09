@@ -138,6 +138,8 @@ The engine turn runs beside a captain who is present, so its guarded actions tak
 
 The host follows the [away routing rule](pi-supervision-branch.md#while-the-record-exists) when deciding whether to send a close to the engine or to main.
 An away close that rule keeps on main uses the [host's ordinary main-only hand-back](../bin/fm-supervision-host.sh), including when the close surfaces as downtime recovery.
+When that hand-back cannot start and verify a successor cycle at all, it names the unverified cycle to main rather than passing the close through in silence, because an away main has nothing else to read the missing cycle from.
+A successor it did start but could not record stays silent: in the downtime recovery order that successor may itself have closed on the handed-back row and exited, and main's next turn end arms a fresh cycle either way.
 Captain outcomes remain in the store until the return drain presents them (see [Captain outcomes](#captain-outcomes)).
 Every turn that starts attended meets the attended rule again at its start, and the offer's scan is the scope the turn claims: a close accepted away whose turn starts attended, because the captain returned in between, or an attended close whose task turned main-only (a decision appeared) while the successor started, reaches main unchanged and leaves that successor cycle running, with the handoff that turn had confirmed handed back to downtime as already announced, so that successor does not announce the same close again.
 A captain who leaves while an attended turn runs turns its captain outcomes into away outcomes: they wait for the return too.
