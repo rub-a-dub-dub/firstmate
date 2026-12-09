@@ -77,8 +77,13 @@ def render(snapshot):
         doing = row.get("doing") or ""
         # Recently Landed already carries this work under its own record.
         landed_here = bool(url) and url in landed_links
-        # A recorded PR alone does not establish that it is ready for review.
-        ready = state == "done" and (READY.match(doing) or doing == f"PR {url} checks green")
+        green = f"PR {url} checks green"
+        seen = doing[:-1] if doing.endswith("…") else doing
+        # A recorded PR alone does not establish that it is ready for review,
+        # and the bounded note proves the signal only while what survives of it
+        # still reaches past the PR URL into "checks green".
+        ready = state == "done" and (READY.match(doing) or (
+            green.startswith(seen) and len(seen) > len(green) - len("checks green")))
         if url and ready and not landed_here:
             if row["id"] not in decision_ids and url not in call_links:
                 calls.append(linked(f"Review {name}", url))

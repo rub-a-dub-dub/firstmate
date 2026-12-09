@@ -28,6 +28,11 @@ SLACK_DM_CHANNEL_ID='DTEST'
 """
 
 
+def bounded(note):
+    # fm-bearings-snapshot.sh projects in_flight[].doing through trunc(90).
+    return note if len(note) <= 90 else note[:90] + "\u2026"
+
+
 class PostingTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="fm-slack-post-")
@@ -630,6 +635,23 @@ class PostingTest(unittest.TestCase):
             self.assertNotIn(private, markdown)
         self.assertEqual(stat.S_IMODE(self.canvas.stat().st_mode), 0o600)
         self.assertNotIn("Stabilize the import", self.canvas.read_text())
+
+    def test_a_ready_note_bounded_by_the_snapshot_still_reaches_captains_call(self):
+        self.enable(canvas=True)
+        ready = "https://github.com/my-company-platform-team/internal-billing-service/pull/12345"
+        opened = "https://github.com/my-company-platform-team/internal-reader-service/pull/67890"
+        self.set_snapshot(
+            in_flight=[{"id": "green-id", "name": "Ship the billing fix", "state": "done",
+                        "doing": bounded(f"PR {ready} checks green")},
+                       {"id": "opened-id", "name": "Open the reader PR", "state": "done",
+                        "doing": bounded(f"PR {opened}")}],
+            recorded_prs=[{"id": "green-id", "url": ready}, {"id": "opened-id", "url": opened}],
+        )
+        self.command("bearings")
+        calls, remaining = self.canvas_body().split("## Recently Landed")
+        self.assertIn(f"Review Ship the billing fix · [{ready}]({ready})", calls)
+        self.assertNotIn("Open the reader PR", calls)
+        self.assertIn(f"Open the reader PR · Complete · [{opened}]({opened})", remaining)
 
     def test_debounces_events_and_uses_periodic_backstop_without_rewriting_unchanged(self):
         self.enable(canvas=True)
