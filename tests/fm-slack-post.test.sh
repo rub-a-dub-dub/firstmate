@@ -564,12 +564,18 @@ class PostingTest(unittest.TestCase):
         contribution = "https://github.com/org/other/issues/8"
         self.set_snapshot(
             decisions_open=[{"id": "held-id", "key": "held-id", "owner": "(main)",
-                             "summary": "Approve rollout: options discussed privately", "question": "private question"}],
+                             "title": "Rollout: approve the staged plan",
+                             "summary": "Rollout: approve the staged plan: options discussed privately",
+                             "question": "private question"}],
             in_flight=[{"id": "busy-id", "name": "Stabilize the import", "state": "working",
                         "doing": "validating (fixing) internal status xoxb-secret"},
                        {"id": "ready-id", "name": "Ship the import", "state": "done",
                         "doing": "checks green: PR ready for review"},
                        {"id": "bare-id", "name": "Draft the change", "state": "working"},
+                       {"id": "open-id", "name": "Close the migration", "state": "done",
+                        "doing": "run passed: PR open"},
+                       {"id": "merged-id", "name": "Land the reader", "state": "done",
+                        "doing": "run passed: PR merged"},
                        {"id": "fallback-id", "name": "fallback-id", "state": "paused"}],
             landed=[{"id": "landed-id", "what": "Fixed the build", "artifact": merge},
                     {"id": "scout-id", "what": "Reviewed the model", "artifact": "/Users/test/private.md"}],
@@ -577,7 +583,9 @@ class PostingTest(unittest.TestCase):
                    {"id": "gate-id", "title": 'Stage the release token: "never ship this"', "blocked_by": "busy-id"},
                    {"id": "(main-inventory)", "title": "raw internal error"}],
             recorded_prs=[{"id": "ready-id", "url": "https://github.com/org/repo/pull/43"},
-                          {"id": "bare-id", "url": "https://github.com/org/repo/pull/44"}],
+                          {"id": "bare-id", "url": "https://github.com/org/repo/pull/44"},
+                          {"id": "open-id", "url": "https://github.com/org/repo/pull/45"},
+                          {"id": "merged-id", "url": merge}],
             secondmates=[{"id": "mate-id", "state": "unknown", "reason": "details"}],
             contributions={"checked": 1, "known": 2, "stale_verdicts": 1, "unmeasured_homes": 1,
                            "captain": [{"task": "held-id", "owner": "(main)", "url": contribution},
@@ -598,20 +606,24 @@ class PostingTest(unittest.TestCase):
         self.assertEqual([line for line in markdown.splitlines() if line.startswith("## ")],
                          ["## Captain's Call", "## Recently Landed", "## Underway", "## Charted Next"])
         calls, remaining = markdown.split("## Recently Landed")
-        self.assertIn("Approve rollout", calls)
+        self.assertIn(r"Rollout\: approve the staged plan", calls)
         self.assertIn("Review Ship the import", calls)
+        self.assertNotIn("Close the migration", calls)
         self.assertEqual(calls.count(f"({contribution})"), 1)
         self.assertIn("1 of 2", calls)
         self.assertIn("Reviews out of date: 1", calls)
         self.assertNotIn("pull/44", calls)
         self.assertIn(f"[{merge}]({merge})", remaining)
         self.assertIn("Stabilize the import · Running checks", remaining)
+        self.assertIn("Close the migration · Complete", remaining)
+        self.assertNotIn("Land the reader", markdown)
         self.assertIn("Work item · Waiting", remaining)
         self.assertIn("Waiting until 2027-01-02", remaining)
         self.assertIn("Waiting on other work", remaining)
         self.assertIn("Team status unavailable", remaining)
         for private in ("held-id", "busy-id", "fallback-id", "mate-id", "private question", "private note",
-                        "raw internal error", "internal status", "xoxb-secret", "/Users/test", "never ship this"):
+                        "raw internal error", "internal status", "xoxb-secret", "/Users/test", "never ship this",
+                        "options discussed privately"):
             self.assertNotIn(private, markdown)
         self.assertEqual(stat.S_IMODE(self.canvas.stat().st_mode), 0o600)
         self.assertNotIn("Stabilize the import", self.canvas.read_text())
@@ -677,12 +689,14 @@ class PostingTest(unittest.TestCase):
         self.assertIn("No decision is recorded", self.canvas_body())
         self.assertIn("0 of 1", self.canvas_body())
 
-    def test_unattached_or_existing_canvas_never_receives_digest(self):
+    def test_unattached_or_existing_canvas_waits_for_the_next_enable(self):
         self.enable(canvas=True)
         self.set_snapshot()
-        for reply, status in (({"ok": True, "canvas_id": "FOTHER", "warning": "failed_adding_canvas_to_tab"},
-                               "without adding it"),
-                              ({"ok": False, "error": "channel_canvas_already_exists"}, "already exists")):
+        for generation, (reply, status, resumed) in enumerate((
+                ({"ok": True, "canvas_id": "FOTHER", "warning": "failed_adding_canvas_to_tab"},
+                 "without adding it", ["/api/canvases.edit"]),
+                ({"ok": False, "error": "channel_canvas_already_exists"},
+                 "already exists", ["/api/conversations.canvases.create", "/api/canvases.edit"])), start=2):
             with self.subTest(reply=reply):
                 self.canvas.unlink(missing_ok=True)
                 self.calls.clear()
@@ -692,6 +706,11 @@ class PostingTest(unittest.TestCase):
                 self.command("bearings")
                 self.assertEqual(len(self.calls), 1)
                 self.assertIn(status, self.command("status").stdout)
+                self.enable(generation, canvas=True)
+                self.command("bearings")
+                self.assertEqual([call[0] for call in self.calls[1:]], resumed)
+                self.assertEqual(self.calls[-1][1]["canvas_id"], "FOTHER" if len(resumed) == 1 else "FBEARINGS")
+                self.assertEqual(self.command("status").stdout, "")
 
     def test_disable_between_create_and_edit_fences_the_body_and_keeps_the_canvas(self):
         self.enable(canvas=True)

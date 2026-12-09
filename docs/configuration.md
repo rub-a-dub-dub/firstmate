@@ -3357,7 +3357,8 @@ Task status and backlog changes prompt a fresh Bearings check, with a 30-minute 
 The bridge replaces the canvas only when the rendered digest changes, at most once every five minutes.
 If Slack reports a missing `canvases:write` scope, refreshes pause and `bin/fm-slack.sh status` reports the missing scope.
 After adding the scope and reinstalling the app, run `bin/fm-slack.sh enable` again to resume checks.
-If Slack reports an existing canvas without a matching local receipt, status reports the conflict and Firstmate leaves the canvas alone.
+If Slack reports an existing canvas without a matching local receipt, or that it created the canvas without adding it to the direct message, refreshes pause and status names the recovery step.
+Firstmate keeps the canvas Slack created and addresses that same canvas again once the step is done and the bridge is enabled again.
 
 ## Trusted external process-event adapters (config/extensions.d)
 

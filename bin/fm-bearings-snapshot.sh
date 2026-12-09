@@ -161,7 +161,7 @@ remote homes under one shared snapshot budget and may refresh the parent-side ca
 Default fields: schema, home, generated, prs, in_flight{id,kind,state,repo,name,doing},
   secondmates{id,state,doing,provenance,freshness,age_seconds,contradiction,reason},
   secondmate_reconcile{id,spawn_gen,host,kind,ids},
-  decisions_open{id,key,verb,summary,question,owner}, landed{id,what,artifact,owner},
+  decisions_open{id,key,verb,title,summary,question,owner}, landed{id,what,artifact,owner},
   gates{id,title,blocked_by,reason,owner,filed},
   gates_retained{id,owner} (only when a bounded run retained a gate),
   reports{id,path}, recorded_prs{id,url},
@@ -169,8 +169,9 @@ Default fields: schema, home, generated, prs, in_flight{id,kind,state,repo,name,
 Default gates are selected newest filed first before their bound; undated gates
   retain input order after dated gates. A gate referenced by a captain hold in
   its own home survives that bound, capped by FM_BEARINGS_GATES_PINNED.
-Decision presentation uses question, the full title and hold reason; summary
-  remains a bounded overview and must not substitute for the question/options.
+Decision presentation uses question, the full title and hold reason; title is the
+  bare bounded task title, while summary remains a bounded overview and neither
+  substitutes for the question/options.
 landed merges this home's Done with registered secondmate homes' Done, bounded by
   a per-home cap (FM_BEARINGS_LANDED_PER_HOME) and an overall cap (FM_BEARINGS_LANDED),
   with omitted[] disclosure. Default selection is balanced across deterministic home
@@ -554,14 +555,14 @@ MODEL=$(printf '%s' "$SNAP" | jq \
          | . as $record
          | select(.structured and .hold_bucket != null)
          | select(($all_decisions == 1) or live_captain_call)
-         | {id,key:.id,verb:"captain-hold",
+         | {id,key:.id,verb:"captain-hold",title:(.title | trunc(70)),
             summary:hold_summary(.title; .hold_reason),
             question:(.title + ": " + .hold_reason),owner:"(main)"} ]
      + [ (.secondmate_current.records // [])[] as $m
          | ([ $m.decisions_open[]?
               | select(.source == "backlog" and .verb == "captain-hold")
               | select(($all_decisions == 1) or live_captain_call)
-              | {id:($m.id + "/" + .id),key,verb,
+              | {id:($m.id + "/" + .id),key,verb,title:((.summary // .id) | trunc(70)),
                  summary:hold_summary((.summary // .id);
                                       (.reason // "captain decision pending")),
                  question:(.question // ((.summary // .id) + ": " + (.reason // "captain decision pending"))),owner:$m.id} ]
@@ -572,7 +573,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
                             | select(.source == "backlog" and .verb == "captain-hold")
                             | .id]
                          | index($id) | not)
-                | {id:($m.id + "/" + .id),key:.id,verb:"captain-hold",
+                | {id:($m.id + "/" + .id),key:.id,verb:"captain-hold",title:((.title // .id) | trunc(70)),
                    summary:hold_summary((.title // .id);
                                         (.hold_reason // "captain decision pending")),
                    question:(.question // ((.title // .id) + ": " + (.hold_reason // "captain decision pending"))),owner:$m.id} ])[] ]) as $decisions_all

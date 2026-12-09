@@ -1296,13 +1296,16 @@ EOF
       and (.decisions_open | any(.[]; .id == "due-superseded"))
       and (.decisions_open | any(.[]; .id == "future-parked") | not)
       and (.decisions_open | any(.[]; .id == "aging-mate/mate-due-parked"))
-      and (.decisions_open | any(.[]; .id == "aging-mate/mate-parked"))
+      and (.decisions_open | any(.[]; .id == "aging-mate/mate-parked"
+                        and .title == "Remote parked call"))
       and (.decisions_open | any(.[]; .id == "aging-mate/mate-due-not-required"))
       and (.decisions_open | any(.[]; .id == "aging-mate/mate-future-parked") | not)
       and (.decisions_open | any(.[]; .id == "contextual-call"))
       and (.decisions_open | any(.[]; .id == "contextual-not-urgent"))
       and (.decisions_open | any(.[]; .id == "contextual-comma" and .summary == "Comma context is not a deferral: not urgent, choose the launch route now"))
-      and (.decisions_open | any(.[]; .id == "metadata-context" and .summary == "Metadata-like context is not a deferral: not urgent, priority: decide P1 or P2"))
+      and (.decisions_open | any(.[]; .id == "metadata-context"
+                        and .summary == "Metadata-like context is not a deferral: not urgent, priority: decide P1 or P2"
+                        and .title == "Metadata-like context is not a deferral"))
       and (.decisions_open | any(.[]; .id == "contextual-opportunity"))
       and (.decisions_open | any(.[]; .id == "contextual-gated"))
       and (.decisions_open | any(.[]; .id == "reheld-current-call"))

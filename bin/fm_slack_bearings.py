@@ -61,27 +61,29 @@ def render(snapshot):
     call_links = set()
     for row in decisions:
         url = recorded.get(row["id"]) or action_links.get((row["owner"], row.get("key")))
-        calls.append(linked(title((row.get("summary") or "").split(": ", 1)[0],
-                                  "Decision awaiting your input"), url))
+        calls.append(linked(title(row.get("title"), "Decision awaiting your input"), url))
         if url:
             call_links.add(url)
     landed_links = {row.get("artifact") for row in landed}
 
     underway = []
     status = {"working": "In progress", "paused": "Waiting", "parked": "Waiting",
-              "blocked": "Blocked", "failed": "Needs attention", "unknown": "Status unavailable"}
+              "blocked": "Blocked", "failed": "Needs attention", "done": "Complete",
+              "unknown": "Status unavailable"}
     for row in current:
         name = title(row.get("name"), "Work item")
         state = row.get("state")
         url = recorded.get(row["id"])
         doing = row.get("doing") or ""
+        # Recently Landed already carries this work under its own record.
+        landed_here = bool(url) and url in landed_links
         # A recorded PR alone does not establish that it is ready for review.
         ready = state == "done" and (READY.match(doing) or doing == f"PR {url} checks green")
-        if url and ready and url not in landed_links:
+        if url and ready and not landed_here:
             if row["id"] not in decision_ids and url not in call_links:
                 calls.append(linked(f"Review {name}", url))
                 call_links.add(url)
-        elif state in status:
+        elif state in status and not (state == "done" and landed_here):
             progress = status[state]
             if state == "working" and doing.startswith(("validating", "ci running")):
                 progress = "Running checks"
