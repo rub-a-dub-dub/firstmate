@@ -153,6 +153,8 @@ class PostingTest(unittest.TestCase):
         self.message(46, state="read", text="already collected")
         self.message(47, state="refused")
         self.message(48, generation=0)
+        # The sweep never retires a still-saved live record, so age alone must
+        # not stop listing one.
         self.message(49, state="saved")
         expired = time.time() - 31 * 86400
         os.utime(self.state / "inbox" / "49.json", (expired, expired))
@@ -161,10 +163,11 @@ class PostingTest(unittest.TestCase):
         first = self.shell("fm-wake-drain.sh")
         self.assertIn("check: slack-message 45", first.stdout)
         self.assertIn("UNANSWERED SLACK DMS:", first.stdout)
-        self.assertRegex(first.stdout, r'Slack DM 45 \(saved, age \d+s\): "please recover x+\\u2026"')
-        self.assertNotIn("x" * 100, first.stdout)
+        self.assertRegex(first.stdout, r'Slack DM 45 \(saved, age \d+s\): "please recover x+ \[truncated\]\n')
+        self.assertNotIn("x" * 200, first.stdout)
         self.assertIn("Slack DM 46 (read,", first.stdout)
-        for number in (47, 48, 49):
+        self.assertIn("Slack DM 49 (saved,", first.stdout)
+        for number in (47, 48):
             self.assertNotIn(f"Slack DM {number} ", first.stdout)
         cutoff, generation = re.search(
             r"--ack-through (\d+) --recovery-generation (\S+)", first.stderr
@@ -211,6 +214,31 @@ class PostingTest(unittest.TestCase):
         for number in (1, 2, 3, 4):
             self.assertNotIn(f"Slack DM {number} ", out)
         self.assertIn("Slack DM 5 (read,", out)
+
+    def test_task_update_answers_the_dm_it_is_bound_to(self):
+        self.enable()
+        self.drain_home()
+        self.message(7, thread_ts="999.000007")
+        self.message(8, thread_ts="999.000008")
+        self.command("post", "update", "task:T", "--from", "7", body="on it")
+        self.command("post", "update", "task:T", "--from", "8", body="more")
+        out = self.shell("fm-wake-drain.sh").stdout
+        self.assertEqual([post.get("thread_ts") for post in self.posts()],
+                         ["999.000007", "999.000007"])
+        self.assertNotIn("Slack DM 7 ", out)
+        self.assertIn("Slack DM 8 (read,", out)
+
+    def test_unanswered_section_is_bounded_with_an_omission_line(self):
+        self.enable()
+        self.drain_home()
+        for number in range(1, 26):
+            self.message(number, state="saved", text="x" * 400)
+        out = self.shell("fm-wake-drain.sh").stdout
+        listed = [line for line in out.splitlines() if line.startswith("Slack DM ")]
+        self.assertTrue(all(len(line) <= 219 and line.endswith(" [truncated]") for line in listed))
+        self.assertIn(f"UNANSWERED SLACK DMS: {25 - len(listed)} more omitted (byte cap)", out)
+        self.assertGreater(len(listed), 0)
+        self.assertLess(len(listed), 25)
 
     def elapse_backoff(self):
         queued, = self.spool.iterdir()

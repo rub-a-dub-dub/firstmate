@@ -3,7 +3,7 @@
 
 fm-procevent-slack.sh owns startup and one machine-wide source per Slack app.
 python3 -I fm-slack-listen.py read N prints one private record as JSON.
-The unanswered verb lists current, unexpired messages without a confirmed
+The unanswered verb lists every retained current message without a confirmed
 reply or check, without collecting messages or contacting Slack.
 The listener needs Python 3.10+ and the fm-slack-requirements.txt pins in
 the private venv at state/slack/venv, shared with attended pairing.
@@ -541,8 +541,7 @@ class Inbox:
             path = self.messages / f"{number}.json"
             try:
                 metadata = path.lstat()
-                # Use the sweep's age basis without deleting any inbox records.
-                if not stat.S_ISREG(metadata.st_mode) or metadata.st_mtime < now_s - LOCAL_RETENTION:
+                if not stat.S_ISREG(metadata.st_mode):
                     continue
                 record = self.get(number)
             except (FileNotFoundError, ValueError):
@@ -556,10 +555,8 @@ class Inbox:
             if not isinstance(text, str) or not isinstance(timestamp, str) or not TIMESTAMP.fullmatch(timestamp):
                 continue
             age = int(max(0, now_s - float(timestamp)))
-            preview = " ".join(text.split())
-            if len(preview) > 100:
-                preview = preview[:100] + "…"
-            rows.append((number, timestamp, record["state"], age, json.dumps(preview)))
+            # fm-wake-drain.sh owns the cut; fm-line-cap-lib.sh owns its marker.
+            rows.append((number, timestamp, record["state"], age, json.dumps(" ".join(text.split()))))
         if not rows:
             return
         timestamps, legacy_numbers = answered_messages(self.root / "outbox.jsonl")

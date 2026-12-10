@@ -259,17 +259,34 @@ assert_watcher_liveness() {
 }
 
 print_unanswered_slack_section() {
-  local output
+  local output line item_bytes=220 global_bytes=4000 bounded='' used=0 omitted=0 bytes
   # Slack wakes belong to main. The bridge's posting state is home-relative.
   [ "$ACTOR" = main ] && [ "$STATE" = "$FM_HOME/state" ] \
     && [ "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" = "$FM_HOME/config" ] \
     && [ -f "$FM_HOME/config/slack-bridge.enabled" ] || return 0
-  if output=$(FM_HOME="$FM_HOME" fm_run_timed "$PRESENTATION_LOCK_TIMEOUT" \
+  if ! output=$(FM_HOME="$FM_HOME" fm_run_timed "$PRESENTATION_LOCK_TIMEOUT" \
     "$SCRIPT_DIR/fm-slack.sh" unanswered); then
-    [ -z "$output" ] || printf '%s\n' "$output"
-  else
     printf 'UNANSWERED SLACK DMS UNAVAILABLE: retry on the next drain.\n' >&2
+    return 0
   fi
+  [ -n "$output" ] || return 0
+  # Same bounded-line shape and disclosure the OPEN DECISIONS section pays.
+  while IFS= read -r line; do
+    fm_cap_line_var "$line" $((item_bytes - 1))
+    line=$FM_LINE_CAP_LINE
+    bytes=$(( ${#line} + 1 ))
+    if [ $((used + bytes)) -gt "$global_bytes" ]; then
+      omitted=$((omitted + 1))
+      continue
+    fi
+    bounded="$bounded$line
+"
+    used=$((used + bytes))
+  done <<EOF
+$output
+EOF
+  printf '%s' "$bounded"
+  [ "$omitted" -eq 0 ] || printf 'UNANSWERED SLACK DMS: %d more omitted (byte cap)\n' "$omitted"
 }
 
 # Mark presentation-stage inactive terminal outcomes only after the handling

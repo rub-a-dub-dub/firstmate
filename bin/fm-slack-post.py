@@ -240,11 +240,17 @@ class Slack:
                         raise Refusal("a covered Slack message must be collected with read first")
                     timestamps[covered_ts] = None
                 job["covered_ts"] = list(timestamps)[1:]
-        if args.origin is not None and args.target not in read_json(self.threads, {}):
-            state, _, parent = self.message(args.origin, job["generation"], pairing)
+            job["answers"] = [ts, *job.get("covered_ts", [])]
+        if args.origin is not None:
+            state, origin_ts, parent = self.message(args.origin, job["generation"], pairing)
             if state != "read":
                 raise Refusal("a Slack task origin must be a collected message")
-            self.bind(args.target, parent)
+            bound = read_json(self.threads, {})
+            if args.target not in bound:
+                self.bind(args.target, parent)
+            # A reply only answers the origin when it lands in the origin thread.
+            if bound.get(args.target, parent) == parent:
+                job["answers"] = [origin_ts]
         path = self.pending / f"{time.time_ns():024d}-{uuid4().hex}.json"
         replace_json(path, job)
         try:
@@ -311,12 +317,9 @@ class Slack:
                "time": int(time.time())}
         if kind == "reaction":
             log["reaction"] = job["reaction"]
-        elif job["target"].startswith("msg:") and job.get("reaction_ts"):
+        else:
             # Only the final part confirms a reply, including messages it covers.
-            log["reply_to"] = (
-                [job["reaction_ts"], *job.get("covered_ts", [])]
-                if job["sent"] + 1 == len(job["parts"]) else []
-            )
+            log["reply_to"] = job.get("answers", []) if job["sent"] + 1 == len(job["parts"]) else []
         try:
             if kind == "post":
                 answer = self.api("chat.postMessage", payload, job)
