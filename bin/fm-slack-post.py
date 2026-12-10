@@ -11,7 +11,8 @@ react <n> eyes|check|warning
     React to the original message, not its parent. A successful reply adds
     check after its last part except for a refused record, for which the
     listener requests warning. A confirmed check clears the bot's eyes
-    reaction on a best-effort basis.
+    reaction on a best-effort basis. A standalone check answers the message
+    only if it was already collected when the check was requested.
 slash-root <generation> <dm>
     Private listener entry point. Post a literal slash invocation, or the
     listener's notice about one whose receipt it lost, from stdin to the
@@ -263,6 +264,7 @@ class Slack:
             job["reaction_ts"] = ts
             if args.command == "react":
                 job["reaction"] = args.reaction
+                job["checked_after_read"] = args.reaction == "check" and state == "read"
             elif state != "refused":
                 job["reaction"] = "check"
             if args.covers:
@@ -355,6 +357,8 @@ class Slack:
                "time": int(time.time())}
         if kind == "reaction":
             log["reaction"] = job["reaction"]
+            if job.get("checked_after_read") is True:
+                log["checked_after_read"] = True
         else:
             # Only the final part confirms a reply, including messages it covers.
             log["reply_to"] = job.get("answers", []) if job["sent"] + 1 == len(job["parts"]) else []
