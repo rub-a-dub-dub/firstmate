@@ -1,0 +1,17 @@
+Regression check for the last authorized fix
+  dd0da0eb "spend Slack offers at collection, not at wake"
+
+Same test file (tests/fm-slack-listener.test.sh at dd0da0eb) run against the
+source of the previous commit 61c8db5c, which consumed the offer at wake:
+
+  $ git archive 61c8db5c | tar -x -C /tmp/fm-base
+  $ cp tests/fm-slack-listener.test.sh /tmp/fm-base/tests/
+  $ cd /tmp/fm-base && bash tests/fm-slack-listener.test.sh
+  ...
+  File "<stdin>", line 1579, in lane_c_closes_the_turn
+  AssertionError: a published wake does not spend the offer
+
+Against dd0da0eb (this change):
+
+  $ bash tests/fm-slack-listener.test.sh
+  Slack listener fixture passed

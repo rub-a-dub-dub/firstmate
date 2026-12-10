@@ -1,0 +1,70 @@
+{
+  "channel": "DTEST",
+  "text": "PR #66 is green: 3 approvals, CI passed, no conflicts.\nReview r2 is also waiting on you, and invoice 7 ($4,200) is due today.\nReply \u201cmerge 66\u201d and I will merge it.",
+  "mrkdwn": true,
+  "unfurl_links": false,
+  "unfurl_media": false,
+  "link_names": false,
+  "thread_ts": "999.000001",
+  "blocks": [
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "PR #66 is green: 3 approvals, CI passed, no conflicts.\nReview r2 is also waiting on you, and invoice 7 ($4,200) is due today.\nReply \u201cmerge 66\u201d and I will merge it.",
+        "verbatim": true
+      }
+    },
+    {
+      "type": "actions",
+      "block_id": "6f308ec55cb246b4b14a7f3158a1e214",
+      "elements": [
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "merge 66"
+          },
+          "action_id": "fm_suggest_reply_0",
+          "value": "37572a2eb90b452ca38808bdb36c1f45:0"
+        },
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "approve r2"
+          },
+          "action_id": "fm_suggest_reply_1",
+          "value": "37572a2eb90b452ca38808bdb36c1f45:1"
+        },
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "pay invoice 7"
+          },
+          "action_id": "fm_suggest_reply_2",
+          "value": "37572a2eb90b452ca38808bdb36c1f45:2",
+          "confirm": {
+            "title": {
+              "type": "plain_text",
+              "text": "Are you sure?"
+            },
+            "text": {
+              "type": "plain_text",
+              "text": "pay invoice 7"
+            },
+            "confirm": {
+              "type": "plain_text",
+              "text": "Send reply"
+            },
+            "deny": {
+              "type": "plain_text",
+              "text": "Cancel"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,138 @@
+{
+  "1-offer-posted": {
+    "channel": "D123",
+    "text": "Choose a reply.",
+    "mrkdwn": true,
+    "unfurl_links": false,
+    "unfurl_media": false,
+    "link_names": false,
+    "blocks": [
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "Choose a reply.",
+          "verbatim": true
+        }
+      },
+      {
+        "type": "actions",
+        "block_id": "2104d6d0cc57465a8bb4459c6ec26673",
+        "elements": [
+          {
+            "type": "button",
+            "text": {
+              "type": "plain_text",
+              "text": "merge 66"
+            },
+            "action_id": "fm_suggest_reply_0",
+            "value": "02deff322c3541039cf831f7dd4e5bd6:0"
+          },
+          {
+            "type": "button",
+            "text": {
+              "type": "plain_text",
+              "text": "say <word> & check"
+            },
+            "action_id": "fm_suggest_reply_1",
+            "value": "02deff322c3541039cf831f7dd4e5bd6:1"
+          }
+        ]
+      }
+    ]
+  },
+  "2-click-admitted-as-a-turn": {
+    "slack_event_id": null,
+    "slack_ts": "1796888861.713493",
+    "reaction_ts": "1796888860.415829",
+    "thread_ts": "1796888860.415829",
+    "channel": "D123",
+    "user": "U123",
+    "source": "button",
+    "button": [
+      "02deff322c3541039cf831f7dd4e5bd6",
+      0
+    ],
+    "text": "merge 66",
+    "n": 60,
+    "generation": 3,
+    "saved_at": 1796888861.718866,
+    "state": "saved",
+    "refuse_reason": null,
+    "bound_kind": "decision",
+    "bound_id": "buttons"
+  },
+  "3-session-collected": {
+    "slack_event_id": null,
+    "slack_ts": "1796888621.713493",
+    "reaction_ts": "1796888860.415829",
+    "thread_ts": "1796888860.415829",
+    "channel": "D123",
+    "user": "U123",
+    "source": "button",
+    "button": [
+      "02deff322c3541039cf831f7dd4e5bd6",
+      0
+    ],
+    "text": "merge 66",
+    "n": 60,
+    "generation": 3,
+    "saved_at": 1796888861.718866,
+    "state": "read",
+    "refuse_reason": null,
+    "bound_kind": "decision",
+    "bound_id": "buttons"
+  },
+  "4-offer-retired": {
+    "channel": "D123",
+    "ts": "1796888860.415829",
+    "text": "Choose a reply.",
+    "blocks": [
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "Choose a reply.",
+          "verbatim": true
+        }
+      },
+      {
+        "type": "context",
+        "elements": [
+          {
+            "type": "plain_text",
+            "text": "\u2705 merge 66 \u2014 sent by you"
+          }
+        ]
+      }
+    ]
+  },
+  "5-second-button-note": {
+    "generation": 3,
+    "pairing": {
+      "SLACK_WORKSPACE_ID": "T123",
+      "SLACK_APP_ID": "A123",
+      "SLACK_OWNER_USER_ID": "U123",
+      "SLACK_DM_CHANNEL_ID": "D123"
+    },
+    "channel": "D123",
+    "note_text": "That suggestion was already used. Send the text as a message if you need it again.",
+    "target": "note",
+    "user": "U123"
+  },
+  "6-same-text-typed-by-hand": {
+    "slack_event_id": "EvsameText",
+    "slack_ts": "1796888863.566033",
+    "channel": "D123",
+    "thread_ts": "1796888860.415829",
+    "user": "U123",
+    "text": "merge 66",
+    "n": 61,
+    "generation": 3,
+    "saved_at": 1796888863.567581,
+    "state": "saved",
+    "refuse_reason": null,
+    "bound_kind": "decision",
+    "bound_id": "buttons"
+  }
+}

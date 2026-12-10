@@ -1,0 +1,118 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; background: #f8f8f8; font: 15px/1.46 -apple-system, "Segoe UI", Roboto, sans-serif;
+         color: #1d1c1d; }
+  .wrap { display: grid; grid-template-columns: repeat(2, 470px); gap: 22px; padding: 26px; width: max-content; }
+  .card { background: #fff; border: 1px solid #e3e3e3; border-radius: 10px; overflow: hidden; }
+  .cap { background: #1d1c1d; color: #fff; font-size: 12.5px; font-weight: 600; letter-spacing: .3px;
+          padding: 9px 14px; }
+  .dm { padding: 16px 18px 18px; position: relative; }
+  .dm.has-modal { min-height: 300px; }
+  .row { display: flex; gap: 10px; }
+  .av { width: 36px; height: 36px; border-radius: 5px; background: #4a154b; color: #fff; flex: none;
+         display: grid; place-items: center; font-weight: 700; font-size: 13px; }
+  .who { font-weight: 700; }
+  .who span { font-weight: 400; color: #616061; font-size: 12px; margin-left: 6px; }
+  .bot { background: #ddd; color: #3f3f3f; border-radius: 3px; font-size: 10px; font-weight: 700;
+          padding: 1px 4px; margin-left: 5px; vertical-align: 1px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 11px; }
+  .btn { font: inherit; font-size: 14px; font-weight: 700; background: #fff; color: #1d1c1d;
+          border: 1px solid #bbb; border-radius: 4px; padding: 7px 13px; cursor: pointer; }
+  .lock { font-weight: 400; font-size: 11px; color: #8a6d00; background: #fff5d6; border-radius: 3px;
+           padding: 1px 4px; margin-left: 6px; }
+  .ctx { margin-top: 11px; color: #616061; font-size: 13px; }
+  .pill { display: inline-block; border: 1px solid #d6e9f8; background: #e8f5fc; border-radius: 11px;
+           font-size: 12px; padding: 1px 8px; margin: 10px 5px 0 0; }
+  .modal { position: absolute; inset: 104px 44px auto 44px; background: #fff; border-radius: 8px;
+            box-shadow: 0 10px 34px rgba(0,0,0,.34); border: 1px solid #ddd; }
+  .modal-title { font-size: 19px; font-weight: 700; padding: 15px 18px 6px; }
+  .modal-body { padding: 0 18px 15px; color: #1d1c1d; }
+  .modal-foot { display: flex; justify-content: flex-end; gap: 9px; padding: 11px 16px;
+                 border-top: 1px solid #eee; background: #fafafa; }
+  .go { font: inherit; font-weight: 700; background: #007a5a; color: #fff; border: 0; border-radius: 4px;
+         padding: 8px 15px; }
+  .deny { font: inherit; font-weight: 700; background: #fff; border: 1px solid #bbb; border-radius: 4px;
+           padding: 8px 15px; }
+  .eph { border-left: 3px solid #e8912d; background: #fffaf2; padding: 9px 12px; margin-top: 12px;
+          font-size: 14px; }
+  .foot { margin-top: 12px; color: #868686; font-size: 11.5px; line-height: 1.5; }
+  .eph b { color: #8a6d00; font-size: 11px; display: block; text-transform: uppercase; letter-spacing: .4px; }
+  pre { margin: 0; padding: 14px 16px; background: #1d1c1d; color: #d9d9d9; font-size: 11.5px;
+         line-height: 1.5; overflow: hidden; }
+  .k { color: #87d7ff; }
+</style>
+<div class="wrap">
+
+  <div class="card">
+    <div class="cap">1 &nbsp;Firstmate suggests replies &mdash; chat.postMessage from fm-slack-post.py</div>
+    <div class="dm"><div class="row"><div class="av">FM</div><div>
+      <div class="who">Firstmate<span class="bot">APP</span><span>11:04</span></div>
+      <div>PR #66 is green: 3 approvals, CI passed, no conflicts.<br>Review r2 is also waiting on you, and invoice 7 ($4,200) is due today.<br>Reply “merge 66” and I will merge it.</div>
+      <div class="actions"><button class="btn">merge 66</button><button class="btn">approve r2</button><button class="btn">pay invoice 7 <span class="lock">confirm</span></button></div>
+    </div></div></div>
+  </div>
+
+  <div class="card">
+    <div class="cap">2 &nbsp;Money wording asks first &mdash; the button's own confirm object</div>
+    <div class="dm has-modal"><div class="row"><div class="av">FM</div><div>
+      <div class="who">Firstmate<span class="bot">APP</span><span>11:04</span></div>
+      <div>PR #66 is green: 3 approvals, CI passed, no conflicts.<br>Review r2 is also waiting on you, and invoice 7 ($4,200) is due today.<br>Reply “merge 66” and I will merge it.</div>
+      <div class="actions"><button class="btn">merge 66</button><button class="btn">approve r2</button><button class="btn">pay invoice 7 <span class="lock">confirm</span></button></div>
+    </div></div><div class="modal">
+  <div class="modal-title">Are you sure?</div>
+  <div class="modal-body">pay invoice 7</div>
+  <div class="modal-foot">
+    <button class="deny">Cancel</button>
+    <button class="go">Send reply</button>
+  </div>
+</div></div>
+  </div>
+
+  <div class="card">
+    <div class="cap">3 &nbsp;After one click &mdash; chat.update retires every button</div>
+    <div class="dm"><div class="row"><div class="av">FM</div><div>
+      <div class="who">Firstmate<span class="bot">APP</span><span>11:06</span></div>
+      <div>Choose a reply.</div>
+      <div class="ctx">✅ merge 66 — sent by you</div>
+      <div><span class="pill">⚠️ 1</span><span class="pill">👀 1</span><span class="pill">✅ 1</span></div>
+      <div class="foot">reactions on this message, in order: the ⚠️ is the earlier click refused while no session was running; 👀 then ✅ are this turn's.</div>
+    </div></div></div>
+  </div>
+
+  <div class="card">
+    <div class="cap">4 &nbsp;Clicking the other button &mdash; chat.postEphemeral, visible only to the owner</div>
+    <div class="dm"><div class="row"><div class="av">FM</div><div>
+      <div class="who">Firstmate<span class="bot">APP</span><span>11:06</span></div>
+      <div>Choose a reply.</div>
+      <div class="ctx">✅ merge 66 — sent by you</div>
+      <div class="eph"><b>Only visible to you</b>That suggestion was already used. Send the text as a message if you need it again.</div>
+    </div></div></div>
+  </div>
+
+  <div class="card" style="grid-column: 1 / -1">
+    <div class="cap">5 &nbsp;What the Firstmate session collects for the click &mdash; fm-slack.sh read 60</div>
+    <pre>{
+  &quot;slack_event_id&quot;: null,
+  &quot;slack_ts&quot;: &quot;1796888621.713493&quot;,
+  &quot;reaction_ts&quot;: &quot;1796888860.415829&quot;,
+  &quot;thread_ts&quot;: &quot;1796888860.415829&quot;,
+  &quot;channel&quot;: &quot;D123&quot;,
+  &quot;user&quot;: &quot;U123&quot;,
+  &quot;source&quot;: &quot;button&quot;,
+  &quot;button&quot;: [
+    &quot;02deff322c3541039cf831f7dd4e5bd6&quot;,
+    0
+  ],
+  &quot;text&quot;: &quot;merge 66&quot;,
+  &quot;n&quot;: 60,
+  &quot;generation&quot;: 3,
+  &quot;saved_at&quot;: 1796888861.718866,
+  &quot;state&quot;: &quot;read&quot;,
+  &quot;refuse_reason&quot;: null,
+  &quot;bound_kind&quot;: &quot;decision&quot;,
+  &quot;bound_id&quot;: &quot;buttons&quot;
+}</pre>
+  </div>
+
+</div>

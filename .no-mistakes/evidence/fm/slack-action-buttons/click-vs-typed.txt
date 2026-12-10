@@ -1,0 +1,16 @@
+A click on the "merge 66" button vs. typing "merge 66" in the same DM thread.
+Both records come from the same listener run (tests/fm-slack-listener.test.sh fixture).
+
+field       clicked button          typed by hand
+------------------------------------------------------------------
+text        merge 66                merge 66
+channel     D123                    D123
+thread_ts   1796888860.415829       1796888860.415829
+user        U123                    U123
+bound_kind  decision                decision
+bound_id    buttons                 buttons
+
+source      'button'                None
+
+Only the click carries source=button, so a click stays auditable as one;
+everything the turn is routed and answered by is identical.

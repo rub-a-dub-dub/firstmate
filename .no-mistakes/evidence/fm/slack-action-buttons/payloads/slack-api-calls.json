@@ -1,0 +1,299 @@
+[
+  {
+    "endpoint": "/api/reactions.add",
+    "payload": {
+      "channel": "D123",
+      "timestamp": "1796888858.430302",
+      "name": "eyes"
+    }
+  },
+  {
+    "endpoint": "/api/chat.postMessage",
+    "payload": {
+      "channel": "D123",
+      "text": "Firstmate session: running. Pending Slack messages: 0. Mirror: on.",
+      "mrkdwn": true,
+      "unfurl_links": false,
+      "unfurl_media": false,
+      "link_names": false,
+      "thread_ts": "1796888858.430302"
+    }
+  },
+  {
+    "endpoint": "/api/reactions.add",
+    "payload": {
+      "channel": "D123",
+      "timestamp": "1796888858.430302",
+      "name": "white_check_mark"
+    }
+  },
+  {
+    "endpoint": "/api/reactions.remove",
+    "payload": {
+      "channel": "D123",
+      "timestamp": "1796888858.430302",
+      "name": "eyes"
+    }
+  },
+  {
+    "endpoint": "/api/reactions.add",
+    "payload": {
+      "channel": "D123",
+      "timestamp": "1796888858.706134",
+      "name": "eyes"
+    }
+  },
+  {
+    "endpoint": "/api/chat.postMessage",
+    "payload": {
+      "channel": "D123",
+      "text": "shipped",
+      "mrkdwn": true,
+      "unfurl_links": false,
+      "unfurl_media": false,
+      "link_names": false,
+      "thread_ts": "1796888858.706134"
+    }
+  },
+  {
+    "endpoint": "/api/reactions.add",
+    "payload": {
+      "channel": "D123",
+      "timestamp": "1796888618.706134",
+      "name": "white_check_mark"
+    }
+  },
+  {
+    "endpoint": "/api/reactions.remove",
+    "payload": {
+      "channel": "D123",
+      "timestamp": "1796888618.706134",
+      "name": "eyes"
+    }
+  },
+  {
+    "endpoint": "/api/chat.postMessage",
+    "payload": {
+      "channel": "D123",
+      "text": "No Firstmate session is running. Start Firstmate and send this again.",
+      "mrkdwn": true,
+      "unfurl_links": false,
+      "unfurl_media": false,
+      "link_names": false,
+      "thread_ts": "1796888859.898947"
+    }
+  },
+  {
+    "endpoint": "/api/reactions.add",
+    "payload": {
+      "channel": "D123",
+      "timestamp": "1796888859.898947",
+      "name": "warning"
+    }
+  },
+  {
+    "endpoint": "/api/chat.postMessage",
+    "payload": {
+      "channel": "D123",
+      "text": "Choose a reply.",
+      "mrkdwn": true,
+      "unfurl_links": false,
+      "unfurl_media": false,
+      "link_names": false,
+      "blocks": [
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Choose a reply.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "actions",
+          "block_id": "2104d6d0cc57465a8bb4459c6ec26673",
+          "elements": [
+            {
+              "type": "button",
+              "text": {
+                "type": "plain_text",
+                "text": "untrusted text"
+              },
+              "action_id": "fm_suggest_reply_0",
+              "value": "02deff322c3541039cf831f7dd4e5bd6:0"
+            },
+            {
+              "type": "button",
+              "text": {
+                "type": "plain_text",
+                "text": "say <word> & check"
+              },
+              "action_id": "fm_suggest_reply_1",
+              "value": "02deff322c3541039cf831f7dd4e5bd6:1"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "endpoint": "/api/chat.postMessage",
+    "payload": {
+      "channel": "D123",
+      "text": "No Firstmate session is running. Start Firstmate and send this again.",
+      "mrkdwn": true,
+      "unfurl_links": false,
+      "unfurl_media": false,
+      "link_names": false,
+      "thread_ts": "1796888860.415829"
+    }
+  },
+  {
+    "endpoint": "/api/reactions.add",
+    "payload": {
+      "channel": "D123",
+      "timestamp": "1796888860.415829",
+      "name": "warning"
+    }
+  },
+  {
+    "endpoint": "/api/reactions.add",
+    "payload": {
+      "channel": "D123",
+      "timestamp": "1796888860.415829",
+      "name": "eyes"
+    }
+  },
+  {
+    "endpoint": "/api/reactions.add",
+    "payload": {
+      "channel": "D123",
+      "timestamp": "1796888860.415829",
+      "name": "eyes"
+    }
+  },
+  {
+    "endpoint": "/api/chat.postMessage",
+    "payload": {
+      "channel": "D123",
+      "text": "Reply collected.",
+      "mrkdwn": true,
+      "unfurl_links": false,
+      "unfurl_media": false,
+      "link_names": false,
+      "thread_ts": "1796888860.415829"
+    }
+  },
+  {
+    "endpoint": "/api/reactions.add",
+    "payload": {
+      "channel": "D123",
+      "timestamp": "1796888860.415829",
+      "name": "white_check_mark"
+    }
+  },
+  {
+    "endpoint": "/api/reactions.remove",
+    "payload": {
+      "channel": "D123",
+      "timestamp": "1796888860.415829",
+      "name": "eyes"
+    }
+  },
+  {
+    "endpoint": "/api/chat.update",
+    "payload": {
+      "channel": "D123",
+      "ts": "1796888860.415829",
+      "text": "Choose a reply.",
+      "blocks": [
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Choose a reply.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "plain_text",
+              "text": "\u2705 merge 66 \u2014 sent by you"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "endpoint": "/api/chat.postEphemeral",
+    "payload": {
+      "channel": "D123",
+      "user": "U123",
+      "text": "That suggested reply is no longer available. Send the text as a message if you still need it."
+    }
+  },
+  {
+    "endpoint": "/api/chat.postEphemeral",
+    "payload": {
+      "channel": "D123",
+      "user": "U123",
+      "text": "That suggested reply is no longer available. Send the text as a message if you still need it."
+    }
+  },
+  {
+    "endpoint": "/api/chat.postEphemeral",
+    "payload": {
+      "channel": "D123",
+      "user": "U123",
+      "text": "A click on this suggestion is already being handled. If it isn't accepted, you can try again."
+    }
+  },
+  {
+    "endpoint": "/api/chat.postEphemeral",
+    "payload": {
+      "channel": "D123",
+      "user": "U123",
+      "text": "A click on this suggestion is already being handled. If it isn't accepted, you can try again."
+    }
+  },
+  {
+    "endpoint": "/api/chat.postMessage",
+    "payload": {
+      "channel": "D123",
+      "text": "Another option.",
+      "mrkdwn": true,
+      "unfurl_links": false,
+      "unfurl_media": false,
+      "link_names": false,
+      "thread_ts": "1796888860.415829",
+      "blocks": [
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Another option.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "actions",
+          "block_id": "f8f515ca0c1348b894ec6562156abb2f",
+          "elements": [
+            {
+              "type": "button",
+              "text": {
+                "type": "plain_text",
+                "text": "later"
+              },
+              "action_id": "fm_suggest_reply_0",
+              "value": "9be2ae977cb142deb3e0d19f6fb5ddfe:0"
+            }
+          ]
+        }
+      ]
+    }
+  }
+]
