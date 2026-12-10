@@ -3333,7 +3333,7 @@ A running listener reads as `running, connected` while `connected` is true and a
 A record that is unreadable, omits either integer, or spells either one as a fraction or a string reads as not running.
 Status adds a `retention:` line whenever a cleanup could not run: one for the listener's last hourly cleanup when `retention_swept` is false, and one for the last `enable` or `disable` cleanup, which the switch records for status alone in `state/slack/sweep.json`.
 A cleanup that fails never blocks the switch or the listener; the records and images it would have removed wait for the next cleanup.
-Once `bin/fm-slack-post.py` is installed, status also runs its `status` entry, which stays quiet while posting and the Bearings canvas are clear and otherwise reports the recorded posting failure, the current canvas failure, or both.
+Once `bin/fm-slack-post.py` is installed, status also runs its `status` entry, which reports recorded posting and canvas failures and otherwise stays quiet.
 That entry exits 0 whenever it ran, whether it printed a failure or stayed quiet, so any nonzero exit means the helper itself is broken.
 That entry is an addition and never invalidates the lines above it: if it cannot be reached, does not return, or exits nonzero, status reports `posting: status unavailable` and still succeeds.
 
@@ -3347,6 +3347,11 @@ When Slack creates the canvas without attaching it to the direct message, Firstm
 It writes only to a canvas it created itself, because maintaining one replaces its whole body; a canvas the direct message already carries is left untouched and reported by status, and must be removed from that conversation before Firstmate can keep one there.
 If Slack names no canvas on the paired direct message, or only one Firstmate did not create, refreshes pause and status names the step, then resume on the next `bin/fm-slack.sh enable`.
 Deleting the canvas is a reset: a check with nothing new to write confirms the stored canvas still resolves and creates a new **Bearings** canvas in that same check, while a check that has new content discovers the deletion on the write, reports it once, and creates the new canvas on the following check.
+
+The bridge also maintains a **Firstmate commands** tab in the paired direct message.
+It lists bundled skills marked `user-invocable: true`, with the first line of each skill description as its synopsis.
+The bridge checks when enabled and when installed skill files change, including after a self-update, and updates the tab in place when its contents change.
+If Slack limits the workspace to one canvas tab, **Bearings** remains available and bridge status reports the limit.
 
 ## Trusted external process-event adapters (config/extensions.d)
 
