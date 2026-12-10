@@ -1,0 +1,44 @@
+Owner's Slack DM with Firstmate - end-to-end walkthrough
+==============================================================
+
+SCENE 1  Firstmate finishes a change and needs the owner to review the PR.
+         Firstmate ran: fm-slack.sh ask open review:firstmate/42
+         -> the bot DMed the owner, with the PR link (1 message).
+SCENE 2  The owner answers in Slack instead of the terminal.
+         -> the session collected it: text='Approved - merge it' bound to ask:review:firstmate/42
+         -> Firstmate replied in the same Slack thread.
+SCENE 3  The session is mid-step in a long tool call (the DM 80 incident).
+         -> state=saved refuse_reason=None, queued for retry in 2s; reactions so far: ['eyes']
+SCENE 4  The session reaches its next pause; the queued DM is delivered.
+         -> wake published to the session: ['check', 'slack-push', 'check: slack-message 2']
+         -> the session collected it: text='merge it'
+SCENE 5  A second DM arrives while busy, then the laptop lid closes.
+         -> queued and acknowledged: ['eyes']
+         -> after the sleep fence: state=refused refuse_reason=offline-unreported
+         -> the bot said it did not run the message, added ['warning'] and removed ['eyes']
+         -> the owner's DM now carries ['warning'] (no stale acceptance mark)
+
+What the owner sees in the DM
+--------------------------------------------------------------
+Firstmate bot: _Review needed_ - the Slack bridge change is ready.
+               PR: https://github.com/example/firstmate/pull/42
+
+owner: Approved - merge it
+       [✅]
+       (bot reactions over time: add 👀, add ✅, remove 👀, remove ⚠)
+
+    Firstmate bot: Approval recorded - merging.
+
+owner: merge it
+       [✅]
+       (bot reactions over time: add 👀, add ✅, remove 👀, remove ⚠)
+
+    Firstmate bot: Merging now.
+
+owner: also tag the release
+       [⚠]
+       (bot reactions over time: add 👀, add ⚠, remove 👀)
+
+    Firstmate bot: I did not run these messages sent from 2026-12-09T22:57:07-08:00 to 2026-12-09T22:57:07-08:00. Resend any you still need.
+                   • `also tag the release`
+

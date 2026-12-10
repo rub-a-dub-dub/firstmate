@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8"><title>Owner's Slack DM with Firstmate</title>
+<style>
+body{background:#1a1d21;color:#d1d2d3;font:15px/1.46 -apple-system,Segoe UI,Helvetica,sans-serif;margin:0;padding:28px}
+h1{font-size:17px;color:#fff;margin:0 0 4px}
+p.sub{color:#9a9ea4;margin:0 0 20px;font-size:13px}
+.dm{max-width:720px;border:1px solid #35373b;border-radius:10px;overflow:hidden}
+.hdr{background:#222529;padding:10px 16px;border-bottom:1px solid #35373b;font-weight:700;color:#fff}
+.msg{display:flex;gap:10px;padding:10px 16px}
+.msg.threaded{padding-left:52px;border-left:3px solid #35373b;margin-left:16px}
+.avatar{width:32px;height:32px;border-radius:6px;background:#4a90d9;color:#fff;display:flex;
+align-items:center;justify-content:center;font-size:11px;font-weight:700;flex:0 0 32px}
+.msg.bot .avatar{background:#2eb67d}
+.name{font-weight:700;color:#fff;font-size:13px}
+.text{white-space:normal}
+.chips{margin-top:6px}
+.chip{display:inline-flex;gap:5px;align-items:center;background:#232629;border:1px solid #4a90d9;
+border-radius:12px;padding:1px 9px;margin-right:6px;font-size:13px}
+.chip b{color:#9a9ea4;font-weight:600;font-size:12px}
+.trail{margin-top:5px;color:#8b8f94;font-size:12px;font-style:italic}
+</style>
+<h1>Owner's Slack DM with Firstmate</h1>
+<p class="sub">Rendered from the Slack API calls the real bridge and poster made in
+tests/evidence walkthrough - asks mirrored to Slack, a busy session queueing a DM with
+👀, and a turn the bridge took but did not run swapped to ⚠.</p>
+<div class="dm"><div class="hdr"># Firstmate (DM)</div>
+<div class="msg bot"><div class="avatar">FM</div><div class="body"><div class="name">Firstmate</div><div class="text"><i>Review needed</i> - the Slack bridge change is ready.<br>PR: https://github.com/example/firstmate/pull/42</div></div></div><div class="msg owner"><div class="avatar">P</div><div class="body"><div class="name">You</div><div class="text">Approved - merge it</div><div class=chips><span class="chip">✅<b>1</b></span></div><div class="trail">bot reactions over time: add 👀, add ✅, remove 👀, remove ⚠</div></div></div><div class="msg bot threaded"><div class="avatar">FM</div><div class="body"><div class="name">Firstmate</div><div class="text">Approval recorded - merging.</div></div></div><div class="msg owner"><div class="avatar">P</div><div class="body"><div class="name">You</div><div class="text">merge it</div><div class=chips><span class="chip">✅<b>1</b></span></div><div class="trail">bot reactions over time: add 👀, add ✅, remove 👀, remove ⚠</div></div></div><div class="msg bot threaded"><div class="avatar">FM</div><div class="body"><div class="name">Firstmate</div><div class="text">Merging now.</div></div></div><div class="msg owner"><div class="avatar">P</div><div class="body"><div class="name">You</div><div class="text">also tag the release</div><div class=chips><span class="chip">⚠<b>1</b></span></div><div class="trail">bot reactions over time: add 👀, add ⚠, remove 👀</div></div></div><div class="msg bot threaded"><div class="avatar">FM</div><div class="body"><div class="name">Firstmate</div><div class="text">I did not run these messages sent from 2026-12-09T22:57:07-08:00 to 2026-12-09T22:57:07-08:00. Resend any you still need.<br>• <code>also tag the release</code></div></div></div>
+</div>

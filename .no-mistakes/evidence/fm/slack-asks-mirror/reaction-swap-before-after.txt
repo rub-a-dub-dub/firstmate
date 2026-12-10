@@ -1,0 +1,13 @@
+Owner: "that unreachable thing was fixed, but the emoji reaction wasn't updated"
+Scenario: the bridge accepts a busy-session DM (eyes), then refuses it (warning).
+
+BEFORE (base commit bin/fm-slack-post.py)
+  Slack calls : reactions.add(eyes), reactions.add(warning)
+  DM 80 ends up wearing: 👀 ⚠
+
+AFTER  (this branch's bin/fm-slack-post.py)
+  Slack calls : reactions.add(eyes), reactions.add(warning), reactions.remove(eyes)
+  DM 80 ends up wearing: ⚠
+
+Result: before the fix the refused DM still showed the acceptance mark alongside the
+        warning; after the fix the warning replaces it, so the DM reads as not run.
