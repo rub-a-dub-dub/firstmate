@@ -18,10 +18,11 @@ drain
     terminal turns without holding up Socket Mode intake. If a Bearings
     check is due, start a bounded one-shot in parallel with posting.
 bearings
-    Private drain entry point. Coalesce status changes with a five-minute
-    floor and check periodically as a 30-minute backstop. Create the paired
-    DM's Bearings canvas once and replace its body only when its rendered
-    content differs from the last confirmed write.
+    Private drain entry point. Coalesce status changes, including a change to
+    the bundled skill files, with a five-minute floor and check periodically
+    as a 30-minute backstop. Create the paired DM's Bearings canvas once
+    and replace its body only when its rendered content (including the
+    Firstmate command reference) differs from the last confirmed write.
     The home-local receipt keeps only the pairing IDs, canvas ID, digest,
     cadence, create generation and diagnostic in state/slack/bearings.json.
     The canvas Slack created is kept and reused wherever Slack attached it, and
@@ -48,7 +49,7 @@ discarded. The shared outbox log records attempts and jobs given up, without
 message bodies or credentials.
 FM_SLACK_TEST_API switches transport to an exact loopback HTTP origin with a
 synthetic bot credential. It also allows a fixture snapshot from
-FM_SLACK_TEST_BEARINGS_SNAPSHOT.
+FM_SLACK_TEST_BEARINGS_SNAPSHOT and skill files in FM_SLACK_TEST_SKILLS.
 """
 
 import argparse
@@ -71,6 +72,7 @@ from uuid import uuid4
 # Even a disabled invocation must leave the checkout untouched.
 sys.dont_write_bytecode = True
 from fm_slack_bearings import render as render_bearings
+from fm_slack_commands import render as render_commands
 from fm_slack_format import render
 
 
@@ -500,7 +502,17 @@ class Slack:
         receipt = read_json(self.bearings_record, {})
         return receipt if receipt.get("pairing") == pairing else {"pairing": pairing}
 
-    def bearings_events(self):
+    @staticmethod
+    def command_files():
+        root = Path(__file__).resolve().parent.parent / ".agents" / "skills"
+        fixture = os.environ.get("FM_SLACK_TEST_SKILLS")
+        if fixture and os.environ.get("FM_SLACK_TEST_API"):
+            root = Path(fixture)
+        if not root.is_dir():
+            raise OSError("bundled skill directory is unavailable")
+        return sorted(root.glob("*/SKILL.md"))
+
+    def bearings_events(self, command_files):
         # Supervision publishes only a change signal. Backlog changes also
         # cover transitions, such as landing, that update the books directly.
         events = []
@@ -511,6 +523,15 @@ class Slack:
                 events.append(None)
             else:
                 events.append([stat.st_ino, stat.st_mtime_ns])
+        # Compare file identities without reading skills on each drain. This
+        # includes changes installed while the Slack listener stays running.
+        for path in command_files:
+            try:
+                stat = path.lstat()
+            except FileNotFoundError:
+                events.append(None)
+            else:
+                events.append([path.parent.name, stat.st_ino, stat.st_mtime_ns, stat.st_size])
         return events
 
     @staticmethod
@@ -525,7 +546,8 @@ class Slack:
         # No wait here or under the posting lock. The listener bounds each
         # drain call and could cancel it during a reconnect or a slow send.
         try:
-            if self.bearings_due(self.bearings_state(self.pairing()), self.generation(), self.bearings_events()):
+            if self.bearings_due(self.bearings_state(self.pairing()), self.generation(),
+                                 self.bearings_events(self.command_files())):
                 subprocess.Popen([sys.executable, "-sE", __file__, "bearings"],
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                  stderr=subprocess.DEVNULL, start_new_session=True)
@@ -555,7 +577,8 @@ class Slack:
             pairing = self.pairing()
             generation = self.generation()
             receipt = self.bearings_state(pairing)
-            events = self.bearings_events()
+            command_files = self.command_files()
+            events = self.bearings_events(command_files)
             if not self.bearings_due(receipt, generation, events):
                 return
 
@@ -565,7 +588,7 @@ class Slack:
             self.bearings_cooldown(receipt)
             replace_json(self.bearings_record, receipt)
             try:
-                markdown = render_bearings(self.bearings_snapshot())
+                markdown = render_bearings(self.bearings_snapshot()) + "\n" + render_commands(command_files)
             except (OSError, subprocess.SubprocessError, ValueError, KeyError, AttributeError, TypeError):
                 receipt["error"] = "snapshot_unavailable"
             else:

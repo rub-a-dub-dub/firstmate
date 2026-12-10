@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Drive fm-slack-post.py (including fm_slack_format.py) through its command
-# interface with a loopback Slack API and a new home for each case.
+# Drive fm-slack-post.py (including fm_slack_format.py and fm_slack_commands.py)
+# through its command interface with a loopback Slack API and a new home for each case.
 set -eu
 
 ROOT=$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -565,7 +565,7 @@ class PostingTest(unittest.TestCase):
             time.sleep(0.05)
         self.fail("the outbox sweep did not publish a Bearings receipt")
 
-    def test_drain_creates_tab_with_four_section_digest_and_full_links(self):
+    def test_drain_creates_tab_with_digest_full_links_and_commands(self):
         self.enable(canvas=True)
         merge = "https://github.com/org/repo/pull/42"
         contribution = "https://github.com/org/other/issues/8"
@@ -612,7 +612,18 @@ class PostingTest(unittest.TestCase):
         self.assertTrue(all(call[2] == "Bearer xoxb-fixture" for call in self.calls))
         markdown = self.canvas_body()
         self.assertEqual([line for line in markdown.splitlines() if line.startswith("## ")],
-                         ["## Captain's Call", "## Recently Landed", "## Underway", "## Charted Next"])
+                         ["## Captain's Call", "## Recently Landed", "## Underway", "## Charted Next",
+                          "## Firstmate commands"])
+        commands = markdown.split("## Firstmate commands\n")[1]
+        self.assertIn("plain language", commands)
+        for name in ("afk", "ahoy", "bearings", "quiet", "stow", "updatefirstmate"):
+            self.assertIn(f"`!{name}` - ", commands)
+        self.assertIn("`!lavish-url <url>` - ", commands)
+        for local in ("`!help` - ", "`!status` - ", "`!mirror on` - ", "`!mirror off` - "):
+            self.assertIn(local, commands)
+        self.assertNotIn("`!firstmate-coding-guidelines`", commands)
+        # Skill descriptions are the harness's trigger index, not owner copy.
+        self.assertNotIn("Use when the captain invokes", commands)
         calls, remaining = markdown.split("## Recently Landed")
         self.assertIn(r"Rollout\: approve the staged plan", calls)
         self.assertIn("Review Ship the import", calls)
@@ -637,6 +648,56 @@ class PostingTest(unittest.TestCase):
             self.assertNotIn(private, markdown)
         self.assertEqual(stat.S_IMODE(self.canvas.stat().st_mode), 0o600)
         self.assertNotIn("Stabilize the import", self.canvas.read_text())
+
+    def test_skill_changes_update_only_the_existing_canvas_after_debounce(self):
+        self.enable(canvas=True)
+        self.set_snapshot()
+        skills = self.home / "skills"
+        self.env["FM_SLACK_TEST_SKILLS"] = str(skills)
+
+        def skill(name, frontmatter):
+            path = skills / name / "SKILL.md"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"---\n{frontmatter}\n---\n")
+            return path
+
+        old = skill("old-command", "name: old-command\ndescription: Sweep old work.\n"
+                                  "user-invocable: true")
+        skill("agent-only", "name: agent-only\ndescription: Use a private trigger.\n"
+                            "user-invocable: false")
+        self.command("bearings")
+        # A bundled skill with no owner wording in the bridge is listed by name
+        # alone; its description is trigger text and never reaches the canvas.
+        self.assertIn("- `!old-command`", self.canvas_body())
+        self.assertNotRegex(self.canvas_body(), r"agent-only|Sweep old work")
+
+        old.unlink()
+        skill("new-command", "name: new-command\ndescription: See your work.\n"
+                             "user-invocable: true")
+        self.command("bearings")
+        self.assertEqual(len(self.calls), 2)
+        self.elapse_canvas_check()
+        self.command("bearings")
+        self.assertIn("- `!new-command`", self.canvas_body())
+        self.assertNotIn("old-command", self.canvas_body())
+        self.assertEqual(self.calls[-1][1]["canvas_id"], "FBEARINGS")
+
+        # An unparseable skill loses its own row only, never the digest, and a
+        # skill readable apart from undecodable bytes keeps its row.
+        skill("broken", "description: Nameless.\nuser-invocable: true")
+        skill("late-command", "name: late-command\ndescription: See late work.\n"
+                              "user-invocable: true")
+        skill("latin-command", "").write_bytes(
+            b"---\nname: latin-command\ndescription: Caf\xe9 notes.\nuser-invocable: true\n---\n")
+        self.elapse_canvas_check()
+        self.command("bearings")
+        self.assertIn("- `!late-command`", self.canvas_body())
+        self.assertIn("- `!latin-command`", self.canvas_body())
+        self.assertIn("## Captain's Call", self.canvas_body())
+        self.assertNotIn("broken", self.canvas_body())
+        self.assertNotIn("error", json.loads(self.canvas.read_text()))
+        self.assertEqual([call[0] for call in self.calls],
+                         ["/api/conversations.canvases.create"] + ["/api/canvases.edit"] * 3)
 
     def test_the_snapshot_verdict_decides_review_versus_a_neutral_pr_row(self):
         self.enable(canvas=True)

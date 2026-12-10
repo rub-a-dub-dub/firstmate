@@ -1,0 +1,47 @@
+"""Render the Slack Bearings canvas's reference for commands the DM accepts."""
+
+import re
+
+# Owner-facing wording lives here. A skill description is the harness's
+# always-loaded trigger index and is never shown to the owner.
+SKILL_COMMANDS = {
+    "afk": ("!afk", "Pause routine updates while you're away."),
+    "ahoy": ("!ahoy", "Get a recap of this session and see what still needs your decision."),
+    "bearings": ("!bearings", "See what's underway, what finished, what's next, and what needs your input."),
+    "lavish-url": ("!lavish-url <url>",
+                   "Open a web page in Lavish so you can mark it up and send feedback to the project."),
+    "quiet": ("!quiet", "Reduce routine updates until you send `!quiet off`."),
+    "stow": ("!stow", "Save what we've learned and catch up the records for open work."),
+    "updatefirstmate": ("!updatefirstmate", "Update Firstmate and the teams it manages."),
+}
+
+# The listener answers these itself, even while no session is reachable.
+BRIDGE_COMMANDS = [
+    ("!help", "List the commands this direct message accepts."),
+    ("!status", "Check the session, queued messages, and the mirror."),
+    ("!mirror on", "Copy the session's completed terminal turns here."),
+    ("!mirror off", "Stop copying terminal turns here."),
+]
+
+
+def render(skill_files):
+    names = set()
+    for path in skill_files:
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue  # A skill installed or removed under us is not this canvas's problem.
+        if not lines or lines[0] != "---" or "---" not in lines[1:]:
+            continue
+        fields = "\n".join(lines[1:lines.index("---", 1)])
+        if not re.search(r"^user-invocable: true\s*$", fields, re.MULTILINE):
+            continue
+        name = re.search(r"^name: ([a-z0-9-]+)[ \t]*$", fields, re.MULTILINE)
+        if name:
+            names.add(name[1])
+
+    intro = "Send a command in this direct message, or just ask in plain language."
+    commands = [SKILL_COMMANDS.get(name, (f"!{name}", "")) for name in sorted(names)]
+    rows = [f"- `{command}` - {synopsis}" if synopsis else f"- `{command}`"
+            for command, synopsis in commands + BRIDGE_COMMANDS]
+    return "\n".join(["## Firstmate commands", "", intro, "", *rows]) + "\n"
