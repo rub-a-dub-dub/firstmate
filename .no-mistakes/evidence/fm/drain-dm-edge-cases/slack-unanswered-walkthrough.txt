@@ -1,0 +1,152 @@
+# Unanswered Slack DM list - operator walkthrough against the real bin/ scripts
+# branch fm/drain-dm-edge-cases @ d17cc3f9   (loopback Slack API, throwaway FM_HOME)
+
+
+==============================================================================
+SCENARIO 1  A check on a DM that was never collected must not clear it
+==============================================================================
+
+# Two owner DMs arrived; nothing has collected them yet (state: saved).
+$ fm-slack.sh unanswered
+UNANSWERED SLACK DMS:
+Slack DM 22 (saved, age 0s): and the invoice too
+Slack DM 21 (saved, age 0s): can you look at the deploy?
+
+# Operator checks DM 21 off BEFORE any session collected it (premature),
+# and Slack is unreachable, so the check queues for retry.
+$ fm-slack.sh react 21 check
+[exit 1] fm-slack-post: http_503; queued for retry
+
+$ fm-slack.sh unanswered
+UNANSWERED SLACK DMS:
+Slack DM 22 (saved, age 0s): and the invoice too
+Slack DM 21 (saved, age 0s): can you look at the deploy?
+
+# The session now collects DM 21 for the first time.
+$ fm-slack.sh read 21
+{"n": 21, "generation": 1, "slack_event_id": "Ev21", "slack_ts": "1796919962.321942", "channel": "DTEST", "thread_ts": null, "user": "UTEST", "text": "can you look at the deploy?", "saved_at": 1796919962, "state": "read", "refuse_reason": null, "bound_kind": null, "bound_id": null}
+
+# The queued premature check is retried after collection and confirms.
+$ fm-slack-post.py drain      # flushes the queued check to Slack
+
+# BEFORE THE FIX that retry cleared DM 21 here. It must stay listed.
+$ fm-slack.sh unanswered
+UNANSWERED SLACK DMS:
+Slack DM 22 (saved, age 0s): and the invoice too
+Slack DM 21 (read, age 0s): can you look at the deploy?
+
+# A NEW check, requested after collection, is what clears it.
+$ fm-slack.sh react 21 check
+
+$ fm-slack.sh unanswered
+UNANSWERED SLACK DMS:
+Slack DM 22 (saved, age 1s): and the invoice too
+
+
+==============================================================================
+SCENARIO 2  A confirmed reply counts for every DM it covers
+==============================================================================
+
+$ fm-slack.sh unanswered
+UNANSWERED SLACK DMS:
+Slack DM 33 (read, age 0s): and mine
+Slack DM 32 (read, age 0s): same question here
+Slack DM 31 (read, age 0s): status on the gate?
+Slack DM 22 (saved, age 1s): and the invoice too
+
+$ fm-slack.sh post reply 31 --covers 32,33
+
+$ fm-slack.sh unanswered
+UNANSWERED SLACK DMS:
+Slack DM 22 (saved, age 1s): and the invoice too
+
+
+==============================================================================
+SCENARIO 3  Answers posted BEFORE this change are recognized
+==============================================================================
+
+$ fm-slack.sh post reply 41 --covers 42,43
+
+$ fm-slack.sh react 44 eyes
+
+# Downgrade just these receipts to the pre-change shape: a post receipt
+# with no reply_to, and reaction receipts with no reaction name.
+  {"kind": "post", "target": "msg:41", "thread_ts": "1796919964.201933", "time": 1796919964, "ts": "2000.000013"}
+  {"kind": "reaction", "target": "msg:41", "thread_ts": "1796919964.201933", "time": 1796919964, "ts": "1796919964.201933"}
+  {"kind": "reaction", "target": "msg:41", "thread_ts": "1796919964.201933", "time": 1796919964, "ts": "1796919964.203345"}
+  {"kind": "reaction", "target": "msg:41", "thread_ts": "1796919964.201933", "time": 1796919964, "ts": "1796919964.204495"}
+  {"kind": "reaction", "target": "msg:44", "thread_ts": "1796919964.205615", "time": 1796919964, "ts": "1796919964.205615"}
+
+# BEFORE THE FIX, 42 and 43 kept listing until checked off by hand.
+$ fm-slack.sh unanswered
+UNANSWERED SLACK DMS:
+Slack DM 45 (read, age 0s): never answered at all
+Slack DM 44 (read, age 0s): only got an eyes reaction
+Slack DM 22 (saved, age 2s): and the invoice too
+
+# And the full wake drain the operator actually reads:
+$ fm-wake-drain.sh
+UNANSWERED SLACK DMS:
+Slack DM 45 (read, age 0s): never answered at all
+Slack DM 44 (read, age 0s): only got an eyes reaction
+Slack DM 22 (saved, age 2s): and the invoice too
+
+
+==============================================================================
+SCENARIO 4  Owner DM previews stay out of the durable catch-up gate
+==============================================================================
+
+# What the wake drain hands the returning captain (owner DM text included):
+$ bin/fm-wake-drain.sh
+1784074271	2	check	slack-message	check: slack-message 45
+UNANSWERED SLACK DMS:
+Slack DM 45 (saved, age 50s): can you look at the deploy?
+Slack DM 46 (read, reply queued, age 20s): and the invoice too
+Slack DM 47 (held for review, age 10s): please call me back
+UNANSWERED SLACK DMS: 3 more omitted (byte cap)
+
+# The catch-up record left over from an earlier return already held DM text:
+$ cat state/.afk-return-catchup
+schema	fm-afk-return.v1
+phase	blocked
+evidence	wake	Slack DM 44 (read, age 60s): old preview
+
+# Return while an open blocker keeps the catch-up gate around:
+$ bin/fm-afk-return.sh check
+=== Return brief ===
+Supervisor health:
+  - GAP: the watcher beat was 999999s old at return (grace 300s)
+Your instructions:
+  (no away-posture record for this window; legacy away flag only)
+Waiting on you:
+  held listing unavailable: /private/var/folders/f_/hcy8g0q91p9fdyghn_9ypx5r0000gn/T/fm-afk-return-tests.TGjgB9/evidence-walkthrough/home/data/backlog.md: /private/var/folders/f_/hcy8g0q91p9fdyghn_9ypx5r0000gn/T/fm-afk-return-tests.TGjgB9/evidence-walkthrough/bin/fm-backlog-transition-lib.sh: ligne 440 : exec: tasks-axi : non trouvé; catch-up stays gated
+Tried and failed, or could not be fixed:
+  - repair-task [key=synthetic-dependency] still blocked, firstmate remediates before ordinary work: firstmate can refresh the synthetic token
+Landed, cleanup due:
+  (nothing)
+Handled while away:
+  0 outcome(s) handled by the away session (0 routine, 0 escalated above)
+  (no routine outcomes recorded in the store for this window)
+Cost: 0 supervision outcome(s) recorded (0 routine, 0 captain); 1 task(s) live at return.
+fm-afk-return: catch-up must finish before the captain request
+catch-up health: GAP: the watcher beat was 999999s old at return (grace 300s)
+catch-up wake: 1784074271 2 check slack-message check: slack-message 45
+catch-up lifecycle: held set unreadable: /private/var/folders/f_/hcy8g0q91p9fdyghn_9ypx5r0000gn/T/fm-afk-return-tests.TGjgB9/evidence-walkthrough/home/data/backlog.md; catch-up stays gated
+firstmate-actionable blocker: repair-task [key=synthetic-dependency] firstmate can refresh the synthetic token
+fm-afk-return: handle each blocker now, or close it with resolved [key=...] and append a durable reclassification reason, then run bin/fm-afk-return.sh check
+[exit 3]   (3 = catch-up still gated on the live blocker)
+
+# The durable catch-up record it keeps - ordinary wake evidence survives,
+# no DM preview text and no UNANSWERED section, old or new:
+$ cat state/.afk-return-catchup
+schema	fm-afk-return.v1
+started	1796919968
+phase	blocked
+evidence	health	GAP: the watcher beat was 999999s old at return (grace 300s)
+evidence	wake	1784074271 2 check slack-message check: slack-message 45
+evidence	lifecycle	held set unreadable: /private/var/folders/f_/hcy8g0q91p9fdyghn_9ypx5r0000gn/T/fm-afk-return-tests.TGjgB9/evidence-walkthrough/home/data/backlog.md; catch-up stays gated
+blocker	repair-task	synthetic-dependency	firstmate can refresh the synthetic token
+
+# grep for any DM text that leaked into the durable record:
+$ grep -nE 'preview|deploy|invoice|call me back|UNANSWERED' state/.afk-return-catchup
+(no matches - owner DM text is not retained)

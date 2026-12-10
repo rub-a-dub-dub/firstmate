@@ -1,0 +1,48 @@
+# Regression proof: the three new cases fail at the base commit (2c0391ea) and pass at the target (d17cc3f9).
+
+### BASE 2c0391ea  bin/fm-slack-{listen,post}.py + bin/fm-afk-return.sh reverted
+test_retry_does_not_turn_a_premature_check_into_an_answer (__main__.PostingTest.test_retry_does_not_turn_a_premature_check_into_an_answer) ... FAIL
+test_legacy_covered_receipts_distinguish_standalone_reactions (__main__.PostingTest.test_legacy_covered_receipts_distinguish_standalone_reactions) ... FAIL
+
+======================================================================
+FAIL: test_retry_does_not_turn_a_premature_check_into_an_answer (__main__.PostingTest.test_retry_does_not_turn_a_premature_check_into_an_answer)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/fmbase.QdlgeH/post.py", line 247, in test_retry_does_not_turn_a_premature_check_into_an_answer
+    self.assertIn("Slack DM 11 (read,", self.shell("fm-wake-drain.sh").stdout)
+AssertionError: 'Slack DM 11 (read,' not found in ''
+
+======================================================================
+FAIL: test_legacy_covered_receipts_distinguish_standalone_reactions (__main__.PostingTest.test_legacy_covered_receipts_distinguish_standalone_reactions)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/fmbase.QdlgeH/post.py", line 266, in test_legacy_covered_receipts_distinguish_standalone_reactions
+    self.assertNotIn(f"Slack DM {number} ", out)
+AssertionError: 'Slack DM 2 ' unexpectedly found in 'UNANSWERED SLACK DMS:\nSlack DM 5 (read, age 1796918986s): do the thing\nSlack DM 4 (read, age 1796918986s): do the thing\nSlack DM 3 (read, age 1796918986s): do the thing\nSlack DM 2 (read, age 1796918986s): do the thing\n'
+
+----------------------------------------------------------------------
+Ran 2 tests in 2.686s
+
+FAILED (failures=2)
+not ok - return gate retained DM text (unexpected: 'preview')
+--- output ---
+schema	fm-afk-return.v1
+started	1796919989
+phase	blocked
+evidence	wake	Slack DM 44 (read, age 60s): old preview
+evidence	health	GAP: the watcher beat was 999999s old at return (grace 300s)
+evidence	wake	1784074271 2 check slack-message check: slack-message 45
+
+### TARGET d17cc3f9  (working tree)
+test_check_clears_only_a_dm_the_session_collected (__main__.PostingTest.test_check_clears_only_a_dm_the_session_collected) ... ok
+test_retry_does_not_turn_a_premature_check_into_an_answer (__main__.PostingTest.test_retry_does_not_turn_a_premature_check_into_an_answer) ... ok
+test_legacy_covered_receipts_distinguish_standalone_reactions (__main__.PostingTest.test_legacy_covered_receipts_distinguish_standalone_reactions) ... ok
+test_only_confirmed_reply_or_check_clears_a_message (__main__.PostingTest.test_only_confirmed_reply_or_check_clears_a_message) ... ok
+test_reply_covers_other_messages_and_retries_only_unconfirmed_checks (__main__.PostingTest.test_reply_covers_other_messages_and_retries_only_unconfirmed_checks) ... ok
+test_unanswered_section_is_bounded_with_an_omission_line (__main__.PostingTest.test_unanswered_section_is_bounded_with_an_omission_line) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 10.947s
+
+OK
+ok - catch-up retains Slack wake IDs and removes current and pre-existing DM previews
