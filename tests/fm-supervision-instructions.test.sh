@@ -132,9 +132,9 @@ test_conditional_stanzas() {
   assert_contains "$enabled_slack" "UNANSWERED SLACK DMS" "an enabled-bridge home lost the Slack drain stanza"
   # The emitted block is the session's only instruction surface, so a proposed
   # reply becomes a button only if this stanza says to attach one.
-  assert_contains "$enabled_slack" '`--suggest-reply "<text>"`' \
+  assert_contains "$enabled_slack" "\`--suggest-reply \"<text>\"\`" \
     "the Slack stanza never tells the session to put a proposed reply on a button"
-  assert_contains "$enabled_slack" '`--confirm-reply "<text>"`' \
+  assert_contains "$enabled_slack" "\`--confirm-reply \"<text>\"\`" \
     "the Slack stanza never tells the session which wording needs a confirm"
   assert_contains "$enabled_slack" "merges and ordinary review approvals stay a single click" \
     "the Slack stanza did not keep merges and ordinary approvals single-click"
