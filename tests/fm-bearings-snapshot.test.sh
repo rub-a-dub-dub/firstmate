@@ -2426,28 +2426,31 @@ EOF
 }
 
 test_active_children_project_independent_of_home_captain_hold() {
-  local home mate fakebin json
+  local home mate fakebin json long
   home=$(make_home underway-hold-parent)
   : > "$home/data/secondmates.md"
   mate="$TMP_ROOT/underway-hold-home"
   make_valid_secondmate_home busy-hold "$mate"
   append_secondmate_registry "$home" busy-hold "$mate"
   fakebin=$(make_fakebin "$home")
+  long="Review the subscription and release workflow for the reporting migration after the compatibility updates are available and verify every fixture across all supported scenarios"
 
   cat > "$mate/data/backlog.md" <<'EOF'
 ## In flight
 EOF
-  seed_working_child "$mate" child-a "first live child" ""
+  seed_working_child "$mate" child-a "$long while underway" ""
   seed_working_child "$mate" child-b "second live child"
-  cat >> "$mate/data/backlog.md" <<'EOF'
+  cat >> "$mate/data/backlog.md" <<EOF
 
 ## Queued
-- [ ] release-call - Choose release route (repo: sample) (kind: captain) (hold: pick route A or B) (hold-kind: captain)
+- [ ] release-call - $long before choosing a release route (repo: sample) (kind: captain) (hold: pick route A or B) (hold-kind: captain)
+- [ ] release-gate - $long before starting the next release (repo: sample) (kind: ship)
 
 ## Done
+- [x] release-done - $long after landing the patch (repo: sample) (kind: ship) (done 2026-07-10)
 EOF
   json=$(run "$home" "$fakebin" --json)
-  printf '%s' "$json" | jq -e '
+  printf '%s' "$json" | jq -e --arg long "$long" '
     ([.in_flight[].id] | sort) == ["busy-hold/child-a", "busy-hold/child-b"]
       and ([.in_flight[].state] | unique) == ["working"]
       and ([.in_flight[].repo] | unique) == ["sample"]
@@ -2457,6 +2460,22 @@ EOF
         and .verb == "captain-hold")] | length) == 1
       and (.secondmates | any(.id == "busy-hold" and .state == "captain_decision"))
   ' >/dev/null || fail "a captain hold hid active children from Underway: $json"
+
+  printf '%s' "$json" | jq -e --arg long "$long" '
+    (.in_flight | any(.id == "busy-hold/child-a" and .name == ($long[:70] + "…")))
+      and (.decisions_open | any(.id == "busy-hold/release-call" and .title == ($long[:70] + "…")))
+      and (.gates | any(.id == "release-gate" and .title == ($long[:60] + "…")))
+      and (.landed | any(.id == "release-done" and .what == ($long[:70] + "…")))
+  ' >/dev/null || fail "default titles were not bounded in the secondmate ledger projection: $json"
+
+  json=$(run "$home" "$fakebin" --json --full-titles)
+  printf '%s' "$json" | jq -e --arg long "$long" '
+    (.in_flight | any(.id == "busy-hold/child-a" and .name == ($long + " while underway")))
+      and (.decisions_open | any(.id == "busy-hold/release-call"
+        and .title == ($long + " before choosing a release route")))
+      and (.gates | any(.id == "release-gate" and .title == ($long + " before starting the next release")))
+      and (.landed | any(.id == "release-done" and .what == ($long + " after landing the patch")))
+  ' >/dev/null || fail "full titles were lost in the secondmate ledger projection: $json"
 
   cat > "$mate/data/backlog.md" <<'EOF'
 ## In flight

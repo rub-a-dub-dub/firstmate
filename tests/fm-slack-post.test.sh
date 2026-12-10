@@ -671,6 +671,62 @@ class PostingTest(unittest.TestCase):
         self.assertNotIn("Ship the inbox fix", remaining)
         self.assertIn("Finish the notes · Complete", remaining)
 
+    def test_canvas_renders_full_durable_titles_from_the_snapshot(self):
+        self.enable(canvas=True)
+        self.env.pop("FM_SLACK_TEST_BEARINGS_SNAPSHOT")
+        self.env["FM_BEARINGS_NOW"] = "2026-07-11T18:00:00Z"
+        data = self.home / "data"
+        data.mkdir()
+        work = self.home / "projects" / "work"
+        work.mkdir(parents=True)
+        state = self.state.parent
+        prefix = ("Review the subscription and release workflow for the reporting migration "
+                  "after the compatibility updates are available")
+        underway = f"{prefix} while the new checks are running"
+        decision = f"{prefix} before choosing a release route"
+        queued = f"{prefix} ahead of the next scheduled release"
+        landed = f"{prefix} after landing the final patch"
+        (data / "backlog.md").write_text(f"""## In flight
+- [ ] active-item - {underway} (repo: sample) (kind: ship) (since 2026-07-11)
+
+## Queued
+- [ ] held-item - {decision} (repo: sample) (kind: captain) (hold: private decision context) (hold-kind: captain)
+- [ ] next-item - {queued} (repo: sample) (kind: ship)
+
+## Done
+- [x] landed-item - {landed} (repo: sample) (kind: ship) (done 2026-07-10)
+""")
+        (state / "active-item.meta").write_text(
+            f"window=firstmate:fm-active-item\nworktree={work}\nproject=sample\n"
+            "harness=claude\nkind=ship\nmode=local-only\n")
+        (state / "active-item.status").write_text("working: private progress context\n")
+        fakebin = self.home / "fakebin"
+        fakebin.mkdir()
+        for name, script in (("tmux", "case \"$1\" in display-message) echo %1;; list-windows) echo fm-active-item;; esac"),
+                             ("no-mistakes", "exit 0")):
+            stub = fakebin / name
+            stub.write_text(f"#!/bin/sh\n{script}\n")
+            stub.chmod(0o755)
+        self.env["PATH"] = f"{fakebin}:{self.env['PATH']}"
+        busy_event = str(Path(HELPER).with_name("fm-busy-event.sh"))
+        generation = subprocess.check_output(
+            [busy_event, "arm", state, "active-item"], env=self.env, text=True).strip()
+        subprocess.run(
+            [busy_event, "apply", state, "active-item", "busy", "--gen", generation,
+             "--source", "claude-hook", "--event", "user-prompt-submit"],
+            env=self.env, check=True, capture_output=True)
+
+        self.command("bearings")
+        markdown = self.canvas_body()
+        calls, remaining = markdown.split("## Recently Landed")
+        landed_section, remaining = remaining.split("## Underway")
+        underway_section, charted_section = remaining.split("## Charted Next")
+        for section, title in ((calls, decision), (landed_section, landed),
+                               (underway_section, underway), (charted_section, queued)):
+            self.assertIn(f"- {title}", section)
+        self.assertNotIn("private decision context", markdown)
+        self.assertNotIn("private progress context", markdown)
+
     def test_a_label_keeps_words_that_only_match_another_rows_id(self):
         self.enable(canvas=True)
         self.set_snapshot(
