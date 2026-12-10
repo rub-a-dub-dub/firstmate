@@ -878,6 +878,28 @@ class PostingTest(unittest.TestCase):
         self.assertEqual(json.loads(self.outbox.read_text().splitlines()[-1])["kind"], "note")
         self.assertEqual(self.command("status").stdout, "posting failing: invalid_auth\n")
 
+    def test_a_given_up_click_note_is_not_reported_as_a_failing_reply(self):
+        self.enable()
+        # Giving up on a click explanation says nothing about whether the
+        # replies this status reports on are posting.
+        self.spool.mkdir(parents=True)
+        (self.spool / f"note-{1:024d}.json").write_text(json.dumps({
+            "generation": 1, "channel": "DTEST", "target": "note", "user": "UTEST",
+            "pairing": dict(line.split("=") for line in PAIRING.splitlines()),
+            "note_text": "That suggestion was already used.",
+        }))
+        self.behaviors.update({n: (200, {"ok": False, "error": "message_not_found"})
+                               for n in range(1, 11)})
+        self.command("drain", success=False)
+        for attempt in range(1, 10):
+            self.assertEqual(self.elapse_backoff()["attempts"], attempt)
+            self.command("drain", success=False)
+        self.assertEqual(list(self.spool.iterdir()), [])
+        given_up = json.loads(self.outbox.read_text().splitlines()[-1])
+        self.assertEqual((given_up["kind"], given_up["target"], given_up["error"]),
+                         ("failed", "note", "message_not_found"))
+        self.assertEqual(self.command("status").stdout, "")
+
     def test_transient_failures_are_given_up_after_the_retry_budget(self):
         self.enable()
         self.behaviors.update({n: (503, {}) for n in range(1, 12)})

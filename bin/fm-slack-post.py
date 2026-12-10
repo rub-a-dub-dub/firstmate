@@ -972,7 +972,10 @@ class Slack:
                 log = json.loads(line)
             except ValueError:
                 continue
-            if not isinstance(log, dict) or log.get("kind") in ("button", "note"):
+            if not isinstance(log, dict):
+                continue
+            target = log.get("target")
+            if target == "note" or (isinstance(target, str) and target.startswith("button:")):
                 continue
             if log.get("terminal"):
                 error = log.get("error")
