@@ -118,8 +118,7 @@ without_slack_previews() {  # <wake-prefix> < stream
   awk -v prefix="$1" '
     prefix == "" || index($0, prefix) == 1 {
       line = substr($0, length(prefix) + 1)
-      if (line ~ /^UNANSWERED SLACK DMS:/ ||
-          line ~ /^Slack DM [0-9]+ \((saved|read)(, reply queued)?, age [0-9]+s\):/) next
+      if (line ~ /^UNANSWERED SLACK DMS:/ || line ~ /^Slack DM [0-9]+ \(/) next
     }
     { print }
   '

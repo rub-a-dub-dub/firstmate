@@ -835,7 +835,7 @@ test_unreadable_status_file_keeps_catchup_gated() {
 
 test_return_does_not_retain_slack_previews() {
   local dir out rc gate
-  dir="$TMP_ROOT/slack-preview"
+  dir="$TMP_ROOT/slack-dm-text"
   install_runner "$dir"
   seed_live_blocker "$dir" tmux synthetic-dependency
   gate="$dir/home/state/.afk-return-catchup"
@@ -845,6 +845,7 @@ test_return_does_not_retain_slack_previews() {
     printf 'UNANSWERED SLACK DMS:\n'
     printf 'Slack DM 45 (saved, age 50s): new preview\n'
     printf 'Slack DM 46 (read, reply queued, age 20s): queued preview\n'
+    printf 'Slack DM 47 (held for review, age 10s): drifted preview\n'
     printf 'UNANSWERED SLACK DMS: 3 more omitted (byte cap)\n'
   } > "$dir/home/state/.fake-drain"
   set +e
