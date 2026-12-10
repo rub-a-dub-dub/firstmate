@@ -54,6 +54,7 @@ MAX_AGE = 90
 SKEW = 300
 RETENTION = 24 * 60 * 60
 LOCAL_RETENTION = 30 * 24 * 60 * 60
+QUEUE_MAX_AGE = 4 * 60 * 60
 RETENTION_SWEEP_INTERVAL = 60 * 60
 HEARTBEAT = 10
 MISSED_BEATS = 3
@@ -517,20 +518,16 @@ class Inbox:
                 notices = record.get("attachment_notices", []) if isinstance(record, dict) else None
                 # A record the sweep cannot read can never be collected either,
                 # so it expires on age alone and holds no image back.
-                queued_expired = False
                 if (isinstance(record, dict) and record.get("n") == int(number)
                         and isinstance(notices, list)):
                     dead = record.get("generation") != live
-                    saved_at = record.get("saved_at")
-                    queued_expired = ("wake_due" in record and record.get("state") == "saved"
-                                      and isinstance(saved_at, (int, float)) and saved_at < cutoff)
-                    handled = dead or queued_expired or record.get("state") in ("read", "refused")
+                    handled = dead or record.get("state") in ("read", "refused")
                     owed = not dead and entry_stat(marks, f"{number}.unreported") is not None
                 else:
                     notices, handled, owed = (), True, False
                 if metadata is None or not stat.S_ISREG(metadata.st_mode):
                     continue
-                if handled and not owed and (metadata.st_mtime < cutoff or queued_expired):
+                if handled and not owed and metadata.st_mtime < cutoff:
                     os.unlink(entry.name, dir_fd=messages)
                     for name in (f"{number}.waked", f"{number}.unreported"):
                         mark = entry_stat(marks, name)
@@ -668,7 +665,7 @@ class Inbox:
 
     @staticmethod
     def delivery_expired(record):
-        return "wake_due" in record and time.time() - record["saved_at"] >= LOCAL_RETENTION
+        return "wake_due" in record and time.time() - record["saved_at"] >= QUEUE_MAX_AGE
 
     def retry(self, number, enable):
         with self.locked():
@@ -1305,10 +1302,10 @@ class Bridge:
                            body=f"I could not confirm the post for /fm {text}, so nothing ran. " + retry)
 
     def expire_delivery(self, record):
-        if "wake_due" in record:
-            if not self.inbox.delivery_expired(record):
-                return False
-        elif now() - Decimal(record["slack_ts"]) <= MAX_AGE:
+        sent = Decimal(record["slack_ts"])
+        stale = (self.inbox.delivery_expired(record) if "wake_due" in record
+                 else now() - sent > MAX_AGE)
+        if not stale and sent >= self.fence:
             return False
         self.defer(record["n"])
         return True
@@ -1346,7 +1343,7 @@ class Bridge:
             return
         if not record.get("wake_backoff"):
             await self.effects("react", number, "eyes")
-        if ready != "ready":
+        if ready != "ready" or not self.oldest_undelivered(record):
             return self.inbox.retry(number, self.enable)
         try:
             wake = await self.call("fm-procevent-slack.sh", "wake", number)
@@ -1374,6 +1371,12 @@ class Bridge:
         if await self.effects("mirror", mode):
             return f"Mirror is {mode}."
         return "Could not change the mirror setting."
+
+    def oldest_undelivered(self, record):
+        key = (Decimal(record["slack_ts"]), record["n"])
+        return not any((Decimal(other["slack_ts"]), other["n"]) < key
+                       and not self.inbox.marked(other["n"], "waked")
+                       for other in self.uncollected())
 
     def uncollected(self):
         return sorted((record for record in self.inbox.records()
@@ -1442,17 +1445,16 @@ class Bridge:
     async def process(self, queue):
         waiting = {}
         while True:
-            order = sorted(waiting.values(), key=lambda record: (Decimal(record["slack_ts"]), record["n"]))
-            eligible = [record for index, record in enumerate(order)
-                        if not index or bridge_command(record)]
-            due = [record for record in eligible if record.get("wake_due", 0) <= time.time()]
+            due = [record for record in waiting.values() if record.get("wake_due", 0) <= time.time()]
             if due:
-                retry = await self.deliver(waiting.pop(due[0]["n"]))
+                oldest = min(due, key=lambda record: (Decimal(record["slack_ts"]), record["n"]))
+                retry = await self.deliver(waiting.pop(oldest["n"]))
                 if retry:
                     waiting[retry["n"]] = retry
                 continue
-            timeout = (min(MAX_WAKE_BACKOFF, min(record["wake_due"] for record in eligible) - time.time())
-                       if eligible else None)
+            timeout = (min(MAX_WAKE_BACKOFF,
+                           min(record["wake_due"] for record in waiting.values()) - time.time())
+                       if waiting else None)
             try:
                 record = await asyncio.wait_for(queue.get(), timeout)
             except asyncio.TimeoutError:
@@ -1488,12 +1490,13 @@ class Bridge:
             await asyncio.sleep(5)
 
     def restore(self, queue):
-        # Previously admitted turns survive sleep and listener restarts.
-        # Legacy saves without admission evidence still honor the fence.
+        # A turn admitted but not yet handed to the session is taken up again
+        # by this process, unless it was sent before the fence a sleep raised.
+        # A listener that resumed from an interruption claims none of them.
         for record in self.uncollected():
             if self.inbox.marked(record["n"], "waked"):
                 continue
-            if "wake_due" in record or (self.started and Decimal(record["slack_ts"]) >= self.fence):
+            if self.started and Decimal(record["slack_ts"]) >= self.fence:
                 queue.put_nowait(record)
             else:
                 self.defer(record["n"])

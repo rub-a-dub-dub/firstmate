@@ -27,10 +27,10 @@ slash-root <generation> <dm>
     unconfirmed post: the listener requires a receipt to admit the turn.
 ask open|close <hold|review|decision|credential|blocker>:<occurrence>
     Private Firstmate ask record. Open reads owner-facing Markdown on stdin
-    and schedules one top-level DM per occurrence. Open accepts --on-or-after
-    YYYY-MM-DD in the home's timezone for a dated hold. Close cancels a pending
+    and schedules one top-level DM per occurrence. Close cancels a pending
     ask or marks the sent ask answered without sending another DM. A closed
-    occurrence cannot reopen. Both operations are quiet while switched off.
+    occurrence cannot reopen, while a given-up occurrence is named by status
+    so it can be opened again. Both operations are quiet while switched off.
 mirror on|off
     Copy subsequent completed terminal turns from the host dialog mirror.
 drain
@@ -82,7 +82,6 @@ FM_SLACK_TEST_BEARINGS_SNAPSHOT and skill files in FM_SLACK_TEST_SKILLS.
 
 import argparse
 from contextlib import suppress
-from datetime import date, datetime, time as wall_time
 import fcntl
 from hashlib import sha256
 from html import escape
@@ -582,20 +581,17 @@ class Slack:
             return
         if (prior and prior["expires"] > time.time()
                 and (prior["thread_ts"] or prior["state"] == "closed"
-                     or (prior["generation"] == generation and not args.on_or_after))):
+                     or (prior["state"] == "pending" and prior["generation"] == generation))):
             return
         text = sys.stdin.read(4001)
         parts = render(text.strip())
         if len(text) > 4000 or len(parts) != 1:
             raise Refusal("Slack ask requires owner-facing text that fits one message")
-        due = (datetime.combine(date.fromisoformat(args.on_or_after), wall_time()).timestamp()
-               if args.on_or_after else 0)
         replace_json(path, {
             "ask": args.key, "target": f"ask:{digest}", "state": "pending",
             "generation": generation, "channel": pairing["SLACK_DM_CHANNEL_ID"],
-            "expires": max(due, time.time()) + ASK_RETENTION, "on_or_after": due,
-            "not_before": prior.get("not_before", 0) if prior else 0, "thread_ts": None, "parts": parts,
-            "sent": 0, "reaction": None,
+            "expires": time.time() + ASK_RETENTION, "thread_ts": None, "parts": parts,
+            "not_before": 0, "sent": 0, "reaction": None,
         })
 
     @staticmethod
@@ -704,7 +700,10 @@ class Slack:
         if reason in TERMINAL_ERRORS or job.get("attempts", 0) >= RETRY_LIMIT:
             self.record({"kind": "failed", "target": job["target"], "terminal": True,
                          "time": int(time.time()), "error": reason})
-            path.unlink(missing_ok=True)
+            if job.get("ask"):
+                self.finish_ask(path, job, "failed")
+            else:
+                path.unlink(missing_ok=True)
             error.queued = False
             return False
         job["not_before"] = time.time() + (error.retry_after or RETRY_FLOOR)
@@ -737,7 +736,7 @@ class Slack:
                     or (job.get("mirror") and job["mirror"] != read_json(self.mirror, {}).get("id"))):
                 path.unlink()
                 continue
-            if max(job.get("not_before", 0), job.get("on_or_after", 0)) > time.time():
+            if job.get("not_before", 0) > time.time():
                 continue
             try:
                 self.deliver(path, job)
@@ -1053,8 +1052,24 @@ class Slack:
         except (OSError, Refusal, ValueError, AttributeError, TypeError):
             print("Bearings canvas: status unavailable")
 
+    def asks_status(self):
+        if not self.enabled() or self.asks.is_symlink() or not self.asks.is_dir():
+            return
+        generation = self.generation()
+        for path in sorted(self.asks.glob("*.json")):
+            if path.is_symlink():
+                continue
+            with suppress(OSError, ValueError, AttributeError, TypeError):
+                job = read_json(path, {})
+                if (job.get("state") == "failed" and job.get("generation") == generation
+                        and job.get("expires", 0) > time.time() and isinstance(job.get("ask"), str)
+                        and ASK_KEY.fullmatch(job["ask"])):
+                    print(f"owner ask not delivered: {job['ask']}; open it again to post it")
+
     def status(self):
         self.bearings_status()
+        with suppress(OSError, Refusal, ValueError, AttributeError, TypeError):
+            self.asks_status()
         try:
             lines = (self.state / "outbox.jsonl").read_text(encoding="utf-8").splitlines()
         except OSError:
@@ -1127,7 +1142,6 @@ def parse_args():
     ask = commands.add_parser("ask")
     ask.add_argument("action", choices=("open", "close"))
     ask.add_argument("key")
-    ask.add_argument("--on-or-after", metavar="YYYY-MM-DD")
     commands.add_parser("sweep-asks")
     commands.add_parser("drain")
     commands.add_parser("bearings")

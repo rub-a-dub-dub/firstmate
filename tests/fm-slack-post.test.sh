@@ -804,10 +804,13 @@ class PostingTest(unittest.TestCase):
         self.command("drain", success=False)
         self.command("drain")
         self.assertEqual(len(self.posts()), 1, "a terminal failure stops retrying")
+        self.assertIn(f"owner ask not delivered: {key}; open it again to post it",
+                      self.command("status").stdout)
         self.command("ask", "open", key, body="Review the PR")
         self.command("drain")
         self.assertEqual([item["text"] for item in self.posts()],
                          ["Review the PR", "Review the PR"])
+        self.assertEqual(self.command("status").stdout, "")
         self.command("ask", "open", "decision:task/7", body="Which option?")
         self.enable(2)
         self.command("drain")
@@ -816,11 +819,10 @@ class PostingTest(unittest.TestCase):
         self.command("drain")
         self.assertEqual([item["text"] for item in self.posts()][-1], "Which option?")
 
-    def test_unsent_asks_stay_quiet_if_answered_off_or_dated(self):
+    def test_unsent_asks_stay_quiet_once_answered_or_switched_off(self):
         self.enable()
         self.command("ask", "open", "decision:task/answered", body="Which option?")
         self.command("ask", "close", "decision:task/answered")
-        self.command("ask", "open", "hold:task/1", "--on-or-after", "2999-01-01", body="Choose later")
         self.command("drain")
         self.assertEqual(self.posts(), [])
         self.command("ask", "open", "credential:forge", body="Sign in at the terminal.")

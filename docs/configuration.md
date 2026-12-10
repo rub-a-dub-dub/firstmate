@@ -3319,10 +3319,11 @@ The file `config/slack-bridge.enabled` is the on/off switch.
 Each enable advances `state/slack/generation`, which prevents earlier saved messages from being collected after a switch cycle.
 A turn refused because the bridge was switched off or the generation moved on is not reported in Slack, since the owner turned it off deliberately.
 A turn refused because no session is running gets the immediate reply and the warning reaction.
-An owner message admitted while the listener is online is saved before acknowledgement, and survives listener restarts within that enable generation.
+An owner message admitted while the listener is online is saved before acknowledgement.
 A busy session or an inconclusive readiness or wake check leaves the message queued with 👀, and the listener retries with bounded backoff until it can hand the message to the session.
-Queued messages reach the session in the order the owner sent them, while `!status`, `!help`, and `!mirror` are answered by the bridge itself and are not held behind them.
-Queued delivery expires after 30 days, and the message then gets the warning reaction and a line in the next missed-messages notice.
+Every queued message is acknowledged with 👀 as it is queued; the session is handed them in the order the owner sent them, while `!status`, `!help`, and `!mirror` are answered by the bridge itself and are not held behind them.
+Queued delivery expires four hours after admission, and ends at a sleep or a listener restart, since a turn no listener watched arrive has not reached a session's queue.
+An expired queued message is refused rather than run late, and gets the warning reaction and a line in the next missed-messages notice asking the owner to resend it.
 A turn refused for the sleep window, or refused when the collecting session reads it, gets the warning reaction and a line in the next missed-messages notice.
 Refusal covers messages sent while the Mac was asleep or the listener was offline; a turn the owner sent while the Mac was awake that has already reached a session's queue is a live instruction and runs when that session next pauses, exactly like a terminal message typed before the lid closed.
 The bot marks an owner DM it accepts for the session with 👀, and adds ✅ to that same message after a successful reply.
@@ -3422,8 +3423,9 @@ Use a new occurrence when a genuinely new request opens, and remove any supersed
 On `check: slack-message <n>`, collect it with `bin/fm-slack.sh read <n>` and treat its text as ordinary owner input.
 In an ask thread the collected `bound_kind` is `ask` and `bound_id` names the occurrence, so a short reply can be interpreted in context using the same approval rules as at the terminal.
 Respond in that thread with `bin/fm-slack.sh post reply <n>`.
-Ask records expire locally after 30 days, measured from opening or the scheduled date for a dated hold if later.
+Ask records expire locally 30 days after the occurrence is opened.
 Turning the bridge off stops delivery, and pending asks from that enable are discarded on the next drain.
+If delivery is given up after its retry budget, `bin/fm-slack.sh status` names that occurrence as not delivered, and opening it again posts it afresh.
 
 ## Trusted external process-event adapters (config/extensions.d)
 

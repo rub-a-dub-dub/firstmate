@@ -571,7 +571,7 @@ async def scenario():
     new_bridge = api["Bridge"](inbox, pairing, inbox.enabled(), slack, call)
     new_task = asyncio.create_task(new_bridge.run_socket(new_socket))
     await until(lambda: any("sent while the clock ran fast" in body for body in posts()))
-    assert inbox.get(old["n"])["state"] == "saved", "a cold start retains a live queued turn"
+    assert inbox.get(old["n"])["state"] == "saved", "a cold start keeps a turn the session already owns"
     collected = json.loads(run(listener, "read", old["n"]).stdout)
     assert collected["text"].splitlines() == ["still waiting when disconnected", f"[Slack image: {queued_image}]"]
     notice = next(body for body in posts() if "sent while the clock ran fast" in body)
@@ -615,7 +615,7 @@ with patch.dict(api["Slack"].download_image.__globals__, build_opener=file_opene
     asyncio.run(scenario())
 
 
-async def busy_delivery_survives_a_listener_restart():
+async def busy_delivery_retries_in_process_and_a_restart_refuses_it():
     global readiness
     readiness = ("held", True)
     os.utime(inbox.marker, (enabled_at, enabled_at))
@@ -658,23 +658,22 @@ async def busy_delivery_survives_a_listener_restart():
     aged["slack_ts"] = f"{time.time() - api['MAX_AGE'] - 10:.6f}"
     assert float(aged["slack_ts"]) > enabled_at, "the aged turn is still in the current enable"
     inbox.put(aged)
-    class OfflineSlack(SimulatedSlack):
-        async def open(self, pairing):
-            raise api["SlackError"]("Socket Mode unavailable")
-
-    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), OfflineSlack(), call)
-    task = asyncio.create_task(bridge.run(None, api["SlackError"]))
-    await until(lambda: inbox.marked(number, "waked"))
-    assert len(wakes()) == wakes_before + 1, "retry reuses an outstanding wake"
-    assert json.loads(run(listener, "read", number).stdout)["text"] == "continue when free"
+    restarted = SimulatedSocket()
+    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), slack, call)
+    task = asyncio.create_task(bridge.run_socket(restarted))
+    await until(lambda: inbox.get(number)["state"] == "refused")
+    assert not inbox.marked(number, "waked"), "a restart must not run an unclaimed turn late"
+    assert len(wakes()) == wakes_before + 1, "the queued turn is never waked after the restart"
     assert run(listener, "read", number).returncode != 0
-    assert reactions()[reactions_before:] == [(str(number), "eyes")]
-    assert len(posts()) == posts_before
+    await until(lambda: any("continue when free" in body for body in posts()))
+    notice = next(body for body in posts() if "continue when free" in body)
+    assert "Resend any you still need" in notice, notice
+    await until(lambda: (str(number), "warning") in reactions())
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
 
 
-asyncio.run(busy_delivery_survives_a_listener_restart())
+asyncio.run(busy_delivery_retries_in_process_and_a_restart_refuses_it())
 
 
 # A turn waiting out its backoff keeps its place: the session must not receive
@@ -695,6 +694,7 @@ async def a_queued_turn_is_waked_before_the_turns_behind_it():
     await until(lambda: inbox.get(first["n"]).get("wake_backoff") == 4)
     second = next(record for record in await send(socket, event("doY", message("actually, do Y")))
                   if record["slack_event_id"] == "EvdoY")
+    await until(lambda: (str(second["n"]), "eyes") in reactions())
     await send(socket, event("askStatus", message("!status")))
     await until(lambda: len(posts()) > answered)
     assert "busy or starting" in posts()[-1], posts()[-1]
