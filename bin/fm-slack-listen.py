@@ -80,6 +80,8 @@ SUGGESTION_ID = re.compile(r"[0-9a-f]{32}")
 SUGGESTION_VALUE = re.compile(r"([0-9a-f]{32}):(0|[1-9][0-9]?)")
 CLICK_GONE = "That suggested reply is no longer available. Send the text as a message if you still need it."
 CLICK_USED = "That suggestion was already used. Send the text as a message if you need it again."
+CLICK_PENDING = ("A click on this suggestion is already being handled."
+                 " If it isn't accepted, you can try again.")
 LINK = re.compile(r"<((?:https?://|mailto:|tel:)[^<>|\s]+)(?:\|[^<>]*)?>")
 ENTITIES = {"&amp;": "&", "&lt;": "<", "&gt;": ">"}
 SUBTYPES = ("file_share", "thread_broadcast")
@@ -726,6 +728,10 @@ class Inbox:
                 raise Refused(f"Slack message refused ({reason}).")
             if self.enabled() != enabled:
                 raise Refused("Slack switched off during collection.")
+            if "button" in record:
+                # The session now owns the click, so its offer is spent.
+                with suppress(OSError, Refused):
+                    self.consume_offer(record, enabled, Pairing.load(self.pair_path))
             return self.presented(record)
 
     def presented(self, record):
@@ -1090,14 +1096,14 @@ class Bridge:
             return "offline-unreported"
         return None
 
-    def consumed(self, offer_id):
-        # The offer is spent once one click became a turn the session owns. A
-        # refused click never consumed it, so its buttons stay live.
-        for record in self.inbox.records():
-            button = record.get("button")
-            if button and button[0] == offer_id and record["state"] != "refused":
-                return True
-        return False
+    def pending_note(self, offer_id):
+        # The offer is spent by the click a session collects. One still being
+        # handled holds the others off; a refused click leaves them all live.
+        states = {record["state"] for record in self.inbox.records()
+                  if record.get("button") and record["button"][0] == offer_id}
+        if "read" in states:
+            return CLICK_USED
+        return CLICK_PENDING if "saved" in states else None
 
     def button_message(self, payload):
         # (turn, note): a click the bridge cannot run is explained privately.
@@ -1114,8 +1120,11 @@ class Bridge:
                 or index >= len(offer["suggestions"])
                 or now() - Decimal(posted) > LOCAL_RETENTION):
             return None, CLICK_GONE
-        if offer["used"] is not None or self.consumed(offer_id):
+        if offer["used"] is not None:
             return None, CLICK_USED
+        note = self.pending_note(offer_id)
+        if note:
+            return None, note
         # The click's time controls admission; only the bot's source message
         # exists in Slack as a target for the ordinary reaction lifecycle.
         return {
@@ -1282,7 +1291,6 @@ class Bridge:
             # The separate read command must still recognise the turn as the
             # session's once it is older than the admission window.
             self.inbox.mark(number, "waked")
-            self.consume(record)
         elif self.expired(record):
             self.defer(number)
         elif self.inbox.change(number, "saved", "refused", "unreachable"):

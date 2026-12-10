@@ -1598,21 +1598,37 @@ async def lane_c_closes_the_turn():
     number = turn["n"]
     assert wakes()[new_wakes:] == [["check", "slack-push", f"check: slack-message {number}"]]
     assert api_calls[-1][1]["timestamp"] == thread
-    assert [path.name for path in staging.glob("button-*.json")] == [f"button-{number:024d}.json"], \
-        "the accepted turn spends the offer"
+    assert not list(staging.glob("button-*.json")), "a published wake does not spend the offer"
     await admit(bridge, click("repeat", merge))
     restarted = api["Bridge"](inbox, pairing, inbox.enabled(), slack, dispatch)
     await admit(restarted, click("repeat_after_restart", merge))
-    assert queue.empty()
+    assert queue.empty(), "a click still being handled holds the whole offer"
+    held = sorted(staging.glob("note-*.json"))[-2:]
+    assert all("already being handled" in json.loads(path.read_text())["note_text"]
+               for path in held), held
+
+    # A cold restart refuses a waked turn no session collected. That click was
+    # never run, so the offer is unspent and the same button still works.
+    assert [record["n"] for record in restarted.uncollected()] == [number]
+    restarted.refuse_uncollected()
+    assert inbox.get(number)["refuse_reason"] == "offline-unreported"
+    assert not list(staging.glob("button-*.json"))
+    await admit(restarted, click("again", merge))
+    turn = queue.get_nowait()
+    assert turn["text"] == "merge 66"
+    await restarted.deliver(turn)
+    number = turn["n"]
     waiting_turn = inbox.get(number)
     waiting_turn["slack_ts"] = f"{float(waiting_turn['slack_ts']) - 4 * 60:.6f}"
     inbox.put(waiting_turn)
     assert run(listener, "can-wake", number).returncode == 0
     assert json.loads(run(listener, "read", number).stdout)["text"] == "merge 66"
+    assert [path.name for path in staging.glob("button-*.json")] == [f"button-{number:024d}.json"], \
+        "the collected click spends the offer"
     assert run(listener, "read", number).returncode != 0
     await dispatch("fm-slack.sh", "post", "reply", str(number), body="Reply collected.")
     assert api_posts[-1][0]["thread_ts"] == thread
-    assert reacted(mark) == ["eyes", "white_check_mark"], reacted(mark)
+    assert reacted(mark) == ["eyes", "eyes", "white_check_mark"], reacted(mark)
     assert all(payload["timestamp"] == thread for path, payload in api_calls[mark:]
                if path.startswith("/api/reactions."))
 
@@ -1636,7 +1652,7 @@ async def lane_c_closes_the_turn():
     private = [payload for path, payload in api_calls[spent:] if path == "/api/chat.postEphemeral"]
     assert [payload["user"] for payload in private] == [pairing.owner] * 4, private
     assert sum("no longer available" in payload["text"] for payload in private) == 2
-    assert sum("already used" in payload["text"] for payload in private) == 2
+    assert sum("already being handled" in payload["text"] for payload in private) == 2
     assert not list(staging.glob("note-*.json"))
 
     # The offer is spent for every button on it, not only the one clicked.

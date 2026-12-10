@@ -9,7 +9,7 @@ post reply <n> [--covers <m>[,<k>...]] | post update task:<id>|decision:<id> [--
     and counts an update posted into that thread as answering <n>.
     --suggest-reply TEXT and --confirm-reply TEXT add suggested replies to
     the last part. Use the latter for wording that moves money: it asks the
-    owner to confirm. The first click the session accepts spends the offer.
+    owner to confirm. The first click a session collects spends the offer.
 react <n> eyes|check|warning
     React to the original message, not its parent. A successful reply adds
     check after its last part except for a refused record, for which the

@@ -3338,8 +3338,9 @@ An entry marked `reply queued` already has a reply waiting on a Slack retry, so 
 When suggesting an exact reply, Firstmate can attach it to a reply or task/decision update with `--suggest-reply "merge 66"`.
 Each click submits the suggested text as the paired owner's reply in the same thread, and the collected record carries `"source": "button"` so a click is auditable as one.
 The normal turn and reaction rules apply, with reactions placed on the Slack message that carried the button.
-The first click a session accepts spends the whole offer: its buttons are replaced by `✅ merge 66 — sent by you`, and a later click on it is ignored with a private note.
-A click the bridge refuses, such as when no session is running, leaves the buttons clickable, so the same suggestion can be sent again once a session is ready.
+The first click a session collects spends the whole offer: its buttons are replaced by `✅ merge 66 — sent by you`, and a later click on it is ignored with a private note.
+A click made while an earlier one is still being handled is held off with its own note, and stays available if that earlier click is not accepted.
+A click no session collects, because none is running or because the listener restarted before the turn was read, leaves the buttons clickable, so the same suggestion can be sent again once a session is ready.
 An offer expires after 30 days or when the bridge switches enable generations; a click on an expired or unknown offer gets a private explanation in the DM, while a click from any other identity or channel is dropped without one.
 Use `--confirm-reply` instead for wording that moves money, which asks the owner to confirm before it is sent; merges and review approvals stay one click.
 Pair and enable both install the pinned dependency from `bin/fm-slack-requirements.txt` into the private `state/slack/venv`, change no Python package outside that venv, and refuse if the list is missing.
