@@ -86,6 +86,7 @@
 #   --json           the same projected model as JSON (machine/debug; parity form)
 #   --include-prs    ALSO do live GitHub open-PR discovery + checks
 #   --fields <list>  opt in to dropped surfaces: bodies,paths,actions,endpoints
+#   --full-titles    use full task titles in decisions, in-flight, gates and landed
 #   --all-in-flight  include every in-flight task
 #   --all-decisions  include every open decision and captain hold in the bounded snapshot
 #   --all-secondmates include every aggregated secondmate record
@@ -146,7 +147,7 @@ validate_bound FM_BEARINGS_PR_LIMIT "$FM_BEARINGS_PR_LIMIT"
 
 usage() {
   cat <<'EOF'
-usage: fm-bearings-snapshot.sh [--json] [--include-prs] [--fields <list>]
+usage: fm-bearings-snapshot.sh [--json] [--include-prs] [--fields <list>] [--full-titles]
                                [--all-in-flight] [--all-decisions]
                                [--all-secondmates] [--all-landed]
                                [--all-reports] [--all-queued]
@@ -176,6 +177,8 @@ in_flight.ready and in_flight.merged are the delivery verdicts judged on the
 Decision presentation uses question, the full title and hold reason; title is the
   bare bounded task title, while summary remains a bounded overview and neither
   substitutes for the question/options.
+--full-titles lifts the title character limit for decisions, in-flight work,
+  gates and landed work. Older secondmate ledgers supply their recorded labels.
 landed merges this home's Done with registered secondmate homes' Done, bounded by
   a per-home cap (FM_BEARINGS_LANDED_PER_HOME) and an overall cap (FM_BEARINGS_LANDED),
   with omitted[] disclosure. Default selection is balanced across deterministic home
@@ -196,6 +199,7 @@ EOF
 
 FORMAT=toon
 INCLUDE_PRS=0
+FULL_TITLES=0
 ALL_REPORTS=0
 ALL_QUEUED=0
 ALL_IN_FLIGHT=0
@@ -210,6 +214,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --json) FORMAT=json ;;
     --include-prs) INCLUDE_PRS=1 ;;
+    --full-titles) FULL_TITLES=1 ;;
     --all-reports) ALL_REPORTS=1 ;;
     --all-queued) ALL_QUEUED=1 ;;
     --all-in-flight) ALL_IN_FLIGHT=1 ;;
@@ -391,6 +396,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   --argjson recorded_prs_n "$FM_BEARINGS_RECORDED_PRS" \
   --argjson unhealthy_n "$FM_BEARINGS_UNHEALTHY" \
   --argjson include_prs "$INCLUDE_PRS" \
+  --argjson full_titles "$FULL_TITLES" \
   --argjson all_in_flight "$ALL_IN_FLIGHT" \
   --argjson all_decisions "$ALL_DECISIONS" \
   --argjson all_secondmates "$ALL_SECONDMATES" \
@@ -407,6 +413,9 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   --argjson candidate_prs "$CANDIDATE_PRS" "$FM_LANDED_JQ_DEFS"'
   def trunc($n): if . == null then null else
     (tostring | gsub("\\s+"; " ") | if (length > $n) then (.[:$n] + "…") else . end) end;
+  def durable_title(fallback):
+    if $full_titles == 1 then (.full_title // fallback) else fallback end;
+  def limit_title($n): if $full_titles == 1 then . else trunc($n) end;
   def fit($n):
     tostring | gsub("\\s+"; " ")
     | if $n <= 0 then ""
@@ -467,7 +476,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
         end
       end;
   def as_gate($owner):
-    {id, title:(.title | trunc(60)),
+    {id, title:(durable_title(.title) | limit_title(60)),
      blocked_by:((.unresolved_blocker_ids // []) | if length > 0 then join(",") else "-" end | trunc(120)),
      reason:(hold_gate_reason | trunc(40)), owner:$owner,
      filed:((.since // null) | trunc(40))};
@@ -558,7 +567,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
         state: .current_state.state,
         repo:(.backlog.repo // .project // null),
         name:((.backlog.title // "") as $name
-              | (if ($name | test("[^[:space:]]")) then $name else .id end) | trunc(70)),
+              | (if ($name | test("[^[:space:]]")) then $name else .id end) | limit_title(70)),
         doing: ($note | trunc(90)),
         ready: ($note | reports_ready),
         merged: ($note | reports_merged)
@@ -569,22 +578,22 @@ MODEL=$(printf '%s' "$SNAP" | jq \
             kind:(.kind // "secondmate"),
             state:(.state // "working"),
             repo:(.repo // null),
-            name:((.name // "") as $name
+            name:((durable_title(.name) // "") as $name
                   | (if (($name | type) == "string" and ($name | test("[^[:space:]]")))
-                     then $name else ($m.id + "/" + .id) end) | trunc(70)),
+                     then $name else ($m.id + "/" + .id) end) | limit_title(70)),
             doing:((.doing // .state) | trunc(90))} ]) as $in_flight_all
   | ([ .backlog.records[]
          | . as $record
          | select(.structured and .hold_bucket != null)
          | select(($all_decisions == 1) or live_captain_call)
-         | {id,key:.id,verb:"captain-hold",title:(.title | trunc(70)),
+         | {id,key:.id,verb:"captain-hold",title:(.title | limit_title(70)),
             summary:hold_summary(.title; .hold_reason),
             question:(.title + ": " + .hold_reason),owner:"(main)"} ]
      + [ (.secondmate_current.records // [])[] as $m
          | ([ $m.decisions_open[]?
               | select(.source == "backlog" and .verb == "captain-hold")
               | select(($all_decisions == 1) or live_captain_call)
-              | {id:($m.id + "/" + .id),key,verb,title:((.summary // .id) | trunc(70)),
+              | {id:($m.id + "/" + .id),key,verb,title:(durable_title(.summary // .id) | limit_title(70)),
                  summary:hold_summary((.summary // .id);
                                       (.reason // "captain decision pending")),
                  question:(.question // ((.summary // .id) + ": " + (.reason // "captain decision pending"))),owner:$m.id} ]
@@ -595,7 +604,8 @@ MODEL=$(printf '%s' "$SNAP" | jq \
                             | select(.source == "backlog" and .verb == "captain-hold")
                             | .id]
                          | index($id) | not)
-                | {id:($m.id + "/" + .id),key:.id,verb:"captain-hold",title:((.title // .id) | trunc(70)),
+                | {id:($m.id + "/" + .id),key:.id,verb:"captain-hold",
+                   title:(durable_title(.title // .id) | limit_title(70)),
                    summary:hold_summary((.title // .id);
                                         (.hold_reason // "captain decision pending")),
                    question:(.question // ((.title // .id) + ": " + (.hold_reason // "captain decision pending"))),owner:$m.id} ])[] ]) as $decisions_all
@@ -733,7 +743,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
         | select(.reconcile_inventory != null)
         | {id, spawn_gen:(.spawn_gen // null), host:(.host // null), kind:(.reconcile_inventory.kind // null), ids:((.reconcile_inventory.ids // []) | map(select(type == "string")) | sort)} ],
       decisions_open: (if $all_decisions == 1 then $decisions_all else $decisions_all[:$decisions_n] end),
-      landed: ($done | map({id, what:(.title | trunc(70)),
+      landed: ($done | map({id, what:(durable_title(.title) | limit_title(70)),
                             artifact:(landed_artifact // "-"),owner:.home_id})),
       gates: ($return_catchup_gate + $gates_shown),
       reports: (if $all_reports == 1 then $reports_all else $reports_all[:$reports_n] end),
