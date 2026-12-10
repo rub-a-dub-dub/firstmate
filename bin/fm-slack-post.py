@@ -526,8 +526,12 @@ class Slack:
         # Compare file identities without reading skills on each drain. This
         # includes changes installed while the Slack listener stays running.
         for path in command_files:
-            stat = path.stat()
-            events.append([path.parent.name, stat.st_ino, stat.st_mtime_ns, stat.st_size])
+            try:
+                stat = path.lstat()
+            except FileNotFoundError:
+                events.append(None)
+            else:
+                events.append([path.parent.name, stat.st_ino, stat.st_mtime_ns, stat.st_size])
         return events
 
     @staticmethod
