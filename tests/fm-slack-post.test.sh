@@ -369,6 +369,29 @@ class PostingTest(unittest.TestCase):
                          ["Context is at 90%. Good time to !stow."])
         self.assertEqual(json.loads((self.state / "claude-context.json").read_text()),
                          {"session_id": "session-a", "fired": [90], "pending": {}})
+        in_flight = self.context_epoch()
+        self.command("context-reset", str(self.home), body=json.dumps({
+            "session_id": "session-b", "hook_event_name": "PostCompact",
+        }))
+        self.sample_context(99, epoch=in_flight)
+        self.command("drain")
+        self.assertEqual(len(self.posts()), 2)
+
+    def test_context_compaction_fences_a_sample_older_than_the_first_record(self):
+        self.enable()
+        in_flight = self.context_epoch()
+        self.command("context-reset", str(self.home), body=json.dumps({
+            "session_id": "session-a", "hook_event_name": "PostCompact",
+        }))
+        self.assertFalse((self.state / "claude-context.json").exists())
+        self.sample_context(99, epoch=in_flight)
+        self.command("drain")
+        self.assertEqual(self.posts(), [])
+        self.assertFalse((self.state / "claude-context.json").exists())
+        self.sample_context(99)
+        self.command("drain")
+        self.assertEqual([p["text"] for p in self.posts()],
+                         ["Context is at 99%. Good time to !stow."])
 
     def test_context_config_disable_and_retry_use_the_existing_outbox(self):
         self.sample_context(99)

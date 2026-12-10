@@ -538,7 +538,7 @@ class Slack:
         if not isinstance(session, str) or not session or len(session) > 128:
             return
         if reset:
-            if sample.get("hook_event_name") != "PostCompact" or not self.context.is_file():
+            if sample.get("hook_event_name") != "PostCompact":
                 return
         else:
             percent = (sample.get("context_window") or {}).get("used_percentage")
@@ -550,9 +550,9 @@ class Slack:
             record = self.context_record()
             same_session = record.get("session_id") == session
             if reset:
+                replace_json(self.epoch, time.time_ns())
                 if same_session:
                     replace_json(self.context, {"session_id": session, "fired": [], "pending": {}})
-                    replace_json(self.epoch, time.time_ns())
                 return
             if self.context_epoch() != epoch:
                 return
