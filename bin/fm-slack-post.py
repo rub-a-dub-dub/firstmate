@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Firstmate's outbound Slack helper, dispatched by bin/fm-slack.sh.
 
-post reply <n> [--covers <m>[,<k>...]] | post update task:<id>|decision:<id> [--from <n>]
+post reply <n> [--covers <m>[,<k>...]] [--notice] | post update task:<id>|decision:<id> [--from <n>]
     Read Markdown on stdin and persist a job before contacting the paired DM.
     Replies stay in the saved message's parent thread. A task or decision
     starts a thread if unbound and remembers its root. --from <n> binds an
@@ -10,23 +10,35 @@ post reply <n> [--covers <m>[,<k>...]] | post update task:<id>|decision:<id> [--
     --suggest-reply TEXT and --confirm-reply TEXT add suggested replies to
     the last part. Use the latter for wording that moves money: it asks the
     owner to confirm. The first click a session collects spends the offer.
-react <n> eyes|check|warning
+    --notice leaves reactions to the listener for an unhandled message.
+react <n> eyes|check|warning [--retained]
     React to the original message, not its parent. A successful reply adds
-    check after its last part except for a refused record, for which the
-    listener requests warning. A confirmed check clears the bot's eyes
-    reaction on a best-effort basis. A standalone check answers the message
-    only if it was already collected when the check was requested.
+    check after its last part unless --notice leaves reactions to the
+    listener, which requests warning for a refused record. A confirmed check
+    clears the bot's eyes and warning on a best-effort basis. A standalone
+    check answers the message only if it was already collected when the check
+    was requested. --retained is for check only, to repair an answered message
+    from a prior enable of the same pairing without collecting or replying to
+    it.
 slash-root <generation> <dm>
     Private listener entry point. Post a literal slash invocation, or the
     listener's notice about one whose receipt it lost, from stdin to the
     paired DM, and print its confirmed root timestamp. Do not retry an
     unconfirmed post: the listener requires a receipt to admit the turn.
+ask open|close <hold|review|decision|credential|blocker>:<occurrence>
+    Private Firstmate ask record. Open reads owner-facing Markdown on stdin
+    and schedules one top-level DM per occurrence. Open accepts --on-or-after
+    YYYY-MM-DD in the home's timezone for a dated hold. Close cancels a pending
+    ask or marks the sent ask answered without sending another DM. A closed
+    occurrence cannot reopen. Both operations are quiet while switched off.
 mirror on|off
     Copy subsequent completed terminal turns from the host dialog mirror.
 drain
     Private listener entry point. Retry pending jobs and sample completed
     terminal turns without holding up Socket Mode intake. If a Bearings
     check is due, start a bounded one-shot in parallel with posting.
+sweep-asks
+    Private listener/switch entry point. Remove local ask records after 30 days.
 bearings
     Private drain entry point. Coalesce status changes, including a change to
     the bundled skill files, with a five-minute floor and check periodically
@@ -70,6 +82,7 @@ FM_SLACK_TEST_BEARINGS_SNAPSHOT and skill files in FM_SLACK_TEST_SKILLS.
 
 import argparse
 from contextlib import suppress
+from datetime import date, datetime, time as wall_time
 import fcntl
 from hashlib import sha256
 from html import escape
@@ -95,6 +108,8 @@ from fm_slack_format import render
 
 
 TIMESTAMP = re.compile(r"[0-9]+\.[0-9]+")
+ASK_KEY = re.compile(r"(?:hold|review|decision|credential|blocker):[A-Za-z0-9][A-Za-z0-9._:/-]{0,239}")
+ASK_RETENTION = 30 * 24 * 60 * 60
 PAIRING_FIELDS = {
     "SLACK_WORKSPACE_ID": r"T[A-Z0-9]+",
     "SLACK_APP_ID": r"A[A-Z0-9]+",
@@ -165,7 +180,7 @@ def retry_delay(headers):
 
 def replace_json(path, value):
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
-                                     delete=False) as stream:
+                                     prefix=f".{path.name}.", delete=False) as stream:
         temp = Path(stream.name)
         try:
             json.dump(value, stream, ensure_ascii=False)
@@ -212,6 +227,7 @@ class Slack:
         self.config = home / "config"
         self.pending = self.state / "pending-posts"
         self.offers = self.state / "suggested-replies"
+        self.asks = self.state / "asks"
         self.threads = self.state / "threads.json"
         self.mirror = self.state / "mirror"
         self.bearings_record = self.state / "bearings.json"
@@ -243,13 +259,15 @@ class Slack:
             raise Refusal("Slack pairing is incomplete")
         return fields
 
-    def message(self, n, generation, pairing):
+    def message(self, n, generation, pairing, *, retained=False):
         record = read_json(self.state / "inbox" / f"{n}.json")
-        if (record.get("n") != n or record.get("generation") != generation
+        if (record.get("n") != n or (not retained and record.get("generation") != generation)
                 or record.get("channel") != pairing["SLACK_DM_CHANNEL_ID"]
                 or record.get("user") != pairing["SLACK_OWNER_USER_ID"]
                 or record.get("state") not in {"saved", "read", "refused"}):
             raise Refusal("saved message does not match the active Slack pairing")
+        if retained and record["state"] == "saved":
+            raise Refusal("Slack repair requires a read or refused message")
         ts = record.get("reaction_ts", record.get("slack_ts")) or ""
         parent = record.get("thread_ts") or ts
         if not isinstance(ts, str) or not isinstance(parent, str):
@@ -293,13 +311,13 @@ class Slack:
             if args.suggestions:
                 job.update(offer_id=uuid4().hex, pairing=pairing, suggestions=args.suggestions)
         if args.message is not None:
-            state, ts, parent = self.message(args.message, job["generation"], pairing)
+            state, ts, parent = self.message(args.message, job["generation"], pairing, retained=args.retained)
             job["thread_ts"] = parent
             job["reaction_ts"] = ts
             if args.command == "react":
                 job["reaction"] = args.reaction
                 job["checked_after_read"] = args.reaction == "check" and state == "read"
-            elif state != "refused":
+            elif not args.notice:
                 job["reaction"] = "check"
             if args.covers:
                 timestamps = {ts: None}
@@ -429,7 +447,7 @@ class Slack:
             return
         parent = job["thread_ts"]
         target = job["target"]
-        standalone = job.get("mirror") or job.get("standalone")
+        standalone = job.get("mirror") or job.get("standalone") or job.get("ask")
         if not parent and not standalone:
             parent = read_json(self.threads, {}).get(target)
         if parent is not None and (not isinstance(parent, str) or not TIMESTAMP.fullmatch(parent)):
@@ -453,7 +471,10 @@ class Slack:
             replace_json(path, job)
         reaction = job["reaction"]
         if not reaction:
-            path.unlink()
+            if job.get("ask"):
+                self.finish_ask(path, job, "sent")
+            else:
+                path.unlink()
             return
         timestamps = [job["reaction_ts"], *job.get("covered_ts", [])]
         reacted = job.get("reacted", 0)
@@ -461,7 +482,7 @@ class Slack:
             payload = {"channel": job["channel"], "timestamp": timestamp, "name": REACTIONS[reaction]}
             self.attempt("reaction", payload, job, parent)
             if reaction == "check":
-                self.cancel_queued_eyes(job, timestamp)
+                self.cancel_pending_reactions(job, timestamp)
             if index == len(timestamps):
                 path.unlink()
             else:
@@ -470,8 +491,9 @@ class Slack:
                 replace_json(path, job)
             if reaction == "check":
                 # Advance the job before best-effort cleanup so only unconfirmed checks are retried.
-                with suppress(DeliveryError, Refusal, OSError, ValueError):
-                    self.api("reactions.remove", {**payload, "name": REACTIONS["eyes"]}, job)
+                for stale in ("eyes", "warning"):
+                    with suppress(DeliveryError, Refusal, OSError, ValueError):
+                        self.api("reactions.remove", {**payload, "name": REACTIONS[stale]}, job)
 
     def post_offer(self, payload, job, parent):
         self.offers.mkdir(exist_ok=True)
@@ -529,16 +551,77 @@ class Slack:
         self.record({**log, "ts": answer.get("message_ts", "")})
         path.unlink()
 
-    def cancel_queued_eyes(self, job, timestamp):
-        # Drop deferred adds so they cannot restore eyes after the check.
+    def cancel_pending_reactions(self, job, timestamp):
+        # Drop deferred adds so they cannot restore stale state after check.
         for queued in self.pending.glob("*.json"):
             with suppress(OSError, ValueError):
                 waiting = read_json(queued, {})
-                if (isinstance(waiting, dict) and waiting.get("reaction") == "eyes"
+                if (isinstance(waiting, dict) and waiting.get("reaction") in {"eyes", "warning"}
                         and waiting.get("channel") == job["channel"]
                         and waiting.get("generation") == job["generation"]
                         and waiting.get("reaction_ts") == timestamp):
                     queued.unlink(missing_ok=True)
+
+    def ask(self, args):
+        generation = self.generation()
+        pairing = self.pairing()
+        digest = sha256(f"{pairing['SLACK_DM_CHANNEL_ID']}:{args.key}".encode()).hexdigest()
+        if self.asks.is_symlink():
+            raise Refusal("Slack ask directory is redirected")
+        self.asks.mkdir(exist_ok=True)
+        path = self.asks / f"{digest}.json"
+        if path.is_symlink():
+            raise Refusal("Slack ask record is redirected")
+        prior = read_json(path, {})
+        if args.action == "close":
+            if not prior:
+                prior = {"ask": args.key, "generation": generation, "channel": pairing["SLACK_DM_CHANNEL_ID"],
+                         "expires": time.time() + ASK_RETENTION, "thread_ts": None}
+            if prior.get("state") != "closed":
+                self.finish_ask(path, prior, "closed")
+            return
+        if (prior and prior["expires"] > time.time()
+                and (prior["thread_ts"] or prior["state"] == "closed"
+                     or (prior["generation"] == generation and not args.on_or_after))):
+            return
+        text = sys.stdin.read(4001)
+        parts = render(text.strip())
+        if len(text) > 4000 or len(parts) != 1:
+            raise Refusal("Slack ask requires owner-facing text that fits one message")
+        due = (datetime.combine(date.fromisoformat(args.on_or_after), wall_time()).timestamp()
+               if args.on_or_after else 0)
+        replace_json(path, {
+            "ask": args.key, "target": f"ask:{digest}", "state": "pending",
+            "generation": generation, "channel": pairing["SLACK_DM_CHANNEL_ID"],
+            "expires": max(due, time.time()) + ASK_RETENTION, "on_or_after": due,
+            "not_before": prior.get("not_before", 0) if prior else 0, "thread_ts": None, "parts": parts,
+            "sent": 0, "reaction": None,
+        })
+
+    @staticmethod
+    def finish_ask(path, job, state):
+        receipt = {key: job[key] for key in ("ask", "generation", "channel", "expires", "thread_ts")}
+        replace_json(path, {**receipt, "state": state})
+
+    def sweep_asks(self):
+        if self.asks.is_symlink():
+            raise Refusal("Slack ask directory is redirected")
+        now = time.time()
+        for path in self.asks.iterdir():
+            if path.is_symlink() or not path.is_file():
+                continue
+            if re.fullmatch(r"\.[0-9a-f]{64}\.json\.[0-9a-z_]+", path.name):
+                if path.stat().st_mtime + ASK_RETENTION <= now:
+                    path.unlink(missing_ok=True)
+                continue
+            if not re.fullmatch(r"[0-9a-f]{64}\.json", path.name):
+                continue
+            try:
+                expires = read_json(path, {}).get("expires", 0)
+            except (AttributeError, ValueError):
+                expires = path.stat().st_mtime + ASK_RETENTION
+            if expires <= now:
+                path.unlink(missing_ok=True)
 
     def mirror_entries(self):
         # The host atomically replaces this file. Consume one snapshot and keep
@@ -620,7 +703,10 @@ class Slack:
         if reason in TERMINAL_ERRORS or job.get("attempts", 0) >= RETRY_LIMIT:
             self.record({"kind": "failed", "target": job["target"], "terminal": True,
                          "time": int(time.time()), "error": reason})
-            path.unlink(missing_ok=True)
+            if job.get("ask"):
+                self.finish_ask(path, job, "failed")
+            else:
+                path.unlink(missing_ok=True)
             error.queued = False
             return False
         job["not_before"] = time.time() + (error.retry_after or RETRY_FLOOR)
@@ -635,17 +721,28 @@ class Slack:
             self.sample_mirror(pairing, generation)
         except Refusal as error:
             failed = error
+        except (OSError, ValueError, KeyError, AttributeError, TypeError):
+            failed = Refusal("Slack transcript mirror state is invalid")
         self.queue_context(pairing, generation)
-        for path in sorted(self.pending.glob("*.json")):
+        paths = []
+        if not self.asks.is_symlink():
+            paths = sorted(path for path in self.asks.glob("*.json") if not path.is_symlink())
+        paths += sorted(self.pending.glob("*.json"))
+        for path in paths:
             job = read_json(path, {})
             if not job:
+                continue
+            if job.get("ask") and (job["state"] != "pending" or job["expires"] <= time.time()):
                 continue
             if (job["generation"] != generation or job["channel"] != pairing["SLACK_DM_CHANNEL_ID"]
                     or ("pairing" in job and job["pairing"] != pairing)
                     or (job.get("mirror") and job["mirror"] != read_json(self.mirror, {}).get("id"))):
-                path.unlink()
+                if job.get("ask"):
+                    self.finish_ask(path, job, "closed")
+                else:
+                    path.unlink()
                 continue
-            if job.get("not_before", 0) > time.time():
+            if max(job.get("not_before", 0), job.get("on_or_after", 0)) > time.time():
                 continue
             try:
                 self.deliver(path, job)
@@ -1010,12 +1107,13 @@ class SuggestReply(argparse.Action):
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    parser.set_defaults(message=None, origin=None, covers=[])
+    parser.set_defaults(message=None, origin=None, covers=[], notice=False, retained=False)
     commands = parser.add_subparsers(dest="command", required=True)
     post = commands.add_parser("post").add_subparsers(dest="kind", required=True)
     reply = post.add_parser("reply")
     reply.add_argument("message", type=message_number)
     reply.add_argument("--covers", type=message_numbers, metavar="M[,K...]")
+    reply.add_argument("--notice", action="store_true")
     update = post.add_parser("update")
     update.add_argument("target")
     update.add_argument("--from", dest="origin", type=message_number)
@@ -1026,10 +1124,16 @@ def parse_args():
     react = commands.add_parser("react")
     react.add_argument("message", type=message_number)
     react.add_argument("reaction", choices=REACTIONS)
+    react.add_argument("--retained", action="store_true")
     slash_root = commands.add_parser("slash-root")
     slash_root.add_argument("generation", type=message_number)
     slash_root.add_argument("dm")
     commands.add_parser("mirror").add_argument("mode", choices=("on", "off"))
+    ask = commands.add_parser("ask")
+    ask.add_argument("action", choices=("open", "close"))
+    ask.add_argument("key")
+    ask.add_argument("--on-or-after", metavar="YYYY-MM-DD")
+    commands.add_parser("sweep-asks")
     commands.add_parser("drain")
     commands.add_parser("bearings")
     commands.add_parser("status")
@@ -1041,9 +1145,13 @@ def parse_args():
     args = parser.parse_args()
     if args.message is not None:
         args.target = f"msg:{args.message}"
+        if args.retained and args.reaction != "check":
+            parser.error("--retained is only available for a check reaction")
     elif args.command == "post":
         if not re.fullmatch(r"(task|decision):[A-Za-z0-9][A-Za-z0-9._:/-]*", args.target):
             parser.error("expected task:<id> or decision:<id>")
+    elif args.command == "ask" and not ASK_KEY.fullmatch(args.key):
+        parser.error("expected hold|review|decision|credential|blocker:<occurrence>")
     return args
 
 
@@ -1080,10 +1188,13 @@ def main():
         if args.command == "status":
             bridge.status()
             return 0
+        if args.command == "sweep-asks" and not bridge.asks.is_dir():
+            return 0
         if not bridge.enabled():
-            if args.command in {"drain", "bearings"}:
+            if args.command in {"drain", "bearings", "ask"}:
                 return 0
-            raise Refusal("Slack bridge is off")
+            if args.command != "sweep-asks":
+                raise Refusal("Slack bridge is off")
         if args.command == "bearings":
             bridge.refresh_bearings()
             return 0
@@ -1095,10 +1206,16 @@ def main():
         bridge.pending.mkdir(parents=True, exist_ok=True)
         with (bridge.state / "posting.lock").open("a", encoding="utf-8") as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-            if not bridge.enabled():
+            if args.command == "sweep-asks":
+                bridge.sweep_asks()
+            elif not bridge.enabled():
+                if args.command == "ask":
+                    return 0
                 raise Refusal("Slack bridge is off")
-            if args.command == "drain":
+            elif args.command == "drain":
                 bridge.drain()
+            elif args.command == "ask":
+                bridge.ask(args)
             elif args.command == "mirror":
                 bridge.toggle(args.mode)
             else:

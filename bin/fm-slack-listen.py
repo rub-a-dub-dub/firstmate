@@ -58,6 +58,7 @@ RETENTION_SWEEP_INTERVAL = 60 * 60
 HEARTBEAT = 10
 MISSED_BEATS = 3
 POLL = 2
+MAX_WAKE_BACKOFF = 30
 MAX_ATTACHMENTS = 10
 IMAGE_DOWNLOADS = 2
 MAX_IMAGE_BYTES = 20_000_000
@@ -442,14 +443,32 @@ class Inbox:
             bound = read_json(self.binding, {})
         except ValueError:
             bound = None
-        return bound if isinstance(bound, dict) else {}
+        bound = bound if isinstance(bound, dict) else {}
+        enabled = self.enabled()
+        if not enabled:
+            return bound
+        asks = self.root / "asks"
+        if asks.is_symlink():
+            return bound
+        for path in asks.glob("*.json"):
+            if path.is_symlink():
+                continue
+            with suppress(OSError, ValueError, TypeError):
+                ask = read_json(path, {})
+                if (isinstance(ask, dict) and ask.get("generation") == enabled[0]
+                        and ask.get("expires", 0) > time.time() and isinstance(ask.get("ask"), str)
+                        and isinstance(ask.get("thread_ts"), str)):
+                    bound[f"ask:{ask['ask']}"] = ask["thread_ts"]
+        return bound
 
     def records(self):
         # A sweep can retire a record between the lazy scan and this read.
+        # An unreadable record must not hold up other admitted turns.
         for number in self.numbers():
-            record = self.get(number)
-            if record is not None:
-                yield record
+            with suppress(OSError, ValueError):
+                record = self.get(number)
+                if isinstance(record, dict) and record.get("n") == number:
+                    yield record
 
     def expire(self, cutoff):
         # A saved record can only ever be collected by the generation that
@@ -498,16 +517,20 @@ class Inbox:
                 notices = record.get("attachment_notices", []) if isinstance(record, dict) else None
                 # A record the sweep cannot read can never be collected either,
                 # so it expires on age alone and holds no image back.
+                queued_expired = False
                 if (isinstance(record, dict) and record.get("n") == int(number)
                         and isinstance(notices, list)):
                     dead = record.get("generation") != live
-                    handled = dead or record.get("state") in ("read", "refused")
+                    saved_at = record.get("saved_at")
+                    queued_expired = ("wake_due" in record and record.get("state") == "saved"
+                                      and isinstance(saved_at, (int, float)) and saved_at < cutoff)
+                    handled = dead or queued_expired or record.get("state") in ("read", "refused")
                     owed = not dead and entry_stat(marks, f"{number}.unreported") is not None
                 else:
                     notices, handled, owed = (), True, False
                 if metadata is None or not stat.S_ISREG(metadata.st_mode):
                     continue
-                if metadata.st_mtime < cutoff and handled and not owed:
+                if handled and not owed and (metadata.st_mtime < cutoff or queued_expired):
                     os.unlink(entry.name, dir_fd=messages)
                     for name in (f"{number}.waked", f"{number}.unreported"):
                         mark = entry_stat(marks, name)
@@ -587,7 +610,7 @@ class Inbox:
         self.stage(f"note-{time.time_ns():024d}.json", enable, pairing,
                    {"note_text": text, "target": "note", "user": pairing.owner})
 
-    def save(self, message, enable, reason, *, button_pairing=None):
+    def save(self, message, enable, reason, *, button_pairing=None, queued=False):
         # One listener owns admission; the directory lock serializes saves and
         # collect/refusal across processes. A reserved number may be skipped.
         with self.locked():
@@ -604,7 +627,7 @@ class Inbox:
             number = max(int(next_id), max(self.numbers(), default=0) + 1)
             atomic_write(self.sequence, str(number + 1) + "\n")
             matches = [key.split(":", 1) for key, thread in self.bindings().items()
-                       if key.startswith(("task:", "decision:")) and thread == message["thread_ts"]]
+                       if key.startswith(("task:", "decision:", "ask:")) and thread == message["thread_ts"]]
             kind, bound_id = matches[0] if len(matches) == 1 else (None, None)
             record = {
                 **message,
@@ -616,13 +639,16 @@ class Inbox:
                 "bound_kind": kind,
                 "bound_id": bound_id,
             }
+            if queued and not reason:
+                record["wake_due"] = 0
             self.put(record)
             if reason == "offline-unreported":
                 self.mark(number, "unreported")
             return record
 
     def get(self, number):
-        return read_json(self.messages / f"{number}.json")
+        path = self.messages / f"{number}.json"
+        return None if path.is_symlink() else read_json(path)
 
     def update_attachments(self, number, enable, notices):
         with self.locked():
@@ -634,11 +660,25 @@ class Inbox:
     def change(self, number, expected, state, reason=None):
         with self.locked():
             record = self.get(number)
-            if record["state"] != expected:
+            if not record or record["state"] != expected:
                 return False
             record.update(state=state, refuse_reason=reason)
             self.put(record)
             return True
+
+    @staticmethod
+    def delivery_expired(record):
+        return "wake_due" in record and time.time() - record["saved_at"] >= LOCAL_RETENTION
+
+    def retry(self, number, enable):
+        with self.locked():
+            record = self.get(number)
+            if not record or record["state"] != "saved" or self.enabled() != enable:
+                return None
+            delay = min(record.get("wake_backoff", 1) * 2, MAX_WAKE_BACKOFF)
+            record.update(wake_backoff=delay, wake_due=time.time() + delay)
+            self.put(record)
+            return record
 
     def uncollectable(self, record, enabled):
         sent = Decimal(record["slack_ts"])
@@ -648,7 +688,10 @@ class Inbox:
         if age < -SKEW:
             return "expired"
         # A waked turn is already the session's to answer at its next pause.
-        if age > MAX_AGE and not self.marked(record["n"], "waked"):
+        if "wake_due" in record:
+            if self.delivery_expired(record):
+                return "expired"
+        elif age > MAX_AGE and not self.marked(record["n"], "waked"):
             return "expired"
         return None
 
@@ -723,6 +766,8 @@ class Inbox:
             record = self.get(number)
             if not record or record["state"] != "saved":
                 raise Refused("Slack message is unavailable or was already read.")
+            if self.delivery_expired(record):
+                raise Refused("Slack message refused (expired).")
             reason = self.uncollectable(record, enabled)
             if self.enabled() != enabled:
                 raise Refused("Slack switched off during collection.")
@@ -996,12 +1041,11 @@ class Bridge:
                 # than left to keep expired DMs silently.
                 try:
                     self.inbox.expire(time.time() - LOCAL_RETENTION)
+                    swept = await self.call("fm-slack-post.py", "sweep-asks") is not None
                 except BlockingIOError:
                     continue
-                except (OSError, Refused):
+                except (OSError, Refused, asyncio.TimeoutError):
                     swept = False
-                else:
-                    swept = True
                 next_sweep = tick + RETENTION_SWEEP_INTERVAL
                 if swept != self.swept:
                     self.swept = swept
@@ -1022,7 +1066,7 @@ class Bridge:
             message["attachment_images"] = bool(downloads)
         if files and reason == "offline-unreported":
             message["attachment_notices"] = [attachment_notice("message missed")]
-        record = self.inbox.save(message, self.enable, reason,
+        record = self.inbox.save(message, self.enable, reason, queued=True,
                                  button_pairing=self.pairing if "button" in message else None)
         if record:
             self.remember(record)
@@ -1077,9 +1121,9 @@ class Bridge:
                     return "no-session"
                 if ready["lock"]["state"] == "held" and ready.get("can_receive") is True:
                     return "ready"
-        except (KeyError, OSError, ValueError, asyncio.TimeoutError):
+        except (AttributeError, KeyError, OSError, TypeError, ValueError, asyncio.TimeoutError):
             pass
-        return "unreachable"
+        return "busy"
 
     def observe(self):
         # Wall time this process never watched pass is a sleep rather than a
@@ -1248,7 +1292,7 @@ class Bridge:
             if unconfirmed:
                 await self.report_unconfirmed(invocation)
         if record:
-            await self.deliver(record)
+            return await self.deliver(record)
 
     async def report_unconfirmed(self, invocation):
         text = invocation.text[:240].replace("\n", " ")
@@ -1257,8 +1301,13 @@ class Bridge:
         await self.effects("slash-root", str(self.enable[0]), self.pairing.dm,
                            body=f"I could not confirm the post for /fm {text}, so nothing ran. " + retry)
 
-    def expired(self, record):
-        return now() - Decimal(record["slack_ts"]) > MAX_AGE
+    def expire_delivery(self, record):
+        if "wake_due" in record:
+            return self.inbox.delivery_expired(record)
+        if now() - Decimal(record["slack_ts"]) > MAX_AGE:
+            self.defer(record["n"])
+            return True
+        return False
 
     async def deliver(self, record):
         if not self.enabled():
@@ -1267,14 +1316,15 @@ class Bridge:
         if record["state"] != "saved":
             await self.effects("react", number, "warning")
             return
-        if self.expired(record):
-            self.defer(number)
+        record = self.inbox.get(number)
+        if not record or record["state"] != "saved" or self.inbox.marked(number, "waked"):
+            return
+        if self.expire_delivery(record):
             return
         ready = await self.readiness()
         if not self.enabled():
             return
-        if self.expired(record):
-            self.defer(number)
+        if self.expire_delivery(record):
             return
         local = record["text"].strip()
         if not record.get("attachment_images") and local in ("!help", "!status", "!mirror on", "!mirror off"):
@@ -1284,11 +1334,16 @@ class Bridge:
             await self.effects("react", number, "eyes")
             await self.effects("post", "reply", number, body=await self.local_reply(local, ready))
             return
-        if ready != "ready":
+        if ready == "no-session":
             if self.inbox.change(number, "saved", "refused", ready):
-                await self.unavailable(number, ready)
+                await self.effects("post", "reply", number, "--notice",
+                                   body="No Firstmate session is running. Start Firstmate and send this again.")
+                await self.effects("react", number, "warning")
             return
-        await self.effects("react", number, "eyes")
+        if not record.get("wake_backoff"):
+            await self.effects("react", number, "eyes")
+        if ready != "ready":
+            return self.inbox.retry(number, self.enable)
         try:
             wake = await self.call("fm-procevent-slack.sh", "wake", number)
         except (OSError, asyncio.TimeoutError):
@@ -1297,17 +1352,8 @@ class Bridge:
             # The separate read command must still recognise the turn as the
             # session's once it is older than the admission window.
             self.inbox.mark(number, "waked")
-        elif self.expired(record):
-            self.defer(number)
-        elif self.inbox.change(number, "saved", "refused", "unreachable"):
-            await self.unavailable(number, "unreachable")
-
-    async def unavailable(self, number, reason):
-        text = ("No Firstmate session is running. Start Firstmate and send this again."
-                if reason == "no-session" else
-                "The Firstmate session is unreachable. Send this again when Firstmate is ready.")
-        await self.effects("post", "reply", number, body=text)
-        await self.effects("react", number, "warning")
+        elif not self.expire_delivery(record):
+            return self.inbox.retry(number, self.enable)
 
     async def local_reply(self, text, ready):
         if text == "!help":
@@ -1317,7 +1363,7 @@ class Bridge:
         if text == "!status":
             pending = sum(record["state"] == "saved" and not self.inbox.uncollectable(record, self.enable)
                           for record in self.inbox.records())
-            session = {"ready": "running", "no-session": "not running", "unreachable": "unreachable"}[ready]
+            session = {"ready": "running", "no-session": "not running", "busy": "busy or starting"}[ready]
             mirror = "on" if (self.inbox.root / "mirror").exists() else "off"
             return f"Firstmate session: {session}. Pending Slack messages: {pending}. Mirror: {mirror}."
         mode = text.split()[-1]
@@ -1330,10 +1376,6 @@ class Bridge:
                        if record["generation"] == self.enable[0] and record["state"] == "saved"),
                       key=lambda record: (Decimal(record["slack_ts"]), record["n"]))
 
-    def refuse_uncollected(self):
-        for record in self.uncollected():
-            self.defer(record["n"])
-
     def known_roots(self):
         # A thread is worth a reply query while the catch-up window can still
         # reach it: its newest local record, or its own root for a bare binding.
@@ -1343,7 +1385,7 @@ class Bridge:
             if record["generation"] == self.enable[0] and TIMESTAMP.fullmatch(root):
                 active[root] = max(sent, active.get(root, sent))
         for key, thread in self.inbox.bindings().items():
-            if key.startswith(("task:", "decision:")) and isinstance(thread, str) \
+            if key.startswith(("task:", "decision:", "ask:")) and isinstance(thread, str) \
                     and TIMESTAMP.fullmatch(thread):
                 active.setdefault(thread, Decimal(thread))
         floor = now() - RETENTION
@@ -1388,18 +1430,35 @@ class Bridge:
             if record.get("attachment_notices"):
                 text = " ".join(filter(None, (text, attachment_notice("message missed"))))
             lines.append(f"• `{text}`")
-        await self.effects("post", "reply", str(missed[-1]["n"]), body="\n".join(lines))
+        await self.effects("post", "reply", str(missed[-1]["n"]), "--notice", body="\n".join(lines))
         for record in missed:
             await self.effects("react", str(record["n"]), "warning")
             self.inbox.unmark(record["n"], "unreported")
 
     async def process(self, queue):
+        retry = {}
         while True:
-            item = await queue.get()
-            if isinstance(item, SlashCommand):
-                await self.deliver_slash(item)
+            if retry:
+                due = min(retry.values(), key=lambda record: record["wake_due"])
+                delay = min(MAX_WAKE_BACKOFF, due["wake_due"] - time.time())
+                if delay <= 0:
+                    record = retry.pop(due["n"])
+                else:
+                    try:
+                        record = await asyncio.wait_for(queue.get(), delay)
+                    except asyncio.TimeoutError:
+                        continue
             else:
-                await self.deliver(item)
+                record = await queue.get()
+            if isinstance(record, SlashCommand):
+                waiting = await self.deliver_slash(record)
+            else:
+                if record.get("wake_due", 0) > time.time():
+                    retry[record["n"]] = record
+                    continue
+                waiting = await self.deliver(record)
+            if waiting:
+                retry[waiting["n"]] = waiting
 
     async def maintenance(self, horizon, queue):
         while self.enabled() and not self.recovered:
@@ -1424,35 +1483,34 @@ class Bridge:
                 pass
             await asyncio.sleep(5)
 
-    async def run_socket(self, socket):
+    def restore(self, queue):
+        # Previously admitted turns survive sleep and listener restarts.
+        # Legacy saves without admission evidence still honor the fence.
+        for record in self.uncollected():
+            if self.inbox.marked(record["n"], "waked"):
+                continue
+            if "wake_due" in record or (self.started and Decimal(record["slack_ts"]) >= self.fence):
+                queue.put_nowait(record)
+            else:
+                self.defer(record["n"])
+        self.started = True
+
+    async def run_socket(self, socket, queue=None):
         hello = json.loads(await asyncio.wait_for(socket.recv(), 10))
         info = hello.get("connection_info") if isinstance(hello, dict) else None
         if not isinstance(info, dict) or hello.get("type") != "hello" or info.get("app_id") != self.pairing.app:
             raise SlackError("Slack socket does not match the paired app.")
         horizon = self.observe()[0]
-        queue = asyncio.Queue()
-        if self.started:
-            # The inbox outlives one socket. A turn admitted but not yet handed
-            # to the session is taken up again by this connection, unless the
-            # listener resumed from an interruption after it was sent. A waked
-            # turn is already the session's, whichever side of the resume it
-            # was sent from.
-            for record in self.uncollected():
-                if self.inbox.marked(record["n"], "waked"):
-                    continue
-                if Decimal(record["slack_ts"]) < self.fence:
-                    self.defer(record["n"])
-                else:
-                    queue.put_nowait(record)
-        else:
-            self.refuse_uncollected()
-        for invocation in self.pending_slashes.values():
-            queue.put_nowait(invocation)
-        self.started = True
         self.publish(connected=True)
         self.recovered = False
-        tasks = [asyncio.create_task(work) for work in
-                 (self.process(queue), self.maintenance(horizon, queue), self.drain_outbox())]
+        own_queue = queue is None
+        if own_queue:
+            queue = asyncio.Queue()
+            self.restore(queue)
+        work = [self.maintenance(horizon, queue)]
+        if own_queue:
+            work += [self.process(queue), self.drain_outbox()]
+        tasks = [asyncio.create_task(coro) for coro in work]
         last_write = horizon
         try:
             while self.enabled():
@@ -1485,7 +1543,12 @@ class Bridge:
             await asyncio.gather(*tasks, return_exceptions=True)
 
     async def run(self, connect, socket_error):
+        queue = asyncio.Queue()
+        self.restore(queue)
         self.pulse = asyncio.create_task(self.heartbeat())
+        # Transport interruptions stop new admissions, not work the inbox or
+        # outbox already owns. A failed worker must end the listener process.
+        workers = [asyncio.create_task(self.process(queue)), asyncio.create_task(self.drain_outbox())]
         try:
             while self.enabled():
                 self.observe()
@@ -1495,11 +1558,24 @@ class Bridge:
                         break
                     async with connect(url, ping_interval=10, ping_timeout=10,
                                        open_timeout=10, close_timeout=2) as socket:
-                        await self.run_socket(socket)
+                        socket_task = asyncio.create_task(self.run_socket(socket, queue))
+                        try:
+                            await asyncio.wait([socket_task, *workers], return_when=asyncio.FIRST_COMPLETED)
+                            for worker in workers:
+                                if worker.done() and self.enabled():
+                                    raise Refused("Slack delivery worker stopped.") from worker.exception()
+                            if socket_task.done():
+                                socket_task.result()
+                        finally:
+                            socket_task.cancel()
+                            await asyncio.gather(socket_task, return_exceptions=True)
                 except (OSError, ValueError, Disconnected, SlackError, asyncio.TimeoutError, socket_error) as error:
                     self.publish(connected=False)
                     await asyncio.sleep(error.seconds if isinstance(error, RateLimited) else POLL)
         finally:
+            for worker in workers:
+                worker.cancel()
+            await asyncio.gather(*workers, return_exceptions=True)
             self.pulse.cancel()
             with suppress(asyncio.CancelledError, OSError):
                 await self.pulse
@@ -1564,7 +1640,8 @@ def main(argv):
         # retention working as intended rather than a sweep that failed.
         with suppress(FileNotFoundError, BlockingIOError):
             inbox.expire(time.time() - LOCAL_RETENTION)
-        return 0
+        return subprocess.run([sys.executable, "-sE", str(BIN / "fm-slack-post.py"), "sweep-asks"],
+                              stdin=subprocess.DEVNULL, timeout=5, check=False).returncode
     if argv in (["source-id"], ["source-id", "--enabled"]):
         if len(argv) == 2 and not inbox.enabled():
             raise Refused("Slack is switched off.")
@@ -1593,7 +1670,7 @@ if __name__ == "__main__":
     except Refused as error:
         print(f"fm-slack-listen: {error}", file=sys.stderr)
         sys.exit(1)
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         # Resource paths and server payloads can contain private material.
         print("fm-slack-listen: unable to access valid Slack bridge state.", file=sys.stderr)
         sys.exit(1)

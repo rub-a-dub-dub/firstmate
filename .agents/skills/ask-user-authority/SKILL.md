@@ -45,6 +45,7 @@ State all five of these elements in one concise, evidence-first escalation:
 5. A recommendation with the reason it best serves the accepted intent.
 
 Do not relay reviewer labels or gate output as if they settled the decision.
+For a decision you escalate to the captain, follow the [Slack owner-ask protocol](../../../docs/configuration.md#owner-asks-and-slack-replies) using the existing gate key.
 
 ## Classification examples
 

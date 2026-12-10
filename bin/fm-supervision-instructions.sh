@@ -330,6 +330,11 @@ fi
 if [ -n "$HOST_SNIPPET" ]; then
   printf '%s\n' '- Supervision host: on; it takes away-posture wakes and, where the dialog mirror is verified, eligible attended wakes itself, and hands the rest to you (protocol at the end of this block).'
 fi
+if [ "$READ_ONLY" -eq 0 ] && [ -f "$CONFIG/slack-bridge.enabled" ] &&
+  [ ! -e "$FM_HOME/.fm-secondmate-home" ] && [ ! -L "$FM_HOME/.fm-secondmate-home" ]; then
+  # shellcheck disable=SC2016 # Backticks belong to the rendered Markdown.
+  printf '%s\n' '- Slack bridge: before making or closing an owner ask, or on `check: slack-message`, follow the owner ask and reply protocol in `docs/configuration.md` under Slack bridge.'
+fi
 ordinary_wake_line
 if [ "$READ_ONLY" -eq 0 ] && [ -f "$CONFIG/slack-bridge.enabled" ]; then
   # shellcheck disable=SC2016  # backticks are literal markdown

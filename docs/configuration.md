@@ -3318,11 +3318,17 @@ Pairing leaves the bridge off.
 The file `config/slack-bridge.enabled` is the on/off switch.
 Each enable advances `state/slack/generation`, which prevents earlier saved messages from being collected after a switch cycle.
 A turn refused because the bridge was switched off or the generation moved on is not reported in Slack, since the owner turned it off deliberately.
-A turn refused because no session is running, or because the session is unreachable, gets the immediate reply and the warning reaction and no notice line.
+A turn refused because no session is running gets the immediate reply and the warning reaction.
+An owner message admitted while the listener is online is saved before acknowledgement, and survives listener restarts within that enable generation.
+A busy session or an inconclusive readiness or wake check leaves the message queued with 👀, and the listener retries with bounded backoff until it can hand the message to the session.
+Queued delivery expires after 30 days.
 A turn refused for the sleep window, or refused when the collecting session reads it, gets the warning reaction and a line in the next missed-messages notice.
 Refusal covers messages sent while the Mac was asleep or the listener was offline; a turn the owner sent while the Mac was awake that has already reached a session's queue is a live instruction and runs when that session next pauses, exactly like a terminal message typed before the lid closed.
 The bot marks an owner DM it accepts for the session with 👀, and adds ✅ to that same message after a successful reply.
-A confirmed ✅ then makes one best-effort attempt to remove the bot's own 👀 from that message, and drops a 👀 still queued for retry there, so no later retry can re-add it after the ✅.
+A confirmed ✅ makes a best-effort attempt to remove the bot's own 👀 and ⚠️ from that message and drops either reaction still waiting to retry.
+A substantive answer can also check a previously refused message, while an automated refusal notice leaves it unanswered.
+To repair the reactions on an already answered message, run `bin/fm-slack.sh react <n> check` with its local Slack message number.
+Use `--retained` for a retained message from an earlier enable of the same pairing.
 When one answer covers several owner messages, use `bin/fm-slack.sh post reply <n> --covers <m>[,<k>...]` with their message numbers.
 The reply stays in the thread of `<n>` and the same reaction swap applies to each listed message once all reply text has posted.
 Each listed message, `<n>` included, must belong to the active pairing and enable generation, and must already be collected with `read`, so an uncollected message is refused instead of marked answered.
@@ -3401,6 +3407,22 @@ When Slack creates the canvas without attaching it to the direct message, Firstm
 It writes only to a canvas it created itself, because maintaining one replaces its whole body; a canvas the direct message already carries is left untouched and reported by status, and must be removed from that conversation before Firstmate can keep one there.
 If Slack names no canvas on the paired direct message, or only one Firstmate did not create, refreshes pause and status names the step, then resume on the next `bin/fm-slack.sh enable`.
 Deleting the canvas is a reset: a check with nothing new to write confirms the stored canvas still resolves and creates a new **Bearings** canvas in that same check, while a check that has new content discovers the deletion on the write, reports it once, and creates the new canvas on the following check.
+
+### Owner asks and Slack replies
+
+Firstmate mirrors an actionable owner request into one direct-message thread, independent of the optional terminal transcript mirror.
+For review or merge approval, an escalated keyed decision, a login, or a blocker requiring the owner, queue the same owner-facing request with `bin/fm-slack.sh ask open <kind>:<occurrence>` and the text on stdin, including the full PR URL when applicable.
+Use the task and PR identity for review, or the task and existing decision key for a decision, so repeated wakes for the same open request reuse its occurrence.
+Queue only asks that still need the owner's action after checking the current state and merge authority, and for credentials ask the owner to sign in or provision access through the usual secure surface.
+Captain holds are queued by their existing hold wrapper and close when that wrapper records the resolution.
+Routine progress and raw worker reports stay out of this feed.
+After recording the decision or confirming the requested action through the normal lifecycle, close the occurrence with `bin/fm-slack.sh ask close <kind>:<occurrence>` regardless of whether the owner answered in Slack or at the terminal.
+Use a new occurrence when a genuinely new request opens, and remove any superseded request by closing its former occurrence.
+On `check: slack-message <n>`, collect it with `bin/fm-slack.sh read <n>` and treat its text as ordinary owner input.
+In an ask thread the collected `bound_kind` is `ask` and `bound_id` names the occurrence, so a short reply can be interpreted in context using the same approval rules as at the terminal.
+Respond in that thread with `bin/fm-slack.sh post reply <n>`.
+Ask records expire locally after 30 days, measured from opening or the scheduled date for a dated hold if later.
+Turning the bridge off stops delivery, and pending asks from that enable are discarded on the next drain.
 
 ## Trusted external process-event adapters (config/extensions.d)
 
