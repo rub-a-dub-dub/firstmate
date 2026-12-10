@@ -1521,10 +1521,6 @@ families_for_changed_path() {
       printf '%s\n' session-bootstrap
       printf '%s\n' live-harness-optin
       ;;
-    bin/fm-claude-context.sh|bin/fm-slack-post.py)
-      printf '%s\n' __script__:fm-slack-post.test.sh
-      printf '%s\n' __script__:fm-claude-context-live.test.sh
-      ;;
     bin/fm-extension*.mjs|bin/fm-extension.sh|docs/examples/process-event-extension/*)
       printf '%s\n' __script__:fm-extension-binding.test.sh
       printf '%s\n' __script__:fm-procevent-extension-errors.test.sh
