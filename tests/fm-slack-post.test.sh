@@ -369,9 +369,13 @@ class PostingTest(unittest.TestCase):
         self.drain_home()
         self.message(4, state="saved", text="do X")
         self.message(5, state="saved", text="actually, do Y")
+        # Reconnect recovery admits a page of history newest first, so the
+        # admission number can invert send order.
+        self.message(10, state="saved", slack_ts="1000.000030", text="actually, do W")
+        self.message(11, state="saved", slack_ts="1000.000020", text="do W")
         out = self.shell("fm-wake-drain.sh").stdout
         listed = [line for line in out.splitlines() if line.startswith("Slack DM ")]
-        self.assertEqual([int(line.split()[2]) for line in listed], [4, 5])
+        self.assertEqual([int(line.split()[2]) for line in listed], [4, 5, 11, 10])
         self.assertIn("UNANSWERED SLACK DMS: handle oldest first", out)
 
     def context_epoch(self):

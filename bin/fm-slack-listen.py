@@ -707,9 +707,7 @@ class Inbox:
         pairing = Pairing.load(self.pair_path)
         now_s = time.time()
         rows = []
-        # Oldest first, so the session handles the owner's turns in the order
-        # they were sent, matching the bridge's own queued delivery.
-        for number in sorted(self.numbers()):
+        for number in self.numbers():
             path = self.messages / f"{number}.json"
             try:
                 metadata = path.lstat()
@@ -741,6 +739,9 @@ class Inbox:
             rows.append((number, answer_ts, record["state"], age, preview))
         if not rows:
             return
+        # Send order, the same key queued delivery uses, so the session handles
+        # the owner's turns in the order the owner sent them.
+        rows.sort(key=lambda row: (Decimal(row[1]), row[0]))
         timestamps_by_number = {f"msg:{number}": ts for number, ts, _, _, _ in rows}
         answered, legacy_numbers = answered_messages(self.root / "outbox.jsonl", timestamps_by_number)
         queued = queued_replies(self.root / "pending-posts")
