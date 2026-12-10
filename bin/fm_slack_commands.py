@@ -1,4 +1,4 @@
-"""Render Firstmate's explicitly invocable bundled skills for the Slack DM."""
+"""Render the Slack Bearings canvas's reference for bundled commands."""
 
 import re
 
@@ -27,4 +27,4 @@ def render(skill_files):
 
     intro = "Send a command in this direct message, or just ask in plain language."
     rows = [f"- `!{name}` - {description}" for name, description in sorted(commands.items())]
-    return "\n".join([intro, "", *rows]) + "\n"
+    return "\n".join(["## Firstmate commands", "", intro, "", *rows]) + "\n"

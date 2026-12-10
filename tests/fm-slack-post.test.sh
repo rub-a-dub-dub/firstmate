@@ -45,8 +45,6 @@ class PostingTest(unittest.TestCase):
         self.outbox = self.state / "outbox.jsonl"
         self.mirror = self.state.parent / ".host-mirror.jsonl"
         self.canvas = self.state / "bearings.json"
-        self.commands_canvas = self.state / "commands.json"
-        self.skills = self.home / "skills"
         self.snapshot = self.home / "bearings-fixture.json"
         self.calls = []
         self.behaviors = {}
@@ -73,8 +71,6 @@ class PostingTest(unittest.TestCase):
                 if result is None:
                     if self.path.endswith("conversations.canvases.create"):
                         result = {"ok": True, "canvas_id": "FBEARINGS"}
-                    elif self.path.endswith("canvases.create"):
-                        result = {"ok": True, "canvas_id": "FCOMMANDS"}
                     elif self.path.endswith("files.info"):
                         result = {"ok": True, "file": {"id": payload.get("file")}}
                     else:
@@ -96,7 +92,6 @@ class PostingTest(unittest.TestCase):
         self.addCleanup(server.shutdown)
         self.env = dict(os.environ, FM_HOME=str(self.home),
                         FM_SLACK_TEST_BEARINGS_SNAPSHOT=str(self.snapshot),
-                        FM_SLACK_TEST_SKILLS=str(self.skills),
                         FM_SLACK_TEST_API=f"http://127.0.0.1:{server.server_port}")
 
     def enable(self, generation=1, canvas=False):
@@ -109,6 +104,7 @@ class PostingTest(unittest.TestCase):
             # Existing posting cases have no Bearings check due during them.
             self.canvas.write_text(json.dumps({
                 "pairing": dict(line.replace("'", "").split("=") for line in PAIRING.splitlines()),
+                "generation": generation,
                 "next_check": time.time() + 3600,
                 "next_event_check": time.time() + 3600,
             }))
@@ -148,7 +144,6 @@ class PostingTest(unittest.TestCase):
     def test_off_and_secondmate_leave_state_untouched(self):
         self.command("drain")
         self.command("bearings")
-        self.command("commands")
         self.command("post", "update", "task:t", body="text", success=False)
         self.command("react", "1", "eyes", success=False)
         self.command("mirror", "on", success=False)
@@ -157,94 +152,9 @@ class PostingTest(unittest.TestCase):
         (self.home / ".fm-secondmate-home").write_text("mate\n")
         self.command("drain", success=False)
         self.command("bearings", success=False)
-        self.command("commands", success=False)
         self.command("post", "update", "decision:d", body="text", success=False)
         self.assertFalse(self.spool.exists())
         self.assertEqual(self.calls, [])
-
-    def skill(self, name, description, invocation="true"):
-        path = self.skills / name / "SKILL.md"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"---\nname: {name}\ndescription: {description}\n"
-                        f"user-invocable: {invocation}\n---\n"
-                        "Another line of skill instructions.\n")
-        return path
-
-    def wait_for_commands(self):
-        for _ in range(100):
-            if self.commands_canvas.exists() and json.loads(self.commands_canvas.read_text()).get("digest"):
-                return
-            time.sleep(0.05)
-        self.fail("drain did not confirm the commands canvas")
-
-    def test_drain_adds_separate_commands_tab_and_updates_it_on_skill_changes(self):
-        self.enable(canvas=True)
-        self.set_snapshot()
-        self.command("bearings")
-        bearings_calls = self.calls[:]
-        self.assertEqual(bearings_calls[0][1]["channel_id"], "DTEST")
-        self.assertEqual(bearings_calls[1][1]["canvas_id"], "FBEARINGS")
-        self.skill("status-report", ">-\n  See your work.\n  Internal trigger details.")
-        removed = self.skill("will-be-removed", "Read about old work.")
-        self.skill("agent-only", "Private trigger details.", invocation="false")
-        self.command("drain")
-        self.wait_for_commands()
-        method, payload, _ = self.calls[len(bearings_calls)]
-        self.assertEqual(method, "/api/canvases.create")
-        self.assertEqual(payload["title"], "Firstmate commands")
-        self.assertEqual(payload["channel_id"], "DTEST")
-        body = payload["document_content"]["markdown"]
-        self.assertIn("plain language", body)
-        self.assertIn("`!status-report` - See your work.", body)
-        self.assertIn("`!will-be-removed`", body)
-        self.assertNotRegex(body, r"agent-only|Private trigger|Internal trigger")
-
-        self.command("drain")
-        self.command("commands")
-        self.assertEqual(len(self.calls), len(bearings_calls) + 1)
-        removed.unlink()
-        self.skill("new-action", "Do new work.")
-        self.command("commands")
-        method, payload, _ = self.calls[len(bearings_calls) + 1]
-        self.assertEqual(method, "/api/canvases.edit")
-        self.assertEqual(payload["canvas_id"], "FCOMMANDS")
-        self.assertEqual(payload["changes"][0]["operation"], "replace")
-        body = payload["changes"][0]["document_content"]["markdown"]
-        self.assertIn("`!new-action` - Do new work.", body)
-        self.assertNotIn("will-be-removed", body)
-        self.enable(2)
-        self.command("commands")
-        self.assertEqual([call[0] for call in self.calls[len(bearings_calls):]],
-                         ["/api/canvases.create", "/api/canvases.edit", "/api/files.info"])
-
-    def test_commands_tab_lists_the_bundled_owner_commands(self):
-        self.enable()
-        del self.env["FM_SLACK_TEST_SKILLS"]
-        self.command("commands")
-        body = self.calls[0][1]["document_content"]["markdown"]
-        for name in ("afk", "ahoy", "bearings", "lavish-url", "quiet", "stow", "updatefirstmate"):
-            self.assertIn(f"`!{name}` - ", body)
-        self.assertNotIn("`!firstmate-coding-guidelines`", body)
-
-    def test_commands_creation_is_coalesced_and_tab_refusal_preserves_bearings(self):
-        self.enable(canvas=True)
-        self.skill("stow", "Save what we learned.")
-        self.behaviors[1] = (200, {"ok": False, "error": "free_team_canvas_tab_already_exists"})
-        with ThreadPoolExecutor(4) as pool:
-            list(pool.map(lambda _: self.command("commands"), range(4)))
-        self.assertEqual([call[0] for call in self.calls], ["/api/canvases.create"])
-        self.assertIn("Slack allows only one canvas tab", self.command("status").stdout)
-        self.assertFalse(self.canvas.exists())
-
-    def test_unconfirmed_commands_creation_does_not_create_again_on_drain(self):
-        self.enable()
-        self.skill("stow", "Save what we learned.")
-        self.behaviors[1] = (200, TRUNCATED)
-        self.command("commands")
-        self.skill("another", "See what's new.")
-        self.command("commands")
-        self.assertEqual([call[0] for call in self.calls], ["/api/canvases.create"])
-        self.assertIn("did not confirm canvas creation", self.command("status").stdout)
 
     def test_reply_uses_parent_and_only_answer_reacts_to_original(self):
         self.enable()
@@ -656,7 +566,7 @@ class PostingTest(unittest.TestCase):
             time.sleep(0.05)
         self.fail("the outbox sweep did not publish a Bearings receipt")
 
-    def test_drain_creates_tab_with_four_section_digest_and_full_links(self):
+    def test_drain_creates_tab_with_digest_full_links_and_commands(self):
         self.enable(canvas=True)
         merge = "https://github.com/org/repo/pull/42"
         contribution = "https://github.com/org/other/issues/8"
@@ -703,7 +613,13 @@ class PostingTest(unittest.TestCase):
         self.assertTrue(all(call[2] == "Bearer xoxb-fixture" for call in self.calls))
         markdown = self.canvas_body()
         self.assertEqual([line for line in markdown.splitlines() if line.startswith("## ")],
-                         ["## Captain's Call", "## Recently Landed", "## Underway", "## Charted Next"])
+                         ["## Captain's Call", "## Recently Landed", "## Underway", "## Charted Next",
+                          "## Firstmate commands"])
+        commands = markdown.split("## Firstmate commands\n")[1]
+        self.assertIn("plain language", commands)
+        for name in ("afk", "ahoy", "bearings", "lavish-url", "quiet", "stow", "updatefirstmate"):
+            self.assertIn(f"`!{name}` - ", commands)
+        self.assertNotIn("`!firstmate-coding-guidelines`", commands)
         calls, remaining = markdown.split("## Recently Landed")
         self.assertIn(r"Rollout\: approve the staged plan", calls)
         self.assertIn("Review Ship the import", calls)
@@ -728,6 +644,42 @@ class PostingTest(unittest.TestCase):
             self.assertNotIn(private, markdown)
         self.assertEqual(stat.S_IMODE(self.canvas.stat().st_mode), 0o600)
         self.assertNotIn("Stabilize the import", self.canvas.read_text())
+
+    def test_skill_changes_update_only_the_existing_canvas_after_debounce_or_enable(self):
+        self.enable(canvas=True)
+        self.set_snapshot()
+        skills = self.home / "skills"
+        self.env["FM_SLACK_TEST_SKILLS"] = str(skills)
+
+        def skill(name, description, invocable):
+            path = skills / name / "SKILL.md"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"---\nname: {name}\ndescription: {description}\n"
+                            f"user-invocable: {invocable}\n---\n")
+            return path
+
+        old = skill("old-command", "Review old work.", "true")
+        skill("agent-only", "Use a private trigger.", "false")
+        self.command("bearings")
+        self.assertIn("`!old-command` - Review old work.", self.canvas_body())
+        self.assertNotIn("agent-only", self.canvas_body())
+
+        old.unlink()
+        skill("new-command", ">-\n  See your work.\n  Internal trigger details.", "true")
+        self.command("bearings")
+        self.assertEqual(len(self.calls), 2)
+        self.elapse_canvas_check()
+        self.command("bearings")
+        self.assertIn("`!new-command` - See your work.", self.canvas_body())
+        self.assertNotRegex(self.canvas_body(), r"old-command|Internal trigger")
+        self.assertEqual(self.calls[-1][1]["canvas_id"], "FBEARINGS")
+
+        skill("new-command", "See updated work.", "true")
+        self.enable(2, canvas=True)
+        self.command("bearings")
+        self.assertIn("`!new-command` - See updated work.", self.canvas_body())
+        self.assertEqual([call[0] for call in self.calls],
+                         ["/api/conversations.canvases.create"] + ["/api/canvases.edit"] * 3)
 
     def test_the_snapshot_verdict_decides_review_versus_a_neutral_pr_row(self):
         self.enable(canvas=True)

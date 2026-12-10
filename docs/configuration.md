@@ -3333,25 +3333,21 @@ A running listener reads as `running, connected` while `connected` is true and a
 A record that is unreadable, omits either integer, or spells either one as a fraction or a string reads as not running.
 Status adds a `retention:` line whenever a cleanup could not run: one for the listener's last hourly cleanup when `retention_swept` is false, and one for the last `enable` or `disable` cleanup, which the switch records for status alone in `state/slack/sweep.json`.
 A cleanup that fails never blocks the switch or the listener; the records and images it would have removed wait for the next cleanup.
-Once `bin/fm-slack-post.py` is installed, status also runs its `status` entry, which reports recorded posting and canvas failures and otherwise stays quiet.
+Once `bin/fm-slack-post.py` is installed, status also runs its `status` entry, which stays quiet while posting and the Bearings canvas are clear and otherwise reports the recorded posting failure, the current canvas failure, or both.
 That entry exits 0 whenever it ran, whether it printed a failure or stayed quiet, so any nonzero exit means the helper itself is broken.
 That entry is an addition and never invalidates the lines above it: if it cannot be reached, does not return, or exits nonzero, status reports `posting: status unavailable` and still succeeds.
 
 The enabled bridge maintains a **Bearings** canvas tab in the paired direct message under the Firstmate bot identity.
+The **Firstmate commands** section at the bottom lists bundled skills marked `user-invocable: true`, using the first line of each skill description as its synopsis.
 Canvas rows carry each task's whole title, unlike the chat digest, whose compact projection bounds it; a registered secondmate home whose published summary ledger predates that durable title still supplies only the bounded labels it recorded, until that home republishes.
-Task status and backlog changes prompt a fresh Bearings check, with a 30-minute check as a backstop.
-The bridge replaces the canvas only when the rendered digest changes, at most once every five minutes.
+Enabling the bridge triggers a check, and task status, backlog and bundled skill changes prompt checks at most once every five minutes, with a 30-minute check as a backstop.
+The bridge replaces the canvas body only when the rendered content changes.
 If Slack reports a missing scope, refreshes pause and `bin/fm-slack.sh status` reports which scopes to add.
 After adding them and reinstalling the app, run `bin/fm-slack.sh enable` again to resume checks.
 When Slack creates the canvas without attaching it to the direct message, Firstmate keeps that canvas and reuses it as soon as Slack names it on the direct message, and creates another only on the next `bin/fm-slack.sh enable` that still finds none there.
 It writes only to a canvas it created itself, because maintaining one replaces its whole body; a canvas the direct message already carries is left untouched and reported by status, and must be removed from that conversation before Firstmate can keep one there.
 If Slack names no canvas on the paired direct message, or only one Firstmate did not create, refreshes pause and status names the step, then resume on the next `bin/fm-slack.sh enable`.
 Deleting the canvas is a reset: a check with nothing new to write confirms the stored canvas still resolves and creates a new **Bearings** canvas in that same check, while a check that has new content discovers the deletion on the write, reports it once, and creates the new canvas on the following check.
-
-The bridge also maintains a **Firstmate commands** tab in the paired direct message.
-It lists bundled skills marked `user-invocable: true`, with the first line of each skill description as its synopsis.
-The bridge checks when enabled and when installed skill files change, including after a self-update, and updates the tab in place when its contents change.
-If Slack limits the workspace to one canvas tab, **Bearings** remains available and bridge status reports the limit.
 
 ## Trusted external process-event adapters (config/extensions.d)
 
