@@ -480,8 +480,6 @@ class Slack:
         offer = {key: job[key] for key in ("generation", "pairing", "suggestions")}
         offer.update(text=payload["text"], used=[])
         ts = self.attempt("post", {**payload, "blocks": suggestion_blocks(offer_id, offer)}, job, parent)
-        if not parent:
-            self.bind(job["target"], ts)
         replace_json(path, {**offer, "ts": ts, "thread_ts": parent or ts})
         return ts
 
