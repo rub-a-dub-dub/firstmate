@@ -610,18 +610,19 @@ class Slack:
         for path in self.asks.iterdir():
             if path.is_symlink() or not path.is_file():
                 continue
-            if re.fullmatch(r"\.[0-9a-f]{64}\.json\.[0-9a-z_]+", path.name):
-                if path.stat().st_mtime + ASK_RETENTION <= now:
+            with suppress(FileNotFoundError):
+                if re.fullmatch(r"\.[0-9a-f]{64}\.json\.[0-9a-z_]+", path.name):
+                    if path.stat().st_mtime + ASK_RETENTION <= now:
+                        path.unlink(missing_ok=True)
+                    continue
+                if not re.fullmatch(r"[0-9a-f]{64}\.json", path.name):
+                    continue
+                try:
+                    expires = read_json(path, {}).get("expires", 0)
+                except (AttributeError, ValueError):
+                    expires = path.stat().st_mtime + ASK_RETENTION
+                if expires <= now:
                     path.unlink(missing_ok=True)
-                continue
-            if not re.fullmatch(r"[0-9a-f]{64}\.json", path.name):
-                continue
-            try:
-                expires = read_json(path, {}).get("expires", 0)
-            except (AttributeError, ValueError):
-                expires = path.stat().st_mtime + ASK_RETENTION
-            if expires <= now:
-                path.unlink(missing_ok=True)
 
     def mirror_entries(self):
         # The host atomically replaces this file. Consume one snapshot and keep
