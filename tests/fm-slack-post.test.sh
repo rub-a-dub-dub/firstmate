@@ -238,7 +238,42 @@ class PostingTest(unittest.TestCase):
         self.assertIn("Slack DM 11 (saved,", out)
         self.assertNotIn("Slack DM 12 ", out)
         self.shell("fm-slack.sh", "read", "11")
+        self.assertIn("Slack DM 11 (read,", self.shell("fm-wake-drain.sh").stdout)
+        self.behaviors[len(self.calls) + 1] = (200, {"ok": False, "error": "already_reacted"})
+        self.command("react", "11", "check")
         self.assertNotIn("Slack DM 11 ", self.shell("fm-wake-drain.sh").stdout)
+
+    def test_retry_does_not_turn_a_premature_check_into_an_answer(self):
+        self.enable()
+        self.drain_home()
+        self.message(11, state="saved", slack_ts=f"{time.time() + 0.1:.6f}")
+        self.behaviors[1] = (503, {})
+        self.command("react", "11", "check", success=False)
+        self.shell("fm-slack.sh", "read", "11")
+        self.elapse_backoff()
+        self.command("drain")
+        self.assertIn("Slack DM 11 (read,", self.shell("fm-wake-drain.sh").stdout)
+
+    def test_legacy_covered_receipts_distinguish_standalone_reactions(self):
+        self.enable()
+        self.drain_home()
+        for number in range(1, 6):
+            self.message(number)
+        self.command("post", "reply", "1", "--covers", "2,3", body="Answered three")
+        self.command("react", "4", "eyes")
+        # Before answer attribution, the receipt retained its primary target
+        # and reaction timestamp but did not record the kind of reaction.
+        legacy = []
+        for line in self.outbox.read_text().splitlines():
+            receipt = json.loads(line)
+            legacy.append({key: value for key, value in receipt.items()
+                           if key not in {"reply_to", "reaction", "checked_after_read"}})
+        self.outbox.write_text("".join(json.dumps(row) + "\n" for row in legacy))
+        out = self.shell("fm-wake-drain.sh").stdout
+        for number in (1, 2, 3):
+            self.assertNotIn(f"Slack DM {number} ", out)
+        for number in (4, 5):
+            self.assertIn(f"Slack DM {number} (read,", out)
 
     def test_a_reply_waiting_on_retry_is_marked_in_the_listing(self):
         self.enable()
@@ -573,6 +608,7 @@ class PostingTest(unittest.TestCase):
 
     def test_reply_covers_other_messages_and_retries_only_unconfirmed_checks(self):
         self.enable()
+        self.drain_home()
         self.message(thread_ts="999.000001")
         self.message(2, thread_ts="999.000002")
         self.message(3)
@@ -602,6 +638,7 @@ class PostingTest(unittest.TestCase):
             ],
         )
         self.assertEqual(list(self.spool.iterdir()), [])
+        self.assertNotIn("UNANSWERED SLACK DMS", self.shell("fm-wake-drain.sh").stdout)
 
     def test_invalid_covered_messages_are_refused_before_posting(self):
         self.enable()

@@ -112,10 +112,24 @@ remove_evidence_prefix() {  # <kind> <text-prefix> <file>
   mv "$pending" "$file"
 }
 
+without_slack_previews() {  # <wake-prefix> < stream
+  # The inbox owns DM text and its retention. Keep queued Slack wake IDs in
+  # the evidence while leaving out the live section's previews.
+  awk -v prefix="$1" '
+    prefix == "" || index($0, prefix) == 1 {
+      line = substr($0, length(prefix) + 1)
+      if (line ~ /^UNANSWERED SLACK DMS:/ ||
+          line ~ /^Slack DM [0-9]+ \((saved|read)(, reply queued)?, age [0-9]+s\):/) next
+    }
+    { print }
+  '
+}
+
 preserve_evidence() {  # <destination>
   local destination=$1
   [ -f "$GATE" ] || return 0
-  grep -E '^(evidence|window|contract|superseded)'"$(printf '\t')" "$GATE" >> "$destination" 2>/dev/null || true
+  grep -E '^(evidence|window|contract|superseded)'"$(printf '\t')" "$GATE" 2>/dev/null \
+    | without_slack_previews "$(printf 'evidence\twake\t')" >> "$destination"
 }
 
 append_superseded_record() {  # <path> <file>
@@ -776,7 +790,7 @@ EOF
     append_evidence lifecycle 'durable wake drain returned an invalid acknowledgement; retry catch-up before ordinary work' "$evidence"
     lifecycle_ok=0
   fi
-  append_evidence wake "$drained" "$evidence"
+  append_evidence wake "$(printf '%s\n' "$drained" | without_slack_previews '')" "$evidence"
 
   if fm_afk_contract_present "$STATE"; then
     if ! fm_afk_contract_validate "$(fm_afk_contract_path "$STATE")"; then

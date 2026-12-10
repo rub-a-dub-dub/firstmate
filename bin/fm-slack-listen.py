@@ -6,7 +6,7 @@ python3 -I fm-slack-listen.py read N prints one private record as JSON.
 The show verb reprints an already collected record, changing no state, so a
 listed message outlives the turn that collected it.
 The unanswered verb lists every retained current message without a confirmed
-reply, or check on a message a session collected, and marks one whose reply is
+reply or a check requested after collection, and marks one whose reply is
 still queued, without collecting messages or contacting Slack.
 The listener needs Python 3.10+ and the fm-slack-requirements.txt pins in
 the private venv at state/slack/venv, shared with attended pairing.
@@ -200,8 +200,8 @@ def read_json(path, default=None):
         return default
 
 
-def answered_messages(outbox):
-    replied, checked, legacy_numbers = set(), set(), set()
+def answered_messages(outbox, timestamps_by_number):
+    answered, legacy_numbers = set(), set()
     with suppress(FileNotFoundError), outbox.open(encoding="utf-8") as stream:
         for line in stream:
             # A concurrent append can leave an incomplete tail in this scan.
@@ -213,19 +213,25 @@ def answered_messages(outbox):
                 continue
             if not isinstance(receipt, dict) or not receipt.get("ts") or "error" in receipt:
                 continue
+            target = receipt.get("target")
             if receipt.get("kind") == "post":
                 if "reply_to" not in receipt:
                     # Older posts identify only the primary message by number.
-                    target = receipt.get("target")
                     if isinstance(target, str) and target.startswith("msg:"):
                         legacy_numbers.add(target[4:])
                 elif isinstance(receipt["reply_to"], list):
-                    replied.update(ts for ts in receipt["reply_to"] if isinstance(ts, str))
-            elif receipt.get("kind") == "reaction" and receipt.get("reaction") == "check":
-                if isinstance(receipt["ts"], str):
-                    checked.add(receipt["ts"])
-            # An older reaction does not distinguish eyes, warning, and check.
-    return replied, checked, legacy_numbers
+                    answered.update(ts for ts in receipt["reply_to"] if isinstance(ts, str))
+            elif receipt.get("kind") == "reaction" and isinstance(receipt["ts"], str):
+                if receipt.get("reaction") == "check" and receipt.get("checked_after_read") is True:
+                    answered.add(receipt["ts"])
+                elif "reaction" not in receipt:
+                    # A legacy standalone reaction uses its own message as
+                    # target. Only a reply's covered checks use another target,
+                    # and they are attempted after posting the full reply.
+                    primary_ts = timestamps_by_number.get(target) if isinstance(target, str) else None
+                    if primary_ts and primary_ts != receipt["ts"]:
+                        answered.add(receipt["ts"])
+    return answered, legacy_numbers
 
 
 def queued_replies(spool):
@@ -597,12 +603,12 @@ class Inbox:
             rows.append((number, timestamp, record["state"], age, preview))
         if not rows:
             return
-        replied, checked, legacy_numbers = answered_messages(self.root / "outbox.jsonl")
+        timestamps_by_number = {f"msg:{number}": ts for number, ts, _, _, _ in rows}
+        answered, legacy_numbers = answered_messages(self.root / "outbox.jsonl", timestamps_by_number)
         queued = queued_replies(self.root / "pending-posts")
         lines = []
         for number, ts, state, age, preview in rows:
-            # A check answers only a message a session actually collected.
-            if ts in replied or (ts in checked and state == "read") or str(number) in legacy_numbers:
+            if ts in answered or str(number) in legacy_numbers:
                 continue
             if ts in queued:
                 state += ", reply queued"

@@ -833,6 +833,33 @@ test_unreadable_status_file_keeps_catchup_gated() {
   pass "an unreadable status stays private and gates until a successful reread"
 }
 
+test_return_does_not_retain_slack_previews() {
+  local dir out rc gate
+  dir="$TMP_ROOT/slack-preview"
+  install_runner "$dir"
+  seed_live_blocker "$dir" tmux synthetic-dependency
+  gate="$dir/home/state/.afk-return-catchup"
+  printf 'schema\tfm-afk-return.v1\nphase\tblocked\nevidence\twake\tSlack DM 44 (read, age 60s): old preview\n' > "$gate"
+  {
+    printf '1784074271\t2\tcheck\tslack-message\tcheck: slack-message 45\n'
+    printf 'UNANSWERED SLACK DMS:\n'
+    printf 'Slack DM 45 (saved, age 50s): new preview\n'
+    printf 'Slack DM 46 (read, reply queued, age 20s): queued preview\n'
+    printf 'UNANSWERED SLACK DMS: 3 more omitted (byte cap)\n'
+  } > "$dir/home/state/.fake-drain"
+  set +e
+  out=$(run_return "$dir" check)
+  rc=$?
+  set -e
+  [ "$rc" -eq 3 ] || fail "return check should retain the gate on a live blocker (rc=$rc): $out"
+  local retained
+  retained=$(cat "$gate")
+  assert_contains "$retained" 'check: slack-message 45' "return gate lost the ordinary Slack wake"
+  assert_not_contains "$retained" 'preview' "return gate retained DM text"
+  assert_not_contains "$retained" 'UNANSWERED SLACK DMS' "return gate retained the DM section"
+  pass "catch-up retains Slack wake IDs and removes current and pre-existing DM previews"
+}
+
 test_statusless_leftover_record_keeps_catchup_gated_until_cleanup() {
   local dir out rc gate
   dir="$TMP_ROOT/statusless-leftover"
@@ -1373,6 +1400,7 @@ test_missing_epoch_record_stays_required_after_disappearing
 test_unreadable_outcome_store_keeps_catchup_gated
 test_failed_held_listing_keeps_catchup_gated
 test_unreadable_status_file_keeps_catchup_gated
+test_return_does_not_retain_slack_previews
 test_statusless_leftover_record_keeps_catchup_gated_until_cleanup
 test_statusful_leftover_record_lets_catchup_clear
 test_return_guard_refuses_while_the_record_exists
