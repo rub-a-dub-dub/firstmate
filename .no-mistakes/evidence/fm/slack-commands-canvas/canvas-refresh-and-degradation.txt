@@ -1,0 +1,129 @@
+=== 1. initial canvas (two user-invocable skills, one agent-only) ===
+
+## Captain's Call
+
+Nothing needs your action right now, captain.
+
+## Recently Landed
+
+No recent completions are in the current baseline.
+
+## Underway
+
+- Stabilize the import · Running checks
+
+## Charted Next
+
+Nothing is queued.
+
+## Firstmate commands
+
+Send a command in this direct message, or just ask in plain language.
+
+- `!bearings` - See what's underway, what finished, what's next, and what needs your input.
+- `!old-command`
+- `!help` - List the commands this direct message accepts.
+- `!status` - Check the session, queued messages, and the mirror.
+- `!mirror on` - Copy the session's completed terminal turns here.
+- `!mirror off` - Stop copying terminal turns here.
+
+
+=== 2. same debounce window: no Slack write (calls unchanged: True) ===
+
+## Captain's Call
+
+Nothing needs your action right now, captain.
+
+## Recently Landed
+
+No recent completions are in the current baseline.
+
+## Underway
+
+- Stabilize the import · Running checks
+
+## Charted Next
+
+Nothing is queued.
+
+## Firstmate commands
+
+Send a command in this direct message, or just ask in plain language.
+
+- `!bearings` - See what's underway, what finished, what's next, and what needs your input.
+- `!old-command`
+- `!help` - List the commands this direct message accepts.
+- `!status` - Check the session, queued messages, and the mirror.
+- `!mirror on` - Copy the session's completed terminal turns here.
+- `!mirror off` - Stop copying terminal turns here.
+
+
+=== 3. after the five-minute debounce: canvas reflects the new skill set ===
+
+## Captain's Call
+
+Nothing needs your action right now, captain.
+
+## Recently Landed
+
+No recent completions are in the current baseline.
+
+## Underway
+
+- Stabilize the import · Running checks
+
+## Charted Next
+
+Nothing is queued.
+
+## Firstmate commands
+
+Send a command in this direct message, or just ask in plain language.
+
+- `!bearings` - See what's underway, what finished, what's next, and what needs your input.
+- `!new-command`
+- `!help` - List the commands this direct message accepts.
+- `!status` - Check the session, queued messages, and the mirror.
+- `!mirror on` - Copy the session's completed terminal turns here.
+- `!mirror off` - Stop copying terminal turns here.
+
+
+=== 4. unparseable skill present: its row is skipped, the digest survives ===
+
+## Captain's Call
+
+Nothing needs your action right now, captain.
+
+## Recently Landed
+
+No recent completions are in the current baseline.
+
+## Underway
+
+- Stabilize the import · Running checks
+
+## Charted Next
+
+Nothing is queued.
+
+## Firstmate commands
+
+Send a command in this direct message, or just ask in plain language.
+
+- `!bearings` - See what's underway, what finished, what's next, and what needs your input.
+- `!latin-command`
+- `!new-command`
+- `!help` - List the commands this direct message accepts.
+- `!status` - Check the session, queued messages, and the mirror.
+- `!mirror on` - Copy the session's completed terminal turns here.
+- `!mirror off` - Stop copying terminal turns here.
+
+
+=== Slack API calls ===
+/api/conversations.canvases.create
+/api/canvases.edit
+/api/canvases.edit
+/api/canvases.edit
+
+=== receipt error field ===
+None
