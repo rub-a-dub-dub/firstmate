@@ -64,8 +64,10 @@ tmux -f /dev/null -S "$SOCKET" new-session -d -x 150 -y 38 -c "$HOME_DIR" \
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false \
     claude --setting-sources project --permission-mode plan --tools '' --model haiku "Give a short answer"
 
+CROSSED='(.session_id | length > 0) and (.fired == [1]) and ((.pending | length) == 1)'
 for _ in $(seq 1 250); do
-  if [ -s "$SAMPLE" ] && tmux -S "$SOCKET" capture-pane -p | grep -Eq 'CHAINED [0-9]'; then
+  if jq -e "$CROSSED" "$SAMPLE" >/dev/null 2>&1 \
+    && tmux -S "$SOCKET" capture-pane -p | grep -Eq 'CHAINED [0-9]'; then
     break
   fi
   sleep 0.1
@@ -77,8 +79,7 @@ fi
 percent=$(tmux -S "$SOCKET" capture-pane -p | sed -nE 's/.*CHAINED ([0-9][0-9.]*).*/\1/p' | head -n 1)
 [ -n "$percent" ] \
   || fail "$VERSION: existing status line did not render a numeric context percentage"
-jq -e '(.session_id | length > 0) and (.fired == [1]) and ((.pending | length) == 1)' \
-  "$SAMPLE" >/dev/null \
+jq -e "$CROSSED" "$SAMPLE" >/dev/null \
   || fail "$VERSION: the real status line did not capture the configured crossing"
 session=$(jq -er '.session_id' "$SAMPLE")
 crossing=$(jq -er '.pending | keys | first' "$SAMPLE")
