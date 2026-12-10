@@ -434,6 +434,10 @@ printf '%s\n' "$1" >> "$SLACK_TEST_FIXTURE/lifecycle"
         "        print('posting failing: ' + open(recorded).read().strip())\n"
         "else:\n"
         f"    {echo_args}")
+    # The switch's own help is where a session looks up the posting surface.
+    help_text = command("--help")
+    assert '--suggest-reply' in help_text and 'proposes an exact reply' in help_text, help_text
+    assert 'would move money' in help_text and 'stay one click' in help_text, help_text
     assert "['read', '7']" in command("read", "7")
     out = command("post", "update", "task:a", "--from", "7", input="hello\n")
     assert "['post', 'update', 'task:a', '--from', '7']" in out and "hello\n" in out
