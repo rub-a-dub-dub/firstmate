@@ -18,9 +18,9 @@ drain
     terminal turns without holding up Socket Mode intake. If a Bearings
     check is due, start a bounded one-shot in parallel with posting.
 bearings
-    Private drain entry point. Coalesce status changes with a five-minute
-    floor and check periodically as a 30-minute backstop, including when
-    bundled skill files change. Create the paired DM's Bearings canvas once
+    Private drain entry point. Coalesce status changes, including a change to
+    the bundled skill files, with a five-minute floor and check periodically
+    as a 30-minute backstop. Create the paired DM's Bearings canvas once
     and replace its body only when its rendered content (including the
     Firstmate command reference) differs from the last confirmed write.
     The home-local receipt keeps only the pairing IDs, canvas ID, digest,
