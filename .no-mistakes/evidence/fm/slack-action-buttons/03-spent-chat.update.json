@@ -1,0 +1,24 @@
+{
+  "channel": "D0DIRECT",
+  "ts": "1796895716.112918",
+  "text": "Yes - 66 is green and reviewed, so I would merge it.\nReply \"merge 66\" and I will do it; \"hold off until Monday\" if you would rather wait. Paying invoice 7 is the other thing waiting on you.",
+  "blocks": [
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "Yes - 66 is green and reviewed, so I would merge it.\nReply \"merge 66\" and I will do it; \"hold off until Monday\" if you would rather wait. Paying invoice 7 is the other thing waiting on you.",
+        "verbatim": true
+      }
+    },
+    {
+      "type": "context",
+      "elements": [
+        {
+          "type": "plain_text",
+          "text": "✅ merge 66 — sent by you"
+        }
+      ]
+    }
+  ]
+}

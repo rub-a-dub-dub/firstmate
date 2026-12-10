@@ -1,0 +1,115 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Firstmate suggested replies in the owner DM</title>
+<style>
+  body { margin: 0; padding: 28px; background: #f6f6f6;
+         font: 15px/1.46 "Lato", "Helvetica Neue", Arial, sans-serif; color: #1d1c1d; }
+  h1 { font-size: 19px; margin: 0 0 4px; }
+  p.sub { margin: 0 0 22px; color: #616061; font-size: 13px; }
+  section { margin-bottom: 22px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em;
+        color: #616061; margin: 0 0 8px; }
+  .dm { position: relative; background: #fff; border: 1px solid #e2e2e2;
+         border-radius: 10px; padding: 14px 16px; width: 720px; }
+  .msg { display: flex; gap: 10px; padding: 7px 0; }
+  .avatar { width: 36px; height: 36px; border-radius: 6px; flex: 0 0 36px;
+             color: #fff; font-size: 12px; font-weight: 700; display: flex;
+             align-items: center; justify-content: center; }
+  .avatar.bot { background: #2f6f5e; }
+  .avatar.owner { background: #4a154b; }
+  .meta { margin-bottom: 2px; }
+  .author { font-weight: 700; }
+  .badge { background: #e8e8e8; color: #616061; font-size: 10px; font-weight: 700;
+            border-radius: 2px; padding: 1px 4px; margin: 0 6px; vertical-align: 2px; }
+  .time { color: #616061; font-size: 12px; margin-left: 6px; }
+  .body { white-space: normal; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .btn { font: 500 14px/1 inherit; background: #fff; color: #1d1c1d;
+          border: 1px solid rgba(29,28,29,.3); border-radius: 4px; padding: 9px 12px;
+          box-shadow: 0 1px 0 rgba(0,0,0,.06); cursor: default; }
+  .btn.dim { opacity: .45; }
+  .btn.primary { background: #007a5a; border-color: #007a5a; color: #fff; }
+  .btn.ghost { color: #1d1c1d; }
+  .lock { color: #616061; font-size: 11px; margin-left: 6px; }
+  .context { margin-top: 10px; color: #616061; font-size: 13px; }
+  .hint { color: #9b9b9b; font-size: 12px; margin-top: 3px; font-style: italic; }
+  .scrim { position: absolute; inset: 0; background: rgba(29,28,29,.35);
+            border-radius: 10px; display: flex; align-items: center; justify-content: center; }
+  .dialog { background: #fff; border-radius: 8px; width: 380px; padding: 18px 20px 14px;
+             box-shadow: 0 12px 30px rgba(0,0,0,.25); }
+  .dialog-title { font-size: 20px; font-weight: 700; margin-bottom: 10px; }
+  .dialog-body { margin-bottom: 16px; }
+  .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+  .ephemeral { border-left: 3px solid #e8912d; background: #fffaf3; padding: 8px 12px;
+                margin: 10px 0 2px 46px; border-radius: 0 6px 6px 0; }
+  .term { background: #1d1c1d; color: #e8e8e8; border-radius: 8px; padding: 14px 16px;
+           font: 13px/1.5 "SF Mono", Menlo, monospace; white-space: pre-wrap; margin: 0; }
+  .only-you { color: #e8912d; font-size: 11px; font-weight: 700; text-transform: uppercase; }
+</style>
+<h1>Firstmate suggested replies, rendered from the Slack payloads the bridge sent</h1>
+<p class="sub">Block Kit captured in the end-to-end walkthrough (chat.postMessage, chat.update,
+chat.postEphemeral). Slack-styled approximation of the owner's DM; no Slack credentials involved.</p>
+<section><h2>1. Firstmate proposes a reply and attaches it as a button</h2><div class="dm">
+    <div class="msg ">
+      <div class="avatar owner">P</div>
+      <div class="content">
+        <div class="meta"><span class="author">Pradip</span>
+          <span class="time">9:41</span></div>
+        <div class="body">should I merge 66?</div>
+      </div>
+    </div>
+    <div class="msg ">
+      <div class="avatar bot">FM</div>
+      <div class="content">
+        <div class="meta"><span class="author">Firstmate</span>
+          <span class="badge">APP</span><span class="time">9:41</span></div>
+        <div class="body">Yes - 66 is green and reviewed, so I would merge it.<br>Reply &quot;merge 66&quot; and I will do it; &quot;hold off until Monday&quot; if you would rather wait. Paying invoice 7 is the other thing waiting on you.</div><div class="actions"><button class="btn">merge 66</button><button class="btn">hold off until Monday</button><button class="btn">pay invoice 7 <span class="lock">confirm</span></button></div>
+      </div>
+    </div></div></section><section><h2>2. A money-moving suggestion asks once before it sends</h2><div class="dm">
+    <div class="msg ">
+      <div class="avatar bot">FM</div>
+      <div class="content">
+        <div class="meta"><span class="author">Firstmate</span>
+          <span class="badge">APP</span><span class="time">9:41</span></div>
+        <div class="body">Yes - 66 is green and reviewed, so I would merge it.<br>Reply &quot;merge 66&quot; and I will do it; &quot;hold off until Monday&quot; if you would rather wait. Paying invoice 7 is the other thing waiting on you.</div><div class="actions"><button class="btn dim">merge 66</button><button class="btn dim">hold off until Monday</button><button class="btn dim">pay invoice 7 <span class="lock">confirm</span></button></div>
+      </div>
+    </div>
+     <div class="scrim">
+       <div class="dialog">
+         <div class="dialog-title">Are you sure?</div>
+         <div class="dialog-body">pay invoice 7</div>
+         <div class="dialog-actions">
+           <button class="btn ghost">Cancel</button>
+           <button class="btn primary">Send reply</button>
+         </div>
+       </div>
+     </div></div></section><section><h2>3. After the click: the button is retired and the turn ran</h2><div class="dm">
+    <div class="msg ">
+      <div class="avatar bot">FM</div>
+      <div class="content">
+        <div class="meta"><span class="author">Firstmate</span>
+          <span class="badge">APP</span><span class="time">9:41</span></div>
+        <div class="body">Yes - 66 is green and reviewed, so I would merge it.<br>Reply &quot;merge 66&quot; and I will do it; &quot;hold off until Monday&quot; if you would rather wait. Paying invoice 7 is the other thing waiting on you.</div><div class="context">✅ merge 66 — sent by you</div>
+      </div>
+    </div>
+    <div class="msg ">
+      <div class="avatar bot">FM</div>
+      <div class="content">
+        <div class="meta"><span class="author">Firstmate</span>
+          <span class="badge">APP</span><span class="time">9:42</span></div>
+        <div class="body">Merging 66 now.</div>
+      </div>
+    </div>
+     <div class="ephemeral">
+       <div class="only-you">Only visible to you</div>
+       <div class="body">That suggestion was already used. Send the text as a message if you need it again.</div>
+       <div class="hint">shown when a spent offer is clicked again</div>
+     </div></div></section><section><h2>4. What the session collected for that click - a turn, identical to typed text</h2><div class="dm"><pre class="term">$ bin/fm-slack.sh read 2
+{
+  &quot;n&quot;: 2,
+  &quot;text&quot;: &quot;merge 66&quot;,
+  &quot;source&quot;: &quot;button&quot;,
+  &quot;thread_ts&quot;: &quot;1796895715.651245&quot;,
+  &quot;channel&quot;: &quot;D0DIRECT&quot;,
+  &quot;user&quot;: &quot;U0OWNER&quot;
+}</pre></div></section>

@@ -1,0 +1,114 @@
+{
+  "offer": {
+    "channel": "D0DIRECT",
+    "text": "Yes - 66 is green and reviewed, so I would merge it.\nReply \"merge 66\" and I will do it; \"hold off until Monday\" if you would rather wait. Paying invoice 7 is the other thing waiting on you.",
+    "mrkdwn": true,
+    "unfurl_links": false,
+    "unfurl_media": false,
+    "link_names": false,
+    "thread_ts": "1796895715.651245",
+    "blocks": [
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "Yes - 66 is green and reviewed, so I would merge it.\nReply \"merge 66\" and I will do it; \"hold off until Monday\" if you would rather wait. Paying invoice 7 is the other thing waiting on you.",
+          "verbatim": true
+        }
+      },
+      {
+        "type": "actions",
+        "block_id": "118a5380a8fa4d3e90b4b6607d363cdd",
+        "elements": [
+          {
+            "type": "button",
+            "text": {
+              "type": "plain_text",
+              "text": "merge 66"
+            },
+            "action_id": "fm_suggest_reply_0",
+            "value": "70ff31fa1537425eab1ae5a4de10e9b7:0"
+          },
+          {
+            "type": "button",
+            "text": {
+              "type": "plain_text",
+              "text": "hold off until Monday"
+            },
+            "action_id": "fm_suggest_reply_1",
+            "value": "70ff31fa1537425eab1ae5a4de10e9b7:1"
+          },
+          {
+            "type": "button",
+            "text": {
+              "type": "plain_text",
+              "text": "pay invoice 7"
+            },
+            "action_id": "fm_suggest_reply_2",
+            "value": "70ff31fa1537425eab1ae5a4de10e9b7:2",
+            "confirm": {
+              "title": {
+                "type": "plain_text",
+                "text": "Are you sure?"
+              },
+              "text": {
+                "type": "plain_text",
+                "text": "pay invoice 7"
+              },
+              "confirm": {
+                "type": "plain_text",
+                "text": "Send reply"
+              },
+              "deny": {
+                "type": "plain_text",
+                "text": "Cancel"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "spent": {
+    "channel": "D0DIRECT",
+    "ts": "1796895716.112918",
+    "text": "Yes - 66 is green and reviewed, so I would merge it.\nReply \"merge 66\" and I will do it; \"hold off until Monday\" if you would rather wait. Paying invoice 7 is the other thing waiting on you.",
+    "blocks": [
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "Yes - 66 is green and reviewed, so I would merge it.\nReply \"merge 66\" and I will do it; \"hold off until Monday\" if you would rather wait. Paying invoice 7 is the other thing waiting on you.",
+          "verbatim": true
+        }
+      },
+      {
+        "type": "context",
+        "elements": [
+          {
+            "type": "plain_text",
+            "text": "✅ merge 66 — sent by you"
+          }
+        ]
+      }
+    ]
+  },
+  "confirm": {
+    "title": {
+      "type": "plain_text",
+      "text": "Are you sure?"
+    },
+    "text": {
+      "type": "plain_text",
+      "text": "pay invoice 7"
+    },
+    "confirm": {
+      "type": "plain_text",
+      "text": "Send reply"
+    },
+    "deny": {
+      "type": "plain_text",
+      "text": "Cancel"
+    }
+  }
+}

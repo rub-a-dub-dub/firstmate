@@ -1,0 +1,23 @@
+# 1. Owner DMs the bot
+   session collected Slack DM 1: 'should I merge 66?'
+
+# 2. Firstmate answers and attaches the exact replies it proposes
+   $ bin/fm-slack.sh post reply 1 --suggest-reply "merge 66" --suggest-reply "hold off until Monday" --confirm-reply "pay invoice 7"
+   Slack chat.postMessage -> 01-offer-chat.postMessage.json
+   buttons rendered under the message text: [merge 66], [hold off until Monday], [pay invoice 7](confirm)
+   thread_ts 1796895715.651245 - the offer lands in the owner's own thread
+
+# 3. Owner clicks [merge 66]; the click arrives over Socket Mode
+   bridge acked the interaction envelope: {'envelope_id': 'click'}
+   queued turn: {"n": 2, "text": "merge 66", "source": "button", "thread_ts": "1796895715.651245", "state": "saved"}
+   wake published to the session: ('wake', '2')
+   session collected Slack DM 2: 'merge 66' (source 'button') - identical to typing it
+
+# 4. The collected click spends the offer: the button is replaced in place
+   collection staged ['button-000000000000000000000002.json'] - the bookkeeping job that retires the buttons
+   Slack calls: /api/chat.postMessage, /api/reactions.add, /api/reactions.remove, /api/chat.update
+   Slack chat.update on the offer message replaces the actions block with: ✅ merge 66 — sent by you
+   answer posted in the same thread (1796895715.651245): 'Merging 66 now.'
+
+# 5. A second click on the spent offer runs nothing and says why
+   no turn queued; private note only to U0OWNER: 'That suggestion was already used. Send the text as a message if you need it again.'

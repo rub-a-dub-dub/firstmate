@@ -1,0 +1,21 @@
+{
+  "slack_event_id": null,
+  "slack_ts": "1796895716.141418",
+  "reaction_ts": "1796895716.112918",
+  "thread_ts": "1796895715.651245",
+  "channel": "D0DIRECT",
+  "user": "U0OWNER",
+  "source": "button",
+  "button": [
+    "70ff31fa1537425eab1ae5a4de10e9b7",
+    0
+  ],
+  "text": "merge 66",
+  "n": 2,
+  "generation": 1,
+  "saved_at": 1796895716.143022,
+  "state": "read",
+  "refuse_reason": null,
+  "bound_kind": null,
+  "bound_id": null
+}
