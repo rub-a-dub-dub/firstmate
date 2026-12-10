@@ -125,7 +125,8 @@ test_conditional_stanzas() {
   assert_not_contains "$out" "Source \`config/x-mode.env\`" "snippet kept the repo-relative x-mode config path"
   # The Slack drain stanza describes a section only an enabled bridge's home
   # prints, so it follows that marker and the supervision lock together.
-  assert_not_contains "$out" "UNANSWERED SLACK DMS" "a home without the bridge marker was told to handle Slack"
+  assert_not_contains "$(FM_HOME="$home" FM_CONFIG_OVERRIDE="$config" "$RENDER" --harness codex)" \
+    "UNANSWERED SLACK DMS" "a home without the bridge marker was told to handle Slack"
   : > "$config/slack-bridge.enabled"
   assert_contains "$(FM_HOME="$home" FM_CONFIG_OVERRIDE="$config" "$RENDER" --harness codex)" \
     "UNANSWERED SLACK DMS" "an enabled-bridge home lost the Slack drain stanza"
