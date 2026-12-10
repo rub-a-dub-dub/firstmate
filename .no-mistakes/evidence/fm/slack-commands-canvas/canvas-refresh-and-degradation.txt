@@ -1,4 +1,4 @@
-=== 1. initial canvas (two user-invocable skills, one agent-only) ===
+=== 1. initial canvas: two user-invocable skills installed, one agent-only skill ignored ===
 
 ## Captain's Call
 
@@ -28,7 +28,7 @@ Send a command in this direct message, or just ask in plain language.
 - `!mirror off` - Stop copying terminal turns here.
 
 
-=== 2. same debounce window: no Slack write (calls unchanged: True) ===
+=== 2. skills swapped, still inside the five-minute debounce: no Slack write (call count stays 2); canvas still shows the old set ===
 
 ## Captain's Call
 
@@ -58,7 +58,7 @@ Send a command in this direct message, or just ask in plain language.
 - `!mirror off` - Stop copying terminal turns here.
 
 
-=== 3. after the five-minute debounce: canvas reflects the new skill set ===
+=== 3. after the debounce: the canvas now lists !new-command and has dropped !old-command ===
 
 ## Captain's Call
 
@@ -88,7 +88,7 @@ Send a command in this direct message, or just ask in plain language.
 - `!mirror off` - Stop copying terminal turns here.
 
 
-=== 4. unparseable skill present: its row is skipped, the digest survives ===
+=== 4. a skill with no name in its frontmatter loses only its own row; a skill with undecodable bytes keeps its row; the Bearings digest above is untouched ===
 
 ## Captain's Call
 
@@ -111,6 +111,7 @@ Nothing is queued.
 Send a command in this direct message, or just ask in plain language.
 
 - `!bearings` - See what's underway, what finished, what's next, and what needs your input.
+- `!late-command`
 - `!latin-command`
 - `!new-command`
 - `!help` - List the commands this direct message accepts.
@@ -119,11 +120,11 @@ Send a command in this direct message, or just ask in plain language.
 - `!mirror off` - Stop copying terminal turns here.
 
 
-=== Slack API calls ===
+=== Slack API calls made ===
 /api/conversations.canvases.create
 /api/canvases.edit
 /api/canvases.edit
 /api/canvases.edit
 
-=== receipt error field ===
+=== receipt error field (None means the digest never degraded) ===
 None
