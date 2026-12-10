@@ -1,0 +1,151 @@
+Unanswered-Slack-DM list: what the captain sees in bin/fm-wake-drain.sh
+======================================================================
+Driven through the real bin/fm-slack-post.py, bin/fm-slack.sh and
+bin/fm-wake-drain.sh against a loopback Slack API (the same fixture
+tests/fm-slack-post.test.sh uses). Only the UNANSWERED SLACK DMS section of
+each drain is quoted.
+
+################################################################################
+# BEFORE (base commit c293aac8) - the reported failures
+################################################################################
+
+==============================================================================
+INTENT 1: a check on a saved DM that was never collected must not clear it
+==============================================================================
+
+$ bin/fm-wake-drain.sh            # owner DM arrives, not yet collected
+  UNANSWERED SLACK DMS:
+  Slack DM 11 (saved, age 0s): can you take a look at the deploy?
+
+$ bin/fm-slack.sh react 11 check  # premature: nothing was collected yet
+  -> Slack confirmed the reaction
+
+$ bin/fm-wake-drain.sh            # after the premature check -- still listed
+  UNANSWERED SLACK DMS:
+  Slack DM 11 (saved, age 2s): can you take a look at the deploy?
+
+$ bin/fm-slack.sh read 11         # the session finally collects it
+
+$ bin/fm-wake-drain.sh            # collected: still listed, the premature check did not answer it
+  (no UNANSWERED SLACK DMS section)
+
+==============================================================================
+INTENT 1 (retry path): a premature check retried after collection must not clear
+==============================================================================
+
+$ bin/fm-slack.sh react 11 check  # premature; Slack answers 503, job is queued
+
+$ bin/fm-slack.sh read 11         # collected while the check is still queued
+$ bin/fm-slack.sh drain           # the queued premature check now succeeds
+
+$ bin/fm-wake-drain.sh            # retry landed after collection -- the DM is still listed
+  (no UNANSWERED SLACK DMS section)
+
+==============================================================================
+INTENT 3: pre-change `post reply <n> --covers <m>` receipts are recognised
+==============================================================================
+
+$ bin/fm-wake-drain.sh            # today's receipts: the reply covers 1, 2 and 3
+  UNANSWERED SLACK DMS:
+  Slack DM 5 (read, age 2s): question 5
+  Slack DM 4 (read, age 2s): question 4
+
+# Downgrade the outbox to the pre-change receipt shape that shipped before
+# this fix: no `reply_to`, and reactions with no `reaction` field.
+
+$ cat state/slack/outbox.jsonl    # legacy receipts only
+  {"kind": "post", "target": "msg:1", "thread_ts": "1796888351.453149", "time": 1796888352, "ts": "2000.000001"}
+  {"kind": "reaction", "target": "msg:1", "thread_ts": "1796888351.453149", "time": 1796888352, "ts": "1796888351.453149"}
+  {"kind": "reaction", "target": "msg:1", "thread_ts": "1796888351.453149", "time": 1796888352, "ts": "1796888351.454436"}
+  {"kind": "reaction", "target": "msg:1", "thread_ts": "1796888351.453149", "time": 1796888352, "ts": "1796888351.455555"}
+  {"kind": "reaction", "target": "msg:4", "thread_ts": "1796888351.456664", "time": 1796888352, "ts": "1796888351.456664"}
+
+$ bin/fm-wake-drain.sh            # legacy receipts still prove coverage of 1, 2 and 3
+  UNANSWERED SLACK DMS:
+  Slack DM 5 (read, age 4s): question 5
+  Slack DM 4 (read, age 4s): question 4
+  Slack DM 3 (read, age 4s): question 3
+  Slack DM 2 (read, age 4s): question 2
+
+  ^^ BEFORE, intent 1: after `read 11` the DM vanished from the list - the
+     premature check (requested while it was still `saved`) answered it.
+  ^^ BEFORE, intent 1 retry path: same loss once the queued premature check
+     was retried after collection.
+  ^^ BEFORE, intent 3: with only the pre-change receipts on disk, DMs 2 and 3
+     were listed as unanswered again although the reply had covered them.
+
+################################################################################
+# AFTER (target commit 9cd2daae)
+################################################################################
+
+==============================================================================
+INTENT 1: a check on a saved DM that was never collected must not clear it
+==============================================================================
+
+$ bin/fm-wake-drain.sh            # owner DM arrives, not yet collected
+  UNANSWERED SLACK DMS:
+  Slack DM 11 (saved, age 0s): can you take a look at the deploy?
+
+$ bin/fm-slack.sh react 11 check  # premature: nothing was collected yet
+  -> Slack confirmed the reaction
+
+$ bin/fm-wake-drain.sh            # after the premature check -- still listed
+  UNANSWERED SLACK DMS:
+  Slack DM 11 (saved, age 2s): can you take a look at the deploy?
+
+$ bin/fm-slack.sh read 11         # the session finally collects it
+
+$ bin/fm-wake-drain.sh            # collected: still listed, the premature check did not answer it
+  UNANSWERED SLACK DMS:
+  Slack DM 11 (read, age 3s): can you take a look at the deploy?
+
+$ bin/fm-slack.sh react 11 check  # a NEW check, now that it is collected
+
+$ bin/fm-wake-drain.sh            # cleared only by the check requested after collection
+  (no UNANSWERED SLACK DMS section)
+
+==============================================================================
+INTENT 1 (retry path): a premature check retried after collection must not clear
+==============================================================================
+
+$ bin/fm-slack.sh react 11 check  # premature; Slack answers 503, job is queued
+
+$ bin/fm-slack.sh read 11         # collected while the check is still queued
+$ bin/fm-slack.sh drain           # the queued premature check now succeeds
+
+$ bin/fm-wake-drain.sh            # retry landed after collection -- the DM is still listed
+  UNANSWERED SLACK DMS:
+  Slack DM 11 (read, age 0s): can you take a look at the deploy?
+
+==============================================================================
+INTENT 3: pre-change `post reply <n> --covers <m>` receipts are recognised
+==============================================================================
+
+$ bin/fm-wake-drain.sh            # today's receipts: the reply covers 1, 2 and 3
+  UNANSWERED SLACK DMS:
+  Slack DM 5 (read, age 1s): question 5
+  Slack DM 4 (read, age 1s): question 4
+
+# Downgrade the outbox to the pre-change receipt shape that shipped before
+# this fix: no `reply_to`, and reactions with no `reaction` field.
+
+$ cat state/slack/outbox.jsonl    # legacy receipts only
+  {"kind": "post", "target": "msg:1", "thread_ts": "1796888339.625820", "time": 1796888339, "ts": "2000.000001"}
+  {"kind": "reaction", "target": "msg:1", "thread_ts": "1796888339.625820", "time": 1796888339, "ts": "1796888339.625820"}
+  {"kind": "reaction", "target": "msg:1", "thread_ts": "1796888339.625820", "time": 1796888339, "ts": "1796888339.627258"}
+  {"kind": "reaction", "target": "msg:1", "thread_ts": "1796888339.625820", "time": 1796888339, "ts": "1796888339.628410"}
+  {"kind": "reaction", "target": "msg:4", "thread_ts": "1796888339.629541", "time": 1796888340, "ts": "1796888339.629541"}
+
+$ bin/fm-wake-drain.sh            # legacy receipts still prove coverage of 1, 2 and 3
+  UNANSWERED SLACK DMS:
+  Slack DM 5 (read, age 2s): question 5
+  Slack DM 4 (read, age 2s): question 4
+
+  DM 4 carried a legacy standalone `eyes` reaction receipt and stays listed,
+  so the legacy recognition does not swallow unanswered DMs.
+
+  ^^ AFTER, intent 1: the DM keeps listing through collection and only the
+     check requested after collection clears it.
+  ^^ AFTER, intent 1 retry path: the retried premature check does not clear it.
+  ^^ AFTER, intent 3: the legacy receipts clear 1, 2 and 3 together, while
+     DM 4's legacy standalone `eyes` receipt still leaves DM 4 listed.

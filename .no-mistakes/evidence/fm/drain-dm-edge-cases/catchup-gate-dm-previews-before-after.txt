@@ -1,0 +1,124 @@
+Return-from-away catch-up gate: owner DM previews must not persist
+==================================================================
+Driven through the real bin/fm-afk-return.sh with a live open blocker, so the
+durable gate file state/.afk-return-catchup is created AND kept across a second
+`check`. The gate file is quoted verbatim - it is the persisted artifact an
+operator (and anything that reads state) can see after the away window.
+
+################################################################################
+# BEFORE (base commit c293aac8)
+################################################################################
+==============================================================================
+INTENT 2: owner DM previews stay out of the durable catch-up gate
+==============================================================================
+
+$ bin/fm-wake-drain.sh            # what main shows the captain: DMs and their text
+  1784074271	2	check	slack-message	check: slack-message 45
+  1784074272	3	signal	repair-task.status	signal: synthetic status
+  UNANSWERED SLACK DMS:
+  Slack DM 45 (saved, age 50s): can we move the 1:1, my kid is sick
+  Slack DM 46 (read, reply queued, age 20s): the invoice from Acme looks wrong
+  UNANSWERED SLACK DMS: 2 more omitted (byte cap)
+
+$ bin/fm-afk-return.sh begin      # returning from away; a live blocker keeps the gate
+  -> exit 3 (catch-up gated on the open blocker)
+
+$ cat state/.afk-return-catchup   # the DURABLE gate file left on disk
+  schema	fm-afk-return.v1
+  started	1796888369
+  phase	blocked
+  window	1796888369
+  evidence	health	GAP: the away daemon was not running at return (the away flag stood with no live daemon)
+  evidence	health	GAP: the watcher beat was 999999s old at return (grace 300s)
+  evidence	wake	1784074271 2 check slack-message check: slack-message 45
+  evidence	wake	1784074272 3 signal repair-task.status signal: synthetic status
+  evidence	wake	UNANSWERED SLACK DMS:
+  evidence	wake	Slack DM 45 (saved, age 50s): can we move the 1:1, my kid is sick
+  evidence	wake	Slack DM 46 (read, reply queued, age 20s): the invoice from Acme looks wrong
+  evidence	wake	UNANSWERED SLACK DMS: 2 more omitted (byte cap)
+  evidence	lifecycle	held set unreadable: /private/var/folders/f_/hcy8g0q91p9fdyghn_9ypx5r0000gn/T/fm-afk-return-tests.M3wbcZ/evidence-slack-previews/home/data/backlog.md; catch-up stays gated
+  blocker	repair-task	synthetic-dependency	firstmate can refresh the synthetic token
+
+$ bin/fm-afk-return.sh check      # blocker still open: the gate is rewritten and kept
+  -> exit 3
+
+$ cat state/.afk-return-catchup   # after the re-drain, still no owner DM text
+  schema	fm-afk-return.v1
+  started	1796888369
+  phase	blocked
+  window	1796888369
+  evidence	health	GAP: the away daemon was not running at return (the away flag stood with no live daemon)
+  evidence	health	GAP: the watcher beat was 999999s old at return (grace 300s)
+  evidence	wake	1784074271 2 check slack-message check: slack-message 45
+  evidence	wake	1784074272 3 signal repair-task.status signal: synthetic status
+  evidence	wake	UNANSWERED SLACK DMS:
+  evidence	wake	Slack DM 45 (saved, age 50s): can we move the 1:1, my kid is sick
+  evidence	wake	Slack DM 46 (read, reply queued, age 20s): the invoice from Acme looks wrong
+  evidence	wake	UNANSWERED SLACK DMS: 2 more omitted (byte cap)
+  evidence	lifecycle	held set unreadable: /private/var/folders/f_/hcy8g0q91p9fdyghn_9ypx5r0000gn/T/fm-afk-return-tests.M3wbcZ/evidence-slack-previews/home/data/backlog.md; catch-up stays gated
+  blocker	repair-task	synthetic-dependency	firstmate can refresh the synthetic token
+
+  FAIL: owner DM text or the DM section leaked into the durable gate
+
+  ^^ BEFORE: the owner's DM text ("can we move the 1:1, my kid is sick",
+     "the invoice from Acme looks wrong") and the UNANSWERED SLACK DMS section
+     were written into the durable gate and survived the re-drain.
+
+################################################################################
+# AFTER (target commit 9cd2daae)
+################################################################################
+==============================================================================
+INTENT 2: owner DM previews stay out of the durable catch-up gate
+==============================================================================
+
+$ bin/fm-wake-drain.sh            # what main shows the captain: DMs and their text
+  1784074271	2	check	slack-message	check: slack-message 45
+  1784074272	3	signal	repair-task.status	signal: synthetic status
+  UNANSWERED SLACK DMS:
+  Slack DM 45 (saved, age 50s): can we move the 1:1, my kid is sick
+  Slack DM 46 (read, reply queued, age 20s): the invoice from Acme looks wrong
+  UNANSWERED SLACK DMS: 2 more omitted (byte cap)
+
+$ bin/fm-afk-return.sh begin      # returning from away; a live blocker keeps the gate
+  -> exit 3 (catch-up gated on the open blocker)
+
+$ cat state/.afk-return-catchup   # the DURABLE gate file left on disk
+  schema	fm-afk-return.v1
+  started	1796888366
+  phase	blocked
+  window	1796888365
+  evidence	health	GAP: the away daemon was not running at return (the away flag stood with no live daemon)
+  evidence	health	GAP: the watcher beat was 999999s old at return (grace 300s)
+  evidence	wake	1784074271 2 check slack-message check: slack-message 45
+  evidence	wake	1784074272 3 signal repair-task.status signal: synthetic status
+  evidence	lifecycle	held set unreadable: /private/var/folders/f_/hcy8g0q91p9fdyghn_9ypx5r0000gn/T/fm-afk-return-tests.1JVJj4/evidence-slack-previews/home/data/backlog.md; catch-up stays gated
+  blocker	repair-task	synthetic-dependency	firstmate can refresh the synthetic token
+
+$ bin/fm-afk-return.sh check      # blocker still open: the gate is rewritten and kept
+  -> exit 3
+
+$ cat state/.afk-return-catchup   # after the re-drain, still no owner DM text
+  schema	fm-afk-return.v1
+  started	1796888366
+  phase	blocked
+  window	1796888365
+  evidence	health	GAP: the away daemon was not running at return (the away flag stood with no live daemon)
+  evidence	health	GAP: the watcher beat was 999999s old at return (grace 300s)
+  evidence	wake	1784074271 2 check slack-message check: slack-message 45
+  evidence	wake	1784074272 3 signal repair-task.status signal: synthetic status
+  evidence	lifecycle	held set unreadable: /private/var/folders/f_/hcy8g0q91p9fdyghn_9ypx5r0000gn/T/fm-afk-return-tests.1JVJj4/evidence-slack-previews/home/data/backlog.md; catch-up stays gated
+  blocker	repair-task	synthetic-dependency	firstmate can refresh the synthetic token
+
+  No 'UNANSWERED SLACK DMS' line and no DM preview text in the gate;
+  the ordinary wake rows (check: slack-message 45, signal: synthetic status)
+  and the blocker evidence were retained.
+
+  ^^ AFTER: the gate holds only the ordinary wake rows
+     (check: slack-message 45, signal: synthetic status), the health rows and
+     the blocker; no DM section and no DM text, on the first write and after
+     the blocker keeps the gate around for a second check. The live drain above
+     still shows the captain every unanswered DM with its preview.
+
+Note: the `evidence lifecycle  held set unreadable: ... backlog.md` row is this
+host missing the external `tasks-axi` binary the suite expects on PATH; it is
+present identically before and after and is unrelated to this change.
