@@ -14,6 +14,7 @@ import asyncio
 from copy import deepcopy
 from email.message import Message
 import fcntl
+from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 import json
@@ -1441,8 +1442,8 @@ class FakeSlackAPI(BaseHTTPRequestHandler):
     def do_POST(self):
         payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         api_calls.append((self.path, payload))
-        raw = json.dumps({"ok": True, "ts": f"2000.{len(api_calls):06d}",
-                          "channel": pairing.dm}).encode()
+        channel = "D999" if payload.get("text") == "/fm stow --bad-receipt" else pairing.dm
+        raw = json.dumps({"ok": True, "ts": f"{time.time():.6f}", "channel": channel}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(raw)))
@@ -1515,8 +1516,104 @@ async def lane_c_closes_the_turn():
     assert [path for path, _ in api_calls[mark:]] == ["/api/chat.postMessage", "/api/reactions.add"]
     assert reacted(mark) == ["warning"], reacted(mark)
 
+async def slash_commands():
+    global readiness
+    readiness = ("held", True)
+    inbox.generation.write_text(str(inbox.enabled()[0] + 1) + "\n")
+    socket = SimulatedSocket()
+    root_started = asyncio.Event()
+    release_root = asyncio.Event()
+    first_api_call, first_wake = len(api_calls), len(wakes())
+
+    async def dispatch(script, *args, body=None):
+        if script == "fm-slack.sh" and args[0] in ("slash-root", "post", "react"):
+            if args[0] == "slash-root":
+                root_started.set()
+                await release_root.wait()
+            done = await asyncio.to_thread(
+                subprocess.run, [sys.executable, "-sE", str(poster), *args],
+                input=body or "", capture_output=True, text=True, env=loopback, timeout=20,
+            )
+            return done.stdout.encode() if done.returncode == 0 else None
+        return await call(script, *args, body=body)
+
+    async def invoke(name, text, trigger=None, **overrides):
+        payload = {"command": "/fm", "team_id": pairing.workspace, "user_id": pairing.owner,
+                   "channel_id": "C999", "text": text, **overrides}
+        if trigger:
+            payload["trigger_id"] = trigger
+        await socket.frames.put({"type": "slash_commands", "envelope_id": name,
+                                 "accepts_response_payload": True, "payload": payload})
+        ack, records = await asyncio.wait_for(socket.acks.get(), 3)
+        assert ack["envelope_id"] == name and ack["payload"]["response_type"] == "ephemeral", ack
+        return ack["payload"]["text"], records
+
+    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), SimulatedSlack(), dispatch)
+    task = asyncio.create_task(bridge.run_socket(socket))
+    try:
+        await asyncio.wait_for(socket.received.wait(), 3)
+        before = list(inbox.records())
+        for name, identities in (("nonOwner", {"user_id": "U999"}),
+                                 ("wrongTeam", {"team_id": "T999"}),
+                                 ("wrongApp", {"api_app_id": "A999"})):
+            reply, records = await invoke(name, "mirror off", **identities)
+            assert "not available to you" in reply and records == before
+        for name, text in (("noArgs", ""), ("help", " help ")):
+            reply, records = await invoke(name, text, api_app_id=pairing.app)
+            assert all(usage in reply for usage in ("`/fm bearings`", "`/fm stow`", "`/fm mirror off`"))
+            assert records == before
+        assert len(api_calls) == first_api_call and len(wakes()) == first_wake
+
+        text = 'lavish-url https://example.test/?x=1&y=2  "two words"\n<@U999>'
+        # Slack's documented Socket Mode payload can omit api_app_id.
+        reply, records = await invoke("runCommand", text, "same-trigger")
+        assert "Firstmate DM" in reply and records == before
+        await asyncio.wait_for(root_started.wait(), 3)
+        assert len(api_calls) == first_api_call, "ack should not wait for chat.postMessage"
+        await invoke("retriedCommand", text, "same-trigger")
+        release_root.set()
+        await until(lambda: len(wakes()) == first_wake + 1)
+        number = int(wakes()[-1][-1].split()[-1])
+        await until(lambda: inbox.marked(number, "waked"))
+        record = inbox.get(number)
+        assert record["channel"] == pairing.dm and record["user"] == pairing.owner
+        assert record["thread_ts"] == record["slack_ts"] and record["state"] == "saved"
+        assert api_calls[first_api_call] == ("/api/chat.postMessage", {
+            "channel": pairing.dm, "text": escape("/fm " + text, quote=False), "mrkdwn": False,
+            "unfurl_links": False, "unfurl_media": False, "link_names": False,
+        })
+        assert reacted(first_api_call) == ["eyes"]
+
+        record["slack_ts"] = f"{float(record['slack_ts']) - 4 * 60:.6f}"
+        inbox.put(record)
+        claimed = json.loads(run(listener, "read", number).stdout)
+        assert run(listener, "read", number).returncode != 0
+        await dispatch("fm-slack.sh", "post", "reply", str(number), body="finished")
+        assert ("/api/chat.postMessage", record["thread_ts"]) in [
+            (path, payload.get("thread_ts")) for path, payload in api_calls[first_api_call:]]
+
+        await invoke("retryAfterRead", text, "same-trigger")
+        await invoke("badReceipt", "stow --bad-receipt")
+        await until(lambda: any(payload.get("text") == "/fm stow --bad-receipt"
+                                for _, payload in api_calls[first_api_call:]))
+        await send(socket, event("typedCommand", message(escape("!" + text, quote=False))))
+        await until(lambda: len(wakes()) == first_wake + 2)
+        typed_number = int(wakes()[-1][-1].split()[-1])
+        await until(lambda: inbox.marked(typed_number, "waked"))
+        typed = json.loads(run(listener, "read", typed_number).stdout)
+        assert claimed["text"] == typed["text"] == "!" + text
+        assert sum(payload.get("text") == escape("/fm " + text, quote=False)
+                   for _, payload in api_calls[first_api_call:]) == 1
+        assert not any(record["text"] == "!stow --bad-receipt" for record in inbox.records())
+        assert all(payload["channel"] == pairing.dm for _, payload in api_calls[first_api_call:]
+                   if "channel" in payload)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
 try:
     asyncio.run(lane_c_closes_the_turn())
+    asyncio.run(slash_commands())
 finally:
     api_server.shutdown()
     api_server.server_close()
