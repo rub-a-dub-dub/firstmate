@@ -1083,9 +1083,10 @@ class Bridge:
 
     async def report_unconfirmed(self, invocation):
         text = invocation.text[:240].replace("\n", " ")
+        retry = (f"Send !{text} here to run it." if len(text) == len(invocation.text)
+                 else "Send the full command here with ! in place of / to run it.")
         await self.effects("slash-root", str(self.enable[0]), self.pairing.dm,
-                           body=f"I could not confirm the post for /fm {text}, so nothing ran. "
-                                f"Send !{text} here to run it.")
+                           body=f"I could not confirm the post for /fm {text}, so nothing ran. " + retry)
 
     def expired(self, record):
         return now() - Decimal(record["slack_ts"]) > MAX_AGE

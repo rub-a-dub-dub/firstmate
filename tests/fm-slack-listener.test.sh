@@ -1672,6 +1672,18 @@ async def slash_receipt_loss():
             "an unconfirmed invocation saves no turn"
         assert len(wakes()) == first_wake, "an unconfirmed invocation never reaches the session"
 
+        # A command too long to quote twice is never offered back truncated.
+        posted.clear()
+        release.clear()
+        lavish = "lavish-url https://example.test/?q=" + "x" * 240
+        await invoke(socket, "longTimedOut", lavish)
+        await asyncio.wait_for(posted.wait(), 5)
+        release.set()
+        await until(lambda: notices(first_api_call, lavish[:40]))
+        notice = notices(first_api_call, lavish[:40])[-1]["text"]
+        assert "!lavish-url" not in notice, notice
+        assert "full command here with ! in place of /" in notice, notice
+
         # Slack asks for a reconnect while the same call is outstanding.
         posted.clear()
         release.clear()
