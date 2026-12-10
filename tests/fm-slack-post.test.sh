@@ -293,8 +293,13 @@ class PostingTest(unittest.TestCase):
         self.assertLess(len(numbers), 25)
         self.assertGreater(len(numbers), 0)
 
-    def sample_context(self, percent, session="session-a"):
-        self.command("context-sample", str(self.home), body=json.dumps({
+    def context_epoch(self):
+        path = self.state / "claude-context.epoch"
+        return path.read_text().strip() if path.exists() else ""
+
+    def sample_context(self, percent, session="session-a", epoch=None):
+        epoch = self.context_epoch() if epoch is None else epoch
+        self.command("context-sample", "--epoch", epoch, str(self.home), body=json.dumps({
             "session_id": session, "context_window": {"used_percentage": percent},
         }))
 
@@ -349,20 +354,21 @@ class PostingTest(unittest.TestCase):
         self.command("drain")
         self.assertEqual([p["text"] for p in self.posts()],
                          ["Context is at 95%. Good time to !stow."])
+        in_flight = self.context_epoch()
         self.command("context-reset", str(self.home), body=json.dumps({
             "session_id": "session-a", "hook_event_name": "PostCompact",
         }))
-        self.sample_context(99)
+        self.sample_context(99, epoch=in_flight)
         self.command("drain")
         self.assertEqual(len(self.posts()), 1)
-        record = json.loads((self.state / "claude-context.json").read_text())
-        self.assertEqual(record, {"session_id": "session-a", "fired": [90, 95],
-                                  "pending": {}, "compacted": True})
-        self.sample_context(14.5)
-        self.sample_context(99)
+        self.assertEqual(json.loads((self.state / "claude-context.json").read_text()),
+                         {"session_id": "session-a", "fired": [], "pending": {}})
+        self.sample_context(91)
         self.command("drain")
         self.assertEqual([p["text"] for p in self.posts()[1:]],
-                         ["Context is at 99%. Good time to !stow."])
+                         ["Context is at 90%. Good time to !stow."])
+        self.assertEqual(json.loads((self.state / "claude-context.json").read_text()),
+                         {"session_id": "session-a", "fired": [90], "pending": {}})
 
     def test_context_config_disable_and_retry_use_the_existing_outbox(self):
         self.sample_context(99)

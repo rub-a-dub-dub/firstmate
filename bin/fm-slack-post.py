@@ -37,10 +37,12 @@ status
     Private read-only diagnostic, safe to poll while the bridge is off. Print
     "posting failing: <error>" when a job was last given up, and any current
     Bearings canvas failure.
-context-sample <home> [-- command [args...]] | context-reset <home>
+context-sample [--epoch <mark>] <home> [-- command [args...]] | context-reset <home>
     Private entry points for fm-claude-context.sh. Record the status-line
     sample or reset its thresholds after compaction. The listener moves
-    crossed thresholds into the existing outbox on its next drain.
+    crossed thresholds into the existing outbox on its next drain. A sample
+    carries the compaction mark its wrapper read on entry, and is dropped when
+    a compaction has replaced that mark while the sample was in flight.
 
 The private spool and thread map are changed under one lock. Each accepted
 part advances its job on disk. An ambiguous response may repeat a post on
@@ -176,6 +178,7 @@ class Slack:
         self.mirror = self.state / "mirror"
         self.bearings_record = self.state / "bearings.json"
         self.context = self.state / "claude-context.json"
+        self.epoch = self.state / "claude-context.epoch"
         self.token = None
 
     def enabled(self):
@@ -527,7 +530,7 @@ class Slack:
         if failed:
             raise failed
 
-    def capture_context(self, raw, reset):
+    def capture_context(self, raw, reset, epoch):
         if not self.enabled():
             return
         sample = json.loads(raw)
@@ -548,18 +551,16 @@ class Slack:
             same_session = record.get("session_id") == session
             if reset:
                 if same_session:
-                    replace_json(self.context, {"session_id": session, "fired": record["fired"],
-                                                "pending": {}, "compacted": True})
+                    replace_json(self.context, {"session_id": session, "fired": [], "pending": {}})
+                    replace_json(self.epoch, time.time_ns())
+                return
+            if self.context_epoch() != epoch:
                 return
             watermarks = read_json(self.config / "slack-context-watermarks.json", CONTEXT_WATERMARKS)
             if not isinstance(watermarks, list) or not all(map(context_watermark, watermarks)):
                 return
             pending = record["pending"] if same_session else {}
             fired = set(record["fired"]) if same_session else set()
-            if same_session and record.get("compacted") is True:
-                if percent >= min(watermarks, default=101):
-                    return
-                fired = set()
             crossed = sorted({mark for mark in watermarks if percent >= mark} - fired)
             if crossed:
                 pending[f"{time.time_ns():024d}-{uuid4().hex}"] = crossed[-1]
@@ -567,6 +568,12 @@ class Slack:
             latest = {"session_id": session, "fired": sorted(fired), "pending": pending}
             if latest != record:
                 replace_json(self.context, latest)
+
+    def context_epoch(self):
+        try:
+            return self.epoch.read_text(encoding="utf-8").strip()
+        except OSError:
+            return ""
 
     def context_record(self):
         try:
@@ -883,6 +890,7 @@ def parse_args():
     commands.add_parser("status")
     for name in ("context-sample", "context-reset"):
         context = commands.add_parser(name)
+        context.add_argument("--epoch", default="")
         context.add_argument("home", type=Path)
         context.add_argument("chain", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -905,7 +913,7 @@ def main():
         try:
             parent = home / ".fm-secondmate-parent"
             if not any(marker.exists() or marker.is_symlink() for marker in (mate, parent)):
-                bridge.capture_context(raw, args.command == "context-reset")
+                bridge.capture_context(raw, args.command == "context-reset", args.epoch)
         except (Refusal, OSError, ValueError, KeyError, AttributeError, TypeError):
             # A bad or unavailable sample must not break the owner's status line.
             pass

@@ -26,6 +26,13 @@ for identity in "$HOME_DIR/.fm-secondmate-home" "$HOME_DIR/.fm-secondmate-parent
 done
 command -v python3 >/dev/null 2>&1 || passthrough "$@"
 
+# Read before the ancestry walk: a compaction landing after this point must
+# invalidate the sample this process is already carrying.
+epoch=''
+if [ "$mode" = context-sample ] && [ -r "$HOME_DIR/state/slack/claude-context.epoch" ]; then
+  read -r epoch < "$HOME_DIR/state/slack/claude-context.epoch" || epoch=''
+fi
+
 # shellcheck source=bin/fm-primary-scope-lib.sh
 . "$SCRIPT_DIR/fm-primary-scope-lib.sh"
 # shellcheck source=bin/fm-session-lock-lib.sh
@@ -37,4 +44,4 @@ fm_proc_info "$session_pid" || passthrough "$@"
 fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS" || passthrough "$@"
 [ "$FM_HARNESS_IS_CLAUDE" -eq 1 ] || passthrough "$@"
 
-exec python3 -sEB "$SCRIPT_DIR/fm-slack-post.py" "$mode" "$HOME_DIR" -- "$@"
+exec python3 -sEB "$SCRIPT_DIR/fm-slack-post.py" "$mode" --epoch "$epoch" "$HOME_DIR" -- "$@"

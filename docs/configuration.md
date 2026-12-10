@@ -3340,8 +3340,8 @@ For example, set the command to `\"/path/to/firstmate/bin/fm-claude-context.sh\"
 The wrapper forwards the original JSON and displays the existing command's output.
 
 The lock-holding Claude Code session records which thresholds its reported context percentage has crossed in `state/slack/claude-context.json` while the Slack bridge is enabled, and rewrites that record only when they change.
-By default, the paired bot DMs once at each observed crossing of 90%, 95%, 98%, and 99%, with fresh alerts after a new session, and after compaction once a sample reports the smaller context.
-Until such a sample arrives, one still carrying a pre-compaction percentage is discarded, so compaction never alerts again for the context it replaced.
+By default, the paired bot DMs once at each observed crossing of 90%, 95%, 98%, and 99%, with fresh alerts after compaction or a new session.
+A sample that was already being rendered when a compaction completed is discarded, since the percentage it carries describes the context that compaction replaced.
 To change the thresholds, write a JSON array of integers from 1 to 100 to `config/slack-context-watermarks.json`, for example `[80, 90, 95]`.
 An empty array suppresses alerts and keeps sampling.
 One sample that crosses several thresholds sends a single message naming the highest one and arms the rest.
