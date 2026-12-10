@@ -1,0 +1,32 @@
+========================================================================
+PART 1 - Firstmate needs something from the owner: it DMs the ask
+========================================================================
+  (skipped: this build has no `ask` command at all)
+  $ bin/fm-slack.sh ask open review:firstmate/42
+    exit status 2
+    stderr| usage: fm-slack-post.py [-h] {post,react,mirror,drain,bearings,status} ...
+    stderr| fm-slack-post.py: error: argument command: invalid choice: 'ask' (choose from 'post', 'react', 'mirror', 'drain', 'bearings', 'status')
+========================================================================
+PART 2 - Busy is not unreachable: the DM is queued and acknowledged
+========================================================================
+    owner| merge it when you are free
+  (no queue: this build decided the turn immediately)
+  -- the session is mid-step - what the owner sees
+    bot  | The Firstmate session is unreachable. Send this again when Firstmate is ready.
+    react| reaction added: ⚠ :warning:
+    state  = 'refused'; refuse_reason = 'unreachable'
+    an 'unreachable' refusal was posted
+
+  The session finishes its step and becomes free:
+    wake queue | (nothing for DM 1: this build never delivers it)
+
+========================================================================
+PART 3 - A queued DM that is refused swaps the eyes for a warning
+========================================================================
+  The lid closed before the queued DM ran; the listener restarts.
+  (this build never clears the acceptance eyes)
+  -- what the owner sees in the Slack DM
+    state = 'refused'; refuse_reason = 'unreachable'
+    the eyes were NOT cleared: the DM wears both marks
+
+========================================================================

@@ -1,0 +1,46 @@
+========================================================================
+PART 1 - Firstmate needs something from the owner: it DMs the ask
+========================================================================
+  $ bin/fm-slack.sh ask open review:firstmate/42   (stdin: the ask text with the PR link)
+  $ bin/fm-slack.sh post drain          (the listener's 5s drain loop does this)
+  -- what the owner sees in the Slack DM
+    bot  | _Review needed_
+    bot  | 
+    bot  | fm/slack-asks-mirror is ready for your review: https://github.com/firstmate/firstmate/pull/42
+
+  The owner replies in that Slack thread instead of the terminal:
+    owner| Approved - ship it.        (threaded reply, DM #1)
+
+  $ bin/fm-slack-listen.py read 1   (what the session is handed)
+    text       = 'Approved - ship it.'
+    bound_kind = 'ask'
+    bound_id   = 'review:firstmate/42'   <- the reply answers that ask
+
+  $ bin/fm-slack.sh ask close review:firstmate/42
+    (closed; nothing further is posted)
+
+========================================================================
+PART 2 - Busy is not unreachable: the DM is queued and acknowledged
+========================================================================
+    owner| merge it when you are free
+  -- the session is mid-step - what the owner sees
+    react| reaction added: 👀 :eyes:
+    state  = 'saved'; refuse_reason = None
+    no 'The Firstmate session is unreachable' reply was posted
+
+  The session finishes its step and becomes free:
+    wake queue | check: slack-message 2   <- delivered as soon as it was free
+
+========================================================================
+PART 3 - A queued DM that is refused swaps the eyes for a warning
+========================================================================
+  The lid closed before the queued DM ran; the listener restarts.
+  -- what the owner sees in the Slack DM
+    bot  | I did not run these messages sent from 2026-12-09T23:39:33-08:00 to 2026-12-09T23:39:33-08:00. Resend any you still need.
+    bot  | • `merge it when you are free`
+    react| reaction added: ⚠ :warning:
+    react| reaction removed: 👀 :eyes:
+    state = 'refused'; refuse_reason = 'offline-unreported'
+    the DM no longer wears the acceptance eyes it was given while queued
+
+========================================================================
