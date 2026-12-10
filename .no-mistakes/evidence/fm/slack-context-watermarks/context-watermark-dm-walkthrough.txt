@@ -1,0 +1,57 @@
+configured watermarks: default (90, 95, 98, 99)
+
+== context fills up during a session ==
+- context_window.used_percentage = 42.0
+  status line renders: ctx 42.0%
+  [42.0%] listener drain: no DM
+- context_window.used_percentage = 85.4
+  status line renders: ctx 85.4%
+  [85.4%] listener drain: no DM
+- context_window.used_percentage = 89.9
+  status line renders: ctx 89.9%
+  [89.9%] listener drain: no DM
+- context_window.used_percentage = 90.2
+  status line renders: ctx 90.2%
+  [90.2%] Slack chat.postMessage -> {"channel": "DTEST", "text": "Context is at 90%. Good time to !stow.", "mrkdwn": true, "unfurl_links": false, "unfurl_media": false, "link_names": false}
+- context_window.used_percentage = 93.0
+  status line renders: ctx 93.0%
+  [93.0%] listener drain: no DM
+- context_window.used_percentage = 95.0
+  status line renders: ctx 95.0%
+  [95.0%] Slack chat.postMessage -> {"channel": "DTEST", "text": "Context is at 95%. Good time to !stow.", "mrkdwn": true, "unfurl_links": false, "unfurl_media": false, "link_names": false}
+- context_window.used_percentage = 97.4
+  status line renders: ctx 97.4%
+  [97.4%] listener drain: no DM
+- context_window.used_percentage = 98.1
+  status line renders: ctx 98.1%
+  [98.1%] Slack chat.postMessage -> {"channel": "DTEST", "text": "Context is at 98%. Good time to !stow.", "mrkdwn": true, "unfurl_links": false, "unfurl_media": false, "link_names": false}
+- context_window.used_percentage = 99.3
+  status line renders: ctx 99.3%
+  [99.3%] Slack chat.postMessage -> {"channel": "DTEST", "text": "Context is at 99%. Good time to !stow.", "mrkdwn": true, "unfurl_links": false, "unfurl_media": false, "link_names": false}
+
+== /compact runs: PostCompact hook resets the watermarks ==
+- context_window.used_percentage = 14.5 (post-compaction)
+  status line renders: ctx 14.5%
+  [14.5%] listener drain: no DM
+- context fills again to 90.4
+  status line renders: ctx 90.4%
+  [90.4%] Slack chat.postMessage -> {"channel": "DTEST", "text": "Context is at 90%. Good time to !stow.", "mrkdwn": true, "unfurl_links": false, "unfurl_media": false, "link_names": false}
+
+== a status-line sample still in flight when /compact lands ==
+   (the owner must not get a '99%' DM moments after the context dropped)
+  status line renders: ctx 99.1%
+  [99.1%] Slack chat.postMessage -> {"channel": "DTEST", "text": "Context is at 99%. Good time to !stow.", "mrkdwn": true, "unfurl_links": false, "unfurl_media": false, "link_names": false}
+- the pre-compaction 99.1% sample finally reaches the recorder
+  [stale 99.1%] listener drain: no DM
+- an honest post-compaction sample at 91.2%
+  status line renders: ctx 91.2%
+  [91.2%] Slack chat.postMessage -> {"channel": "DTEST", "text": "Context is at 90%. Good time to !stow.", "mrkdwn": true, "unfurl_links": false, "unfurl_media": false, "link_names": false}
+
+== every DM the owner received, in order ==
+  DM to DTEST: 'Context is at 90%. Good time to !stow.'  (thread_ts=<none: standalone>)
+  DM to DTEST: 'Context is at 95%. Good time to !stow.'  (thread_ts=<none: standalone>)
+  DM to DTEST: 'Context is at 98%. Good time to !stow.'  (thread_ts=<none: standalone>)
+  DM to DTEST: 'Context is at 99%. Good time to !stow.'  (thread_ts=<none: standalone>)
+  DM to DTEST: 'Context is at 90%. Good time to !stow.'  (thread_ts=<none: standalone>)
+  DM to DTEST: 'Context is at 99%. Good time to !stow.'  (thread_ts=<none: standalone>)
+  DM to DTEST: 'Context is at 90%. Good time to !stow.'  (thread_ts=<none: standalone>)

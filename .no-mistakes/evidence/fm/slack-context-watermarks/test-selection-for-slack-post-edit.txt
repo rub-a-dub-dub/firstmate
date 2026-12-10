@@ -1,0 +1,7 @@
+$ bin/fm-test-run.sh --list --changed --base HEAD   # after editing bin/fm-slack-post.py only
+tests/fm-trace-context-lib.test.sh
+tests/fm-claude-context-live.test.sh
+tests/fm-slack-control.test.sh
+tests/fm-slack-listener.test.sh
+tests/fm-slack-post.test.sh
+(90 other suites also selected; the Slack/context arm is shown)

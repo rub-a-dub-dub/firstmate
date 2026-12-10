@@ -1,0 +1,18 @@
+== a status-line sample still in flight when /compact lands ==
+   (the owner must not get a '99%' DM moments after the context dropped)
+  status line renders: ctx 99.1%
+  [99.1%] Slack chat.postMessage -> {"channel": "DTEST", "text": "Context is at 99%. Good time to !stow.", "mrkdwn": true, "unfurl_links": false, "unfurl_media": false, "link_names": false}
+- the pre-compaction 99.1% sample finally reaches the recorder
+  [stale 99.1%] Slack chat.postMessage -> {"channel": "DTEST", "text": "Context is at 99%. Good time to !stow.", "mrkdwn": true, "unfurl_links": false, "unfurl_media": false, "link_names": false}
+- an honest post-compaction sample at 91.2%
+  status line renders: ctx 91.2%
+  [91.2%] listener drain: no DM
+
+== every DM the owner received, in order ==
+  DM to DTEST: 'Context is at 90%. Good time to !stow.'  (thread_ts=<none: standalone>)
+  DM to DTEST: 'Context is at 95%. Good time to !stow.'  (thread_ts=<none: standalone>)
+  DM to DTEST: 'Context is at 98%. Good time to !stow.'  (thread_ts=<none: standalone>)
+  DM to DTEST: 'Context is at 99%. Good time to !stow.'  (thread_ts=<none: standalone>)
+  DM to DTEST: 'Context is at 90%. Good time to !stow.'  (thread_ts=<none: standalone>)
+  DM to DTEST: 'Context is at 99%. Good time to !stow.'  (thread_ts=<none: standalone>)
+  DM to DTEST: 'Context is at 99%. Good time to !stow.'  (thread_ts=<none: standalone>)
