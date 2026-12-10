@@ -3292,6 +3292,7 @@ A transfer gets 15 seconds between reads and two minutes in total.
 Collection proceeds immediately with a notice for skipped files and downloads that have failed or are still in progress.
 Local cleanup runs hourly while the bridge is on, including while reconnecting, and again after each completed switch: every `bin/fm-slack.sh disable`, including one whose listener retirement fails, and every `enable` that armed the listener, but not an enable refused before that; while the bridge stays off nothing runs, so anything already past 30 days waits for the next switch to be removed.
 A cleanup removes handled DM records, suggested-reply offers, and downloaded images after 30 days without an update, and keeps images still referenced by any retained record.
+It also removes [owner ask](#owner-asks-and-slack-replies) records once they pass their own expiry.
 An unread record, and a record awaiting a missed-message notice, are kept only while the enable that saved them can still collect them: once the bridge is switched off or a later enable advances the generation, they can never be read again and go after 30 days like everything else.
 A record the bridge can no longer read is removed on age alone and keeps no image.
 After a DM record expires, its number can no longer be used to reply or react.
@@ -3393,7 +3394,7 @@ A running listener reads as `running, connected` while `connected` is true and a
 A record that is unreadable, omits either integer, or spells either one as a fraction or a string reads as not running.
 Status adds a `retention:` line whenever a cleanup could not run: one for the listener's last hourly cleanup when `retention_swept` is false, and one for the last `enable` or `disable` cleanup, which the switch records for status alone in `state/slack/sweep.json`.
 A cleanup that fails never blocks the switch or the listener; the records and images it would have removed wait for the next cleanup.
-Once `bin/fm-slack-post.py` is installed, status also runs its `status` entry, which stays quiet while posting and the Bearings canvas are clear and otherwise reports the recorded posting failure, the current canvas failure, or both.
+Once `bin/fm-slack-post.py` is installed, status also runs its `status` entry, which stays quiet while posting, the [owner asks](#owner-asks-and-slack-replies), and the Bearings canvas are all clear and otherwise reports the recorded posting failure, each undelivered owner ask, the current canvas failure, or any combination of them.
 The posting line skips the bookkeeping sends behind suggested replies - replacing a spent offer's buttons, and the private note about a click the bridge cannot run - because neither carries owner text, so neither a failure nor a success there changes what it reports; the click's own reply and reactions report as usual.
 That entry exits 0 whenever it ran, whether it printed a failure or stayed quiet, so any nonzero exit means the helper itself is broken.
 That entry is an addition and never invalidates the lines above it: if it cannot be reached, does not return, or exits nonzero, status reports `posting: status unavailable` and still succeeds.
