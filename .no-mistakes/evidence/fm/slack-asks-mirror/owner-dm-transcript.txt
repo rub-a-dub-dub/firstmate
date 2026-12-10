@@ -39,6 +39,6 @@ owner: also tag the release
        [⚠]
        (bot reactions over time: add 👀, add ⚠, remove 👀)
 
-    Firstmate bot: I did not run these messages sent from 2026-12-09T22:57:07-08:00 to 2026-12-09T22:57:07-08:00. Resend any you still need.
+    Firstmate bot: I did not run these messages sent from 2026-12-10T08:50:49-08:00 to 2026-12-10T08:50:49-08:00. Resend any you still need.
                    • `also tag the release`
 

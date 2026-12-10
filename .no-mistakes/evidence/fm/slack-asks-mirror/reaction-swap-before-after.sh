@@ -11,7 +11,7 @@ stage=$(mktemp -d "${TMPDIR:-/tmp}/fm-slack-react.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/base"
 git -C "$ROOT" show "$BASE:bin/fm-slack-post.py" > "$stage/base/fm-slack-post.py"
-cp "$ROOT/bin/fm_slack_format.py" "$ROOT/bin/fm_slack_bearings.py" "$stage/base/"
+cp "$ROOT"/bin/fm_slack_*.py "$stage/base/"
 exec python3 -I - "$ROOT/bin/fm-slack-post.py" "$stage/base/fm-slack-post.py" <<'PY'
 import json, os, subprocess, sys, tempfile, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
