@@ -1,0 +1,59 @@
+[
+  {
+    "kind": "session",
+    "text": "$ bin/fm-slack.sh ask open review:firstmate/1312 <<< '**Mirror owner asks into Slack**'",
+    "calls": 0
+  },
+  {
+    "kind": "session",
+    "text": "the session recorded the ask; the bridge drains it to Slack",
+    "calls": 0
+  },
+  {
+    "kind": "bridge",
+    "text": "Slack effect: drain",
+    "calls": 1
+  },
+  {
+    "kind": "state",
+    "text": "ask thread bound: ask:review:firstmate/1312 -> 1796923745.871078",
+    "calls": 1
+  },
+  {
+    "kind": "owner",
+    "text": "DM -> Firstmate: 'Approved - merge it'  (local message #1)",
+    "calls": 1,
+    "dm": "Approved - merge it",
+    "ts": "1796923745.883726"
+  },
+  {
+    "kind": "bridge",
+    "text": "Slack effect: react 1 eyes",
+    "calls": 2
+  },
+  {
+    "kind": "bridge",
+    "text": "wake published: fm-procevent-slack.sh wake 1",
+    "calls": 2
+  },
+  {
+    "kind": "session",
+    "text": "$ bin/fm-slack.sh read 1",
+    "calls": 2
+  },
+  {
+    "kind": "session",
+    "text": "collected #1: text='Approved - merge it' bound_kind='ask' bound_id='review:firstmate/1312'",
+    "calls": 2
+  },
+  {
+    "kind": "session",
+    "text": "$ bin/fm-slack.sh post reply 1 <<< 'Merged. Thanks!'",
+    "calls": 6
+  },
+  {
+    "kind": "session",
+    "text": "$ bin/fm-slack.sh ask close review:firstmate/1312",
+    "calls": 6
+  }
+]

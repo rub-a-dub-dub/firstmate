@@ -1,0 +1,20 @@
+[
+  {
+    "api": "/api/reactions.add",
+    "payload": {
+      "channel": "D123",
+      "timestamp": "1796923747.488809",
+      "name": "eyes"
+    },
+    "at": 1
+  },
+  {
+    "api": "/api/reactions.add",
+    "payload": {
+      "channel": "D123",
+      "timestamp": "1796923747.488809",
+      "name": "warning"
+    },
+    "at": 2
+  }
+]

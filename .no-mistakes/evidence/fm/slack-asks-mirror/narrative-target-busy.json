@@ -1,0 +1,59 @@
+[
+  {
+    "kind": "setup",
+    "text": "session state: lock held, can_receive false (busy mid-step)",
+    "calls": 0
+  },
+  {
+    "kind": "owner",
+    "text": "DM -> Firstmate: 'deploy the hotfix when you get a second'  (local message #1)",
+    "calls": 0,
+    "dm": "deploy the hotfix when you get a second",
+    "ts": "1796923743.568818"
+  },
+  {
+    "kind": "bridge",
+    "text": "readiness check (fm-inbox.sh ready) timed out - session mid tool call",
+    "calls": 0
+  },
+  {
+    "kind": "bridge",
+    "text": "Slack effect: react 1 eyes",
+    "calls": 1
+  },
+  {
+    "kind": "state",
+    "text": "message #1 state='saved' reason=None backoff=16",
+    "calls": 1
+  },
+  {
+    "kind": "setup",
+    "text": "the long tool call finishes: can_receive true (session free)",
+    "calls": 1
+  },
+  {
+    "kind": "bridge",
+    "text": "wake published: fm-procevent-slack.sh wake 1",
+    "calls": 1
+  },
+  {
+    "kind": "state",
+    "text": "wake queue now holds: ['check: slack-message 1']",
+    "calls": 1
+  },
+  {
+    "kind": "session",
+    "text": "$ bin/fm-slack.sh read 1",
+    "calls": 1
+  },
+  {
+    "kind": "session",
+    "text": "session collected #1: 'deploy the hotfix when you get a second'",
+    "calls": 1
+  },
+  {
+    "kind": "session",
+    "text": "$ bin/fm-slack.sh post reply 1 <<< 'Hotfix deployed.'",
+    "calls": 5
+  }
+]

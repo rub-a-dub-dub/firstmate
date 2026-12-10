@@ -1,0 +1,29 @@
+[
+  {
+    "kind": "owner",
+    "text": "DM -> Firstmate: 'restart the worker'  (local message #1)",
+    "calls": 0,
+    "dm": "restart the worker",
+    "ts": "1796923747.488809"
+  },
+  {
+    "kind": "setup",
+    "text": "message #1 was accepted (eyes) and then refused as unreachable",
+    "calls": 0
+  },
+  {
+    "kind": "session",
+    "text": "$ bin/fm-slack.sh react 1 eyes",
+    "calls": 1
+  },
+  {
+    "kind": "session",
+    "text": "$ bin/fm-slack.sh react 1 warning",
+    "calls": 2
+  },
+  {
+    "kind": "owner",
+    "text": "reactions the bot removed from #1: none",
+    "calls": 2
+  }
+]

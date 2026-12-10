@@ -1,0 +1,51 @@
+[
+  {
+    "api": "/api/reactions.add",
+    "payload": {
+      "channel": "D123",
+      "timestamp": "1796923743.568818",
+      "name": "eyes"
+    },
+    "at": 1
+  },
+  {
+    "api": "/api/chat.postMessage",
+    "payload": {
+      "channel": "D123",
+      "text": "Hotfix deployed.",
+      "mrkdwn": true,
+      "unfurl_links": false,
+      "unfurl_media": false,
+      "link_names": false,
+      "thread_ts": "1796923743.568818"
+    },
+    "at": 2
+  },
+  {
+    "api": "/api/reactions.add",
+    "payload": {
+      "channel": "D123",
+      "timestamp": "1796923743.568818",
+      "name": "white_check_mark"
+    },
+    "at": 3
+  },
+  {
+    "api": "/api/reactions.remove",
+    "payload": {
+      "channel": "D123",
+      "timestamp": "1796923743.568818",
+      "name": "eyes"
+    },
+    "at": 4
+  },
+  {
+    "api": "/api/reactions.remove",
+    "payload": {
+      "channel": "D123",
+      "timestamp": "1796923743.568818",
+      "name": "warning"
+    },
+    "at": 5
+  }
+]

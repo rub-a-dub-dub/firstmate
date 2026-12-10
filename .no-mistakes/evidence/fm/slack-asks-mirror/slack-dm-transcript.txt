@@ -1,0 +1,97 @@
+Firstmate Slack bridge - owner-visible behaviour, captured end to end.
+The real bin/fm-slack-listen.py Bridge decides delivery; the real bin/fm-slack.sh,
+fm-slack-post.py and fm-procevent-slack.sh run for real against a loopback Slack
+API. Every 'slack ->' line is an API call the owner's DM actually received.
+
+==============================================================================
+BEFORE (base 2c0391ea) - owner DM while the session is busy
+==============================================================================
+  setup    session state: lock held, can_receive false (busy mid-step)
+  owner    DM -> Firstmate: 'deploy the hotfix when you get a second'  (local message #1)
+  bridge   readiness check (fm-inbox.sh ready) timed out - session mid tool call
+  slack -> DM from Firstmate: The Firstmate session is unreachable. Send this again when Firstmate is ready.
+  bridge   Slack effect: post reply 1
+  slack -> reaction added: ⚠️ (warning)
+  bridge   Slack effect: react 1 warning
+  state    message #1 state='refused' reason='unreachable' backoff=None
+  owner    Firstmate gave up on this DM instead of queueing it
+
+==============================================================================
+AFTER - owner DM while the session is busy
+==============================================================================
+  setup    session state: lock held, can_receive false (busy mid-step)
+  owner    DM -> Firstmate: 'deploy the hotfix when you get a second'  (local message #1)
+  bridge   readiness check (fm-inbox.sh ready) timed out - session mid tool call
+  slack -> reaction added: 👀 (eyes)
+  bridge   Slack effect: react 1 eyes
+  state    message #1 state='saved' reason=None backoff=16
+  setup    the long tool call finishes: can_receive true (session free)
+  bridge   wake published: fm-procevent-slack.sh wake 1
+  state    wake queue now holds: ['check: slack-message 1']
+  session  $ bin/fm-slack.sh read 1
+  session  session collected #1: 'deploy the hotfix when you get a second'
+  slack -> DM from Firstmate: Hotfix deployed.
+  slack -> reaction added: ✅ (white_check_mark)
+  slack -> reaction REMOVED: 👀 (eyes)
+  slack -> reaction REMOVED: ⚠️ (warning)
+  session  $ bin/fm-slack.sh post reply 1 <<< 'Hotfix deployed.'
+
+==============================================================================
+BEFORE (base 2c0391ea) - reactions on a DM accepted but not run
+==============================================================================
+  owner    DM -> Firstmate: 'restart the worker'  (local message #1)
+  setup    message #1 was accepted (eyes) and then refused as unreachable
+  slack -> reaction added: 👀 (eyes)
+  session  $ bin/fm-slack.sh react 1 eyes
+  slack -> reaction added: ⚠️ (warning)
+  session  $ bin/fm-slack.sh react 1 warning
+  owner    reactions the bot removed from #1: none
+
+==============================================================================
+AFTER - reactions on a DM accepted but not run
+==============================================================================
+  owner    DM -> Firstmate: 'restart the worker'  (local message #1)
+  setup    message #1 was accepted (eyes) and then refused as unreachable
+  slack -> reaction added: 👀 (eyes)
+  session  $ bin/fm-slack.sh react 1 eyes
+  slack -> reaction added: ⚠️ (warning)
+  slack -> reaction REMOVED: 👀 (eyes)
+  session  $ bin/fm-slack.sh react 1 warning
+  owner    reactions the bot removed from #1: ['eyes']
+
+==============================================================================
+AFTER - a queued DM that outlived the 4h delivery deadline
+==============================================================================
+  owner    DM -> Firstmate: 'ping me when the build is green'  (local message #1)
+  setup    the queue deadline passes (4h after admission)
+  state    message #1 state='refused' reason='offline-unreported'
+  slack -> DM from Firstmate: I did not run these messages sent from 2026-12-10T09:29:04-08:00 to 2026-12-10T09:29:04-08:00. Resend any you still need.
+           • `ping me when the build is green`
+  bridge   Slack effect: post reply 1 --notice
+  slack -> reaction added: ⚠️ (warning)
+  slack -> reaction REMOVED: 👀 (eyes)
+  bridge   Slack effect: react 1 warning
+
+==============================================================================
+AFTER - Firstmate needs the owner: PR ready for review
+==============================================================================
+  session  $ bin/fm-slack.sh ask open review:firstmate/1312 <<< '**Mirror owner asks into Slack**'
+  session  the session recorded the ask; the bridge drains it to Slack
+  slack -> DM from Firstmate: *Mirror owner asks into Slack*
+           Review needed: the branch is green and ready to merge.
+           https://github.com/firstmate/firstmate/pull/1312
+  bridge   Slack effect: drain
+  state    ask thread bound: ask:review:firstmate/1312 -> 1796923745.871078
+  owner    DM -> Firstmate: 'Approved - merge it'  (local message #1)
+  slack -> reaction added: 👀 (eyes)
+  bridge   Slack effect: react 1 eyes
+  bridge   wake published: fm-procevent-slack.sh wake 1
+  session  $ bin/fm-slack.sh read 1
+  session  collected #1: text='Approved - merge it' bound_kind='ask' bound_id='review:firstmate/1312'
+  slack -> DM from Firstmate: Merged. Thanks!
+  slack -> reaction added: ✅ (white_check_mark)
+  slack -> reaction REMOVED: 👀 (eyes)
+  slack -> reaction REMOVED: ⚠️ (warning)
+  session  $ bin/fm-slack.sh post reply 1 <<< 'Merged. Thanks!'
+  session  $ bin/fm-slack.sh ask close review:firstmate/1312
+

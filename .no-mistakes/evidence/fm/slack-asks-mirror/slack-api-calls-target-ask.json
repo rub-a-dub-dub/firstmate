@@ -1,0 +1,63 @@
+[
+  {
+    "api": "/api/chat.postMessage",
+    "payload": {
+      "channel": "D123",
+      "text": "*Mirror owner asks into Slack*\n\nReview needed: the branch is green and ready to merge.\n\nhttps://github.com/firstmate/firstmate/pull/1312",
+      "mrkdwn": true,
+      "unfurl_links": false,
+      "unfurl_media": false,
+      "link_names": false
+    },
+    "at": 1
+  },
+  {
+    "api": "/api/reactions.add",
+    "payload": {
+      "channel": "D123",
+      "timestamp": "1796923745.883726",
+      "name": "eyes"
+    },
+    "at": 2
+  },
+  {
+    "api": "/api/chat.postMessage",
+    "payload": {
+      "channel": "D123",
+      "text": "Merged. Thanks!",
+      "mrkdwn": true,
+      "unfurl_links": false,
+      "unfurl_media": false,
+      "link_names": false,
+      "thread_ts": "1796923745.871078"
+    },
+    "at": 3
+  },
+  {
+    "api": "/api/reactions.add",
+    "payload": {
+      "channel": "D123",
+      "timestamp": "1796923745.883726",
+      "name": "white_check_mark"
+    },
+    "at": 4
+  },
+  {
+    "api": "/api/reactions.remove",
+    "payload": {
+      "channel": "D123",
+      "timestamp": "1796923745.883726",
+      "name": "eyes"
+    },
+    "at": 5
+  },
+  {
+    "api": "/api/reactions.remove",
+    "payload": {
+      "channel": "D123",
+      "timestamp": "1796923745.883726",
+      "name": "warning"
+    },
+    "at": 6
+  }
+]

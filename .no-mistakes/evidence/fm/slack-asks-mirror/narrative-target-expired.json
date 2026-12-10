@@ -1,0 +1,29 @@
+[
+  {
+    "kind": "owner",
+    "text": "DM -> Firstmate: 'ping me when the build is green'  (local message #1)",
+    "calls": 0,
+    "dm": "ping me when the build is green",
+    "ts": "1796923744.724331"
+  },
+  {
+    "kind": "setup",
+    "text": "the queue deadline passes (4h after admission)",
+    "calls": 0
+  },
+  {
+    "kind": "state",
+    "text": "message #1 state='refused' reason='offline-unreported'",
+    "calls": 0
+  },
+  {
+    "kind": "bridge",
+    "text": "Slack effect: post reply 1 --notice",
+    "calls": 1
+  },
+  {
+    "kind": "bridge",
+    "text": "Slack effect: react 1 warning",
+    "calls": 3
+  }
+]

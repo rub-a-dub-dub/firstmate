@@ -1,0 +1,24 @@
+[
+  {
+    "api": "/api/chat.postMessage",
+    "payload": {
+      "channel": "D123",
+      "text": "The Firstmate session is unreachable. Send this again when Firstmate is ready.",
+      "mrkdwn": true,
+      "unfurl_links": false,
+      "unfurl_media": false,
+      "link_names": false,
+      "thread_ts": "1796923747.103953"
+    },
+    "at": 1
+  },
+  {
+    "api": "/api/reactions.add",
+    "payload": {
+      "channel": "D123",
+      "timestamp": "1796923747.103953",
+      "name": "warning"
+    },
+    "at": 2
+  }
+]

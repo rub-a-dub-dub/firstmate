@@ -1,0 +1,39 @@
+[
+  {
+    "kind": "setup",
+    "text": "session state: lock held, can_receive false (busy mid-step)",
+    "calls": 0
+  },
+  {
+    "kind": "owner",
+    "text": "DM -> Firstmate: 'deploy the hotfix when you get a second'  (local message #1)",
+    "calls": 0,
+    "dm": "deploy the hotfix when you get a second",
+    "ts": "1796923747.103953"
+  },
+  {
+    "kind": "bridge",
+    "text": "readiness check (fm-inbox.sh ready) timed out - session mid tool call",
+    "calls": 0
+  },
+  {
+    "kind": "bridge",
+    "text": "Slack effect: post reply 1",
+    "calls": 1
+  },
+  {
+    "kind": "bridge",
+    "text": "Slack effect: react 1 warning",
+    "calls": 2
+  },
+  {
+    "kind": "state",
+    "text": "message #1 state='refused' reason='unreachable' backoff=None",
+    "calls": 2
+  },
+  {
+    "kind": "owner",
+    "text": "Firstmate gave up on this DM instead of queueing it",
+    "calls": 2
+  }
+]

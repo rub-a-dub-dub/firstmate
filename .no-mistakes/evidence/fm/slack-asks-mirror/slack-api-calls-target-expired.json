@@ -1,0 +1,33 @@
+[
+  {
+    "api": "/api/chat.postMessage",
+    "payload": {
+      "channel": "D123",
+      "text": "I did not run these messages sent from 2026-12-10T09:29:04-08:00 to 2026-12-10T09:29:04-08:00. Resend any you still need.\n\u2022 `ping me when the build is green`",
+      "mrkdwn": true,
+      "unfurl_links": false,
+      "unfurl_media": false,
+      "link_names": false,
+      "thread_ts": "1796923744.724331"
+    },
+    "at": 1
+  },
+  {
+    "api": "/api/reactions.add",
+    "payload": {
+      "channel": "D123",
+      "timestamp": "1796923744.724331",
+      "name": "warning"
+    },
+    "at": 2
+  },
+  {
+    "api": "/api/reactions.remove",
+    "payload": {
+      "channel": "D123",
+      "timestamp": "1796923744.724331",
+      "name": "eyes"
+    },
+    "at": 3
+  }
+]
