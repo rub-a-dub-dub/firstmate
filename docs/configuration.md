@@ -3385,6 +3385,7 @@ A record that is unreadable, omits either integer, or spells either one as a fra
 Status adds a `retention:` line whenever a cleanup could not run: one for the listener's last hourly cleanup when `retention_swept` is false, and one for the last `enable` or `disable` cleanup, which the switch records for status alone in `state/slack/sweep.json`.
 A cleanup that fails never blocks the switch or the listener; the records and images it would have removed wait for the next cleanup.
 Once `bin/fm-slack-post.py` is installed, status also runs its `status` entry, which stays quiet while posting and the Bearings canvas are clear and otherwise reports the recorded posting failure, the current canvas failure, or both.
+The posting line skips the bookkeeping sends behind suggested replies - replacing a spent offer's buttons, and the private note about a click the bridge cannot run - because neither carries owner text, so neither a failure nor a success there changes what it reports; the click's own reply and reactions report as usual.
 That entry exits 0 whenever it ran, whether it printed a failure or stayed quiet, so any nonzero exit means the helper itself is broken.
 That entry is an addition and never invalidates the lines above it: if it cannot be reached, does not return, or exits nonzero, status reports `posting: status unavailable` and still succeeds.
 
