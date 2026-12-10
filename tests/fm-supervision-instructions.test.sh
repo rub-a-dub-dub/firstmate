@@ -123,6 +123,16 @@ test_conditional_stanzas() {
   assert_contains "$out" "$config/x-mode.env" "x-mode stanza did not render the effective config path"
   assert_contains "$out" 'Mode: Codex foreground checkpoint.' "codex snippet missing"
   assert_not_contains "$out" "Source \`config/x-mode.env\`" "snippet kept the repo-relative x-mode config path"
+  # The Slack drain stanza describes a section only an enabled bridge's home
+  # prints, so it follows that marker and the supervision lock together.
+  assert_not_contains "$(FM_HOME="$home" FM_CONFIG_OVERRIDE="$config" "$RENDER" --harness codex)" \
+    "UNANSWERED SLACK DMS" "a home without the bridge marker was told to handle Slack"
+  : > "$config/slack-bridge.enabled"
+  assert_contains "$(FM_HOME="$home" FM_CONFIG_OVERRIDE="$config" "$RENDER" --harness codex)" \
+    "UNANSWERED SLACK DMS" "an enabled-bridge home lost the Slack drain stanza"
+  assert_not_contains "$(FM_HOME="$home" FM_CONFIG_OVERRIDE="$config" "$RENDER" --harness codex --read-only 1)" \
+    "UNANSWERED SLACK DMS" "read-only session was told to handle Slack"
+  rm -f "$config/slack-bridge.enabled"
   pass "renderer includes read-only, afk, and effective x-mode current-state stanzas"
 }
 

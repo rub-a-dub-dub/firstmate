@@ -3,13 +3,15 @@
 # through its command interface with a loopback Slack API and a new home for each case.
 set -eu
 
-ROOT=$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-exec python3 - "$ROOT/bin/fm-slack-post.py" <<'PY'
+# shellcheck source=tests/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+python3 - "$ROOT/bin/fm-slack-post.py" <<'PY'
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import subprocess
 import sys
@@ -20,11 +22,12 @@ import unittest
 
 
 HELPER = sys.argv.pop()
+BIN = Path(HELPER).parent
 TRUNCATED = object()
-PAIRING = """SLACK_WORKSPACE_ID='TTEST'
-SLACK_APP_ID='ATEST'
-SLACK_OWNER_USER_ID='UTEST'
-SLACK_DM_CHANNEL_ID='DTEST'
+PAIRING = """SLACK_WORKSPACE_ID=TTEST
+SLACK_APP_ID=ATEST
+SLACK_OWNER_USER_ID=UTEST
+SLACK_DM_CHANNEL_ID=DTEST
 """
 
 
@@ -103,7 +106,7 @@ class PostingTest(unittest.TestCase):
         if not canvas:
             # Existing posting cases have no Bearings check due during them.
             self.canvas.write_text(json.dumps({
-                "pairing": dict(line.replace("'", "").split("=") for line in PAIRING.splitlines()),
+                "pairing": dict(line.split("=") for line in PAIRING.splitlines()),
                 "next_check": time.time() + 3600,
                 "next_event_check": time.time() + 3600,
             }))
@@ -131,6 +134,162 @@ class PostingTest(unittest.TestCase):
 
     def reactions(self):
         return [payload for path, payload, _ in self.calls if path == "/api/reactions.add"]
+
+    def shell(self, script, *args):
+        return subprocess.run(["bash", str(BIN / script), *args], check=True,
+                              text=True, capture_output=True, env=self.env, timeout=15)
+
+    def drain_home(self):
+        subprocess.run(["git", "-C", str(self.home), "init", "-q"], check=True, env=self.env)
+        (self.home / "AGENTS.md").touch()
+        (self.home / "bin").symlink_to(BIN)
+        (self.config / "supervision-host-off").touch()
+
+    def test_wake_ack_leaves_unanswered_messages_visible(self):
+        self.enable()
+        self.drain_home()
+        ts = f"{time.time() + 0.1:.6f}"
+        self.message(45, state="saved", slack_ts=ts, text="please recover\n" + "x" * 200)
+        self.message(46, state="read", text="Können\twir\x1bdas 🙏 verschieben?")
+        self.message(47, state="refused")
+        self.message(48, generation=0)
+        # The sweep never retires a still-saved live record, so age alone must
+        # not stop listing one.
+        self.message(49, state="saved")
+        expired = time.time() - 31 * 86400
+        os.utime(self.state / "inbox" / "49.json", (expired, expired))
+        self.message(50, state="saved", text="",
+                     attachment_notices=[f"[Slack image: {self.state}/slack/images/a.png]"])
+
+        self.shell("fm-procevent-slack.sh", "wake", "45")
+        first = self.shell("fm-wake-drain.sh")
+        self.assertIn("check: slack-message 45", first.stdout)
+        self.assertIn("UNANSWERED SLACK DMS:", first.stdout)
+        self.assertRegex(first.stdout, r'Slack DM 45 \(saved, age \d+s\): please recover x+ \[truncated\]\n')
+        self.assertNotIn("x" * 200, first.stdout)
+        # One readable line of owner text: no escapes, no control characters.
+        line, = [row for row in first.stdout.splitlines() if row.startswith("Slack DM 46 ")]
+        self.assertRegex(line, r"^Slack DM 46 \(read, age \d+s\): Können wir das 🙏 verschieben\?$")
+        self.assertIn("Slack DM 49 (saved,", first.stdout)
+        # An image DM reads as one, and its local path stays out of the drain.
+        line, = [row for row in first.stdout.splitlines() if row.startswith("Slack DM 50 ")]
+        self.assertRegex(line, r"^Slack DM 50 \(saved, age \d+s\): \[Slack attachment\]$")
+        for number in (47, 48):
+            self.assertNotIn(f"Slack DM {number} ", first.stdout)
+        cutoff, generation = re.search(
+            r"--ack-through (\d+) --recovery-generation (\S+)", first.stderr
+        ).groups()
+        ack = self.shell("fm-wake-drain.sh", "--ack-through", cutoff, "--recovery-generation", generation)
+        self.assertNotIn("UNANSWERED SLACK DMS", ack.stdout)
+        second = self.shell("fm-wake-drain.sh").stdout
+        self.assertNotIn("check: slack-message 45", second)
+        self.assertIn("Slack DM 45 (saved,", second)
+        self.assertIn("Slack DM 46 (read,", second)
+        self.assertEqual([], self.calls)
+        self.shell("fm-slack.sh", "read", "45")
+        # The listed read record stays recoverable in full after the turn ends.
+        self.assertEqual(json.loads(self.shell("fm-slack.sh", "show", "45").stdout)["text"],
+                         "please recover\n" + "x" * 200)
+        self.assertIn("Slack DM 45 (read,", self.shell("fm-wake-drain.sh").stdout)
+
+        self.marker.unlink()
+        self.assertNotIn("UNANSWERED SLACK DMS", self.shell("fm-wake-drain.sh").stdout)
+
+    def test_only_confirmed_reply_or_check_clears_a_message(self):
+        self.enable()
+        self.drain_home()
+        for number in range(1, 6):
+            self.message(number, thread_ts="999.000001")
+        # The old outbox format did not name reactions.
+        legacy = [
+            {"kind": "reaction", "target": "msg:5", "ts": "1000.000005"},
+            {"kind": "post", "target": "msg:4", "ts": "2000.000004"},
+        ]
+        self.outbox.write_text("".join(json.dumps(row) + "\n" for row in legacy))
+        self.command("react", "1", "eyes")
+        self.command("react", "1", "warning")
+        self.behaviors[3] = (503, {})
+        self.command("react", "1", "check", success=False)
+        self.behaviors[4] = (503, {})
+        self.command("post", "reply", "2", body="Answer", success=False)
+        out = self.shell("fm-wake-drain.sh").stdout
+        for number in (1, 2, 3, 5):
+            self.assertIn(f"Slack DM {number} (read,", out)
+        self.assertNotIn("Slack DM 4 ", out)
+
+        self.command("react", "1", "check")
+        self.behaviors[len(self.calls) + 2] = (503, {})
+        self.command("post", "reply", "2", "--covers", "3", body="Answer", success=False)
+        out = self.shell("fm-wake-drain.sh").stdout
+        for number in (1, 2, 3, 4):
+            self.assertNotIn(f"Slack DM {number} ", out)
+        self.assertIn("Slack DM 5 (read,", out)
+
+    def test_check_clears_only_a_dm_the_session_collected(self):
+        self.enable()
+        self.drain_home()
+        self.message(11, state="saved", slack_ts=f"{time.time() + 0.1:.6f}")
+        self.message(12)
+        self.command("react", "11", "check")
+        self.command("react", "12", "check")
+        out = self.shell("fm-wake-drain.sh").stdout
+        self.assertIn("Slack DM 11 (saved,", out)
+        self.assertNotIn("Slack DM 12 ", out)
+        self.shell("fm-slack.sh", "read", "11")
+        self.assertNotIn("Slack DM 11 ", self.shell("fm-wake-drain.sh").stdout)
+
+    def test_a_reply_waiting_on_retry_is_marked_in_the_listing(self):
+        self.enable()
+        self.drain_home()
+        self.message(13, thread_ts="999.000013")
+        self.behaviors[1] = (503, {})
+        self.command("post", "reply", "13", body="Answer", success=False)
+        self.assertRegex(self.shell("fm-wake-drain.sh").stdout,
+                         r"Slack DM 13 \(read, reply queued, age \d+s\)")
+        self.elapse_backoff()
+        self.command("drain")
+        self.assertNotIn("Slack DM 13 ", self.shell("fm-wake-drain.sh").stdout)
+
+    def test_task_update_answers_the_dm_it_is_bound_to(self):
+        self.enable()
+        self.drain_home()
+        self.message(7, thread_ts="999.000007")
+        self.message(8, thread_ts="999.000008")
+        self.command("post", "update", "task:T", "--from", "7", body="on it")
+        self.command("post", "update", "task:T", "--from", "8", body="more")
+        out = self.shell("fm-wake-drain.sh").stdout
+        self.assertEqual([post.get("thread_ts") for post in self.posts()],
+                         ["999.000007", "999.000007"])
+        self.assertNotIn("Slack DM 7 ", out)
+        self.assertIn("Slack DM 8 (read,", out)
+        # A bound key keeps posting whatever became of the origin record.
+        self.message(9, generation=0, thread_ts="999.000009")
+        self.command("post", "update", "task:T", "--from", "9", body="stale")
+        (self.state / "inbox" / "7.json").unlink()
+        self.command("post", "update", "task:T", "--from", "7", body="gone")
+        self.assertEqual([post.get("thread_ts") for post in self.posts()], ["999.000007"] * 4)
+        # Binding a new key still needs a collected message of this generation.
+        self.command("post", "update", "task:U", "--from", "9", body="no", success=False)
+        self.assertEqual(len(self.posts()), 4)
+
+    def test_unanswered_section_is_bounded_with_an_omission_line(self):
+        self.enable()
+        self.drain_home()
+        for number in range(1, 26):
+            self.message(number, state="saved", text="grüße " * 80)
+        out = self.shell("fm-wake-drain.sh").stdout
+        listed = [line for line in out.splitlines() if line.startswith("Slack DM ")]
+        # A cut owner line stays valid readable text, never a split character.
+        self.assertTrue(all(len(line.encode()) <= 219 and line.endswith(" [truncated]")
+                            for line in listed))
+        self.assertNotIn("\ufffd", out)
+        self.assertIn(f"UNANSWERED SLACK DMS: {25 - len(listed)} more omitted (byte cap)", out)
+        # The budget is spent on the newest DMs; overflow drops the oldest.
+        numbers = [int(line.split()[2]) for line in listed]
+        self.assertEqual(numbers, sorted(numbers, reverse=True))
+        self.assertEqual(numbers[0], 25)
+        self.assertLess(len(numbers), 25)
+        self.assertGreater(len(numbers), 0)
 
     def elapse_backoff(self):
         queued, = self.spool.iterdir()
@@ -349,12 +508,14 @@ class PostingTest(unittest.TestCase):
 
     def test_multipart_retry_keeps_confirmed_parts_and_waits_to_react(self):
         self.enable()
+        self.drain_home()
         self.message()
         body = "\n\n".join(letter * 3500 for letter in "ABC")
         self.behaviors[2] = (503, {})
         result = self.command("post", "reply", "1", body=body, success=False)
         self.assertIn("queued for retry", result.stderr)
         self.assertEqual(self.reactions(), [])
+        self.assertIn("Slack DM 1 (read,", self.shell("fm-wake-drain.sh").stdout)
         pending, = self.spool.iterdir()
         self.assertEqual(stat.S_IMODE(pending.stat().st_mode), 0o600)
         self.command("drain")
@@ -368,6 +529,7 @@ class PostingTest(unittest.TestCase):
                             for p in self.posts()))
         self.assertEqual([r["name"] for r in self.reactions()], ["white_check_mark"])
         self.assertEqual(list(self.spool.iterdir()), [])
+        self.assertNotIn("UNANSWERED SLACK DMS", self.shell("fm-wake-drain.sh").stdout)
         self.assertIn('"error": "http_503"', self.outbox.read_text())
 
     def test_long_fenced_code_has_complete_fences_in_every_part(self):

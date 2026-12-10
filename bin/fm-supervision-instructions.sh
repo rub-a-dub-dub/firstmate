@@ -331,6 +331,15 @@ if [ -n "$HOST_SNIPPET" ]; then
   printf '%s\n' '- Supervision host: on; it takes away-posture wakes and, where the dialog mirror is verified, eligible attended wakes itself, and hands the rest to you (protocol at the end of this block).'
 fi
 ordinary_wake_line
+if [ "$READ_ONLY" -eq 0 ] && [ -f "$CONFIG/slack-bridge.enabled" ]; then
+  # shellcheck disable=SC2016  # backticks are literal markdown
+  printf '%s\n' \
+    '- On each drain, inspect `UNANSWERED SLACK DMS` even when the wake queue is empty or the matching wake was already acknowledged.' \
+    '  Collect saved messages with `bin/fm-slack.sh read <n>` and handle them as owner DMs.' \
+    '  For messages already marked read, reprint the request with `bin/fm-slack.sh show <n>`, which changes no state, before deciding whether it still needs a reply or check.' \
+    '  An entry leaves the section only when a reply finishes posting to that message - `bin/fm-slack.sh post reply <n>`, a reply naming it in `--covers`, or an update bound to it with `--from <n>` - or when `bin/fm-slack.sh react <n> check` records that a message you collected needs no reply; a check on a message still listed as saved does not clear it, and nothing else clears it either, so an unrecorded outcome is listed again every drain.' \
+    '  An entry marked `reply queued` already has a reply waiting on a Slack retry; let that finish instead of posting a second answer.'
+fi
 printf '\n'
 render_snippet
 printf '\n'

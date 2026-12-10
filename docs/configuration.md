@@ -3315,6 +3315,14 @@ A confirmed ✅ then makes one best-effort attempt to remove the bot's own 👀 
 When one answer covers several owner messages, use `bin/fm-slack.sh post reply <n> --covers <m>[,<k>...]` with their message numbers.
 The reply stays in the thread of `<n>` and the same reaction swap applies to each listed message once all reply text has posted.
 Each listed message, `<n>` included, must belong to the active pairing and enable generation, and must already be collected with `read`, so an uncollected message is refused instead of marked answered.
+
+Every drain the main session runs, including one with an empty wake queue, prints an `UNANSWERED SLACK DMS` section listing each retained owner DM of the active enable that has no recorded answer, so none can be cleared unseen.
+Entries come newest first, one bounded line each carrying the message number, its record state, its age, and a one-line preview of the owner's text; a message with an attachment is marked `[Slack attachment]`, and the local image paths stay with collection and never reach that line.
+`bin/fm-slack.sh unanswered` prints the same section on demand without contacting Slack or collecting anything.
+An entry leaves the section only when a reply finishes posting to that message - `post reply <n>`, a reply naming it in `--covers`, or `post update task:<id>|decision:<id> --from <n>` bound to its thread - or when `bin/fm-slack.sh react <n> check` records that the message needs no reply, which clears the entry only once that message has been collected with `read`, never while it is still listed as `saved`; nothing else clears it, so an unrecorded outcome is listed again on the next drain.
+An entry marked `reply queued` already has a reply waiting on a Slack retry, so answering it again would post twice.
+`bin/fm-slack.sh show <n>` reprints a message already collected with `read` and changes no bridge state, so a listed message can be read again after the turn that collected it.
+
 Pair and enable both install the pinned dependency from `bin/fm-slack-requirements.txt` into the private `state/slack/venv`, change no Python package outside that venv, and refuse if the list is missing.
 A custom pip install target makes the dependency install fail without writing to that target.
 Enable prepares the venv before publishing the new generation and marker or arming the listener.

@@ -4,8 +4,9 @@
 post reply <n> [--covers <m>[,<k>...]] | post update task:<id>|decision:<id> [--from <n>]
     Read Markdown on stdin and persist a job before contacting the paired DM.
     Replies stay in the saved message's parent thread. A task or decision
-    starts a thread if unbound and remembers its root. --from binds a new
-    key to the thread of a collected Slack message.
+    starts a thread if unbound and remembers its root. --from <n> binds an
+    unbound key to collected message <n>'s thread, never refuses a bound one,
+    and counts an update posted into that thread as answering <n>.
 react <n> eyes|check|warning
     React to the original message, not its parent. A successful reply adds
     check after its last part except for a refused record, for which the
@@ -242,11 +243,22 @@ class Slack:
                         raise Refusal("a covered Slack message must be collected with read first")
                     timestamps[covered_ts] = None
                 job["covered_ts"] = list(timestamps)[1:]
-        if args.origin is not None and args.target not in read_json(self.threads, {}):
-            state, _, parent = self.message(args.origin, job["generation"], pairing)
-            if state != "read":
-                raise Refusal("a Slack task origin must be a collected message")
-            self.bind(args.target, parent)
+            job["answers"] = [ts, *job.get("covered_ts", [])]
+        if args.origin is not None:
+            bound = read_json(self.threads, {})
+            if args.target not in bound:
+                state, origin_ts, parent = self.message(args.origin, job["generation"], pairing)
+                if state != "read":
+                    raise Refusal("a Slack task origin must be a collected message")
+                self.bind(args.target, parent)
+                job["answers"] = [origin_ts]
+            else:
+                # An already bound key posts whatever became of the origin
+                # record, so a stale one only loses the answered attribution.
+                with suppress(Refusal, OSError, ValueError):
+                    state, origin_ts, parent = self.message(args.origin, job["generation"], pairing)
+                    if state == "read" and parent == bound[args.target]:
+                        job["answers"] = [origin_ts]
         path = self.pending / f"{time.time_ns():024d}-{uuid4().hex}.json"
         replace_json(path, job)
         try:
@@ -311,6 +323,11 @@ class Slack:
     def attempt(self, kind, payload, job, parent):
         log = {"kind": kind, "target": job["target"], "thread_ts": parent,
                "time": int(time.time())}
+        if kind == "reaction":
+            log["reaction"] = job["reaction"]
+        else:
+            # Only the final part confirms a reply, including messages it covers.
+            log["reply_to"] = job.get("answers", []) if job["sent"] + 1 == len(job["parts"]) else []
         try:
             if kind == "post":
                 answer = self.api("chat.postMessage", payload, job)
