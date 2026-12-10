@@ -527,8 +527,7 @@ class PostingTest(unittest.TestCase):
         self.enable()
         self.message(thread_ts="999.000001")
         self.command("post", "reply", "1", "--suggest-reply", "merge 66",
-                     "--suggest-reply", "APPROVE r2", "--suggest-reply", "pay invoice",
-                     "--suggest-reply", "transfer $20", "--confirm-reply", "send $20",
+                     "--suggest-reply", "approve r2", "--confirm-reply", "pay invoice 7",
                      body="x" * 3500 + "\nReply in this thread.")
         first, last = self.posts()
         self.assertNotIn("blocks", first)
@@ -538,11 +537,13 @@ class PostingTest(unittest.TestCase):
         self.assertEqual(last["thread_ts"], "999.000001")
         buttons = actions["elements"]
         self.assertEqual([item["text"]["text"] for item in buttons],
-                         ["merge 66", "APPROVE r2", "pay invoice", "transfer $20", "send $20"])
-        self.assertNotIn("confirm", buttons[0])
-        for button in buttons[1:]:
-            self.assertEqual(button["confirm"]["title"]["text"], "Are you sure?")
-            self.assertEqual(button["confirm"]["text"], button["text"])
+                         ["merge 66", "approve r2", "pay invoice 7"])
+        # A merge and a review approval stay one click; only the caller's own
+        # --confirm-reply wording asks the owner to confirm.
+        for button in buttons[:2]:
+            self.assertNotIn("confirm", button)
+        self.assertEqual(buttons[2]["confirm"]["title"]["text"], "Are you sure?")
+        self.assertEqual(buttons[2]["confirm"]["text"], buttons[2]["text"])
         self.assertEqual(self.reactions()[0]["name"], "white_check_mark")
 
     def test_unusable_suggestions_are_refused_before_posting(self):

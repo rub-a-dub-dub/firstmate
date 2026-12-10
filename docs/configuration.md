@@ -3336,11 +3336,12 @@ An entry marked `reply queued` already has a reply waiting on a Slack retry, so 
 `bin/fm-slack.sh show <n>` reprints a message already collected with `read` and changes no bridge state, so a listed message can be read again after the turn that collected it.
 
 When suggesting an exact reply, Firstmate can attach it to a reply or task/decision update with `--suggest-reply "merge 66"`.
-Each click submits the suggested text as the paired owner's reply in the same thread and replaces that button with `✅ merge 66 — sent by you`.
+Each click submits the suggested text as the paired owner's reply in the same thread, and the collected record carries `"source": "button"` so a click is auditable as one.
 The normal turn and reaction rules apply, with reactions placed on the Slack message that carried the button.
-Buttons are single-use and expire after 30 days or when the bridge switches enable generations.
-Pay, transfer, and approve wording prompts for confirmation, including review approvals.
-Use `--confirm-reply` for any other wording that would move money.
+The first click a session accepts spends the whole offer: its buttons are replaced by `✅ merge 66 — sent by you`, and a later click on it is ignored with a private note.
+A click the bridge refuses, such as when no session is running, leaves the buttons clickable, so the same suggestion can be sent again once a session is ready.
+An offer expires after 30 days or when the bridge switches enable generations; a click on an expired or unknown offer gets a private explanation in the DM, while a click from any other identity or channel is dropped without one.
+Use `--confirm-reply` instead for wording that moves money, which asks the owner to confirm before it is sent; merges and review approvals stay one click.
 Pair and enable both install the pinned dependency from `bin/fm-slack-requirements.txt` into the private `state/slack/venv`, change no Python package outside that venv, and refuse if the list is missing.
 A custom pip install target makes the dependency install fail without writing to that target.
 Enable prepares the venv before publishing the new generation and marker or arming the listener.

@@ -1557,6 +1557,7 @@ async def lane_c_closes_the_turn():
                               capture_output=True, text=True, timeout=20)
 
     socket, queue = SimulatedSocket(), asyncio.Queue()
+    staging = inbox.root / "pending-posts"
     original = list(inbox.records())
     new_wakes = len(wakes())
     for key, value in (
@@ -1564,6 +1565,7 @@ async def lane_c_closes_the_turn():
         ("channel", {"id": "DWRONG"}), ("container", {"type": "view", "message_ts": thread}),
     ):
         await admit(bridge, click("rejected", merge, **{key: value}))
+    assert not list(staging.glob("note-*.json")), "an unpaired click is dropped without a reply"
     copy = click("copied", merge)
     copy["payload"]["message"]["ts"] = copy["payload"]["container"]["message_ts"] = f"{time.time():.6f}"
     await admit(bridge, copy)
@@ -1571,8 +1573,21 @@ async def lane_c_closes_the_turn():
     expired["payload"]["actions"][0]["action_ts"] = f"{time.time() - 3600:.6f}"
     await admit(bridge, expired)
     assert queue.empty() and list(inbox.records()) == original and len(wakes()) == new_wakes
+    staged = sorted(staging.glob("note-*.json"))
+    assert len(staged) == 2 and all("no longer available" in json.loads(path.read_text())["note_text"]
+                                    for path in staged), "the owner is told why a click did nothing"
 
+    # A click the bridge cannot run keeps the suggestion clickable.
+    readiness = ("free", False)
+    await admit(bridge, click("no_session", merge))
+    unrun = queue.get_nowait()
+    await bridge.deliver(unrun)
+    assert inbox.get(unrun["n"])["refuse_reason"] == "no-session"
+    assert not list(staging.glob("button-*.json")), "a refused turn does not spend the offer"
+
+    readiness = ("held", True)
     mark = len(api_calls)
+    original = list(inbox.records())
     pressed = click("merge", merge)
     pressed["payload"]["actions"][0]["text"]["text"] = "untrusted text"
     assert await admit(bridge, pressed) == original, "interaction ack precedes local work"
@@ -1583,6 +1598,8 @@ async def lane_c_closes_the_turn():
     number = turn["n"]
     assert wakes()[new_wakes:] == [["check", "slack-push", f"check: slack-message {number}"]]
     assert api_calls[-1][1]["timestamp"] == thread
+    assert [path.name for path in staging.glob("button-*.json")] == [f"button-{number:024d}.json"], \
+        "the accepted turn spends the offer"
     await admit(bridge, click("repeat", merge))
     restarted = api["Bridge"](inbox, pairing, inbox.enabled(), slack, dispatch)
     await admit(restarted, click("repeat_after_restart", merge))
@@ -1599,8 +1616,8 @@ async def lane_c_closes_the_turn():
     assert all(payload["timestamp"] == thread for path, payload in api_calls[mark:]
                if path.startswith("/api/reactions."))
 
-    # A failed chat.update leaves the one-shot receipt intact, and the other
-    # button can still be used. A later retry must not restore either button.
+    # A failed chat.update keeps the offer spent, and the pending private
+    # explanations still go out. A later retry must not restore any button.
     (inbox.root / "bearings.json").write_text(json.dumps({
         "pairing": pairing.fields(), "next_check": time.time() + 3600,
         "next_event_check": time.time() + 3600,
@@ -1608,28 +1625,35 @@ async def lane_c_closes_the_turn():
     # Clear the simulated !mirror marker before draining with the real helper.
     assert post_command("mirror", "off").returncode == 0
     api_failures.append(500)
+    spent = len(api_calls)
     failed = post_command("drain")
     assert failed.returncode == 1 and "queued for retry" in failed.stderr, failed.stderr
-    update = api_calls[-1][1]
-    assert api_calls[-1][0] == "/api/chat.update"
-    assert update["ts"] == thread and update["text"] == post["text"]
-    assert update["blocks"][1]["elements"][0]["text"] == "✅ merge 66 — sent by you"
-    assert [button["value"] for button in update["blocks"][-1]["elements"]] == [second["value"]]
+    updates = [payload for path, payload in api_calls[spent:] if path == "/api/chat.update"]
+    assert len(updates) == 1 and updates[0]["ts"] == thread and updates[0]["text"] == post["text"]
+    assert [block["type"] for block in updates[0]["blocks"]] == ["section", "context"], \
+        "the accepted click removes every button on the offer"
+    assert updates[0]["blocks"][1]["elements"][0]["text"] == "✅ merge 66 — sent by you"
+    private = [payload for path, payload in api_calls[spent:] if path == "/api/chat.postEphemeral"]
+    assert [payload["user"] for payload in private] == [pairing.owner] * 4, private
+    assert sum("no longer available" in payload["text"] for payload in private) == 2
+    assert sum("already used" in payload["text"] for payload in private) == 2
+    assert not list(staging.glob("note-*.json"))
+
+    # The offer is spent for every button on it, not only the one clicked.
     minimal = click("second", second)
     del minimal["payload"]["message"], minimal["payload"]["channel"]
-    minimal["payload"]["container"]["type"] = "message_attachment"
     await admit(restarted, minimal)
-    clicked = queue.get_nowait()
-    typed = event("sameText", message("say &lt;word&gt; &amp; check", thread_ts=thread))
+    assert queue.empty()
+    staged = list(staging.glob("note-*.json"))
+    assert len(staged) == 1 and "already used" in json.loads(staged[0].read_text())["note_text"]
+
+    # The click that ran counts exactly as typing that text in the thread.
+    typed = event("sameText", message("merge 66", thread_ts=thread))
     await admit(restarted, typed)
     replied = queue.get_nowait()
     for field in ("text", "channel", "thread_ts", "user", "bound_kind", "bound_id"):
-        assert clicked[field] == replied[field], field
-    assert clicked["text"] == "say <word> & check" and "source" not in replied
-    finished = post_command("drain")
-    assert finished.returncode == 0, finished.stderr
-    assert [block["type"] for block in api_calls[-1][1]["blocks"]] == ["section", "context", "context"]
-    assert api_calls[-1][1]["blocks"][-1]["elements"][0]["text"] == "✅ say <word> & check — sent by you"
+        assert turn[field] == replied[field], field
+    assert "source" not in replied
 
     # Advancing the enable invalidates an otherwise valid unclicked offer.
     await dispatch("fm-slack.sh", "post", "update", "decision:buttons",
@@ -1644,6 +1668,8 @@ async def lane_c_closes_the_turn():
     old_click["payload"]["message"]["thread_ts"] = parent
     await admit(new_bridge, old_click)
     assert queue.empty()
+    aged_note = json.loads(sorted(staging.glob("note-*.json"))[-1].read_text())
+    assert "no longer available" in aged_note["note_text"]
 
 
 async def slash_commands():

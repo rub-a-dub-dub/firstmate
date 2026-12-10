@@ -8,7 +8,8 @@ post reply <n> [--covers <m>[,<k>...]] | post update task:<id>|decision:<id> [--
     unbound key to collected message <n>'s thread, never refuses a bound one,
     and counts an update posted into that thread as answering <n>.
     --suggest-reply TEXT and --confirm-reply TEXT add suggested replies to
-    the last part. Use the latter to require confirmation for other wording.
+    the last part. Use the latter for wording that moves money: it asks the
+    owner to confirm. The first click the session accepts spends the offer.
 react <n> eyes|check|warning
     React to the original message, not its parent. A successful reply adds
     check after its last part except for a refused record, for which the
@@ -107,7 +108,6 @@ TERMINAL_ERRORS = {"invalid_auth", "token_revoked", "account_inactive",
 RETRY_LIMIT = 10
 RETRY_FLOOR = 30
 SUGGESTION_LIMIT = 25
-CONFIRM_WORDS = re.compile(r"\b(?:approve|pay|transfer)\b", re.IGNORECASE)
 BEARINGS_INTERVAL = 30 * 60
 CONTEXT_WATERMARKS = [90, 95, 98, 99]
 BEARINGS_DEBOUNCE = 5 * 60
@@ -186,11 +186,13 @@ def plain_text(text):
 
 def suggestion_blocks(offer_id, offer):
     blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": offer["text"], "verbatim": True}}]
+    used = offer["used"]
+    if used is not None:
+        # One click spends the whole offer, so no button survives it.
+        sent = offer["suggestions"][used][0]
+        return [*blocks, {"type": "context", "elements": [plain_text(f"✅ {sent} — sent by you")]}]
     buttons = []
     for index, (text, confirmed) in enumerate(offer["suggestions"]):
-        if index in offer["used"]:
-            blocks.append({"type": "context", "elements": [plain_text(f"✅ {text} — sent by you")]})
-            continue
         button = {"type": "button", "text": plain_text(text), "action_id": f"fm_suggest_reply_{index}",
                   "value": f"{offer_id}:{index}"}
         if confirmed:
@@ -199,8 +201,7 @@ def suggestion_blocks(offer_id, offer):
                 "confirm": plain_text("Send reply"), "deny": plain_text("Cancel"),
             }
         buttons.append(button)
-    if buttons:
-        blocks.append({"type": "actions", "block_id": uuid4().hex, "elements": buttons})
+    blocks.append({"type": "actions", "block_id": uuid4().hex, "elements": buttons})
     return blocks
 
 
@@ -421,6 +422,9 @@ class Slack:
         if "button_record" in job:
             self.replace_button(path, job)
             return
+        if "note_text" in job:
+            self.post_note(path, job)
+            return
         parent = job["thread_ts"]
         target = job["target"]
         standalone = job.get("mirror") or job.get("standalone")
@@ -478,7 +482,7 @@ class Slack:
             # The post was confirmed before the job advanced on disk.
             return receipt["ts"]
         offer = {key: job[key] for key in ("generation", "pairing", "suggestions")}
-        offer.update(text=payload["text"], used=[])
+        offer.update(text=payload["text"], used=None)
         ts = self.attempt("post", {**payload, "blocks": suggestion_blocks(offer_id, offer)}, job, parent)
         replace_json(path, {**offer, "ts": ts, "thread_ts": parent or ts})
         return ts
@@ -486,7 +490,7 @@ class Slack:
     def replace_button(self, path, job):
         record = read_json(self.state / "inbox" / f"{job['button_record']}.json", {})
         if not record:
-            # The listener stages the job before committing the inbox record.
+            # Retention can reach the record before a failing update clears.
             if time.time() - path.stat().st_mtime > RETRY_FLOOR:
                 path.unlink()
             return
@@ -497,9 +501,9 @@ class Slack:
                 or offer["pairing"] != job["pairing"] or offer["ts"] != record["reaction_ts"]):
             path.unlink()
             return
-        if index not in offer["used"]:
-            # Keep all consumed buttons removed, even if another update failed.
-            offer["used"].append(index)
+        if offer["used"] is None:
+            # Keep the offer spent even if this update has to be retried.
+            offer["used"] = index
             replace_json(receipt, offer)
         log = {"kind": "button", "target": job["target"], "time": int(time.time())}
         try:
@@ -509,6 +513,18 @@ class Slack:
             self.record({**log, "error": str(error)})
             raise
         self.record({**log, "ts": offer["ts"]})
+        path.unlink()
+
+    def post_note(self, path, job):
+        log = {"kind": "note", "target": job["target"], "time": int(time.time())}
+        try:
+            answer = self.api("chat.postEphemeral",
+                              {"channel": job["channel"], "user": job["user"],
+                               "text": job["note_text"]}, job)
+        except DeliveryError as error:
+            self.record({**log, "error": str(error)})
+            raise
+        self.record({**log, "ts": answer.get("message_ts", "")})
         path.unlink()
 
     def cancel_queued_eyes(self, job, timestamp):
@@ -984,8 +1000,7 @@ class SuggestReply(argparse.Action):
             parser.error("a post supports up to 25 suggested replies")
         if any(value == reply for reply, _ in suggestions):
             parser.error("suggested replies must be distinct")
-        confirm = bool(self.const or CONFIRM_WORDS.search(value))
-        namespace.suggestions = [*suggestions, (value, confirm)]
+        namespace.suggestions = [*suggestions, (value, bool(self.const))]
 
 
 def parse_args():

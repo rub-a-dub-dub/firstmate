@@ -78,6 +78,8 @@ FILE_ID = re.compile(r"F[A-Z0-9]{1,31}")
 NUMBER = re.compile(r"[1-9][0-9]{0,17}")
 SUGGESTION_ID = re.compile(r"[0-9a-f]{32}")
 SUGGESTION_VALUE = re.compile(r"([0-9a-f]{32}):(0|[1-9][0-9]?)")
+CLICK_GONE = "That suggested reply is no longer available. Send the text as a message if you still need it."
+CLICK_USED = "That suggestion was already used. Send the text as a message if you need it again."
 LINK = re.compile(r"<((?:https?://|mailto:|tel:)[^<>|\s]+)(?:\|[^<>]*)?>")
 ENTITIES = {"&amp;": "&", "&lt;": "<", "&gt;": ">"}
 SUBTYPES = ("file_share", "thread_broadcast")
@@ -168,17 +170,21 @@ class Pairing:
         return {"slack_event_id": event_id, "slack_ts": ts, "channel": self.dm,
                 "thread_ts": ts, "user": self.owner, "text": text}
 
-    def button(self, payload):
+    def interactive(self, payload):
+        # The owner clicking in the paired DM: an explanation may be sent back.
         if not isinstance(payload, dict) or payload.get("type") != "block_actions":
-            return None
+            return False
         team, user = payload.get("team"), payload.get("user")
         channel, container = payload.get("channel", {}), payload.get("container")
-        message, actions = payload.get("message", {}), payload.get("actions")
-        if (not all(isinstance(field, dict) for field in (team, user, channel, container, message))
-                or payload.get("api_app_id") != self.app or team.get("id") != self.workspace
-                or user.get("id") != self.owner or user.get("team_id", self.workspace) != self.workspace
-                or channel.get("id", self.dm) != self.dm or container.get("channel_id") != self.dm
-                or container.get("type") not in ("message", "message_attachment")
+        return (all(isinstance(field, dict) for field in (team, user, channel, container))
+                and payload.get("api_app_id") == self.app and team.get("id") == self.workspace
+                and user.get("id") == self.owner and user.get("team_id", self.workspace) == self.workspace
+                and channel.get("id", self.dm) == self.dm and container.get("channel_id") == self.dm)
+
+    def button(self, payload):
+        container, message = payload["container"], payload.get("message", {})
+        actions = payload.get("actions")
+        if (not isinstance(message, dict) or container.get("type") != "message"
                 or container.get("is_ephemeral") or container.get("is_app_unfurl")
                 or not isinstance(actions, list) or len(actions) != 1):
             return None
@@ -560,6 +566,24 @@ class Inbox:
     def put(self, record):
         write_json(self.messages / f"{record['n']}.json", record)
 
+    def stage(self, name, enable, pairing, job):
+        # The outbox owns every send; a click only leaves it work to apply.
+        if self.enabled() != enable or Pairing.load(self.pair_path) != pairing:
+            return
+        pending = self.root / "pending-posts"
+        private_directory(pending)
+        write_json(pending / name, {"generation": enable[0], "pairing": pairing.fields(),
+                                    "channel": pairing.dm, **job})
+
+    def consume_offer(self, record, enable, pairing):
+        number = record["n"]
+        self.stage(f"button-{number:024d}.json", enable, pairing,
+                   {"button_record": number, "target": f"button:{number}"})
+
+    def note(self, text, enable, pairing):
+        self.stage(f"note-{time.time_ns():024d}.json", enable, pairing,
+                   {"note_text": text, "target": "note", "user": pairing.owner})
+
     def save(self, message, enable, reason, *, button_pairing=None):
         # One listener owns admission; the directory lock serializes saves and
         # collect/refusal across processes. A reserved number may be skipped.
@@ -589,15 +613,6 @@ class Inbox:
                 "bound_kind": kind,
                 "bound_id": bound_id,
             }
-            if button_pairing is not None:
-                # Stage the edit before publishing the record. The outbox
-                # cannot apply it unless the inbox commit is visible.
-                pending = self.root / "pending-posts"
-                private_directory(pending)
-                write_json(pending / f"button-{number:024d}.json", {
-                    "button_record": number, "target": f"button:{number}", "generation": enable[0],
-                    "pairing": button_pairing.fields(), "channel": record["channel"],
-                })
             self.put(record)
             if reason == "offline-unreported":
                 self.mark(number, "unreported")
@@ -927,7 +942,6 @@ class Bridge:
         self.event_ids = set()
         self.message_ids = set()
         self.pending_slashes = {}
-        self.button_ids = set()
         self.image_downloads = set()
         self.image_slots = asyncio.Semaphore(IMAGE_DOWNLOADS)
         for record in inbox.records():
@@ -936,10 +950,7 @@ class Bridge:
     def remember(self, record):
         if record["slack_event_id"]:
             self.event_ids.add(record["slack_event_id"])
-        if "button" in record:
-            self.button_ids.add(tuple(record["button"]))
-        else:
-            self.message_ids.add((record["channel"], record["slack_ts"]))
+        self.message_ids.add((record["channel"], record["slack_ts"]))
 
     def defer(self, number):
         if self.inbox.change(number, "saved", "refused", "offline-unreported"):
@@ -986,9 +997,8 @@ class Bridge:
                         self.inbox.status(connected=self.connected, swept=swept)
 
     def save(self, message, reason=None):
-        duplicate = (tuple(message["button"]) in self.button_ids if "button" in message
-                     else (message["channel"], message["slack_ts"]) in self.message_ids)
-        if duplicate or message["slack_event_id"] in self.event_ids:
+        if ((message["channel"], message["slack_ts"]) in self.message_ids
+                or message["slack_event_id"] in self.event_ids):
             return None
         files = message.get("files", ())
         if files:
@@ -1080,26 +1090,49 @@ class Bridge:
             return "offline-unreported"
         return None
 
+    def consumed(self, offer_id):
+        # The offer is spent once one click became a turn the session owns. A
+        # refused click never consumed it, so its buttons stay live.
+        for record in self.inbox.records():
+            button = record.get("button")
+            if button and button[0] == offer_id and record["state"] != "refused":
+                return True
+        return False
+
     def button_message(self, payload):
+        # (turn, note): a click the bridge cannot run is explained privately.
         click = self.pairing.button(payload)
         if click is None:
-            return None
+            return None, CLICK_GONE
         offer_id, index, posted, thread, sent = click
-        if (offer_id, index) in self.button_ids or now() - Decimal(posted) > LOCAL_RETENTION:
-            return None
+        if (self.pairing.dm, sent) in self.message_ids:
+            return None, None
         offer = self.inbox.offer(offer_id)
         if (not isinstance(offer, dict) or offer.get("generation") != self.enable[0]
                 or offer.get("pairing") != self.pairing.fields() or offer.get("ts") != posted
-                or (thread is not None and thread != offer["thread_ts"]) or index in offer["used"]
-                or index >= len(offer["suggestions"])):
-            return None
+                or (thread is not None and thread != offer["thread_ts"])
+                or index >= len(offer["suggestions"])
+                or now() - Decimal(posted) > LOCAL_RETENTION):
+            return None, CLICK_GONE
+        if offer["used"] is not None or self.consumed(offer_id):
+            return None, CLICK_USED
         # The click's time controls admission; only the bot's source message
         # exists in Slack as a target for the ordinary reaction lifecycle.
         return {
             "slack_event_id": None, "slack_ts": sent, "reaction_ts": posted, "thread_ts": offer["thread_ts"],
             "channel": self.pairing.dm, "user": self.pairing.owner, "source": "button",
             "button": [offer_id, index], "text": offer["suggestions"][index][0],
-        }
+        }, None
+
+    def note(self, text):
+        with suppress(OSError, Refused):
+            self.inbox.note(text, self.enable, self.pairing)
+
+    def consume(self, record):
+        # Only an accepted turn spends the offer that suggested it.
+        if "button" in record:
+            with suppress(OSError, Refused):
+                self.inbox.consume_offer(record, self.enable, self.pairing)
 
     async def admit(self, socket, envelope, queue):
         envelope_id = envelope.get("envelope_id")
@@ -1112,12 +1145,16 @@ class Bridge:
             # Slack's acknowledgement deadline is independent of filesystem
             # locks, Slack Web API requests and the session's readiness.
             await socket.send(json.dumps({"envelope_id": envelope_id}))
-            if self.enabled():
-                message = self.button_message(envelope.get("payload"))
-                if message and not self.refusal(message):
-                    record = self.save(message)
-                    if record:
-                        queue.put_nowait(record)
+            payload = envelope.get("payload")
+            if self.enabled() and self.pairing.interactive(payload):
+                message, note = self.button_message(payload)
+                if message and self.refusal(message):
+                    message, note = None, CLICK_GONE
+                record = self.save(message) if message else None
+                if record:
+                    queue.put_nowait(record)
+                elif note:
+                    self.note(note)
             return
         message, reason = self.pairing.envelope_message(envelope)
         record = None
@@ -1228,6 +1265,7 @@ class Bridge:
         if not record.get("attachment_images") and local in ("!help", "!status", "!mirror on", "!mirror off"):
             if not self.inbox.change(number, "saved", "read"):
                 return
+            self.consume(record)
             await self.effects("react", number, "eyes")
             await self.effects("post", "reply", number, body=await self.local_reply(local, ready))
             return
@@ -1244,6 +1282,7 @@ class Bridge:
             # The separate read command must still recognise the turn as the
             # session's once it is older than the admission window.
             self.inbox.mark(number, "waked")
+            self.consume(record)
         elif self.expired(record):
             self.defer(number)
         elif self.inbox.change(number, "saved", "refused", "unreachable"):
