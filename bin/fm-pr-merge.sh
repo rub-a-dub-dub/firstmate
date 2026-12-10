@@ -29,7 +29,7 @@
 # A GitHub merge is refused unless every pre-merge condition holds, each read
 # live at merge time rather than taken from recorded metadata: the pull request
 # is open, not a draft, mergeable, free of conflicts, every unwaived check
-# is green at the exact current head commit, where github_checks_not_green below
+# is green at the exact current head commit, where github_checks_not_green in bin/fm-pr-lib.sh
 # owns what makes a check green and judges each one by its current run, and
 # every unwaived check the forge requires for the base branch has reported at
 # that head. When mergeable is the only failing condition and reads UNKNOWN,
@@ -349,8 +349,6 @@ STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 
 # shellcheck source=bin/fm-pr-lib.sh
 . "$SCRIPT_DIR/fm-pr-lib.sh"
-# shellcheck source=bin/fm-check-rollup-lib.sh
-. "$SCRIPT_DIR/fm-check-rollup-lib.sh"
 # shellcheck source=bin/fm-backlog-transition-lib.sh
 . "$SCRIPT_DIR/fm-backlog-transition-lib.sh"
 # shellcheck source=bin/fm-merge-outcome-lib.sh
@@ -825,6 +823,12 @@ merge_control_cleanup() {
 trap merge_control_cleanup EXIT
 MERGE_CONTROL_LOCK="$STATE/.control-$ID.lock"
 fm_lock_acquire_wait "$MERGE_CONTROL_LOCK"
+# This run now holds the task's control lock, so any gate it runs must not take
+# that same lock again: a local-only named-head pin would otherwise deadlock
+# against its own merge. Exported for bin/fm-pr-check.sh, which passes
+# control-locked to fm_dod_accept_ship_done when it sees this marker.
+FM_MERGE_HOLDS_CONTROL_LOCK=1
+export FM_MERGE_HOLDS_CONTROL_LOCK
 if ! fm_backlog_meta_spawn_gen_optional "$META" "$STATE"; then
   echo "error: task $ID changed while waiting to merge; refusing: $FM_BACKLOG_TRANSITION_ERROR" >&2
   exit 1
@@ -1202,30 +1206,6 @@ forgejo_default_merge_style() {
       return 1
       ;;
   esac
-}
-
-# Every GitHub check that is not green in the given live pull-request JSON, one
-# name per line. Exits nonzero when the rollup cannot be read, so a malformed
-# answer is a failed read and never an empty red set. The per-name verdict -
-# including how several runs of one check name at the same head are judged by
-# only the current one - is owned by bin/fm-check-rollup-lib.sh's
-# check_rollup_verdicts, which bin/fm-bearings-snapshot.sh's PR-checks summary
-# also relies on; see that file's header for the supersession rule and the
-# ordering-key evidence. A pending check is not green here, so it is reported
-# like any other non-green name. The reported name here is also what
-# --allow-red matches.
-github_checks_not_green() {
-  local json=$1
-  printf '%s' "$json" | jq -r --argjson settled_only "${2:-false}" "$FM_CHECK_ROLLUP_JQ_DEFS"'
-    if (.statusCheckRollup | type) != "array" then error("no check rollup") else . end
-    | .statusCheckRollup |= map(select($settled_only == false or
-        (if .__typename == "CheckRun" then .status == "COMPLETED"
-         else .state != "PENDING" and .state != "EXPECTED" end)))
-    | check_rollup_verdicts
-    | select(.ok | not)
-    | .name
-    | if . == "" then "(unnamed check)" else . end
-  ' 2>/dev/null || return 1
 }
 
 # What a workflow file's raw text says about the pull_request trigger, and
