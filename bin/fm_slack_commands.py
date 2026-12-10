@@ -1,6 +1,8 @@
-"""Render the Slack Bearings canvas's reference for commands the DM accepts."""
+"""Render the shared command reference for the Slack canvas and slash help."""
 
 import re
+from html import escape
+from pathlib import Path
 
 # Owner-facing wording lives here. A skill description is the harness's
 # always-loaded trigger index and is never shown to the owner.
@@ -24,7 +26,15 @@ BRIDGE_COMMANDS = [
 ]
 
 
-def render(skill_files):
+def command_files(root=None):
+    if root is None:
+        root = Path(__file__).resolve().parent.parent / ".agents" / "skills"
+    if not root.is_dir():
+        raise OSError("bundled skill directory is unavailable")
+    return sorted(root.glob("*/SKILL.md"))
+
+
+def render(skill_files, *, slash=False):
     names = set()
     for path in skill_files:
         try:
@@ -40,8 +50,15 @@ def render(skill_files):
         if name:
             names.add(name[1])
 
-    intro = "Send a command in this direct message, or just ask in plain language."
+    intro = ("Use `/fm <command> [args]` from a conversation's main composer." if slash else
+             "Send a command in this direct message, or just ask in plain language.")
     commands = [SKILL_COMMANDS.get(name, (f"!{name}", "")) for name in sorted(names)]
-    rows = [f"- `{command}` - {synopsis}" if synopsis else f"- `{command}`"
-            for command, synopsis in commands + BRIDGE_COMMANDS]
-    return "\n".join(["## Firstmate commands", "", intro, "", *rows]) + "\n"
+    rows = []
+    for command, synopsis in commands + BRIDGE_COMMANDS:
+        if slash:
+            command = "/fm " + command[1:]
+            synopsis = synopsis.replace("`!", "`/fm ")
+        rows.append(f"- `{command}` - {synopsis}" if synopsis else f"- `{command}`")
+    title = "*Firstmate commands*" if slash else "## Firstmate commands"
+    reference = "\n".join([title, "", intro, "", *rows]) + "\n"
+    return escape(reference, quote=False) if slash else reference

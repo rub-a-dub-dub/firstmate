@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 import fcntl
+from hashlib import sha256
 from http.client import HTTPException
 import json
 import os
@@ -43,6 +44,11 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 BIN = Path(__file__).resolve().parent
+# The Socket Mode entry point uses -I. Import only from the trusted code tree.
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(BIN))
+from fm_slack_commands import command_files, render as render_commands
+
 MAX_AGE = 90
 SKEW = 300
 RETENTION = 24 * 60 * 60
@@ -101,6 +107,21 @@ def now():
     return Decimal(time.time_ns()).scaleb(-9)
 
 
+def slash_help():
+    try:
+        files = command_files()
+    except OSError:
+        files = ()
+    return render_commands(files, slash=True)
+
+
+@dataclass(frozen=True)
+class SlashCommand:
+    event_id: str
+    text: str
+    received: Decimal
+
+
 @dataclass(frozen=True)
 class Pairing:
     workspace: str
@@ -141,6 +162,10 @@ class Pairing:
             return None, None
         return self.message(event, event_id)
 
+    def owner_record(self, ts, event_id, text=""):
+        return {"slack_event_id": event_id, "slack_ts": ts, "channel": self.dm,
+                "thread_ts": ts, "user": self.owner, "text": text}
+
     def message(self, event, event_id=None):
         # History omits channel and channel_type. Its caller makes the query
         # against the pinned DM with the workspace-checked bot credential.
@@ -152,14 +177,7 @@ class Pairing:
                 or any(key in event for key in ("bot_id", "bot_profile", "app_id", "edited",
                                                 "hidden", "message", "previous_message"))):
             return None, None
-        fields = {
-            "slack_event_id": event_id,
-            "slack_ts": ts,
-            "channel": self.dm,
-            "thread_ts": ts,
-            "user": self.owner,
-            "text": "",
-        }
+        fields = self.owner_record(ts, event_id)
         thread, text = event.get("thread_ts", ts), event.get("text")
         shared = event.get("files") if isinstance(event.get("files"), list) else ()
         if (event.get("subtype") not in (None, *SUBTYPES)
@@ -829,6 +847,7 @@ class Bridge:
         # The process-event runner guarantees one saving process for this app.
         self.event_ids = set()
         self.message_ids = set()
+        self.pending_slashes = {}
         self.image_downloads = set()
         self.image_slots = asyncio.Semaphore(IMAGE_DOWNLOADS)
         for record in inbox.records():
@@ -980,6 +999,9 @@ class Bridge:
         envelope_id = envelope.get("envelope_id")
         if not isinstance(envelope_id, str) or not envelope_id:
             return
+        if envelope.get("type") == "slash_commands":
+            await self.admit_slash(socket, envelope, queue, envelope_id)
+            return
         message, reason = self.pairing.envelope_message(envelope)
         record = None
         if message and self.enabled():
@@ -993,6 +1015,78 @@ class Bridge:
         # A refusal is reacted to by the worker: this loop must stay responsive.
         if record and (record["state"] == "saved" or record["refuse_reason"] != "offline-unreported"):
             queue.put_nowait(record)
+
+    async def admit_slash(self, socket, envelope, queue, envelope_id):
+        ack = {"envelope_id": envelope_id}
+        payload = envelope.get("payload")
+        if (envelope.get("accepts_response_payload") is not True
+                or not isinstance(payload, dict) or payload.get("command") != "/fm"):
+            await socket.send(json.dumps(ack))
+            return
+        # Socket Mode authenticates the app in hello. Slack can omit the
+        # payload's app ID, but an explicitly different ID never matches.
+        invocation = None
+        if (payload.get("team_id") != self.pairing.workspace
+                or payload.get("api_app_id", self.pairing.app) != self.pairing.app
+                or payload.get("user_id") != self.pairing.owner):
+            reply = "This command is not available to you."
+        elif not self.enabled():
+            reply = "The Firstmate Slack bridge is off."
+        elif not isinstance(payload.get("text"), str):
+            reply = "Use /fm help for the available commands."
+        else:
+            text = payload["text"].lstrip()
+            if text.rstrip() in ("", "help"):
+                reply = slash_help()
+            else:
+                trigger = payload.get("trigger_id")
+                identity = ("trigger:" + trigger if isinstance(trigger, str) and trigger
+                            else "envelope:" + envelope_id)
+                event_id = "slash:" + sha256(identity.encode()).hexdigest()
+                if event_id not in self.event_ids and event_id not in self.pending_slashes:
+                    invocation = SlashCommand(event_id, text, self.clock())
+                reply = "Check your Firstmate DM for the command thread. If it does not appear, try again."
+        ack["payload"] = {"response_type": "ephemeral", "text": reply}
+        await socket.send(json.dumps(ack))
+        if invocation:
+            self.pending_slashes[invocation.event_id] = invocation
+            queue.put_nowait(invocation)
+
+    async def deliver_slash(self, invocation):
+        record = None
+        unconfirmed = False
+        try:
+            if (not self.enabled() or invocation.received < self.fence
+                    or self.clock() - invocation.received > MAX_AGE):
+                return
+            unconfirmed = True
+            receipt = await self.call("fm-slack.sh", "slash-root", str(self.enable[0]),
+                                      self.pairing.dm, body="/fm " + invocation.text)
+            ts = receipt.decode("utf-8", errors="replace").strip() if receipt else ""
+            if not TIMESTAMP.fullmatch(ts):
+                return
+            message = self.pairing.owner_record(ts, invocation.event_id, "!" + invocation.text)
+            record = self.save(message, self.refusal(message))
+            unconfirmed = False
+        except (OSError, asyncio.TimeoutError):
+            pass
+        finally:
+            # A timed-out or interrupted API call may have made the root.
+            # Replaying that invocation could create a second one, so an
+            # unconfirmed invocation is reported to the owner instead.
+            self.event_ids.add(invocation.event_id)
+            del self.pending_slashes[invocation.event_id]
+            if unconfirmed:
+                await self.report_unconfirmed(invocation)
+        if record:
+            await self.deliver(record)
+
+    async def report_unconfirmed(self, invocation):
+        text = invocation.text[:240].replace("\n", " ")
+        retry = (f"Send !{text} here to run it." if len(text) == len(invocation.text)
+                 else "Send the full command here with ! in place of / to run it.")
+        await self.effects("slash-root", str(self.enable[0]), self.pairing.dm,
+                           body=f"I could not confirm the post for /fm {text}, so nothing ran. " + retry)
 
     def expired(self, record):
         return now() - Decimal(record["slack_ts"]) > MAX_AGE
@@ -1131,7 +1225,11 @@ class Bridge:
 
     async def process(self, queue):
         while True:
-            await self.deliver(await queue.get())
+            item = await queue.get()
+            if isinstance(item, SlashCommand):
+                await self.deliver_slash(item)
+            else:
+                await self.deliver(item)
 
     async def maintenance(self, horizon, queue):
         while self.enabled() and not self.recovered:
@@ -1178,6 +1276,8 @@ class Bridge:
                     queue.put_nowait(record)
         else:
             self.refuse_uncollected()
+        for invocation in self.pending_slashes.values():
+            queue.put_nowait(invocation)
         self.started = True
         self.publish(connected=True)
         self.recovered = False

@@ -3280,6 +3280,12 @@ Run this once with the owner after the bridge lands, against the owner's relay:
 The Slack bridge is off by default and available only in the primary Firstmate home.
 It accepts direct messages from one paired Slack member in the existing workspace and sends replies under the dedicated Firstmate bot identity.
 Send `!help` in that direct message for the commands the listener answers itself, the `!` prefix that replaces `/` for Firstmate skills, and the controls that stay at the terminal; it answers those even when no session is reachable, unless the message also carries an image for the session, which makes it a session turn instead.
+Once `/fm` is registered on the app, the paired owner can enter `/fm <command> [args]` from the main composer of any conversation in the paired workspace.
+Use `/fm` or `/fm help` for a private command list.
+Other invocations get a private acknowledgement, and the bot opens a thread in the paired direct message before handing the equivalent `!<command> [args]` to Firstmate.
+If no thread appears, try the command again.
+When the bot cannot confirm that post, it says so in the direct message and nothing runs, whether or not a copy of the command reached the thread.
+Other workspace members get a private refusal.
 The listener downloads images from accepted messages into the private `state/slack/images/` directory and includes their local paths in the collected message.
 It checks up to ten attachments per message and accepts PNG, JPEG, GIF, and WebP images of up to 20 MB each; any other format is named in a notice instead.
 A transfer gets 15 seconds between reads and two minutes in total.
@@ -3293,6 +3299,9 @@ After a DM record expires, its number can no longer be used to reply or react.
 1. In the workspace, create a dedicated Slack app with Socket Mode and the App Home Messages tab enabled.
 2. Create an app-level token with `connections:write` and subscribe to the `message.im` bot event.
 3. Install the app with the bot scopes `im:history`, `im:read`, `chat:write`, `reactions:write`, `files:read`, and `canvases:write`.
+   To use `/fm`, also add the `commands` scope under OAuth & Permissions → Bot Token Scopes.
+   Under Slash Commands, create `/fm` with the short description “Run a Firstmate command” and the usage hint `<command> [args]`.
+   Leave the Request URL blank for Socket Mode and leave “Escape channels, users, and links sent to your app” unchecked.
    For an existing app, add any missing scopes and reinstall it in the workspace to grant them.
    If Slack issues a new bot token, disable the bridge and pair again with that token.
 4. Run `bin/fm-slack.sh pair` directly at the controlling terminal while the bridge is off.

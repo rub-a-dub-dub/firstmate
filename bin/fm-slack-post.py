@@ -12,6 +12,11 @@ react <n> eyes|check|warning
     check after its last part except for a refused record, for which the
     listener requests warning. A confirmed check clears the bot's eyes
     reaction on a best-effort basis.
+slash-root <generation> <dm>
+    Private listener entry point. Post a literal slash invocation, or the
+    listener's notice about one whose receipt it lost, from stdin to the
+    paired DM, and print its confirmed root timestamp. Do not retry an
+    unconfirmed post: the listener requires a receipt to admit the turn.
 mirror on|off
     Copy subsequent completed terminal turns from the host dialog mirror.
 drain
@@ -57,6 +62,7 @@ import argparse
 from contextlib import suppress
 import fcntl
 from hashlib import sha256
+from html import escape
 from http.client import HTTPException
 import json
 import os
@@ -73,6 +79,7 @@ from uuid import uuid4
 # Even a disabled invocation must leave the checkout untouched.
 sys.dont_write_bytecode = True
 from fm_slack_bearings import render as render_bearings
+from fm_slack_commands import command_files as bundled_command_files
 from fm_slack_commands import render as render_commands
 from fm_slack_format import render
 
@@ -214,6 +221,16 @@ class Slack:
             replace_json(self.threads, bindings)
         elif bindings[target] != parent:
             raise Refusal("Slack thread binding changed")
+
+    def slash_root(self, generation, channel, text):
+        if channel != self.pairing()["SLACK_DM_CHANNEL_ID"]:
+            raise Refusal("Slack slash command does not match the paired DM")
+        payload = {"channel": channel, "text": escape(text, quote=False), "mrkdwn": False,
+                   "unfurl_links": False, "unfurl_media": False, "link_names": False}
+        # One-shot root, never a reply: the log's reply_to stays empty.
+        job = {"generation": generation, "channel": channel, "target": "slash-root",
+               "sent": 0, "parts": [payload["text"]]}
+        print(self.attempt("post", payload, job, None))
 
     def submit(self, args):
         generation = self.generation()
@@ -521,13 +538,10 @@ class Slack:
 
     @staticmethod
     def command_files():
-        root = Path(__file__).resolve().parent.parent / ".agents" / "skills"
         fixture = os.environ.get("FM_SLACK_TEST_SKILLS")
         if fixture and os.environ.get("FM_SLACK_TEST_API"):
-            root = Path(fixture)
-        if not root.is_dir():
-            raise OSError("bundled skill directory is unavailable")
-        return sorted(root.glob("*/SKILL.md"))
+            return bundled_command_files(Path(fixture))
+        return bundled_command_files()
 
     def bearings_events(self, command_files):
         # Supervision publishes only a change signal. Backlog changes also
@@ -787,6 +801,9 @@ def parse_args():
     react = commands.add_parser("react")
     react.add_argument("message", type=message_number)
     react.add_argument("reaction", choices=REACTIONS)
+    slash_root = commands.add_parser("slash-root")
+    slash_root.add_argument("generation", type=message_number)
+    slash_root.add_argument("dm")
     commands.add_parser("mirror").add_argument("mode", choices=("on", "off"))
     commands.add_parser("drain")
     commands.add_parser("bearings")
@@ -818,6 +835,9 @@ def main():
             raise Refusal("Slack bridge is off")
         if args.command == "bearings":
             bridge.refresh_bearings()
+            return 0
+        if args.command == "slash-root":
+            bridge.slash_root(args.generation, args.dm, sys.stdin.read())
             return 0
         if args.command == "drain":
             bridge.schedule_bearings()
