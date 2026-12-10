@@ -682,13 +682,17 @@ class PostingTest(unittest.TestCase):
         self.assertNotIn("old-command", self.canvas_body())
         self.assertEqual(self.calls[-1][1]["canvas_id"], "FBEARINGS")
 
-        # An unparseable skill loses its own row only, never the digest.
+        # An unparseable skill loses its own row only, never the digest, and a
+        # skill readable apart from undecodable bytes keeps its row.
         skill("broken", "description: Nameless.\nuser-invocable: true")
         skill("late-command", "name: late-command\ndescription: See late work.\n"
                               "user-invocable: true")
+        skill("latin-command", "").write_bytes(
+            b"---\nname: latin-command\ndescription: Caf\xe9 notes.\nuser-invocable: true\n---\n")
         self.elapse_canvas_check()
         self.command("bearings")
         self.assertIn("- `!late-command`", self.canvas_body())
+        self.assertIn("- `!latin-command`", self.canvas_body())
         self.assertIn("## Captain's Call", self.canvas_body())
         self.assertNotIn("broken", self.canvas_body())
         self.assertNotIn("error", json.loads(self.canvas.read_text()))

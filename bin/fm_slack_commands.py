@@ -28,7 +28,7 @@ def render(skill_files):
     names = set()
     for path in skill_files:
         try:
-            lines = path.read_text(encoding="utf-8").splitlines()
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
             continue  # A skill installed or removed under us is not this canvas's problem.
         if not lines or lines[0] != "---" or "---" not in lines[1:]:
