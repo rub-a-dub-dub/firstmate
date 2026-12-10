@@ -1442,8 +1442,13 @@ class FakeSlackAPI(BaseHTTPRequestHandler):
     def do_POST(self):
         payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         api_calls.append((self.path, payload))
+        if self.path == "/api/chat.update" and api_failures:
+            self.send_error(api_failures.pop())
+            return
         channel = "D999" if payload.get("text") == "/fm stow --bad-receipt" else pairing.dm
         raw = json.dumps({"ok": True, "ts": f"{time.time():.6f}", "channel": channel}).encode()
+        if self.path == "/api/chat.postMessage":
+            api_posts.append((payload, json.loads(raw)["ts"]))
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(raw)))
@@ -1451,6 +1456,8 @@ class FakeSlackAPI(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
 api_calls = []
+api_posts = []
+api_failures = []
 api_server = ThreadingHTTPServer(("127.0.0.1", 0), FakeSlackAPI)
 api_worker = Thread(target=api_server.serve_forever, daemon=True)
 api_worker.start()
@@ -1515,6 +1522,129 @@ async def lane_c_closes_the_turn():
     assert inbox.get(unanswered["n"])["refuse_reason"] == "no-session"
     assert [path for path, _ in api_calls[mark:]] == ["/api/chat.postMessage", "/api/reactions.add"]
     assert reacted(mark) == ["warning"], reacted(mark)
+
+    readiness = ("held", True)
+    await dispatch("fm-slack.sh", "post", "update", "decision:buttons",
+                   "--suggest-reply", "merge 66", "--suggest-reply", "say <word> & check",
+                   body="Choose a reply.")
+    post, thread = api_posts[-1]
+    merge, second = post["blocks"][-1]["elements"]
+    assert "thread_ts" not in post
+
+    def click(name, button, **fields):
+        return {
+            "type": "interactive", "envelope_id": name,
+            "payload": {
+                "type": "block_actions", "api_app_id": pairing.app,
+                "team": {"id": pairing.workspace}, "user": {"id": pairing.owner, "team_id": pairing.workspace},
+                "channel": {"id": pairing.dm},
+                "container": {"type": "message", "message_ts": thread, "channel_id": pairing.dm},
+                "message": {"ts": thread, "text": post["text"]},
+                "actions": [{**button, "block_id": post["blocks"][-1]["block_id"],
+                             "action_ts": f"{time.time():.6f}"}],
+                **fields,
+            },
+        }
+
+    async def admit(bridge, envelope):
+        await bridge.admit(socket, envelope, queue)
+        ack, records = socket.acks.get_nowait()
+        assert ack == {"envelope_id": envelope["envelope_id"]}
+        return records
+
+    def post_command(*args):
+        return subprocess.run([sys.executable, "-sE", str(poster), *args], env=loopback,
+                              capture_output=True, text=True, timeout=20)
+
+    socket, queue = SimulatedSocket(), asyncio.Queue()
+    original = list(inbox.records())
+    new_wakes = len(wakes())
+    for key, value in (
+        ("api_app_id", "AWRONG"), ("team", {"id": "TWRONG"}), ("user", {"id": "UWRONG"}),
+        ("channel", {"id": "DWRONG"}), ("container", {"type": "view", "message_ts": thread}),
+    ):
+        await admit(bridge, click("rejected", merge, **{key: value}))
+    copy = click("copied", merge)
+    copy["payload"]["message"]["ts"] = copy["payload"]["container"]["message_ts"] = f"{time.time():.6f}"
+    await admit(bridge, copy)
+    expired = click("expired", merge)
+    expired["payload"]["actions"][0]["action_ts"] = f"{time.time() - 3600:.6f}"
+    await admit(bridge, expired)
+    assert queue.empty() and list(inbox.records()) == original and len(wakes()) == new_wakes
+
+    mark = len(api_calls)
+    pressed = click("merge", merge)
+    pressed["payload"]["actions"][0]["text"]["text"] = "untrusted text"
+    assert await admit(bridge, pressed) == original, "interaction ack precedes local work"
+    turn = queue.get_nowait()
+    assert (turn["text"], turn["source"], turn["thread_ts"]) == ("merge 66", "button", thread)
+    assert (turn["bound_kind"], turn["bound_id"]) == ("decision", "buttons")
+    await bridge.deliver(turn)
+    number = turn["n"]
+    assert wakes()[new_wakes:] == [["check", "slack-push", f"check: slack-message {number}"]]
+    assert api_calls[-1][1]["timestamp"] == thread
+    await admit(bridge, click("repeat", merge))
+    restarted = api["Bridge"](inbox, pairing, inbox.enabled(), slack, dispatch)
+    await admit(restarted, click("repeat_after_restart", merge))
+    assert queue.empty()
+    waiting_turn = inbox.get(number)
+    waiting_turn["slack_ts"] = f"{float(waiting_turn['slack_ts']) - 4 * 60:.6f}"
+    inbox.put(waiting_turn)
+    assert run(listener, "can-wake", number).returncode == 0
+    assert json.loads(run(listener, "read", number).stdout)["text"] == "merge 66"
+    assert run(listener, "read", number).returncode != 0
+    await dispatch("fm-slack.sh", "post", "reply", str(number), body="Reply collected.")
+    assert api_posts[-1][0]["thread_ts"] == thread
+    assert reacted(mark) == ["eyes", "white_check_mark"], reacted(mark)
+    assert all(payload["timestamp"] == thread for path, payload in api_calls[mark:]
+               if path.startswith("/api/reactions."))
+
+    # A failed chat.update leaves the one-shot receipt intact, and the other
+    # button can still be used. A later retry must not restore either button.
+    (inbox.root / "bearings.json").write_text(json.dumps({
+        "pairing": pairing.fields(), "next_check": time.time() + 3600,
+        "next_event_check": time.time() + 3600,
+    }))
+    # Clear the simulated !mirror marker before draining with the real helper.
+    assert post_command("mirror", "off").returncode == 0
+    api_failures.append(500)
+    failed = post_command("drain")
+    assert failed.returncode == 1 and "queued for retry" in failed.stderr, failed.stderr
+    update = api_calls[-1][1]
+    assert api_calls[-1][0] == "/api/chat.update"
+    assert update["ts"] == thread and update["text"] == post["text"]
+    assert update["blocks"][1]["elements"][0]["text"] == "✅ merge 66 — sent by you"
+    assert [button["value"] for button in update["blocks"][-1]["elements"]] == [second["value"]]
+    minimal = click("second", second)
+    del minimal["payload"]["message"], minimal["payload"]["channel"]
+    minimal["payload"]["container"]["type"] = "message_attachment"
+    await admit(restarted, minimal)
+    clicked = queue.get_nowait()
+    typed = event("sameText", message("say &lt;word&gt; &amp; check", thread_ts=thread))
+    await admit(restarted, typed)
+    replied = queue.get_nowait()
+    for field in ("text", "channel", "thread_ts", "user", "bound_kind", "bound_id"):
+        assert clicked[field] == replied[field], field
+    assert clicked["text"] == "say <word> & check" and "source" not in replied
+    finished = post_command("drain")
+    assert finished.returncode == 0, finished.stderr
+    assert [block["type"] for block in api_calls[-1][1]["blocks"]] == ["section", "context", "context"]
+    assert api_calls[-1][1]["blocks"][-1]["elements"][0]["text"] == "✅ say <word> & check — sent by you"
+
+    # Advancing the enable invalidates an otherwise valid unclicked offer.
+    await dispatch("fm-slack.sh", "post", "update", "decision:buttons",
+                   "--suggest-reply", "later", body="Another option.")
+    post, thread = api_posts[-1]
+    to_expire, = post["blocks"][-1]["elements"]
+    # The new offer is a reply in the bound decision thread.
+    parent = post["thread_ts"]
+    inbox.generation.write_text(f"{inbox.enabled()[0] + 1}\n")
+    new_bridge = api["Bridge"](inbox, pairing, inbox.enabled(), slack, dispatch)
+    old_click = click("old_enable", to_expire)
+    old_click["payload"]["message"]["thread_ts"] = parent
+    await admit(new_bridge, old_click)
+    assert queue.empty()
+
 
 async def slash_commands():
     global readiness

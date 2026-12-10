@@ -22,13 +22,16 @@ Usage: fm-slack.sh enable|disable|pair|status
        fm-slack.sh unanswered
        fm-slack.sh read <n>
        fm-slack.sh show <n>
-       fm-slack.sh post reply <n> [--covers <m>[,<k>...]]
-       fm-slack.sh post update task:<id>|decision:<id> [--from <n>]
+       fm-slack.sh post reply <n> [--covers <m>[,<k>...]] [--suggest-reply <text>]...
+       fm-slack.sh post update task:<id>|decision:<id> [--from <n>] [--suggest-reply <text>]...
        fm-slack.sh react <n> eyes|check|warning
        fm-slack.sh mirror on|off
 Unanswered lists retained owner DMs with no confirmed reply or check.
 Show reprints a collected DM's record and changes no bridge state.
 Post text is read from standard input.
+Use --suggest-reply for a one-line button (up to 75 characters, at most 25
+buttons per post). Pay, transfer and approve wording asks for confirmation.
+Use --confirm-reply <text> for any other suggestion that needs confirmation.
 Pair and enable require confirmation at the controlling terminal.
 EOF
 }

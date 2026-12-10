@@ -3298,6 +3298,8 @@ After a DM record expires, its number can no longer be used to reply or react.
 
 1. In the workspace, create a dedicated Slack app with Socket Mode and the App Home Messages tab enabled.
 2. Create an app-level token with `connections:write` and subscribe to the `message.im` bot event.
+   Enable **Interactivity** in the Slack app settings for suggested replies (`settings.interactivity.is_enabled: true` in an app manifest).
+   Socket Mode carries these clicks without a Request URL.
 3. Install the app with the bot scopes `im:history`, `im:read`, `chat:write`, `reactions:write`, `files:read`, and `canvases:write`.
    To use `/fm`, also add the `commands` scope under OAuth & Permissions → Bot Token Scopes.
    Under Slash Commands, create `/fm` with the short description “Run a Firstmate command” and the usage hint `<command> [args]`.
@@ -3333,6 +3335,12 @@ An entry leaves the section only when a reply finishes posting to that message -
 An entry marked `reply queued` already has a reply waiting on a Slack retry, so answering it again would post twice.
 `bin/fm-slack.sh show <n>` reprints a message already collected with `read` and changes no bridge state, so a listed message can be read again after the turn that collected it.
 
+When suggesting an exact reply, Firstmate can attach it to a reply or task/decision update with `--suggest-reply "merge 66"`.
+Each click submits the suggested text as the paired owner's reply in the same thread and replaces that button with `✅ merge 66 — sent by you`.
+The normal turn and reaction rules apply, with reactions placed on the Slack message that carried the button.
+Buttons are single-use and expire after 30 days or when the bridge switches enable generations.
+Pay, transfer, and approve wording prompts for confirmation, including review approvals.
+Use `--confirm-reply` for any other wording that would move money.
 Pair and enable both install the pinned dependency from `bin/fm-slack-requirements.txt` into the private `state/slack/venv`, change no Python package outside that venv, and refuse if the list is missing.
 A custom pip install target makes the dependency install fail without writing to that target.
 Enable prepares the venv before publishing the new generation and marker or arming the listener.
