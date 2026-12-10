@@ -15,6 +15,7 @@ SOCKET="$LAB/tmux"
 VERSION=$(claude --version)
 API_KEY=sk-ant-synthetic-capture-only
 CAPTURE_PID=''
+# shellcheck disable=SC2329 # Invoked by the EXIT trap below.
 cleanup() {
   tmux -S "$SOCKET" kill-server 2>/dev/null || true
   [ -z "$CAPTURE_PID" ] || kill "$CAPTURE_PID" 2>/dev/null || true
