@@ -4,9 +4,9 @@
 post reply <n> [--covers <m>[,<k>...]] | post update task:<id>|decision:<id> [--from <n>]
     Read Markdown on stdin and persist a job before contacting the paired DM.
     Replies stay in the saved message's parent thread. A task or decision
-    starts a thread if unbound and remembers its root. --from <n> needs a
-    collected message <n> on every call, binds an unbound key to its thread,
-    and counts the update as answering <n> whenever it posts into that thread.
+    starts a thread if unbound and remembers its root. --from <n> binds an
+    unbound key to collected message <n>'s thread, never refuses a bound one,
+    and counts an update posted into that thread as answering <n>.
 react <n> eyes|check|warning
     React to the original message, not its parent. A successful reply adds
     check after its last part except for a refused record, for which the
@@ -243,15 +243,20 @@ class Slack:
                 job["covered_ts"] = list(timestamps)[1:]
             job["answers"] = [ts, *job.get("covered_ts", [])]
         if args.origin is not None:
-            state, origin_ts, parent = self.message(args.origin, job["generation"], pairing)
-            if state != "read":
-                raise Refusal("a Slack task origin must be a collected message")
             bound = read_json(self.threads, {})
             if args.target not in bound:
+                state, origin_ts, parent = self.message(args.origin, job["generation"], pairing)
+                if state != "read":
+                    raise Refusal("a Slack task origin must be a collected message")
                 self.bind(args.target, parent)
-            # A reply only answers the origin when it lands in the origin thread.
-            if bound.get(args.target, parent) == parent:
                 job["answers"] = [origin_ts]
+            else:
+                # An already bound key posts whatever became of the origin
+                # record, so a stale one only loses the answered attribution.
+                with suppress(Refusal, OSError, ValueError):
+                    state, origin_ts, parent = self.message(args.origin, job["generation"], pairing)
+                    if state == "read" and parent == bound[args.target]:
+                        job["answers"] = [origin_ts]
         path = self.pending / f"{time.time_ns():024d}-{uuid4().hex}.json"
         replace_json(path, job)
         try:

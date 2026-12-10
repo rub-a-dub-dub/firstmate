@@ -158,6 +158,8 @@ class PostingTest(unittest.TestCase):
         self.message(49, state="saved")
         expired = time.time() - 31 * 86400
         os.utime(self.state / "inbox" / "49.json", (expired, expired))
+        self.message(50, state="saved", text="",
+                     attachment_notices=[f"[Slack image: {self.state}/slack/images/a.png]"])
 
         self.shell("fm-procevent-slack.sh", "wake", "45")
         first = self.shell("fm-wake-drain.sh")
@@ -169,6 +171,9 @@ class PostingTest(unittest.TestCase):
         line, = [row for row in first.stdout.splitlines() if row.startswith("Slack DM 46 ")]
         self.assertRegex(line, r"^Slack DM 46 \(read, age \d+s\): Können wir das 🙏 verschieben\?$")
         self.assertIn("Slack DM 49 (saved,", first.stdout)
+        # An image DM reads as one, and its local path stays out of the drain.
+        line, = [row for row in first.stdout.splitlines() if row.startswith("Slack DM 50 ")]
+        self.assertRegex(line, r"^Slack DM 50 \(saved, age \d+s\): \[Slack attachment\]$")
         for number in (47, 48):
             self.assertNotIn(f"Slack DM {number} ", first.stdout)
         cutoff, generation = re.search(
@@ -232,6 +237,15 @@ class PostingTest(unittest.TestCase):
                          ["999.000007", "999.000007"])
         self.assertNotIn("Slack DM 7 ", out)
         self.assertIn("Slack DM 8 (read,", out)
+        # A bound key keeps posting whatever became of the origin record.
+        self.message(9, generation=0, thread_ts="999.000009")
+        self.command("post", "update", "task:T", "--from", "9", body="stale")
+        (self.state / "inbox" / "7.json").unlink()
+        self.command("post", "update", "task:T", "--from", "7", body="gone")
+        self.assertEqual([post.get("thread_ts") for post in self.posts()], ["999.000007"] * 4)
+        # Binding a new key still needs a collected message of this generation.
+        self.command("post", "update", "task:U", "--from", "9", body="no", success=False)
+        self.assertEqual(len(self.posts()), 4)
 
     def test_unanswered_section_is_bounded_with_an_omission_line(self):
         self.enable()

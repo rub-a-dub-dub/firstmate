@@ -562,6 +562,9 @@ class Inbox:
             # One line of readable owner text: control characters become spaces
             # here, while fm-wake-drain.sh owns the cut and its shared marker.
             preview = " ".join(re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", text).split())
+            if record.get("attachment_notices"):
+                # Local attachment paths belong to collection, never the drain.
+                preview = " ".join(filter(None, (preview, "[Slack attachment]")))
             rows.append((number, timestamp, record["state"], age, preview))
         if not rows:
             return
