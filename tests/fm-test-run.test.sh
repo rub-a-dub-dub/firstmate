@@ -1084,8 +1084,14 @@ test_list_scheduled_non_lane_selections_use_serial_weights() {
   repo="$tmp/repo"
   mkdir -p "$repo/bin" "$repo/tests"
   cp "$RUNNER" "$repo/bin/fm-test-run.sh"
-  mkdir -p "$repo/tests"
-  cp "$ROOT/tests/fm-test-ci-timings.tsv" "$repo/tests/fm-test-ci-timings.tsv"
+  {
+    printf 'path\tduration_ms\n'
+    printf '%s\t%s\n' \
+      tests/fm-lint.test.sh 200000 \
+      tests/fm-captain-hold-lifecycle.test.sh 150000 \
+      tests/fm-kimi-harness.test.sh 100000 \
+      tests/fm-muse-harness.test.sh 75000
+  } >"$repo/tests/fm-test-ci-timings.tsv"
   for script in "${scripts[@]}"; do
     printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/$script"
     chmod +x "$repo/$script"
@@ -1097,8 +1103,8 @@ test_list_scheduled_non_lane_selections_use_serial_weights() {
     printf '\n' >>"$repo/$script"
   done
   printf '%s\n' \
-    tests/fm-captain-hold-lifecycle.test.sh \
     tests/fm-lint.test.sh \
+    tests/fm-captain-hold-lifecycle.test.sh \
     tests/fm-kimi-harness.test.sh \
     tests/fm-muse-harness.test.sh \
     tests/fm-brief.test.sh \
