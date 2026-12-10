@@ -1,0 +1,41 @@
+<!doctype html><meta charset="utf-8"><title>Slack suggested replies</title>
+<style>
+ body{margin:0;padding:28px;background:#f6f6f7;font:15px/1.46 -apple-system,"Helvetica Neue",Arial,sans-serif;color:#1d1c1d}
+ h1{font-size:21px;margin:0 0 4px} .lede{color:#616061;margin:0 0 22px;font-size:13px}
+ section{max-width:720px;margin:0 0 22px}
+ h2{font-size:14px;margin:0 0 8px;color:#454245}
+ .slack{background:#fff;border:1px solid #e2e2e3;border-radius:8px;padding:14px 16px}
+ .msg{display:flex;gap:10px}
+ .avatar{width:36px;height:36px;border-radius:6px;background:#4a154b;color:#fff;font-weight:700;
+   font-size:13px;display:flex;align-items:center;justify-content:center;flex:none}
+ .body{flex:1}
+ .who{font-weight:700;margin-bottom:3px}
+ .app{background:#e8e8e8;color:#616061;font-size:10px;font-weight:700;border-radius:2px;
+   padding:1px 4px;margin-left:5px;vertical-align:2px}
+ .when{color:#868686;font-size:12px;font-weight:400;margin-left:7px}
+ .text{white-space:pre-wrap}
+ .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+ .btn{font:inherit;font-weight:700;font-size:13px;background:#fff;border:1px solid #bbbabb;
+   border-radius:4px;padding:7px 12px;cursor:default}
+ .btn.green{background:#007a5a;border-color:#007a5a;color:#fff}
+ .btn.ghost{background:#fff}
+ .lock{font-weight:400;color:#8d8d8d;font-size:11px;margin-left:5px}
+ .context{color:#616061;font-size:13px;margin-top:9px}
+ .reply{margin-top:12px;padding-left:11px;border-left:3px solid #e2e2e3;color:#1d1c1d;font-size:14px}
+ .note{font-size:14px}
+ .eph{border-left:3px solid #e8912d;padding:2px 0 2px 11px;margin:4px 0;font-size:14px}
+ .only{display:block;color:#a06c13;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.3px}
+ .dialog{margin:14px 0 2px;border:1px solid #e2e2e3;border-radius:8px;padding:14px 16px;
+   box-shadow:0 2px 10px rgba(0,0,0,.09);max-width:330px}
+ .dtitle{font-weight:700;font-size:17px;margin-bottom:6px}
+ .dtext{margin-bottom:14px}
+ .drow{display:flex;gap:8px;justify-content:flex-end}
+ .cap{color:#616061;font-size:12px;margin:7px 0 0}
+ code{background:#f1f1f1;border:1px solid #e4e4e4;border-radius:3px;padding:0 3px;font-size:12px}
+</style>
+<h1>Slack suggested-reply buttons — owner DM</h1>
+<p class="lede">Rendered from the Block Kit payloads the real
+<code>bin/fm-slack-post.py</code> and <code>bin/fm-slack-listen.py</code> sent to a loopback
+Slack API in <code>tests/fm-slack-listener.test.sh</code>. Every label, note and timestamp below
+is copied verbatim from <code>slack-button-flow.json</code>.</p>
+<section><h2>1. Firstmate proposes replies — each one is a button</h2><div class="slack"><div class="msg"><div class="avatar">FM</div><div class="body"><div class="who">Firstmate <span class="app">APP</span><span class="when">12:01</span></div><div class="text">Choose a reply.</div><div class="actions"><button class="btn">merge 66</button><button class="btn">say &lt;word&gt; &amp; check</button></div></div></div></div><p class="cap">Posted by <code>fm-slack.sh post update decision:buttons --suggest-reply "merge 66" --suggest-reply "say &lt;word&gt; &amp; check"</code></p></section><section><h2>2. The owner clicks “merge 66”</h2><div class="slack"><div class="note">Socket Mode <code>block_actions</code> → the session collects turn #60: <code>text=&quot;merge 66&quot;</code>, <code>source=button</code>, in the same thread (<code>thread_ts=1796920819.102583</code>) — exactly as if the owner had typed it.</div></div><p class="cap">The clicked button's own label was tampered with in the envelope; the text taken is the one the offer recorded server-side.</p></section><section><h2>3. The button is replaced, so it cannot be clicked twice</h2><div class="slack"><div class="msg"><div class="avatar">FM</div><div class="body"><div class="who">Firstmate <span class="app">APP</span><span class="when">12:01</span></div><div class="text">Choose a reply.</div><div class="context">✅ merge 66 — sent by you</div><div class="reply">↳ <b>Firstmate</b> Reply collected. <span class="when">in thread</span></div></div></div></div><p class="cap"><code>chat.update</code> on <code>ts=1796920819.102583</code>; the reply lands in the offer's thread (<code>thread_ts=1796920819.102583</code>).</p></section><section><h2>4. A later click on the spent offer gets a private note</h2><div class="slack"><div class="eph"><span class="only">Only visible to you</span>A click on this suggestion is already being handled. If it isn&#x27;t accepted, you can try again.</div><div class="eph"><span class="only">Only visible to you</span>That suggested reply is no longer available. Send the text as a message if you still need it.</div></div><p class="cap">Ephemeral <code>chat.postEphemeral</code> to the owner — no silent dead buttons.</p></section><section><h2>5. Anything that moves money asks once first</h2><div class="slack"><div class="msg"><div class="avatar">FM</div><div class="body"><div class="who">Firstmate <span class="app">APP</span><span class="when">12:07</span></div><div class="text">Shall I merge 66, or pay invoice 7 first?</div><div class="actions"><button class="btn">merge 66</button><button class="btn">pay invoice 7 <span class="lock">confirm</span></button></div></div></div><div class="dialog"><div class="dtitle">Are you sure?</div><div class="dtext">pay invoice 7</div><div class="drow"><button class="btn ghost">Cancel</button><button class="btn green">Send reply</button></div></div></div><p class="cap"><code>--confirm-reply "pay invoice 7"</code> carries a Slack confirm dialog; <code>--suggest-reply "merge 66"</code> next to it stays a single click.</p></section>

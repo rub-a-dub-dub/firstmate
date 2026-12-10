@@ -1,0 +1,250 @@
+{
+  "offer_post": {
+    "channel": "D123",
+    "text": "Choose a reply.",
+    "mrkdwn": true,
+    "unfurl_links": false,
+    "unfurl_media": false,
+    "link_names": false,
+    "blocks": [
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "Choose a reply.",
+          "verbatim": true
+        }
+      },
+      {
+        "type": "actions",
+        "block_id": "aadf23abfd344809973351d4ab7c957c",
+        "elements": [
+          {
+            "type": "button",
+            "text": {
+              "type": "plain_text",
+              "text": "merge 66"
+            },
+            "action_id": "fm_suggest_reply_0",
+            "value": "218122ad22004712ba6ef121dfd2ca81:0"
+          },
+          {
+            "type": "button",
+            "text": {
+              "type": "plain_text",
+              "text": "say <word> & check"
+            },
+            "action_id": "fm_suggest_reply_1",
+            "value": "218122ad22004712ba6ef121dfd2ca81:1"
+          }
+        ]
+      }
+    ]
+  },
+  "click_envelope": {
+    "type": "interactive",
+    "envelope_id": "merge",
+    "payload": {
+      "type": "block_actions",
+      "api_app_id": "A123",
+      "team": {
+        "id": "T123"
+      },
+      "user": {
+        "id": "U123",
+        "team_id": "T123"
+      },
+      "channel": {
+        "id": "D123"
+      },
+      "container": {
+        "type": "message",
+        "message_ts": "1796920819.102583",
+        "channel_id": "D123"
+      },
+      "message": {
+        "ts": "1796920819.102583",
+        "text": "Choose a reply."
+      },
+      "actions": [
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "untrusted text"
+          },
+          "action_id": "fm_suggest_reply_0",
+          "value": "218122ad22004712ba6ef121dfd2ca81:0",
+          "block_id": "aadf23abfd344809973351d4ab7c957c",
+          "action_ts": "1796920819.356510"
+        }
+      ]
+    }
+  },
+  "collected_turn": {
+    "n": 60,
+    "text": "merge 66",
+    "source": "button",
+    "thread_ts": "1796920819.102583",
+    "bound_kind": "decision",
+    "bound_id": "buttons",
+    "user": "U123",
+    "channel": "D123"
+  },
+  "collected_record": {
+    "slack_event_id": null,
+    "slack_ts": "1796920579.900326",
+    "reaction_ts": "1796920819.102583",
+    "thread_ts": "1796920819.102583",
+    "channel": "D123",
+    "user": "U123",
+    "source": "button",
+    "button": [
+      "218122ad22004712ba6ef121dfd2ca81",
+      0
+    ],
+    "text": "merge 66",
+    "n": 60,
+    "generation": 3,
+    "saved_at": 1796920819.904781,
+    "state": "read",
+    "refuse_reason": null,
+    "bound_kind": "decision",
+    "bound_id": "buttons"
+  },
+  "wakes": [
+    [
+      "check",
+      "slack-push",
+      "check: slack-message 59"
+    ],
+    [
+      "check",
+      "slack-push",
+      "check: slack-message 60"
+    ]
+  ],
+  "reply_post": {
+    "channel": "D123",
+    "text": "Reply collected.",
+    "mrkdwn": true,
+    "unfurl_links": false,
+    "unfurl_media": false,
+    "link_names": false,
+    "thread_ts": "1796920819.102583"
+  },
+  "message_after_click": {
+    "channel": "D123",
+    "ts": "1796920819.102583",
+    "text": "Choose a reply.",
+    "blocks": [
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "Choose a reply.",
+          "verbatim": true
+        }
+      },
+      {
+        "type": "context",
+        "elements": [
+          {
+            "type": "plain_text",
+            "text": "✅ merge 66 — sent by you"
+          }
+        ]
+      }
+    ]
+  },
+  "private_notes": [
+    {
+      "channel": "D123",
+      "user": "U123",
+      "text": "That suggested reply is no longer available. Send the text as a message if you still need it."
+    },
+    {
+      "channel": "D123",
+      "user": "U123",
+      "text": "That suggested reply is no longer available. Send the text as a message if you still need it."
+    },
+    {
+      "channel": "D123",
+      "user": "U123",
+      "text": "A click on this suggestion is already being handled. If it isn't accepted, you can try again."
+    },
+    {
+      "channel": "D123",
+      "user": "U123",
+      "text": "A click on this suggestion is already being handled. If it isn't accepted, you can try again."
+    }
+  ],
+  "typed_equivalent": {
+    "text": "merge 66",
+    "thread_ts": "1796920819.102583",
+    "user": "U123",
+    "channel": "D123",
+    "bound_kind": "decision",
+    "bound_id": "buttons"
+  },
+  "confirm_post": {
+    "channel": "D123",
+    "text": "Shall I merge 66, or pay invoice 7 first?",
+    "mrkdwn": true,
+    "unfurl_links": false,
+    "unfurl_media": false,
+    "link_names": false,
+    "blocks": [
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "Shall I merge 66, or pay invoice 7 first?",
+          "verbatim": true
+        }
+      },
+      {
+        "type": "actions",
+        "block_id": "0fd3b7ff4597453e817e8c97c50b1599",
+        "elements": [
+          {
+            "type": "button",
+            "text": {
+              "type": "plain_text",
+              "text": "merge 66"
+            },
+            "action_id": "fm_suggest_reply_0",
+            "value": "4750f0174b0b443cb446cf14440d7cbe:0"
+          },
+          {
+            "type": "button",
+            "text": {
+              "type": "plain_text",
+              "text": "pay invoice 7"
+            },
+            "action_id": "fm_suggest_reply_1",
+            "value": "4750f0174b0b443cb446cf14440d7cbe:1",
+            "confirm": {
+              "title": {
+                "type": "plain_text",
+                "text": "Are you sure?"
+              },
+              "text": {
+                "type": "plain_text",
+                "text": "pay invoice 7"
+              },
+              "confirm": {
+                "type": "plain_text",
+                "text": "Send reply"
+              },
+              "deny": {
+                "type": "plain_text",
+                "text": "Cancel"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}
