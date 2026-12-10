@@ -55,6 +55,7 @@ It works in this order:
 3. It invokes the underlying tasks-axi hold operation.
 4. It verifies the captain-hold annotations and timestamp.
 5. It publishes the verified hold: to the parent channel in a secondmate home, and, where the primary home has the Slack bridge enabled, as a Slack owner ask on `hold:<task-id>/<occurrence>`, which the recorded resolution closes ([owner asks and Slack replies](configuration.md#owner-asks-and-slack-replies)).
+   That ask carries the task title, the hold reason, and the task's recorded pull request link when it has one.
 6. When `--origin` is supplied, it records the origin on the task, replacing any previous association only after the backend hold succeeds.
 
 Publishing the stamp first ensures a snapshot cannot observe a newly captain-held task without the timestamp that defines its age.
