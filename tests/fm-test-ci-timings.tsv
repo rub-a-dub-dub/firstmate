@@ -9,6 +9,8 @@
 # refreshed: 2026-12-03
 # fm-mail-check carries its measured sample plus the budget timeouts its
 # new .env budget cases wait out, pending a refresh from green CI.
+# fm-claude-context-live uses the 144 ms Ubuntu capability-skip sample from
+# fork run 48513364022 until a main timing refresh.
 path	duration_ms
 tests/fm-abacusai-harness.test.sh	15000
 tests/fm-abacusai-signals-live-e2e.test.sh	345
@@ -89,6 +91,7 @@ tests/fm-ci-workflow.test.sh	13889
 tests/fm-classify-corr-token.test.sh	26206
 tests/fm-classify-decision-key.test.sh	5383
 tests/fm-claude-account-quota.test.sh	4565
+tests/fm-claude-context-live.test.sh	144
 tests/fm-claude-stop-autoarm-live-e2e.test.sh	286
 tests/fm-claude-stop-autoarm.test.sh	95848
 tests/fm-claude-tool-exclude-live.test.sh	188
