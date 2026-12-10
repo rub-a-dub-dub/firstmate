@@ -84,7 +84,7 @@ pass "$VERSION: lock-holding TUI sampled ${percent}% context and preserved the c
 tmux -S "$SOCKET" send-keys -l /compact
 tmux -S "$SOCKET" send-keys Enter
 for _ in $(seq 1 250); do
-  if jq -e '.fired == []' "$SAMPLE" >/dev/null 2>&1; then
+  if jq -e '(.pending | length) == 2' "$SAMPLE" >/dev/null 2>&1; then
     pass "$VERSION: successful /compact rearmed the watermark in the same session"
     exit 0
   fi

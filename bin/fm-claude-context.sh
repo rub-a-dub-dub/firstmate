@@ -37,4 +37,4 @@ fm_proc_info "$session_pid" || passthrough "$@"
 fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS" || passthrough "$@"
 [ "$FM_HARNESS_IS_CLAUDE" -eq 1 ] || passthrough "$@"
 
-exec python3 -B "$SCRIPT_DIR/fm-slack-post.py" "$mode" "$HOME_DIR" -- "$@"
+exec python3 -sEB "$SCRIPT_DIR/fm-slack-post.py" "$mode" "$HOME_DIR" -- "$@"
