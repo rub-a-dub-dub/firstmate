@@ -4,8 +4,9 @@
 post reply <n> [--covers <m>[,<k>...]] | post update task:<id>|decision:<id> [--from <n>]
     Read Markdown on stdin and persist a job before contacting the paired DM.
     Replies stay in the saved message's parent thread. A task or decision
-    starts a thread if unbound and remembers its root. --from binds a new
-    key to the thread of a collected Slack message.
+    starts a thread if unbound and remembers its root. --from <n> needs a
+    collected message <n> on every call, binds an unbound key to its thread,
+    and counts the update as answering <n>.
 react <n> eyes|check|warning
     React to the original message, not its parent. A successful reply adds
     check after its last part except for a refused record, for which the

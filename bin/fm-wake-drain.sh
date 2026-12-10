@@ -270,11 +270,12 @@ print_unanswered_slack_section() {
     return 0
   fi
   [ -n "$output" ] || return 0
-  # Same bounded-line shape and disclosure the OPEN DECISIONS section pays.
+  # Same bounded-line shape and disclosure the OPEN DECISIONS section pays,
+  # cut like BRANCH OUTCOMES because owner text is multibyte.
   while IFS= read -r line; do
-    fm_cap_line_var "$line" $((item_bytes - 1))
-    line=$FM_LINE_CAP_LINE
-    bytes=$(( ${#line} + 1 ))
+    cap_outcome_line "$line" $((item_bytes - 1))
+    line=$OUTCOME_LINE
+    bytes=$(( OUTCOME_LINE_BYTES + 1 ))
     if [ $((used + bytes)) -gt "$global_bytes" ]; then
       omitted=$((omitted + 1))
       continue

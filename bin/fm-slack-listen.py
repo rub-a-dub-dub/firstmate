@@ -537,7 +537,9 @@ class Inbox:
         pairing = Pairing.load(self.pair_path)
         now_s = time.time()
         rows = []
-        for number in sorted(self.numbers()):
+        # Newest first, so a bounded reader spends its budget on the DMs most
+        # likely to still need an answer.
+        for number in sorted(self.numbers(), reverse=True):
             path = self.messages / f"{number}.json"
             try:
                 metadata = path.lstat()
@@ -555,8 +557,10 @@ class Inbox:
             if not isinstance(text, str) or not isinstance(timestamp, str) or not TIMESTAMP.fullmatch(timestamp):
                 continue
             age = int(max(0, now_s - float(timestamp)))
-            # fm-wake-drain.sh owns the cut; fm-line-cap-lib.sh owns its marker.
-            rows.append((number, timestamp, record["state"], age, json.dumps(" ".join(text.split()))))
+            # One line of readable owner text: control characters become spaces
+            # here, while fm-wake-drain.sh owns the cut and its shared marker.
+            preview = " ".join(re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", text).split())
+            rows.append((number, timestamp, record["state"], age, preview))
         if not rows:
             return
         timestamps, legacy_numbers = answered_messages(self.root / "outbox.jsonl")

@@ -150,7 +150,7 @@ class PostingTest(unittest.TestCase):
         self.drain_home()
         ts = f"{time.time() + 0.1:.6f}"
         self.message(45, state="saved", slack_ts=ts, text="please recover\n" + "x" * 200)
-        self.message(46, state="read", text="already collected")
+        self.message(46, state="read", text="Können\twir\x1bdas 🙏 verschieben?")
         self.message(47, state="refused")
         self.message(48, generation=0)
         # The sweep never retires a still-saved live record, so age alone must
@@ -163,9 +163,11 @@ class PostingTest(unittest.TestCase):
         first = self.shell("fm-wake-drain.sh")
         self.assertIn("check: slack-message 45", first.stdout)
         self.assertIn("UNANSWERED SLACK DMS:", first.stdout)
-        self.assertRegex(first.stdout, r'Slack DM 45 \(saved, age \d+s\): "please recover x+ \[truncated\]\n')
+        self.assertRegex(first.stdout, r'Slack DM 45 \(saved, age \d+s\): please recover x+ \[truncated\]\n')
         self.assertNotIn("x" * 200, first.stdout)
-        self.assertIn("Slack DM 46 (read,", first.stdout)
+        # One readable line of owner text: no escapes, no control characters.
+        line, = [row for row in first.stdout.splitlines() if row.startswith("Slack DM 46 ")]
+        self.assertRegex(line, r"^Slack DM 46 \(read, age \d+s\): Können wir das 🙏 verschieben\?$")
         self.assertIn("Slack DM 49 (saved,", first.stdout)
         for number in (47, 48):
             self.assertNotIn(f"Slack DM {number} ", first.stdout)
@@ -232,13 +234,20 @@ class PostingTest(unittest.TestCase):
         self.enable()
         self.drain_home()
         for number in range(1, 26):
-            self.message(number, state="saved", text="x" * 400)
+            self.message(number, state="saved", text="grüße " * 80)
         out = self.shell("fm-wake-drain.sh").stdout
         listed = [line for line in out.splitlines() if line.startswith("Slack DM ")]
-        self.assertTrue(all(len(line) <= 219 and line.endswith(" [truncated]") for line in listed))
+        # A cut owner line stays valid readable text, never a split character.
+        self.assertTrue(all(len(line.encode()) <= 219 and line.endswith(" [truncated]")
+                            for line in listed))
+        self.assertNotIn("\ufffd", out)
         self.assertIn(f"UNANSWERED SLACK DMS: {25 - len(listed)} more omitted (byte cap)", out)
-        self.assertGreater(len(listed), 0)
-        self.assertLess(len(listed), 25)
+        # The budget is spent on the newest DMs; overflow drops the oldest.
+        numbers = [int(line.split()[2]) for line in listed]
+        self.assertEqual(numbers, sorted(numbers, reverse=True))
+        self.assertEqual(numbers[0], 25)
+        self.assertLess(len(numbers), 25)
+        self.assertGreater(len(numbers), 0)
 
     def elapse_backoff(self):
         queued, = self.spool.iterdir()
