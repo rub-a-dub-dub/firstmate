@@ -1,0 +1,38 @@
+
+ ▐▛███▛█   Claude Code v2.1.341
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /private/var/folders/f_/hcy8g0q91p9fdyghn_9ypx5r0000gn/T/fm-claude-context-live.c8qqBD/firstmate
+
+
+❯ Give a short answer
+
+⏺ Synthetic answer
+
+✻ Churned for 1s · done 11:13 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                  ◐ medium · /effort
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Sonnet 5.5  ∙  ctx 13% used  ∙  !stow at 90/95/98/99
+  ⏸ plan mode on (shift+tab to cycle) · ← for agents

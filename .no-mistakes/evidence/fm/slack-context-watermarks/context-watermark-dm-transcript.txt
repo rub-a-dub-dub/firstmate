@@ -1,0 +1,58 @@
+==============================================================================
+Slack bridge context watermarks - end-to-end owner-visible behaviour
+==============================================================================
+configured watermarks: default (no config file) = 90, 95, 98, 99
+owner DM channel     : DOWNER
+
+-- the session fills up ------------------------------------------------
+  Claude Code status line @   42.0%                         -> TUI shows: 'Opus 5 | ctx 42.0%'
+  listener drain (owner's Slack DM): no DM sent
+  Claude Code status line @   88.4% below first watermark   -> TUI shows: 'Opus 5 | ctx 88.4%'
+  listener drain (owner's Slack DM): no DM sent
+  Claude Code status line @   90.0% crosses 90              -> TUI shows: 'Opus 5 | ctx 90.0%'
+  listener drain (owner's Slack DM): DM -> channel DOWNER (thread_ts=none): 'Context is at 90%. Good time to !stow.'
+  Claude Code status line @   92.7% no new watermark        -> TUI shows: 'Opus 5 | ctx 92.7%'
+  listener drain (owner's Slack DM): no DM sent
+  Claude Code status line @   95.2% crosses 95              -> TUI shows: 'Opus 5 | ctx 95.2%'
+  listener drain (owner's Slack DM): DM -> channel DOWNER (thread_ts=none): 'Context is at 95%. Good time to !stow.'
+  Claude Code status line @   97.9% no new watermark        -> TUI shows: 'Opus 5 | ctx 97.9%'
+  listener drain (owner's Slack DM): no DM sent
+  Claude Code status line @   98.0% crosses 98              -> TUI shows: 'Opus 5 | ctx 98.0%'
+  listener drain (owner's Slack DM): DM -> channel DOWNER (thread_ts=none): 'Context is at 98%. Good time to !stow.'
+  Claude Code status line @   99.6% crosses 99              -> TUI shows: 'Opus 5 | ctx 99.6%'
+  listener drain (owner's Slack DM): DM -> channel DOWNER (thread_ts=none): 'Context is at 99%. Good time to !stow.'
+  Claude Code status line @   99.9% already fired           -> TUI shows: 'Opus 5 | ctx 99.9%'
+  listener drain (owner's Slack DM): no DM sent
+
+-- the session compacts ------------------------------------------------
+  /compact completed -> PostCompact hook ran fm-claude-context.sh --reset
+  listener drain (after compaction): no DM sent
+
+-- it fills up again, watermarks re-arm --------------------------------
+  Claude Code status line @   18.3% fresh context           -> TUI shows: 'Opus 5 | ctx 18.3%'
+  listener drain (owner's Slack DM): no DM sent
+  Claude Code status line @   91.0% crosses 90 again        -> TUI shows: 'Opus 5 | ctx 91.0%'
+  listener drain (owner's Slack DM): DM -> channel DOWNER (thread_ts=none): 'Context is at 90%. Good time to !stow.'
+  Claude Code status line @   95.5% crosses 95 again        -> TUI shows: 'Opus 5 | ctx 95.5%'
+  listener drain (owner's Slack DM): DM -> channel DOWNER (thread_ts=none): 'Context is at 95%. Good time to !stow.'
+
+-- a single sample that jumps past several watermarks ------------------
+  /compact completed -> PostCompact hook ran fm-claude-context.sh --reset
+  Claude Code status line @   12.0% fresh context           -> TUI shows: 'Opus 5 | ctx 12.0%'
+  listener drain (owner's Slack DM): no DM sent
+  Claude Code status line @   99.4% jumps 90, 95, 98 and 99 at once-> TUI shows: 'Opus 5 | ctx 99.4%'
+  listener drain (owner's Slack DM): DM -> channel DOWNER (thread_ts=none): 'Context is at 99%. Good time to !stow.'
+  Claude Code status line @   99.8% nothing left armed      -> TUI shows: 'Opus 5 | ctx 99.8%'
+  listener drain (owner's Slack DM): no DM sent
+
+-- what the owner received --------------------------------------------
+  1. Context is at 90%. Good time to !stow.
+  2. Context is at 95%. Good time to !stow.
+  3. Context is at 98%. Good time to !stow.
+  4. Context is at 99%. Good time to !stow.
+  5. Context is at 90%. Good time to !stow.
+  6. Context is at 95%. Good time to !stow.
+  7. Context is at 99%. Good time to !stow.
+
+total DMs: 7  (one per watermark crossing, re-armed by /compact)
+durable record: {"session_id": "01998d40-ctx-demo-session-a", "fired": [90, 95, 98, 99], "pending": {}}
