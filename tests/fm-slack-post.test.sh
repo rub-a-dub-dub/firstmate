@@ -357,12 +357,22 @@ class PostingTest(unittest.TestCase):
                             for line in listed))
         self.assertNotIn("\ufffd", out)
         self.assertIn(f"UNANSWERED SLACK DMS: {25 - len(listed)} more omitted (byte cap)", out)
-        # The budget is spent on the newest DMs; overflow drops the oldest.
+        # Oldest first, so overflow drops the newest and the next drain lists it.
         numbers = [int(line.split()[2]) for line in listed]
-        self.assertEqual(numbers, sorted(numbers, reverse=True))
-        self.assertEqual(numbers[0], 25)
+        self.assertEqual(numbers, sorted(numbers))
+        self.assertEqual(numbers[0], 1)
         self.assertLess(len(numbers), 25)
         self.assertGreater(len(numbers), 0)
+
+    def test_unanswered_entries_are_listed_oldest_first(self):
+        self.enable()
+        self.drain_home()
+        self.message(4, state="saved", text="do X")
+        self.message(5, state="saved", text="actually, do Y")
+        out = self.shell("fm-wake-drain.sh").stdout
+        listed = [line for line in out.splitlines() if line.startswith("Slack DM ")]
+        self.assertEqual([int(line.split()[2]) for line in listed], [4, 5])
+        self.assertIn("UNANSWERED SLACK DMS: handle oldest first", out)
 
     def context_epoch(self):
         path = self.state / "claude-context.epoch"

@@ -6,8 +6,8 @@ python3 -I fm-slack-listen.py read N prints one private record as JSON.
 The show verb reprints an already collected record, changing no state, so a
 listed message outlives the turn that collected it.
 The unanswered verb lists every retained current message without a confirmed
-reply or a check requested after collection, and marks one whose reply is
-still queued, without collecting messages or contacting Slack.
+reply or a check requested after collection, oldest first, and marks one whose
+reply is still queued, without collecting messages or contacting Slack.
 The listener needs Python 3.10+ and the fm-slack-requirements.txt pins in
 the private venv at state/slack/venv, shared with attended pairing.
 fm-procevent-slack.sh verifies that interpreter and starts the socket with
@@ -707,9 +707,9 @@ class Inbox:
         pairing = Pairing.load(self.pair_path)
         now_s = time.time()
         rows = []
-        # Newest first, so a bounded reader spends its budget on the DMs most
-        # likely to still need an answer.
-        for number in sorted(self.numbers(), reverse=True):
+        # Oldest first, so the session handles the owner's turns in the order
+        # they were sent, matching the bridge's own queued delivery.
+        for number in sorted(self.numbers()):
             path = self.messages / f"{number}.json"
             try:
                 metadata = path.lstat()
@@ -752,7 +752,7 @@ class Inbox:
                 state += ", reply queued"
             lines.append(f"Slack DM {number} ({state}, age {age}s): {preview}")
         if lines and self.enabled() == enabled:
-            print("UNANSWERED SLACK DMS:")
+            print("UNANSWERED SLACK DMS: handle oldest first")
             print("\n".join(lines))
 
     def collect(self, number):
