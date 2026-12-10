@@ -1,0 +1,50 @@
+# fm-bearings-snapshot.sh --full-titles is opt-in
+
+Fixture home with three long-titled backlog rows (captain hold, gate, landed).
+Default output feeds the Slack chat digest and must stay bounded;
+only the Bearings Canvas passes --full-titles.
+
+$ bin/fm-bearings-snapshot.sh --json    # projected fields
+{
+  "decisions_open": [
+    {
+      "id": "release-call",
+      "title": "Review the subscription and release workflow for the reporting migrati…"
+    }
+  ],
+  "gates": [
+    {
+      "id": "release-gate",
+      "title": "Review the subscription and release workflow for the reporti…"
+    }
+  ],
+  "landed": [
+    {
+      "id": "release-done",
+      "what": "Review the subscription and release workflow for the reporting migrati…"
+    }
+  ]
+}
+
+$ bin/fm-bearings-snapshot.sh --json --full-titles   # projected fields
+{
+  "decisions_open": [
+    {
+      "id": "release-call",
+      "title": "Review the subscription and release workflow for the reporting migration after the compatibility updates are available and verify every fixture before choosing a release route"
+    }
+  ],
+  "gates": [
+    {
+      "id": "release-gate",
+      "title": "Review the subscription and release workflow for the reporting migration after the compatibility updates are available and verify every fixture before starting the next release"
+    }
+  ],
+  "landed": [
+    {
+      "id": "release-done",
+      "what": "Review the subscription and release workflow for the reporting migration after the compatibility updates are available and verify every fixture after landing the patch"
+    }
+  ]
+}
+

@@ -1,0 +1,87 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Bearings Canvas &mdash; full task titles</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 28px; background: #f3f4f6;
+         font: 15px/1.5 -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color: #1d1c1d; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .lede { margin: 0 0 22px; color: #616061; font-size: 13.5px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; }
+  .pane header { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
+  .pane .title { font-weight: 700; font-size: 13px; }
+  .badge { font-size: 11px; padding: 2px 8px; border-radius: 10px; font-weight: 600; }
+  .before .badge { background: #fdecea; color: #a8200d; }
+  .after  .badge { background: #e8f5ec; color: #11734b; }
+  .canvas { background: #fff; border: 1px solid #e0e0e0; border-radius: 10px; overflow: hidden;
+             box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .canvas-head { display: flex; align-items: center; gap: 8px; padding: 10px 16px;
+                  border-bottom: 1px solid #ededed; background: #fafafa;
+                  font-size: 12px; font-weight: 600; color: #616061; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #2eb67d; }
+  .canvas-body { padding: 6px 20px 18px; }
+  .canvas-body h2 { font-size: 15px; margin: 18px 0 8px; }
+  .canvas-body ul { margin: 0; padding-left: 20px; }
+  .canvas-body li { margin: 6px 0; }
+  .canvas-body .note { color: #616061; font-size: 13px; margin: 8px 0 0; }
+  .meta { color: #868686; }
+  .trunc { background: #ffd9d4; color: #a8200d; font-weight: 700;
+            padding: 0 3px; border-radius: 3px; }
+</style></head>
+<body>
+  <h1>Bearings Canvas &mdash; task titles</h1>
+  <p class="lede">Real canvas markdown captured from <code>fm-slack-post.py bearings</code> against a loopback Slack API,
+     same fixture both sides. Highlighted <span class="trunc">…</span> marks each title the owner reported as cut off.</p>
+  <div class="grid">
+<section class="pane before">
+  <header>
+    <div class="title">Before — base 0fe93ec0</div>
+    <div class="badge">titles cut at the digest limit</div>
+  </header>
+  <div class="canvas">
+    <div class="canvas-head"><span class="dot"></span>Bearings &middot; Slack canvas</div>
+    <div class="canvas-body"><h2>Captain&#x27;s Call</h2>
+<ul>
+<li>Review the subscription and release workflow for the reporting migrati<span class="trunc">…</span></li>
+</ul>
+<p class='note'>Contributions checked: 0 of 0.</p>
+<h2>Recently Landed</h2>
+<ul>
+<li>Review the subscription and release workflow for the reporting migrati<span class="trunc">…</span></li>
+</ul>
+<h2>Underway</h2>
+<ul>
+<li>Review the subscription and release workflow for the reporting migrati<span class="trunc">…</span> <span class="meta">· In progress</span></li>
+</ul>
+<h2>Charted Next</h2>
+<ul>
+<li>Review the subscription and release workflow for the reporti<span class="trunc">…</span> <span class="meta">· Waiting</span></li>
+</ul></div>
+  </div>
+</section>
+<section class="pane after">
+  <header>
+    <div class="title">After — 9da0cf3f (--full-titles)</div>
+    <div class="badge">full durable titles</div>
+  </header>
+  <div class="canvas">
+    <div class="canvas-head"><span class="dot"></span>Bearings &middot; Slack canvas</div>
+    <div class="canvas-body"><h2>Captain&#x27;s Call</h2>
+<ul>
+<li>Review the subscription and release workflow for the reporting migration after the compatibility updates are available before choosing a release route</li>
+</ul>
+<p class='note'>Contributions checked: 0 of 0.</p>
+<h2>Recently Landed</h2>
+<ul>
+<li>Review the subscription and release workflow for the reporting migration after the compatibility updates are available after landing the final patch</li>
+</ul>
+<h2>Underway</h2>
+<ul>
+<li>Review the subscription and release workflow for the reporting migration after the compatibility updates are available while the new checks are running <span class="meta">· In progress</span></li>
+</ul>
+<h2>Charted Next</h2>
+<ul>
+<li>Review the subscription and release workflow for the reporting migration after the compatibility updates are available ahead of the next scheduled release <span class="meta">· Waiting</span></li>
+</ul></div>
+  </div>
+</section></div>
+</body></html>
