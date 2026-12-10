@@ -2459,11 +2459,14 @@ EOF
       and ([.decisions_open[] | select(.id == "busy-hold/release-call"
         and .verb == "captain-hold")] | length) == 1
       and (.secondmates | any(.id == "busy-hold" and .state == "captain_decision"))
-      and (.in_flight | any(.id == "busy-hold/child-a" and .name == ($long[:70] + "…")))
+  ' >/dev/null || fail "a captain hold hid active children from Underway: $json"
+
+  printf '%s' "$json" | jq -e --arg long "$long" '
+    (.in_flight | any(.id == "busy-hold/child-a" and .name == ($long[:70] + "…")))
       and (.decisions_open | any(.id == "busy-hold/release-call" and .title == ($long[:70] + "…")))
       and (.gates | any(.id == "release-gate" and .title == ($long[:60] + "…")))
       and (.landed | any(.id == "release-done" and .what == ($long[:70] + "…")))
-  ' >/dev/null || fail "a captain hold hid active children from Underway: $json"
+  ' >/dev/null || fail "default titles were not bounded in the secondmate ledger projection: $json"
 
   json=$(run "$home" "$fakebin" --json --full-titles)
   printf '%s' "$json" | jq -e --arg long "$long" '
