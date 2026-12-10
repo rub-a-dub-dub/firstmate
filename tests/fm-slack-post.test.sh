@@ -310,7 +310,7 @@ class PostingTest(unittest.TestCase):
         self.command("drain")
         self.command("drain")
         self.assertEqual([p["text"] for p in self.posts()], [
-            f"Context is at {mark}%. Good time to !stow." for mark in (90, 95, 98, 99)
+            f"Context is at {mark}%. Good time to !stow." for mark in (95, 99)
         ])
         self.assertTrue(all(p["channel"] == "DTEST" and "thread_ts" not in p for p in self.posts()))
         self.assertFalse((self.state / "threads.json").exists())
@@ -320,22 +320,23 @@ class PostingTest(unittest.TestCase):
         }))
         self.sample_context(99)
         self.command("drain")
-        self.assertEqual(len(self.posts()), 4)
+        self.assertEqual(len(self.posts()), 2)
         self.command("context-reset", str(self.home), body=json.dumps({
             "session_id": "session-a", "hook_event_name": "PostCompact",
             "compact_summary": "keep this out of the record",
         }))
+        settled = (self.state / "claude-context.json").stat().st_ino
         self.sample_context(25)
+        self.sample_context(89.9)
+        self.assertEqual((self.state / "claude-context.json").stat().st_ino, settled)
         self.sample_context(91)
         self.sample_context(90, session="session-b")
         self.command("drain")
-        self.assertEqual([p["text"] for p in self.posts()[4:]], [
-            "Context is at 90%. Good time to !stow.",
-            "Context is at 90%. Good time to !stow.",
-        ])
+        self.assertEqual([p["text"] for p in self.posts()[2:]],
+                         ["Context is at 90%. Good time to !stow."])
         record = json.loads((self.state / "claude-context.json").read_text())
         self.assertEqual(record, {"generation": 1, "session_id": "session-b",
-                                  "used_percentage": 90, "fired": [90], "pending": {}})
+                                  "fired": [90], "pending": {}})
 
     def test_context_config_disable_and_retry_use_the_existing_outbox(self):
         self.sample_context(99)

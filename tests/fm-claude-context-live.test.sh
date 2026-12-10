@@ -73,17 +73,18 @@ if [ ! -s "$SAMPLE" ]; then
   tmux -S "$SOCKET" capture-pane -p >&2 || true
   fail "$VERSION: no numeric context sample from the lock-holding TUI"
 fi
-tmux -S "$SOCKET" capture-pane -p | grep -Eq 'CHAINED [0-9]' \
+percent=$(tmux -S "$SOCKET" capture-pane -p | sed -nE 's/.*CHAINED ([0-9][0-9.]*).*/\1/p' | head -n 1)
+[ -n "$percent" ] \
   || fail "$VERSION: existing status line did not render a numeric context percentage"
-percent=$(jq -er 'select((.session_id | length > 0) and (.used_percentage > 1) and (.fired == [1]))
-  | .used_percentage' "$SAMPLE") \
+jq -e '(.session_id | length > 0) and (.fired == [1]) and ((.pending | length) == 1)' \
+  "$SAMPLE" >/dev/null \
   || fail "$VERSION: the real status line did not capture the configured crossing"
 pass "$VERSION: lock-holding TUI sampled ${percent}% context and preserved the chained status line"
 
 tmux -S "$SOCKET" send-keys -l /compact
 tmux -S "$SOCKET" send-keys Enter
 for _ in $(seq 1 250); do
-  if jq -e '.used_percentage == null and .fired == []' "$SAMPLE" >/dev/null 2>&1; then
+  if jq -e '.fired == []' "$SAMPLE" >/dev/null 2>&1; then
     pass "$VERSION: successful /compact rearmed the watermark in the same session"
     exit 0
   fi

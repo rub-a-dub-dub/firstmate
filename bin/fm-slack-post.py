@@ -549,20 +549,21 @@ class Slack:
             same_session = record.get("session_id") == session
             if reset:
                 if same_session:
-                    record.update(used_percentage=None, fired=[])
+                    record["fired"] = []
                     replace_json(self.context, record)
                 return
             watermarks = read_json(self.config / "slack-context-watermarks.json", CONTEXT_WATERMARKS)
             if not isinstance(watermarks, list) or not all(map(context_watermark, watermarks)):
                 return
-            pending = record["pending"] if record.get("generation") == generation else {}
+            carried = same_session and record.get("generation") == generation
+            pending = record["pending"] if carried else {}
             fired = set(record["fired"]) if same_session else set()
-            for mark in sorted(set(watermarks) - fired):
-                if percent >= mark:
-                    pending[f"{time.time_ns():024d}-{uuid4().hex}"] = mark
-                    fired.add(mark)
+            crossed = sorted({mark for mark in watermarks if percent >= mark} - fired)
+            if crossed:
+                pending[f"{time.time_ns():024d}-{uuid4().hex}"] = crossed[-1]
+                fired.update(crossed)
             latest = {"generation": generation, "session_id": session,
-                      "used_percentage": percent, "fired": sorted(fired), "pending": pending}
+                      "fired": sorted(fired), "pending": pending}
             if latest != record:
                 replace_json(self.context, latest)
 

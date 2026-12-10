@@ -3339,11 +3339,12 @@ To retain an existing status line, keep its settings such as padding and prefix 
 For example, set the command to `\"/path/to/firstmate/bin/fm-claude-context.sh\" -- \"$HOME/.claude/statusline.sh\"` for an existing script, or pass an inline command as `-- bash -c 'your original command'`.
 The wrapper forwards the original JSON and displays the existing command's output.
 
-The lock-holding Claude Code session records the latest reported context percentage in `state/slack/claude-context.json` while the Slack bridge is enabled.
+The lock-holding Claude Code session records which thresholds its reported context percentage has crossed in `state/slack/claude-context.json` while the Slack bridge is enabled, and rewrites that record only when they change.
 By default, the paired bot DMs once at each observed crossing of 90%, 95%, 98%, and 99%, with fresh alerts after compaction or a new session.
 To change the thresholds, write a JSON array of integers from 1 to 100 to `config/slack-context-watermarks.json`, for example `[80, 90, 95]`.
 An empty array suppresses alerts and keeps sampling.
-Several crossed thresholds in one sample produce separate messages.
+One sample that crosses several thresholds sends a single message naming the highest one and arms the rest.
+A crossing that the listener has not yet delivered is dropped once another session reports, so the DM always describes the current session.
 Claude Code can compact before it reports the highest percentages, so 98% and 99% may never fire.
 Claude Code 2.1.336 and later reports usage relative to the auto-compact window when auto-compaction is enabled.
 See the [Claude Code status-line field reference](https://code.claude.com/docs/en/statusline#context-window-fields).
