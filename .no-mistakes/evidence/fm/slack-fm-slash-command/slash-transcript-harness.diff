@@ -1,0 +1,156 @@
+--- tests/fm-slack-listener.test.sh	2026-12-09 23:15:05
++++ /Users/crossbow/.no-mistakes/evidence/01M9FAKJRSWWZTY9EYM1EEFT6V/slash-transcript-harness.sh	2026-12-09 23:34:47
+@@ -3,13 +3,13 @@
+ # wake and collection commands against a fixture home. No Slack credentials.
+ set -eu
+ # shellcheck source=tests/lib.sh
+-. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
++. "/Users/crossbow/.no-mistakes/worktrees/00644a303d6a/01M9FAKJRSWWZTY9EYM1EEFT6V/tests/lib.sh"
+ work=$(fm_test_tmproot fm-slack-listener)
+ export FM_HOME="$work"
+ export FM_STATE_OVERRIDE="$work/state" FM_CONFIG_OVERRIDE="$work/config"
+ export FM_PROCEVENT_CLAIM_ROOT="$work/claims"
+ export FM_WAKE_QUEUE="$work/state/.wake-queue" FM_WAKE_QUEUE_LOCK="$work/state/.wake-queue.lock"
+-python3 -I - "$ROOT" "$work" <<'PY'
++python3 -I - "$ROOT" "$work" "$FM_EVIDENCE_DIR" <<'PY'
+ import asyncio
+ from copy import deepcopy
+ from email.message import Message
+@@ -30,7 +30,7 @@
+ from urllib.request import build_opener, HTTPSHandler, ProxyHandler
+ from urllib.response import addinfourl
+ 
+-root, home = map(Path, sys.argv[1:])
++root, home = map(Path, sys.argv[1:3])
+ listener = root / "bin/fm-slack-listen.py"
+ adapter = root / "bin/fm-procevent-slack.sh"
+ api = runpy.run_path(str(listener))
+@@ -39,6 +39,7 @@
+ state.mkdir()
+ inbox = api["Inbox"](home, config, state)
+ pairing = api["Pairing"]("T123", "A123", "U123", "D123")
++transcript = []
+ inbox.pair_path.write_text(
+     "SLACK_WORKSPACE_ID=T123\nSLACK_APP_ID=A123\nSLACK_OWNER_USER_ID=U123\nSLACK_DM_CHANNEL_ID=D123\n"
+ )
+@@ -195,7 +196,10 @@
+         return json.dumps(await self.frames.get())
+ 
+     async def send(self, frame):
+-        await self.acks.put((json.loads(frame), list(inbox.records())))
++        decoded = json.loads(frame)
++        if isinstance(decoded.get("payload"), dict):
++            transcript.append(("ack", decoded["payload"]))
++        await self.acks.put((decoded, list(inbox.records())))
+ 
+ def message(text, ts=None, **fields):
+     return {
+@@ -1442,6 +1446,7 @@
+     def do_POST(self):
+         payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+         api_calls.append((self.path, payload))
++        transcript.append(("api", self.path, dict(payload)))
+         channel = "D999" if payload.get("text") == "/fm stow --bad-receipt" else pairing.dm
+         raw = json.dumps({"ok": True, "ts": f"{time.time():.6f}", "channel": channel}).encode()
+         self.send_response(200)
+@@ -1540,6 +1545,9 @@
+     async def invoke(name, text, trigger=None, **overrides):
+         payload = {"command": "/fm", "team_id": pairing.workspace, "user_id": pairing.owner,
+                    "channel_id": "C999", "text": text, **overrides}
++        odd = [f"{key}={payload[key]}" for key in ("team_id", "api_app_id")
++               if key in payload and payload[key] != getattr(pairing, {"team_id": "workspace", "api_app_id": "app"}[key])]
++        transcript.append(("typed", payload["user_id"], payload["channel_id"], "/fm " + text, odd))
+         if trigger:
+             payload["trigger_id"] = trigger
+         await socket.frames.put({"type": "slash_commands", "envelope_id": name,
+@@ -1588,6 +1596,7 @@
+         inbox.put(record)
+         claimed = json.loads(run(listener, "read", number).stdout)
+         assert run(listener, "read", number).returncode != 0
++        transcript.append(("note", "Firstmate answers the turn it just saved"))
+         await dispatch("fm-slack.sh", "post", "reply", str(number), body="finished")
+         assert ("/api/chat.postMessage", record["thread_ts"]) in [
+             (path, payload.get("thread_ts")) for path, payload in api_calls[first_api_call:]]
+@@ -1596,12 +1605,21 @@
+         await invoke("badReceipt", "stow --bad-receipt")
+         await until(lambda: any(payload.get("text") == "/fm stow --bad-receipt"
+                                 for _, payload in api_calls[first_api_call:]))
++        transcript.append(("dm", pairing.owner, pairing.dm, "!" + text))
+         await send(socket, event("typedCommand", message(escape("!" + text, quote=False))))
+         await until(lambda: len(wakes()) == first_wake + 2)
+         typed_number = int(wakes()[-1][-1].split()[-1])
+         await until(lambda: inbox.marked(typed_number, "waked"))
+         typed = json.loads(run(listener, "read", typed_number).stdout)
+         assert claimed["text"] == typed["text"] == "!" + text
++        turns = ["What Firstmate reads off the queue, from each route:", ""]
++        for how, turn in (("/fm " + text.splitlines()[0] + " ... (slash command, any channel)", claimed),
++                          ("!" + text.splitlines()[0] + " ... (typed in the owner DM)", typed)):
++            turns += [how, "    " + json.dumps({key: turn[key] for key in
++                      ("channel", "user", "text", "thread_ts") if key in turn}, indent=4).replace("\n", "\n    "), ""]
++        turns.append("Identical turn text from both routes: "
++                     + repr(claimed["text"]) + " == " + repr(typed["text"]))
++        (Path(sys.argv[3]) / "slash-vs-typed-turn.txt").write_text("\n".join(turns) + "\n")
+         assert sum(payload.get("text") == escape("/fm " + text, quote=False)
+                    for _, payload in api_calls[first_api_call:]) == 1
+         assert not any(record["text"] == "!stow --bad-receipt" for record in inbox.records())
+@@ -1641,6 +1659,7 @@
+                                  "payload": {"command": "/fm", "team_id": pairing.workspace,
+                                              "user_id": pairing.owner, "channel_id": "C999",
+                                              "trigger_id": name, "text": text}})
++        transcript.append(("typed", pairing.owner, "C999", "/fm " + text))
+         ack, _ = await asyncio.wait_for(socket.acks.get(), 3)
+         assert "Firstmate DM" in ack["payload"]["text"], ack
+ 
+@@ -1713,11 +1732,52 @@
+     finally:
+         task.cancel()
+         await asyncio.gather(task, return_exceptions=True)
++
++def label(entry):
++    kind = entry[0]
++    if kind == "typed":
++        who = "OWNER" if entry[1] == pairing.owner else "SOMEONE ELSE"
++        odd = f' [{", ".join(entry[4])}]' if len(entry) > 4 and entry[4] else ""
++        return f'{who} ({entry[1]}) types in channel {entry[2]}{odd}\n    {entry[3]}'
++    if kind == "dm":
++        return f'OWNER ({entry[1]}) types in the Firstmate DM {entry[2]}\n    {entry[3]}'
++    if kind == "note":
++        return "... " + entry[1]
++    if kind == "ack":
++        body = entry[1]["text"].replace("\n", "\n    ")
++        return f'  SLACK -> {entry[1]["response_type"]} reply, visible only to the person who typed it\n    {body}'
++    path, payload = entry[1], entry[2]
++    if path.startswith("/api/reactions."):
++        verb = "adds" if path.endswith(".add") else "removes"
++        return f'  SLACK -> {verb} the :{payload["name"]}: reaction on {payload["timestamp"]} in the Firstmate DM'
++    where = "the Firstmate DM" if payload.get("channel") == pairing.dm else payload.get("channel")
++    thread = f' (in the thread under {payload["thread_ts"]})' if payload.get("thread_ts") else " (new thread root)"
++    body = str(payload.get("text", "")).replace("\n", "\n    ")
++    assert path == "/api/chat.postMessage", path
++    return f'  SLACK -> message posted to {where}{thread}\n    {body}'
+ 
++
++def dump(name, title, start, end):
++    lines = [title, "=" * len(title), ""]
++    lines += [label(entry) for entry in transcript[start:end]]
++    channels = {payload.get("channel") for kind, *rest in transcript[start:end]
++                if kind == "api" for payload in [rest[1]] if payload.get("channel")}
++    lines += ["", f'Channels Slack was asked to post to: {sorted(channels)}',
++              "C999 is the channel the owner typed in; no message was ever posted there."]
++    (Path(sys.argv[3]) / name).write_text("\n".join(lines) + "\n")
++    print("\n".join(lines))
++
++
+ try:
+     asyncio.run(lane_c_closes_the_turn())
++    mark = len(transcript)
+     asyncio.run(slash_commands())
++    middle = len(transcript)
+     asyncio.run(slash_receipt_loss())
++    dump("slash-command-transcript.txt",
++         "Owner experience: /fm slash commands from any Slack conversation", mark, middle)
++    dump("slash-receipt-loss-transcript.txt",
++         "Owner experience: a /fm invocation whose receipt is lost", middle, len(transcript))
+ finally:
+     api_server.shutdown()
+     api_server.server_close()

@@ -1,0 +1,37 @@
+Owner experience: a /fm invocation whose receipt is lost
+========================================================
+
+OWNER (U123) types in channel C999
+    /fm stow
+  SLACK -> ephemeral reply, visible only to the person who typed it
+    Check your Firstmate DM for the command thread. If it does not appear, try again.
+  SLACK -> message posted to the Firstmate DM (new thread root)
+    /fm stow
+  SLACK -> message posted to the Firstmate DM (new thread root)
+    I could not confirm the post for /fm stow, so nothing ran. Send !stow here to run it.
+OWNER (U123) types in channel C999
+    /fm lavish-url https://example.test/?q=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  SLACK -> ephemeral reply, visible only to the person who typed it
+    Check your Firstmate DM for the command thread. If it does not appear, try again.
+  SLACK -> message posted to the Firstmate DM (new thread root)
+    /fm lavish-url https://example.test/?q=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  SLACK -> message posted to the Firstmate DM (new thread root)
+    I could not confirm the post for /fm lavish-url https://example.test/?q=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx, so nothing ran. Send the full command here with ! in place of / to run it.
+OWNER (U123) types in channel C999
+    /fm bearings
+  SLACK -> ephemeral reply, visible only to the person who typed it
+    Check your Firstmate DM for the command thread. If it does not appear, try again.
+  SLACK -> message posted to the Firstmate DM (new thread root)
+    /fm bearings
+  SLACK -> message posted to the Firstmate DM (new thread root)
+    I could not confirm the post for /fm bearings, so nothing ran. Send !bearings here to run it.
+OWNER (U123) types in channel C999
+    /fm stow
+  SLACK -> ephemeral reply, visible only to the person who typed it
+    Check your Firstmate DM for the command thread. If it does not appear, try again.
+  SLACK -> message posted to the Firstmate DM (new thread root)
+    /fm stow
+  SLACK -> adds the :eyes: reaction on 1796888224.398469 in the Firstmate DM
+
+Channels Slack was asked to post to: ['D123']
+C999 is the channel the owner typed in; no message was ever posted there.

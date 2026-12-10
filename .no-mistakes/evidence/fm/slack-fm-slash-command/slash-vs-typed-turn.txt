@@ -1,0 +1,19 @@
+What Firstmate reads off the queue, from each route:
+
+/fm lavish-url https://example.test/?x=1&y=2  "two words" ... (slash command, any channel)
+    {
+        "channel": "D123",
+        "user": "U123",
+        "text": "!lavish-url https://example.test/?x=1&y=2  \"two words\"\n<@U999>",
+        "thread_ts": "1796888220.848286"
+    }
+
+!lavish-url https://example.test/?x=1&y=2  "two words" ... (typed in the owner DM)
+    {
+        "channel": "D123",
+        "user": "U123",
+        "text": "!lavish-url https://example.test/?x=1&y=2  \"two words\"\n<@U999>",
+        "thread_ts": "1796888222.411145"
+    }
+
+Identical turn text from both routes: '!lavish-url https://example.test/?x=1&y=2  "two words"\n<@U999>' == '!lavish-url https://example.test/?x=1&y=2  "two words"\n<@U999>'

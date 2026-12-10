@@ -1,0 +1,92 @@
+Owner experience: /fm slash commands from any Slack conversation
+================================================================
+
+SOMEONE ELSE (U999) types in channel C999
+    /fm mirror off
+  SLACK -> ephemeral reply, visible only to the person who typed it
+    This command is not available to you.
+OWNER (U123) types in channel C999 [team_id=T999]
+    /fm mirror off
+  SLACK -> ephemeral reply, visible only to the person who typed it
+    This command is not available to you.
+OWNER (U123) types in channel C999 [api_app_id=A999]
+    /fm mirror off
+  SLACK -> ephemeral reply, visible only to the person who typed it
+    This command is not available to you.
+OWNER (U123) types in channel C999
+    /fm 
+  SLACK -> ephemeral reply, visible only to the person who typed it
+    *Firstmate commands*
+    
+    Use `/fm &lt;command&gt; [args]` from a conversation's main composer.
+    
+    - `/fm afk` - Pause routine updates while you're away.
+    - `/fm ahoy` - Get a recap of this session and see what still needs your decision.
+    - `/fm bearings` - See what's underway, what finished, what's next, and what needs your input.
+    - `/fm lavish-url &lt;url&gt;` - Open a web page in Lavish so you can mark it up and send feedback to the project.
+    - `/fm quiet` - Reduce routine updates until you send `/fm quiet off`.
+    - `/fm stow` - Save what we've learned and catch up the records for open work.
+    - `/fm updatefirstmate` - Update Firstmate and the teams it manages.
+    - `/fm help` - List the commands this direct message accepts.
+    - `/fm status` - Check the session, queued messages, and the mirror.
+    - `/fm mirror on` - Copy the session's completed terminal turns here.
+    - `/fm mirror off` - Stop copying terminal turns here.
+    
+OWNER (U123) types in channel C999
+    /fm  help 
+  SLACK -> ephemeral reply, visible only to the person who typed it
+    *Firstmate commands*
+    
+    Use `/fm &lt;command&gt; [args]` from a conversation's main composer.
+    
+    - `/fm afk` - Pause routine updates while you're away.
+    - `/fm ahoy` - Get a recap of this session and see what still needs your decision.
+    - `/fm bearings` - See what's underway, what finished, what's next, and what needs your input.
+    - `/fm lavish-url &lt;url&gt;` - Open a web page in Lavish so you can mark it up and send feedback to the project.
+    - `/fm quiet` - Reduce routine updates until you send `/fm quiet off`.
+    - `/fm stow` - Save what we've learned and catch up the records for open work.
+    - `/fm updatefirstmate` - Update Firstmate and the teams it manages.
+    - `/fm help` - List the commands this direct message accepts.
+    - `/fm status` - Check the session, queued messages, and the mirror.
+    - `/fm mirror on` - Copy the session's completed terminal turns here.
+    - `/fm mirror off` - Stop copying terminal turns here.
+    
+OWNER (U123) types in channel C999
+    /fm lavish-url https://example.test/?x=1&y=2  "two words"
+<@U999>
+  SLACK -> ephemeral reply, visible only to the person who typed it
+    Check your Firstmate DM for the command thread. If it does not appear, try again.
+OWNER (U123) types in channel C999
+    /fm lavish-url https://example.test/?x=1&y=2  "two words"
+<@U999>
+  SLACK -> ephemeral reply, visible only to the person who typed it
+    Check your Firstmate DM for the command thread. If it does not appear, try again.
+  SLACK -> message posted to the Firstmate DM (new thread root)
+    /fm lavish-url https://example.test/?x=1&amp;y=2  "two words"
+    &lt;@U999&gt;
+  SLACK -> adds the :eyes: reaction on 1796888220.848286 in the Firstmate DM
+... Firstmate answers the turn it just saved
+  SLACK -> message posted to the Firstmate DM (in the thread under 1796888220.848286)
+    finished
+  SLACK -> adds the :white_check_mark: reaction on 1796887980.848286 in the Firstmate DM
+  SLACK -> removes the :eyes: reaction on 1796887980.848286 in the Firstmate DM
+OWNER (U123) types in channel C999
+    /fm lavish-url https://example.test/?x=1&y=2  "two words"
+<@U999>
+  SLACK -> ephemeral reply, visible only to the person who typed it
+    Check your Firstmate DM for the command thread. If it does not appear, try again.
+OWNER (U123) types in channel C999
+    /fm stow --bad-receipt
+  SLACK -> ephemeral reply, visible only to the person who typed it
+    Check your Firstmate DM for the command thread. If it does not appear, try again.
+  SLACK -> message posted to the Firstmate DM (new thread root)
+    /fm stow --bad-receipt
+OWNER (U123) types in the Firstmate DM D123
+    !lavish-url https://example.test/?x=1&y=2  "two words"
+<@U999>
+  SLACK -> message posted to the Firstmate DM (new thread root)
+    I could not confirm the post for /fm stow --bad-receipt, so nothing ran. Send !stow --bad-receipt here to run it.
+  SLACK -> adds the :eyes: reaction on 1796888222.411145 in the Firstmate DM
+
+Channels Slack was asked to post to: ['D123']
+C999 is the channel the owner typed in; no message was ever posted there.
