@@ -309,7 +309,8 @@ class Slack:
                         raise Refusal("a covered Slack message must be collected with read first")
                     timestamps[covered_ts] = None
                 job["covered_ts"] = list(timestamps)[1:]
-            job["answers"] = [ts, *job.get("covered_ts", [])]
+            if state != "refused":
+                job["answers"] = [ts, *job.get("covered_ts", [])]
         if args.origin is not None:
             bound = read_json(self.threads, {})
             if args.target not in bound:
@@ -971,7 +972,7 @@ class Slack:
                 log = json.loads(line)
             except ValueError:
                 continue
-            if not isinstance(log, dict):
+            if not isinstance(log, dict) or log.get("kind") in ("button", "note"):
                 continue
             if log.get("terminal"):
                 error = log.get("error")

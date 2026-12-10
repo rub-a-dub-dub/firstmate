@@ -293,6 +293,20 @@ class PostingTest(unittest.TestCase):
         for number in (21, 22):
             self.assertNotIn(f"Slack DM {number} ", out)
 
+    def test_a_refused_click_explanation_leaves_a_live_click_listed(self):
+        self.enable()
+        self.drain_home()
+        # Every click on one offer is replied to on the same bot message, so an
+        # explanation posted for a refused click answers no other click.
+        for number, state in ((31, "refused"), (32, "read")):
+            self.message(number, source="button", button=["a" * 32, 0], text="merge 66",
+                         reaction_ts="1000.000900", thread_ts="999.000031", state=state,
+                         refuse_reason="no-session" if state == "refused" else None)
+        self.command("post", "reply", "31", body="No Firstmate session is running.")
+        self.assertIn("Slack DM 32 (read,", self.shell("fm-wake-drain.sh").stdout)
+        self.command("post", "reply", "32", body="Merged.")
+        self.assertNotIn("Slack DM 32 ", self.shell("fm-wake-drain.sh").stdout)
+
     def test_a_reply_waiting_on_retry_is_marked_in_the_listing(self):
         self.enable()
         self.drain_home()
@@ -844,6 +858,25 @@ class PostingTest(unittest.TestCase):
         self.assertNotIn("Started", self.outbox.read_text())
         self.command("post", "update", "task:ship", body="Retry")
         self.assertEqual(self.command("status").stdout, "")
+
+    def test_a_private_click_note_does_not_mask_a_failing_reply(self):
+        self.enable()
+        self.message()
+        self.behaviors[1] = (200, {"ok": False, "error": "invalid_auth"})
+        self.command("post", "reply", "1", body="Answer", success=False)
+        self.assertEqual(self.command("status").stdout, "posting failing: invalid_auth\n")
+        # The listener leaves a click explanation for the outbox to send; it is
+        # not a reply outcome, so it reports nothing about a failing reply.
+        (self.spool / f"note-{1:024d}.json").write_text(json.dumps({
+            "generation": 1, "channel": "DTEST", "target": "note", "user": "UTEST",
+            "pairing": dict(line.split("=") for line in PAIRING.splitlines()),
+            "note_text": "That suggestion was already used.",
+        }))
+        self.behaviors[len(self.calls) + 1] = (200, {"ok": True, "message_ts": "3000.000001"})
+        self.command("drain")
+        self.assertEqual([path for path, _, _ in self.calls[1:]], ["/api/chat.postEphemeral"])
+        self.assertEqual(json.loads(self.outbox.read_text().splitlines()[-1])["kind"], "note")
+        self.assertEqual(self.command("status").stdout, "posting failing: invalid_auth\n")
 
     def test_transient_failures_are_given_up_after_the_retry_budget(self):
         self.enable()
