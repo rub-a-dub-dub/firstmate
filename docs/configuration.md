@@ -3344,8 +3344,9 @@ By default, the paired bot DMs once at each observed crossing of 90%, 95%, 98%, 
 To change the thresholds, write a JSON array of integers from 1 to 100 to `config/slack-context-watermarks.json`, for example `[80, 90, 95]`.
 An empty array suppresses alerts and keeps sampling.
 One sample that crosses several thresholds sends a single message naming the highest one and arms the rest.
-A crossing that the listener has not yet delivered is dropped once the session compacts or a new session reports; until either happens, one from a session that has already ended can still arrive.
-A switch cycle does not drop one, so the next drain after an enable delivers it under the new generation.
+A crossing still held in that record is dropped once the session compacts or a new session reports; until either happens, one from a session that has already ended can still arrive.
+A switch cycle does not drop a held crossing, so the next drain after an enable delivers it under the new generation.
+Once a drain hands a crossing to the Slack outbox it follows the ordinary retry and generation rules, so a message parked for retry can still arrive after a later compaction or a new session.
 Claude Code can compact before it reports the highest percentages, so 98% and 99% may never fire.
 Claude Code 2.1.336 and later reports usage relative to the auto-compact window when auto-compaction is enabled.
 See the [Claude Code status-line field reference](https://code.claude.com/docs/en/statusline#context-window-fields).
