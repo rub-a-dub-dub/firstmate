@@ -37,10 +37,9 @@ install_command_hook_fixture() { # <root> <registration>
   mkdir -p "$root/bin" "$root/$(dirname "$registration")"
   printf '# Firstmate hook fixture\n' > "$root/AGENTS.md"
   cp "$ROOT/$registration" "$root/$registration"
-  for script in fm-sessionstart-run.sh fm-arm-pretool-check.sh fm-cd-pretool-check.sh \
-    fm-subagent-pretool-check.sh fm-turnend-guard.sh fm-claude-stop-autoarm.sh \
-    fm-sessionstart-cursor.sh fm-turnend-guard-cursor.sh fm-sessionstart-nudge.sh \
-    fm-turnend-guard-grok.sh fm-host-mirror.sh fm-stow-guard.sh fm-codex-stop-park.sh; do
+  # Stub exactly the bin/ scripts this registration names, so a new entry is
+  # covered without a second inventory to keep in step.
+  while IFS= read -r script; do
     cat > "$root/bin/$script" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$(basename "$0")" >> "${FM_HOOK_CALLS:?}"
@@ -48,7 +47,8 @@ cat >/dev/null 2>&1 || true
 exit 0
 SH
     chmod +x "$root/bin/$script"
-  done
+  done < <(jq -r '.. | objects | select(.type? == "command") | .command' "$root/$registration" \
+    | grep -o '/bin/fm-[A-Za-z0-9._-]*\.sh' | sed 's|.*/||' | sort -u)
 }
 
 run_registered_commands() { # <root> <registration> <calls> [task-id]
