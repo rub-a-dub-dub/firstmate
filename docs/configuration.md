@@ -3342,6 +3342,7 @@ The first click a session collects spends the whole offer: its buttons are repla
 A click made while an earlier one is still being handled is held off with its own note, and stays available if that earlier click is not accepted.
 A click no session collects, because none is running or because the listener restarted before the turn was read, leaves the buttons clickable, so the same suggestion can be sent again once a session is ready.
 An offer expires with that same 30-day cleanup, or when the bridge switches enable generations; a click on an expired or unknown offer gets a private explanation in the DM, while a click from any other identity or channel is dropped without one.
+A click the listener never admitted - one that reached it while the Mac was asleep or the listener was offline - gets that same private explanation instead of a refused turn, so it carries no warning reaction and no missed-messages line, and its buttons stay clickable.
 Use `--confirm-reply` instead for wording that moves money, including a review approval that releases a payment, which asks the owner to confirm before it is sent; merges and ordinary review approvals stay one click.
 Pair and enable both install the pinned dependency from `bin/fm-slack-requirements.txt` into the private `state/slack/venv`, change no Python package outside that venv, and refuse if the list is missing.
 A custom pip install target makes the dependency install fail without writing to that target.
