@@ -5314,7 +5314,7 @@ EOF
               printf '%s' "$h" > "$sf"
               # Pre-cap shape kept the count here (keep-count contract).
               wedge_episode_end "$key" 0 1
-              clear_write_tracking "$key"
+              clear_deferral_tracking "$key"
               triage_log "absorbed stale (finished and parked: $FINISHED_PARKED_VERDICT, first sight of this record already surfaced): $w"
             else
               stale_reason=$(stale_reason_naming_dialog "stale: $w" "$dialog")

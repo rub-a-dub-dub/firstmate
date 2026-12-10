@@ -1077,20 +1077,6 @@ EOF
       _fm_decision_drop "$open" "$key" open
       [ -n "$open" ] && open="${open}"$'\n'
       ;;
-    done)
-      # A keyed decision still closes only through its own resolved or
-      # captain-held event. The shared keyless bucket additionally has a
-      # practical retirement route when the worker later emits an ordinary,
-      # unkeyed done line. Correlated delivery reports are not that declaration.
-      if _fm_decision_line_retires_default "$key" "$line"; then
-        case "$open" in
-          default$'\t'*|*$'\n'default$'\t'*)
-            open=$(_fm_decision_drop "$open" default)
-            [ -n "$open" ] && open="${open}"$'\n'
-            ;;
-        esac
-      fi
-      ;;
   esac
   _fm_decision_fold_emit "$open" "$out"
 }
