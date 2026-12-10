@@ -2710,12 +2710,15 @@ test_gate_text_carries_the_full_gate_title_and_reason() {
   home=$(make_home gate-text)
   : > "$home/data/secondmates.md"
   long_title="Make the Already packed with serial pack-screen warning readable on the smallest handheld scanner"
-  blockers="blocker-alpha-123456789012345678901234567890,blocker-beta-123456789012345678901234567890,blocker-gamma-123456789012345678901234567890"
+  # A blocker id absent from the backlog counts as resolved here (bin/fm-fleet-snapshot.sh),
+  # so the blocked hold only reaches the gates with its blocker filed as real queued work.
+  blockers="blocker-alpha-123456789012345678901234567890"
   cat > "$home/data/backlog.md" <<EOF
 ## In flight
 
 ## Queued
 - [ ] long-gate - $long_title (repo: firstmate) (kind: ship) (since 2026-07-10)
+- [ ] $blockers - Confirm the scanner firmware roadmap (repo: firstmate) (kind: ship) (since 2026-07-02)
 - [ ] long-hold - Choose the scanner warning route blocked-by: $blockers (repo: firstmate) (kind: captain) (hold: waiting on the scanner vendor to confirm which firmware ships next quarter) (hold-kind: captain)
 
 ## Done

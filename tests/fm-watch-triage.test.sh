@@ -2546,10 +2546,12 @@ test_finished_parked_refusals_name_their_signal() {
     'state: done · source: run-step · checks green: PR ready for review' "$redraw" claude \
     || fail "a lane whose last record is an open decision stopped alarming on a redraw"
   finished_parked_refusal_logged "$FINISHED_PARKED_CASE_STATE" 'terminal record: last record is needs-decision'
-  # A lane kind whose done line does not close its decisions still holds the
-  # blocker it reported before that line.
+  # A keyed blocker closes only through its own resolution, so a lane kind whose
+  # done line does not clear the set still holds the blocker it reported before
+  # that line (bin/fm-classify-lib.sh: a plain done retires only the keyless
+  # bucket).
   FINISHED_PARKED_KIND=custom finished_parked_redraw_alarms refuse-open-blocker \
-    "$(printf 'blocked: waiting on credentials\ndone: ready in branch fm/parked')" \
+    "$(printf 'blocked [key=creds]: waiting on credentials\ndone: ready in branch fm/parked')" \
     'state: done · source: status-log · ready in branch fm/parked' "$redraw" claude \
     || fail "a done lane with a blocker still open stopped alarming on a redraw"
   finished_parked_refusal_logged "$FINISHED_PARKED_CASE_STATE" 'no open decision or blocker: the status log still holds one open'
