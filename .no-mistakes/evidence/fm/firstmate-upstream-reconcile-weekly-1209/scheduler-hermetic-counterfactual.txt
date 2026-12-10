@@ -1,0 +1,24 @@
+Scheduler fixture hermeticity - tests/fm-test-run.test.sh
+  test_list_scheduled_non_lane_selections_use_serial_weights
+
+The reviewed concern: the case copied the LIVE tests/fm-test-ci-timings.tsv into its
+scratch repo and compared against a hardcoded order, so any future CI timing refresh
+that reorders the six named suites re-breaks it identically. Below, a refresh is
+simulated by promoting fm-brief from 15886 ms to 600000 ms (slowest of the six).
+
+### Simulated future CI timing refresh
+$ sed -i '' 's|^tests/fm-brief.test.sh\t15886$|tests/fm-brief.test.sh\t600000|' tests/fm-test-ci-timings.tsv
+76:tests/fm-brief.test.sh	600000
+
+### PRE-FIX body (d3dffda9, copies the live table)
+# running (pre-fix body) test_list_scheduled_non_lane_selections_use_serial_weights
+not ok - family scheduling must use serial hints and path-ordered default ties
+exit=1
+
+### POST-FIX body (8d8d9b3a, hermetic scratch table) - same refreshed table
+# running test_list_scheduled_non_lane_selections_use_serial_weights
+ok - family, all, changed, and script selections ignore parallel hints
+exit=0
+
+### restore
+(timings table restored, clean)

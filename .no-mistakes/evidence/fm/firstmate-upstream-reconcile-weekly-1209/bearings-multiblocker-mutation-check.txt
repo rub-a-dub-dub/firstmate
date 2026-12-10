@@ -1,0 +1,18 @@
+### Mutation check: the restored 3-blocker fixture covers the multi-id join
+Mutating bin/fm-bearings-snapshot.sh:476  join(",")  ->  first   (a regression that reports only one of several blockers)
+         ("blocked-by " + ((.unresolved_blocker_ids // []) | map(tostring) | first))
+
+-- rendered gate reason under the mutation (what the captain would see):
+  "reason_full": "blocked-by blocker-alpha-123456789012345678901234567890: waiting on the scanner vendor to confirm which firmware ships next quarter"
+
+-- three-blocker fixture (8d8d9b3a, HEAD) against the mutation:
+not ok - --fields gate-text did not carry the full gate title and reason
+
+### restored; re-running HEAD fixture against unmutated source:
+ok - --fields gate-text carries each gate's full title and reason while the digest stays bounded
+(bearings source clean)
+### Why the one-blocker fixture could not have caught it
+Same mutation (join(",") -> first), fixture carrying a SINGLE blocker id:
+  mutated source, 1 blocker : "reason_full": "blocked-by blocker-alpha-123456789012345678901234567890: waiting on the scanner vendor to confirm which firmware ships next quarter"
+  clean source,   1 blocker : "reason_full": "blocked-by blocker-alpha-123456789012345678901234567890: waiting on the scanner vendor to confirm which firmware ships next quarter"
+  -> identical: a single-element list makes join(",") indistinguishable from first/last.

@@ -1,0 +1,31 @@
+### Reconcile provenance
+upstream head afa6d94d4f872c51dac19103667c6571fa8d4c53 is an ancestor of HEAD: yes
+upstream commits incorporated since the last reconcile (4ffd3495..afa6d94d): 93
+fork commits not in upstream (whole fork divergence): 150
+
+### Incoming opt-in gates: still disabled (no config/ flag files tracked)
+git ls-files config/ | wc -l:        0
+
+### fm-test-run --check-coverage over the reconciled suite + refreshed timing table
+$ bin/fm-test-run.sh --check-coverage
+FM_TEST_COVERAGE ok total=364 parallel=27 parallel_max_ms=1508668 parallel_imbalance_ms=103 parallel_unhinted=0 serial=321 serial_shards=20 serial_unhinted=7 serial_max_ms=1005249 serial_budget_ms=900000 serial_hard_budget_ms=2100000 herdr=16
+exit=0
+
+### Stock macOS Bash 3.2 (the lane that failed on tests/fm-bearings-snapshot.test.sh)
+GNU bash, version 3.2.57(1)-release (arm64-apple-darwin26)
+$ for f in <the two files HEAD touched>; do /bin/bash -n "$f"; done
+ok parse tests/fm-bearings-snapshot.test.sh
+ok parse tests/fm-test-run.test.sh
+
+### Stock macOS Bash 3.2 lane command, run in full for the file HEAD touched
+$ PATH=... /bin/bash bin/fm-test-tap-verify.sh tests/fm-bearings-snapshot.test.sh
+1..72
+fm-test-tap-verify: fm-bearings-snapshot.test.sh: 72 planned, 72 ok, complete, exit 0
+
+### Lavish bearings board, narrow-screen overflow (upstream 8495fc36 + 96262a94)
+Rendered in headless Chrome inside a 390px iframe (macOS Chrome enforces a ~500px
+minimum window, so --window-size alone crops instead of resizing the viewport).
+Measured document.documentElement scrollWidth vs clientWidth:
+  BEFORE (2c0391ea): viewport=390px  content=472px  horizontal overflow=82px
+  AFTER  (8d8d9b3a): viewport=390px  content=390px  horizontal overflow=0px
+See board-narrow-390px-BEFORE-overflow-82px.png / ...-AFTER-overflow-0px.png

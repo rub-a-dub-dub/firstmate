@@ -1,0 +1,9 @@
+### Mutation check: the hermetic scheduler test is not vacuous
+Mutating bin/fm-test-run.sh:2211 sort from descending weight (-k1,1nr) to ascending (-k1,1n)
+    done | LC_ALL=C sort -t"$(printf '\t')" -k1,1n -k2,2 | cut -f2-
+# running test_list_scheduled_non_lane_selections_use_serial_weights
+not ok - family scheduling must use serial hints and path-ordered default ties
+exit=1
+
+### restore
+(runner restored, clean)

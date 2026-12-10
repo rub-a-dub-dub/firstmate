@@ -1,0 +1,24 @@
+=== backlog.md the captain filed (3 blockers on one captain hold) ===
+## Queued
+- [ ] long-gate - Make the Already packed with serial pack-screen warning readable on the smallest handheld scanner (repo: firstmate) (kind: ship) (si
+nce 2026-07-10)
+- [ ] blocker-alpha-123456789012345678901234567890 - Confirm the scanner firmware roadmap (repo: firstmate) (kind: ship) (since 2026-07-02)
+- [ ] blocker-beta-123456789012345678901234567890 - Confirm the scanner firmware roadmap (repo: firstmate) (kind: ship) (since 2026-07-02)
+- [ ] blocker-gamma-123456789012345678901234567890 - Confirm the scanner firmware roadmap (repo: firstmate) (kind: ship) (since 2026-07-02)
+- [ ] long-hold - Choose the scanner warning route blocked-by: blocker-alpha-123456789012345678901234567890 blocked-by: blocker-beta-12345678901234567
+8901234567890 blocked-by: blocker-gamma-123456789012345678901234567890 (repo: firstmate) (kind: captain) (hold: waiting on the scanner vendor to confi
+rm which firmware ships next quarter) (hold-kind: captain)
+
+## Done
+
+=== $ fm-bearings-snapshot.sh --json | jq '.gates[] | select(.id=="long-hold")' (default digest: bounded) ===
+{
+  "id": "long-hold",
+  "reason": "blocked-by blocker-alpha-123456789012345…"
+}
+=== $ fm-bearings-snapshot.sh --json --fields gate-text  (full, untruncated) ===
+{
+  "id": "long-hold",
+  "reason": "blocked-by blocker-alpha-123456789012345…",
+  "reason_full": "blocked-by blocker-alpha-123456789012345678901234567890,blocker-beta-123456789012345678901234567890,blocker-gamma-123456789012345678901234567890: waiting on the scanner vendor to confirm which firmware ships next quarter"
+}
