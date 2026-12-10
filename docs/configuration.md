@@ -3284,6 +3284,7 @@ Once `/fm` is registered on the app, the paired owner can enter `/fm <command> [
 Use `/fm` or `/fm help` for a private command list.
 Other invocations get a private acknowledgement, and the bot opens a thread in the paired direct message before handing the equivalent `!<command> [args]` to Firstmate.
 If no thread appears, try the command again.
+When the bot cannot confirm that post, it says so in the direct message and nothing runs, whether or not a copy of the command reached the thread.
 Other workspace members get a private refusal.
 The listener downloads images from accepted messages into the private `state/slack/images/` directory and includes their local paths in the collected message.
 It checks up to ten attachments per message and accepts PNG, JPEG, GIF, and WebP images of up to 20 MB each; any other format is named in a notice instead.

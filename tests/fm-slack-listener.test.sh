@@ -1611,9 +1611,101 @@ async def slash_commands():
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
 
+
+# A receipt lost to the subprocess cap or to a routine reconnect may still have
+# made the root, so the invocation is reported rather than dropped or reposted.
+async def slash_receipt_loss():
+    global readiness
+    readiness = ("held", True)
+    posted = asyncio.Event()
+    release = asyncio.Event()
+    lose = {"receipt": False}
+
+    async def dispatch(script, *args, body=None):
+        if script == "fm-slack.sh" and args[0] in ("slash-root", "post", "react"):
+            done = await asyncio.to_thread(
+                subprocess.run, [sys.executable, "-sE", str(poster), *args],
+                input=body or "", capture_output=True, text=True, env=loopback, timeout=20,
+            )
+            if args[0] == "slash-root" and lose["receipt"] and (body or "").startswith("/fm "):
+                assert done.returncode == 0, done.stderr
+                posted.set()
+                await release.wait()
+                raise asyncio.TimeoutError
+            return done.stdout.encode() if done.returncode == 0 else None
+        return await call(script, *args, body=body)
+
+    async def invoke(socket, name, text):
+        await socket.frames.put({"type": "slash_commands", "envelope_id": name,
+                                 "accepts_response_payload": True,
+                                 "payload": {"command": "/fm", "team_id": pairing.workspace,
+                                             "user_id": pairing.owner, "channel_id": "C999",
+                                             "trigger_id": name, "text": text}})
+        ack, _ = await asyncio.wait_for(socket.acks.get(), 3)
+        assert "Firstmate DM" in ack["payload"]["text"], ack
+
+    def notices(start, text):
+        return [payload for _, payload in api_calls[start:]
+                if "could not confirm" in payload.get("text", "") and f"/fm {text}" in payload["text"]]
+
+    def roots(start, text):
+        return [payload for _, payload in api_calls[start:] if payload.get("text") == f"/fm {text}"]
+
+    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), SimulatedSlack(), dispatch)
+    socket = SimulatedSocket()
+    task = asyncio.create_task(bridge.run_socket(socket))
+    try:
+        await asyncio.wait_for(socket.received.wait(), 3)
+        first_api_call, first_wake = len(api_calls), len(wakes())
+
+        # The root reaches Slack and the receipt is then lost to the 12 s cap.
+        lose["receipt"] = True
+        await invoke(socket, "timedOut", "stow")
+        await asyncio.wait_for(posted.wait(), 5)
+        release.set()
+        await until(lambda: notices(first_api_call, "stow"))
+        assert len(roots(first_api_call, "stow")) == 1, "an unconfirmed root is never reposted"
+        assert all(payload["channel"] == pairing.dm for payload in notices(first_api_call, "stow"))
+        assert "!stow" in notices(first_api_call, "stow")[0]["text"]
+        await until(lambda: not bridge.pending_slashes)
+        assert not any(record["text"] == "!stow" for record in inbox.records()), \
+            "an unconfirmed invocation saves no turn"
+        assert len(wakes()) == first_wake, "an unconfirmed invocation never reaches the session"
+
+        # Slack asks for a reconnect while the same call is outstanding.
+        posted.clear()
+        release.clear()
+        await invoke(socket, "disconnected", "bearings")
+        await asyncio.wait_for(posted.wait(), 5)
+        await socket.frames.put({"type": "disconnect"})
+        try:
+            await asyncio.wait_for(task, 10)
+        except api["Disconnected"]:
+            pass
+        else:
+            raise AssertionError("disconnect did not end the socket")
+        assert notices(first_api_call, "bearings"), "a reconnect reports the lost receipt"
+        assert not bridge.pending_slashes
+
+        lose["receipt"] = False
+        socket = SimulatedSocket()
+        task = asyncio.create_task(bridge.run_socket(socket))
+        await asyncio.wait_for(socket.received.wait(), 3)
+        await invoke(socket, "afterReconnect", "stow")
+        await until(lambda: len(roots(first_api_call, "stow")) == 2)
+        assert len(roots(first_api_call, "bearings")) == 1, \
+            "a reported invocation is not replayed on the next connection"
+        await until(lambda: len(wakes()) > first_wake)
+        waked = inbox.get(int(wakes()[-1][-1].split()[-1]))
+        assert waked["text"] == "!stow", "the owner's retry reaches the session once"
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
 try:
     asyncio.run(lane_c_closes_the_turn())
     asyncio.run(slash_commands())
+    asyncio.run(slash_receipt_loss())
 finally:
     api_server.shutdown()
     api_server.server_close()

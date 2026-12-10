@@ -1053,10 +1053,13 @@ class Bridge:
             queue.put_nowait(invocation)
 
     async def deliver_slash(self, invocation):
+        record = None
+        unconfirmed = False
         try:
             if (not self.enabled() or invocation.received < self.fence
                     or self.clock() - invocation.received > MAX_AGE):
                 return
+            unconfirmed = True
             receipt = await self.call("fm-slack.sh", "slash-root", str(self.enable[0]),
                                       self.pairing.dm, body="/fm " + invocation.text)
             ts = receipt.decode("utf-8", errors="replace").strip() if receipt else ""
@@ -1064,15 +1067,25 @@ class Bridge:
                 return
             message = self.pairing.owner_record(ts, invocation.event_id, "!" + invocation.text)
             record = self.save(message, self.refusal(message))
+            unconfirmed = False
         except (OSError, asyncio.TimeoutError):
-            return
+            pass
         finally:
             # A timed-out or interrupted API call may have made the root.
-            # Replaying that invocation could create a second one.
+            # Replaying that invocation could create a second one, so an
+            # unconfirmed invocation is reported to the owner instead.
             self.event_ids.add(invocation.event_id)
             del self.pending_slashes[invocation.event_id]
+            if unconfirmed:
+                await self.report_unconfirmed(invocation)
         if record:
             await self.deliver(record)
+
+    async def report_unconfirmed(self, invocation):
+        text = invocation.text[:240].replace("\n", " ")
+        await self.effects("slash-root", str(self.enable[0]), self.pairing.dm,
+                           body=f"I could not confirm the post for /fm {text}, so nothing ran. "
+                                f"Send !{text} here to run it.")
 
     def expired(self, record):
         return now() - Decimal(record["slack_ts"]) > MAX_AGE

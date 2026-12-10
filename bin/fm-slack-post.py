@@ -13,9 +13,10 @@ react <n> eyes|check|warning
     listener requests warning. A confirmed check clears the bot's eyes
     reaction on a best-effort basis.
 slash-root <generation> <dm>
-    Private listener entry point. Post a literal slash invocation from stdin
-    to the paired DM, and print its confirmed root timestamp. Do not retry
-    an unconfirmed post: the listener requires a receipt to admit the turn.
+    Private listener entry point. Post a literal slash invocation, or the
+    listener's notice about one whose receipt it lost, from stdin to the
+    paired DM, and print its confirmed root timestamp. Do not retry an
+    unconfirmed post: the listener requires a receipt to admit the turn.
 mirror on|off
     Copy subsequent completed terminal turns from the host dialog mirror.
 drain
