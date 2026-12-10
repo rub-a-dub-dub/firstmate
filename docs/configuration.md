@@ -3338,6 +3338,7 @@ That entry exits 0 whenever it ran, whether it printed a failure or stayed quiet
 That entry is an addition and never invalidates the lines above it: if it cannot be reached, does not return, or exits nonzero, status reports `posting: status unavailable` and still succeeds.
 
 The enabled bridge maintains a **Bearings** canvas tab in the paired direct message under the Firstmate bot identity.
+Canvas rows carry each task's whole title, unlike the chat digest, whose compact projection bounds it; a registered secondmate home whose published summary ledger predates that durable title still supplies only the bounded labels it recorded, until that home republishes.
 Task status and backlog changes prompt a fresh Bearings check, with a 30-minute check as a backstop.
 The bridge replaces the canvas only when the rendered digest changes, at most once every five minutes.
 If Slack reports a missing scope, refreshes pause and `bin/fm-slack.sh status` reports which scopes to add.

@@ -1,7 +1,8 @@
 """Render the Slack canvas adapted from the Bearings chat-response contract.
 
 The four sections and their order are that contract's; the coverage line keeps
-the checked/known total alone, without its per-actor contribution counts.
+the checked/known total alone, without its per-actor contribution counts, and
+the labels are the snapshot's whole titles rather than the digest's bounded ones.
 """
 
 import re
