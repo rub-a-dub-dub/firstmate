@@ -1,0 +1,11 @@
+10:- On each drain, inspect `UNANSWERED SLACK DMS` even when the wake queue is empty or the matching wake was already acknowledged.
+11-  Collect saved messages with `bin/fm-slack.sh read <n>` and handle them as owner DMs.
+12-  For messages already marked read, reprint the request with `bin/fm-slack.sh show <n>`, which changes no state, before deciding whether it still needs a reply or check.
+13-  An entry leaves the section only when a reply finishes posting to that message - `bin/fm-slack.sh post reply <n>`, a reply naming it in `--covers`, or an update bound to it with `--from <n>` - or when `bin/fm-slack.sh react <n> check` records that a message you collected needs no reply; a check on a message still listed as saved does not clear it, and nothing else clears it either, so an unrecorded outcome is listed again every drain.
+14-  An entry marked `reply queued` already has a reply waiting on a Slack retry; let that finish instead of posting a second answer.
+--
+26:   Do not invent a wake from an attach-status line alone; drain and act only on real wake records, the drain's `OPEN DECISIONS`, `UNREAD STATUS`, and `UNANSWERED SLACK DMS` entries, or a real watcher reason line.
+27-4. On the one `Stop hook feedback` automatic-mechanism failure notice (`firstmate watcher auto-arm FAILED ...`), drain, inspect the automatic mechanism failure, and do not turn the notice into a repeating manual-arm loop.
+28-5. If the Stop hook does not claim the home or reports an exhausted failure, inspect its registration and watcher startup path before ending blind.
+29-   Keep the Stop-owned automatic mechanism as the only Claude arm owner.
+30-6. Treat `watcher: started ...` and `watcher: attached ...` inside automatic arm output as proof that one live cycle exists.

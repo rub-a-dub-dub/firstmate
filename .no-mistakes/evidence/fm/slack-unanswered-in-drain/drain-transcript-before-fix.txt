@@ -1,0 +1,71 @@
+################ PART 1: the dropped-DM incident ################
+
+=== owner DMs the bridge; the listener saves 45 and 46 and rings the doorbell ===
+
+$ bin/fm-wake-drain.sh    # firstmate checks notifications
+1796881864	1	check	slack-push	check: slack-message 45
+1796881865	2	check	slack-push	check: slack-message 46
+
+=== the incident: firstmate acknowledges both wakes WITHOUT reading them ===
+
+$ bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 6709.1796881865.8R6iW1
+(no stdout)
+
+$ bin/fm-wake-drain.sh    # next notification check - the wake queue is empty now
+(no stdout)
+
+=== it answers 45 for real: collect, then reply ===
+
+$ bin/fm-slack.sh read 45
+{"n": 45, "generation": 1, "slack_event_id": "Ev45", "slack_ts": "1796881863.855667", "channel": "DTEST", "thread_ts": null, "user": "UTEST", "text": "Okay for the messages that get dropped - can we fix that?", "saved_at": 1796881863, "state": "read", "refuse_reason": null, "bound_kind": null, "bound_id": null}
+
+$ bin/fm-slack.sh post reply 45
+(no stdout)
+
+$ bin/fm-wake-drain.sh    # 45 is answered and gone; 46 is still owed
+(no stdout)
+
+=== 46 needs no reply: collect it, then record the check ===
+
+$ bin/fm-slack.sh read 46
+{"n": 46, "generation": 1, "slack_event_id": "Ev46", "slack_ts": "1796881863.856289", "channel": "DTEST", "thread_ts": null, "user": "UTEST", "text": "The structural change gets me OK.", "saved_at": 1796881863, "state": "read", "refuse_reason": null, "bound_kind": null, "bound_id": null}
+
+$ bin/fm-slack.sh react 46 check
+(no stdout)
+
+$ bin/fm-wake-drain.sh    # nothing left unanswered
+(no stdout)
+
+
+################ PART 2: what may and may not clear an entry ################
+
+=== a check on a DM the session never collected must not clear it ===
+
+$ bin/fm-slack.sh react 47 check
+(no stdout)
+
+$ bin/fm-wake-drain.sh    # 47 still listed as saved despite the check
+(no stdout)
+
+$ bin/fm-slack.sh read 47   # firstmate actually collects it
+{"n": 47, "generation": 1, "slack_event_id": "Ev47", "slack_ts": "1796881871.818295", "channel": "DTEST", "thread_ts": null, "user": "UTEST", "text": "Long one - please read it all before you answer.", "saved_at": 1796881871, "state": "read", "refuse_reason": null, "bound_kind": null, "bound_id": null}
+
+$ bin/fm-wake-drain.sh    # now the check counts
+(no stdout)
+
+=== a reply queued on a Slack retry is marked, not shown as unanswered ===
+
+$ bin/fm-slack.sh read 48
+{"n": 48, "generation": 1, "slack_event_id": "Ev48", "slack_ts": "1796881871.818565", "channel": "DTEST", "thread_ts": null, "user": "UTEST", "text": "And can you confirm the retry path?", "saved_at": 1796881871, "state": "read", "refuse_reason": null, "bound_kind": null, "bound_id": null}
+
+$ bin/fm-slack.sh post reply 48   # Slack answers 503, so the reply is spooled
+(no stdout)
+[exit 1] fm-slack-post: http_503; queued for retry
+
+$ bin/fm-wake-drain.sh    # 48 is marked 'reply queued'
+(no stdout)
+
+=== disabling the bridge removes the section entirely ===
+
+$ bin/fm-wake-drain.sh 
+(no stdout)
