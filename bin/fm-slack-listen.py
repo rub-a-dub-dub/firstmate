@@ -766,8 +766,6 @@ class Inbox:
             record = self.get(number)
             if not record or record["state"] != "saved":
                 raise Refused("Slack message is unavailable or was already read.")
-            if self.delivery_expired(record):
-                raise Refused("Slack message refused (expired).")
             reason = self.uncollectable(record, enabled)
             if self.enabled() != enabled:
                 raise Refused("Slack switched off during collection.")
@@ -956,6 +954,11 @@ def from_page(page):
 def in_window(value, start, end):
     return (isinstance(value, str) and TIMESTAMP.fullmatch(value)
             and Decimal(value) >= start and (end is None or Decimal(value) < end))
+
+
+def bridge_command(record):
+    return (not record.get("attachment_images")
+            and record["text"].strip() in ("!help", "!status", "!mirror on", "!mirror off"))
 
 
 async def command(script, *args, body=None):
@@ -1303,11 +1306,12 @@ class Bridge:
 
     def expire_delivery(self, record):
         if "wake_due" in record:
-            return self.inbox.delivery_expired(record)
-        if now() - Decimal(record["slack_ts"]) > MAX_AGE:
-            self.defer(record["n"])
-            return True
-        return False
+            if not self.inbox.delivery_expired(record):
+                return False
+        elif now() - Decimal(record["slack_ts"]) <= MAX_AGE:
+            return False
+        self.defer(record["n"])
+        return True
 
     async def deliver(self, record):
         if not self.enabled():
@@ -1326,13 +1330,13 @@ class Bridge:
             return
         if self.expire_delivery(record):
             return
-        local = record["text"].strip()
-        if not record.get("attachment_images") and local in ("!help", "!status", "!mirror on", "!mirror off"):
+        if bridge_command(record):
             if not self.inbox.change(number, "saved", "read"):
                 return
             self.consume(record)
             await self.effects("react", number, "eyes")
-            await self.effects("post", "reply", number, body=await self.local_reply(local, ready))
+            await self.effects("post", "reply", number,
+                               body=await self.local_reply(record["text"].strip(), ready))
             return
         if ready == "no-session":
             if self.inbox.change(number, "saved", "refused", ready):
@@ -1436,29 +1440,29 @@ class Bridge:
             self.inbox.unmark(record["n"], "unreported")
 
     async def process(self, queue):
-        retry = {}
+        waiting = {}
         while True:
-            if retry:
-                due = min(retry.values(), key=lambda record: record["wake_due"])
-                delay = min(MAX_WAKE_BACKOFF, due["wake_due"] - time.time())
-                if delay <= 0:
-                    record = retry.pop(due["n"])
-                else:
-                    try:
-                        record = await asyncio.wait_for(queue.get(), delay)
-                    except asyncio.TimeoutError:
-                        continue
-            else:
-                record = await queue.get()
+            order = sorted(waiting.values(), key=lambda record: (Decimal(record["slack_ts"]), record["n"]))
+            eligible = [record for index, record in enumerate(order)
+                        if not index or bridge_command(record)]
+            due = [record for record in eligible if record.get("wake_due", 0) <= time.time()]
+            if due:
+                retry = await self.deliver(waiting.pop(due[0]["n"]))
+                if retry:
+                    waiting[retry["n"]] = retry
+                continue
+            timeout = (min(MAX_WAKE_BACKOFF, min(record["wake_due"] for record in eligible) - time.time())
+                       if eligible else None)
+            try:
+                record = await asyncio.wait_for(queue.get(), timeout)
+            except asyncio.TimeoutError:
+                continue
             if isinstance(record, SlashCommand):
-                waiting = await self.deliver_slash(record)
-            else:
-                if record.get("wake_due", 0) > time.time():
-                    retry[record["n"]] = record
-                    continue
-                waiting = await self.deliver(record)
-            if waiting:
-                retry[waiting["n"]] = waiting
+                retry = await self.deliver_slash(record)
+                if retry:
+                    waiting[retry["n"]] = retry
+                continue
+            waiting[record["n"]] = record
 
     async def maintenance(self, horizon, queue):
         while self.enabled() and not self.recovered:

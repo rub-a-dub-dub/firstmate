@@ -3321,7 +3321,8 @@ A turn refused because the bridge was switched off or the generation moved on is
 A turn refused because no session is running gets the immediate reply and the warning reaction.
 An owner message admitted while the listener is online is saved before acknowledgement, and survives listener restarts within that enable generation.
 A busy session or an inconclusive readiness or wake check leaves the message queued with 👀, and the listener retries with bounded backoff until it can hand the message to the session.
-Queued delivery expires after 30 days.
+Queued messages reach the session in the order the owner sent them, while `!status`, `!help`, and `!mirror` are answered by the bridge itself and are not held behind them.
+Queued delivery expires after 30 days, and the message then gets the warning reaction and a line in the next missed-messages notice.
 A turn refused for the sleep window, or refused when the collecting session reads it, gets the warning reaction and a line in the next missed-messages notice.
 Refusal covers messages sent while the Mac was asleep or the listener was offline; a turn the owner sent while the Mac was awake that has already reached a session's queue is a live instruction and runs when that session next pauses, exactly like a terminal message typed before the lid closed.
 The bot marks an owner DM it accepts for the session with 👀, and adds ✅ to that same message after a successful reply.

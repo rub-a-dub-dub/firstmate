@@ -703,10 +703,7 @@ class Slack:
         if reason in TERMINAL_ERRORS or job.get("attempts", 0) >= RETRY_LIMIT:
             self.record({"kind": "failed", "target": job["target"], "terminal": True,
                          "time": int(time.time()), "error": reason})
-            if job.get("ask"):
-                self.finish_ask(path, job, "failed")
-            else:
-                path.unlink(missing_ok=True)
+            path.unlink(missing_ok=True)
             error.queued = False
             return False
         job["not_before"] = time.time() + (error.retry_after or RETRY_FLOOR)
@@ -737,10 +734,7 @@ class Slack:
             if (job["generation"] != generation or job["channel"] != pairing["SLACK_DM_CHANNEL_ID"]
                     or ("pairing" in job and job["pairing"] != pairing)
                     or (job.get("mirror") and job["mirror"] != read_json(self.mirror, {}).get("id"))):
-                if job.get("ask"):
-                    self.finish_ask(path, job, "closed")
-                else:
-                    path.unlink()
+                path.unlink()
                 continue
             if max(job.get("not_before", 0), job.get("on_or_after", 0)) > time.time():
                 continue
@@ -1188,13 +1182,14 @@ def main():
         if args.command == "status":
             bridge.status()
             return 0
-        if args.command == "sweep-asks" and not bridge.asks.is_dir():
+        if args.command == "sweep-asks":
+            if bridge.asks.is_dir():
+                bridge.sweep_asks()
             return 0
         if not bridge.enabled():
             if args.command in {"drain", "bearings", "ask"}:
                 return 0
-            if args.command != "sweep-asks":
-                raise Refusal("Slack bridge is off")
+            raise Refusal("Slack bridge is off")
         if args.command == "bearings":
             bridge.refresh_bearings()
             return 0
@@ -1206,13 +1201,11 @@ def main():
         bridge.pending.mkdir(parents=True, exist_ok=True)
         with (bridge.state / "posting.lock").open("a", encoding="utf-8") as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-            if args.command == "sweep-asks":
-                bridge.sweep_asks()
-            elif not bridge.enabled():
+            if not bridge.enabled():
                 if args.command == "ask":
                     return 0
                 raise Refusal("Slack bridge is off")
-            elif args.command == "drain":
+            if args.command == "drain":
                 bridge.drain()
             elif args.command == "ask":
                 bridge.ask(args)

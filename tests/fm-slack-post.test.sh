@@ -796,6 +796,26 @@ class PostingTest(unittest.TestCase):
         self.command("drain")
         self.assertEqual(len(self.posts()), 2)
 
+    def test_undelivered_ask_reopens_after_terminal_failure_or_discard(self):
+        self.enable()
+        key = "review:firstmate/42"
+        self.behaviors[1] = (200, {"ok": False, "error": "channel_not_found"})
+        self.command("ask", "open", key, body="Review the PR")
+        self.command("drain", success=False)
+        self.command("drain")
+        self.assertEqual(len(self.posts()), 1, "a terminal failure stops retrying")
+        self.command("ask", "open", key, body="Review the PR")
+        self.command("drain")
+        self.assertEqual([item["text"] for item in self.posts()],
+                         ["Review the PR", "Review the PR"])
+        self.command("ask", "open", "decision:task/7", body="Which option?")
+        self.enable(2)
+        self.command("drain")
+        self.assertEqual(len(self.posts()), 2, "a discarded ask sends nothing by itself")
+        self.command("ask", "open", "decision:task/7", body="Which option?")
+        self.command("drain")
+        self.assertEqual([item["text"] for item in self.posts()][-1], "Which option?")
+
     def test_unsent_asks_stay_quiet_if_answered_off_or_dated(self):
         self.enable()
         self.command("ask", "open", "decision:task/answered", body="Which option?")

@@ -676,6 +676,41 @@ async def busy_delivery_survives_a_listener_restart():
 
 asyncio.run(busy_delivery_survives_a_listener_restart())
 
+
+# A turn waiting out its backoff keeps its place: the session must not receive
+# a correction before the instruction it corrects. A bridge command is answered
+# by the listener itself, so it is not held behind that queue.
+async def a_queued_turn_is_waked_before_the_turns_behind_it():
+    global readiness
+    readiness = ("held", False)
+    inbox.marker.touch()
+    os.utime(inbox.marker, (enabled_at, enabled_at))
+    socket = SimulatedSocket()
+    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), SimulatedSlack(), call)
+    task = asyncio.create_task(bridge.run_socket(socket))
+    await asyncio.wait_for(socket.received.wait(), 3)
+    waves, answered = len(wakes()), len(posts())
+    first = next(record for record in await send(socket, event("doX", message("do X")))
+                 if record["slack_event_id"] == "EvdoX")
+    await until(lambda: inbox.get(first["n"]).get("wake_backoff") == 4)
+    second = next(record for record in await send(socket, event("doY", message("actually, do Y")))
+                  if record["slack_event_id"] == "EvdoY")
+    await send(socket, event("askStatus", message("!status")))
+    await until(lambda: len(posts()) > answered)
+    assert "busy or starting" in posts()[-1], posts()[-1]
+    assert inbox.get(second["n"])["state"] == "saved" and len(wakes()) == waves
+    readiness = ("held", True)
+    rung = [f"check: slack-message {first['n']}", f"check: slack-message {second['n']}"]
+    await until(lambda: all(ring in [row[-1] for row in wakes()] for ring in rung), seconds=20)
+    rows = [row[-1] for row in wakes()]
+    assert rows.index(rung[0]) < rows.index(rung[1]), \
+        "a turn waiting out its backoff is waked before the correction behind it"
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+
+
+asyncio.run(a_queued_turn_is_waked_before_the_turns_behind_it())
+
 # A routine socket refresh is not a sleep: a DM typed in the gap still runs,
 # whether Slack redelivers it or the bounded catch-up finds it.
 async def refresh_gap_runs_the_turn():
