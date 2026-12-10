@@ -682,7 +682,12 @@ class Inbox:
                     or record.get("user") != pairing.owner or record.get("state") not in ("saved", "read")):
                 continue
             text, timestamp = record.get("text"), record.get("slack_ts")
-            if not isinstance(text, str) or not isinstance(timestamp, str) or not TIMESTAMP.fullmatch(timestamp):
+            # A suggestion click is answered on the bot message that carried
+            # the button, the same target bin/fm-slack-post.py records.
+            answer_ts = record.get("reaction_ts") or timestamp
+            if (not isinstance(text, str) or not isinstance(timestamp, str)
+                    or not TIMESTAMP.fullmatch(timestamp) or not isinstance(answer_ts, str)
+                    or not TIMESTAMP.fullmatch(answer_ts)):
                 continue
             age = int(max(0, now_s - float(timestamp)))
             # One line of readable owner text: control characters become spaces
@@ -691,7 +696,7 @@ class Inbox:
             if record.get("attachment_notices"):
                 # Local attachment paths belong to collection, never the drain.
                 preview = " ".join(filter(None, (preview, "[Slack attachment]")))
-            rows.append((number, timestamp, record["state"], age, preview))
+            rows.append((number, answer_ts, record["state"], age, preview))
         if not rows:
             return
         timestamps_by_number = {f"msg:{number}": ts for number, ts, _, _, _ in rows}

@@ -275,6 +275,24 @@ class PostingTest(unittest.TestCase):
         for number in (4, 5):
             self.assertIn(f"Slack DM {number} (read,", out)
 
+    def test_an_answered_suggestion_click_leaves_the_listing(self):
+        self.enable()
+        self.drain_home()
+        # A click's record carries the bot message that held the button, which
+        # is the target fm-slack-post.py replies to and reacts on, so the
+        # listing has to recognise an answer recorded against it.
+        for number, text in ((21, "merge 66"), (22, "ship it")):
+            self.message(number, source="button", button=["a" * 32, 0], text=text,
+                         reaction_ts=f"1000.{number + 900:06d}", thread_ts=f"999.{number:06d}")
+        out = self.shell("fm-wake-drain.sh").stdout
+        for number in (21, 22):
+            self.assertIn(f"Slack DM {number} (read,", out)
+        self.command("post", "reply", "21", body="Merged.")
+        self.command("react", "22", "check")
+        out = self.shell("fm-wake-drain.sh").stdout
+        for number in (21, 22):
+            self.assertNotIn(f"Slack DM {number} ", out)
+
     def test_a_reply_waiting_on_retry_is_marked_in_the_listing(self):
         self.enable()
         self.drain_home()
