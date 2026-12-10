@@ -225,6 +225,31 @@ class PostingTest(unittest.TestCase):
             self.assertNotIn(f"Slack DM {number} ", out)
         self.assertIn("Slack DM 5 (read,", out)
 
+    def test_check_clears_only_a_dm_the_session_collected(self):
+        self.enable()
+        self.drain_home()
+        self.message(11, state="saved", slack_ts=f"{time.time() + 0.1:.6f}")
+        self.message(12)
+        self.command("react", "11", "check")
+        self.command("react", "12", "check")
+        out = self.shell("fm-wake-drain.sh").stdout
+        self.assertIn("Slack DM 11 (saved,", out)
+        self.assertNotIn("Slack DM 12 ", out)
+        self.shell("fm-slack.sh", "read", "11")
+        self.assertNotIn("Slack DM 11 ", self.shell("fm-wake-drain.sh").stdout)
+
+    def test_a_reply_waiting_on_retry_is_marked_in_the_listing(self):
+        self.enable()
+        self.drain_home()
+        self.message(13, thread_ts="999.000013")
+        self.behaviors[1] = (503, {})
+        self.command("post", "reply", "13", body="Answer", success=False)
+        self.assertRegex(self.shell("fm-wake-drain.sh").stdout,
+                         r"Slack DM 13 \(read, reply queued, age \d+s\)")
+        self.elapse_backoff()
+        self.command("drain")
+        self.assertNotIn("Slack DM 13 ", self.shell("fm-wake-drain.sh").stdout)
+
     def test_task_update_answers_the_dm_it_is_bound_to(self):
         self.enable()
         self.drain_home()

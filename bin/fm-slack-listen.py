@@ -6,7 +6,8 @@ python3 -I fm-slack-listen.py read N prints one private record as JSON.
 The show verb reprints an already collected record, changing no state, so a
 listed message outlives the turn that collected it.
 The unanswered verb lists every retained current message without a confirmed
-reply or check, without collecting messages or contacting Slack.
+reply, or check on a message a session collected, and marks one whose reply is
+still queued, without collecting messages or contacting Slack.
 The listener needs Python 3.10+ and the fm-slack-requirements.txt pins in
 the private venv at state/slack/venv, shared with attended pairing.
 fm-procevent-slack.sh verifies that interpreter and starts the socket with
@@ -182,7 +183,7 @@ def read_json(path, default=None):
 
 
 def answered_messages(outbox):
-    timestamps, legacy_numbers = set(), set()
+    replied, checked, legacy_numbers = set(), set(), set()
     with suppress(FileNotFoundError), outbox.open(encoding="utf-8") as stream:
         for line in stream:
             # A concurrent append can leave an incomplete tail in this scan.
@@ -201,12 +202,22 @@ def answered_messages(outbox):
                     if isinstance(target, str) and target.startswith("msg:"):
                         legacy_numbers.add(target[4:])
                 elif isinstance(receipt["reply_to"], list):
-                    timestamps.update(ts for ts in receipt["reply_to"] if isinstance(ts, str))
+                    replied.update(ts for ts in receipt["reply_to"] if isinstance(ts, str))
             elif receipt.get("kind") == "reaction" and receipt.get("reaction") == "check":
                 if isinstance(receipt["ts"], str):
-                    timestamps.add(receipt["ts"])
+                    checked.add(receipt["ts"])
             # An older reaction does not distinguish eyes, warning, and check.
-    return timestamps, legacy_numbers
+    return replied, checked, legacy_numbers
+
+
+def queued_replies(spool):
+    timestamps = set()
+    for path in spool.glob("*.json"):
+        with suppress(OSError, ValueError):
+            job = read_json(path, {})
+            if isinstance(job, dict) and job.get("parts") and isinstance(job.get("answers"), list):
+                timestamps.update(ts for ts in job["answers"] if isinstance(ts, str))
+    return timestamps
 
 
 def atomic_write(path, payload):
@@ -568,10 +579,16 @@ class Inbox:
             rows.append((number, timestamp, record["state"], age, preview))
         if not rows:
             return
-        timestamps, legacy_numbers = answered_messages(self.root / "outbox.jsonl")
-        lines = [f"Slack DM {number} ({state}, age {age}s): {preview}"
-                 for number, ts, state, age, preview in rows
-                 if ts not in timestamps and str(number) not in legacy_numbers]
+        replied, checked, legacy_numbers = answered_messages(self.root / "outbox.jsonl")
+        queued = queued_replies(self.root / "pending-posts")
+        lines = []
+        for number, ts, state, age, preview in rows:
+            # A check answers only a message a session actually collected.
+            if ts in replied or (ts in checked and state == "read") or str(number) in legacy_numbers:
+                continue
+            if ts in queued:
+                state += ", reply queued"
+            lines.append(f"Slack DM {number} ({state}, age {age}s): {preview}")
         if lines and self.enabled() == enabled:
             print("UNANSWERED SLACK DMS:")
             print("\n".join(lines))
