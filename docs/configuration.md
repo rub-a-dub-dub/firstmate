@@ -3328,6 +3328,7 @@ A turn refused for the sleep window, or refused when the collecting session read
 Refusal covers messages sent while the Mac was asleep or the listener was offline; a turn the owner sent while the Mac was awake that has already reached a session's queue is a live instruction and runs when that session next pauses, exactly like a terminal message typed before the lid closed.
 The bot marks an owner DM it accepts for the session with 👀, and adds ✅ to that same message after a successful reply.
 A confirmed ✅ makes a best-effort attempt to remove the bot's own 👀 and ⚠️ from that message and drops either reaction still waiting to retry.
+A confirmed ⚠️ removes the bot's own 👀 the same way, so a turn the bridge took but did not run stops showing as accepted.
 A substantive answer can also check a previously refused message, while an automated refusal notice leaves it unanswered.
 To repair the reactions on an already answered message, run `bin/fm-slack.sh react <n> check` with its local Slack message number.
 Use `--retained` for a retained message from an earlier enable of the same pairing.

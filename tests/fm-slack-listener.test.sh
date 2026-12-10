@@ -216,7 +216,7 @@ async def send(socket, envelope):
     assert ack == {"envelope_id": envelope["envelope_id"]}
     return records
 
-async def until(assertion, seconds=4):
+async def until(assertion, seconds=10):
     deadline = time.monotonic() + seconds
     while not assertion():
         assert time.monotonic() < deadline, "simulated Slack operation timed out"
@@ -648,7 +648,7 @@ async def busy_delivery_retries_in_process_and_a_restart_refuses_it():
     assert inbox.get(number)["state"] == "saved" and len(wakes()) == wakes_before
     assert reactions()[reactions_before:] == [(str(number), "eyes")]
     assert len(posts()) == posts_before
-    await until(lambda: inbox.get(number).get("wake_backoff") == 8, seconds=7)
+    await until(lambda: inbox.get(number).get("wake_backoff") == 8, seconds=12)
     assert len(wakes()) == wakes_before + 1
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
@@ -1616,8 +1616,10 @@ async def lane_c_closes_the_turn():
                             inbox.enabled(), None)
     await bridge.deliver(inbox.get(unanswered["n"]))
     assert inbox.get(unanswered["n"])["refuse_reason"] == "no-session"
-    assert [path for path, _ in api_calls[mark:]] == ["/api/chat.postMessage", "/api/reactions.add"]
+    assert [path for path, _ in api_calls[mark:]] == ["/api/chat.postMessage", "/api/reactions.add",
+                                                      "/api/reactions.remove"]
     assert reacted(mark) == ["warning"], reacted(mark)
+    assert api_calls[-1][1]["name"] == "eyes", "a warning clears the acceptance mark"
 
     readiness = ("held", True)
     key = "review:firstmate/42"

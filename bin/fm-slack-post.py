@@ -15,7 +15,8 @@ react <n> eyes|check|warning [--retained]
     React to the original message, not its parent. A successful reply adds
     check after its last part unless --notice leaves reactions to the
     listener, which requests warning for a refused record. A confirmed check
-    clears the bot's eyes and warning on a best-effort basis. A standalone
+    clears the bot's eyes and warning on a best-effort basis, and a warning
+    clears the eyes of a turn the bridge took but did not run. A standalone
     check answers the message only if it was already collected when the check
     was requested. --retained is for check only, to repair an answered message
     from a prior enable of the same pairing without collecting or replying to
@@ -116,6 +117,7 @@ PAIRING_FIELDS = {
     "SLACK_DM_CHANNEL_ID": r"D[A-Z0-9]+",
 }
 REACTIONS = {"eyes": "eyes", "check": "white_check_mark", "warning": "warning"}
+SUPERSEDED = {"check": ("eyes", "warning"), "warning": ("eyes",)}
 # A refusal no retry can clear: the credential, the app, or the DM is gone.
 TERMINAL_ERRORS = {"invalid_auth", "token_revoked", "account_inactive",
                    "channel_not_found", "not_in_channel", "is_archived"}
@@ -477,22 +479,22 @@ class Slack:
             return
         timestamps = [job["reaction_ts"], *job.get("covered_ts", [])]
         reacted = job.get("reacted", 0)
+        superseded = SUPERSEDED.get(reaction, ())
         for index, timestamp in enumerate(timestamps[reacted:], start=reacted + 1):
             payload = {"channel": job["channel"], "timestamp": timestamp, "name": REACTIONS[reaction]}
             self.attempt("reaction", payload, job, parent)
-            if reaction == "check":
-                self.cancel_pending_reactions(job, timestamp)
+            if superseded:
+                self.cancel_pending_reactions(job, timestamp, superseded)
             if index == len(timestamps):
                 path.unlink()
             else:
                 job["reacted"] = index
                 job["attempts"] = 0
                 replace_json(path, job)
-            if reaction == "check":
-                # Advance the job before best-effort cleanup so only unconfirmed checks are retried.
-                for stale in ("eyes", "warning"):
-                    with suppress(DeliveryError, Refusal, OSError, ValueError):
-                        self.api("reactions.remove", {**payload, "name": REACTIONS[stale]}, job)
+            # Advance the job before best-effort cleanup so only unconfirmed adds are retried.
+            for stale in superseded:
+                with suppress(DeliveryError, Refusal, OSError, ValueError):
+                    self.api("reactions.remove", {**payload, "name": REACTIONS[stale]}, job)
 
     def post_offer(self, payload, job, parent):
         self.offers.mkdir(exist_ok=True)
@@ -550,12 +552,12 @@ class Slack:
         self.record({**log, "ts": answer.get("message_ts", "")})
         path.unlink()
 
-    def cancel_pending_reactions(self, job, timestamp):
-        # Drop deferred adds so they cannot restore stale state after check.
+    def cancel_pending_reactions(self, job, timestamp, superseded):
+        # Drop deferred adds so they cannot restore a superseded state.
         for queued in self.pending.glob("*.json"):
             with suppress(OSError, ValueError):
                 waiting = read_json(queued, {})
-                if (isinstance(waiting, dict) and waiting.get("reaction") in {"eyes", "warning"}
+                if (isinstance(waiting, dict) and waiting.get("reaction") in superseded
                         and waiting.get("channel") == job["channel"]
                         and waiting.get("generation") == job["generation"]
                         and waiting.get("reaction_ts") == timestamp):

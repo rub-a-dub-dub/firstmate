@@ -213,9 +213,10 @@ class PostingTest(unittest.TestCase):
         self.outbox.write_text("".join(json.dumps(row) + "\n" for row in legacy))
         self.command("react", "1", "eyes")
         self.command("react", "1", "warning")
-        self.behaviors[3] = (503, {})
+        # A warning clears the eyes it supersedes, so count calls rather than guess.
+        self.behaviors[len(self.calls) + 1] = (503, {})
         self.command("react", "1", "check", success=False)
-        self.behaviors[4] = (503, {})
+        self.behaviors[len(self.calls) + 1] = (503, {})
         self.command("post", "reply", "2", body="Answer", success=False)
         out = self.shell("fm-wake-drain.sh").stdout
         for number in (1, 2, 3, 5):
@@ -750,7 +751,9 @@ class PostingTest(unittest.TestCase):
         self.command("post", "reply", "1", "--notice", body="No Firstmate session is running. Send it again.")
         self.command("react", "1", "warning")
         self.assertEqual([r["name"] for r in self.reactions()], ["eyes", "warning"])
-        self.assertEqual(len(self.calls), 3)
+        self.assertEqual([item["name"] for item in self.removed_reactions()], ["eyes"],
+                         "a refused turn stops wearing the acceptance mark")
+        self.assertEqual(len(self.calls), 4)
         self.assertEqual(self.posts()[0]["thread_ts"], "1000.000001")
         self.assertEqual(list(self.spool.iterdir()), [])
 
