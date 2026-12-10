@@ -104,7 +104,6 @@ class PostingTest(unittest.TestCase):
             # Existing posting cases have no Bearings check due during them.
             self.canvas.write_text(json.dumps({
                 "pairing": dict(line.replace("'", "").split("=") for line in PAIRING.splitlines()),
-                "generation": generation,
                 "next_check": time.time() + 3600,
                 "next_event_check": time.time() + 3600,
             }))
@@ -617,9 +616,14 @@ class PostingTest(unittest.TestCase):
                           "## Firstmate commands"])
         commands = markdown.split("## Firstmate commands\n")[1]
         self.assertIn("plain language", commands)
-        for name in ("afk", "ahoy", "bearings", "lavish-url", "quiet", "stow", "updatefirstmate"):
+        for name in ("afk", "ahoy", "bearings", "quiet", "stow", "updatefirstmate"):
             self.assertIn(f"`!{name}` - ", commands)
+        self.assertIn("`!lavish-url <url>` - ", commands)
+        for local in ("`!help` - ", "`!status` - ", "`!mirror on` - ", "`!mirror off` - "):
+            self.assertIn(local, commands)
         self.assertNotIn("`!firstmate-coding-guidelines`", commands)
+        # Skill descriptions are the harness's trigger index, not owner copy.
+        self.assertNotIn("Use when the captain invokes", commands)
         calls, remaining = markdown.split("## Recently Landed")
         self.assertIn(r"Rollout\: approve the staged plan", calls)
         self.assertIn("Review Ship the import", calls)
@@ -645,39 +649,49 @@ class PostingTest(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(self.canvas.stat().st_mode), 0o600)
         self.assertNotIn("Stabilize the import", self.canvas.read_text())
 
-    def test_skill_changes_update_only_the_existing_canvas_after_debounce_or_enable(self):
+    def test_skill_changes_update_only_the_existing_canvas_after_debounce(self):
         self.enable(canvas=True)
         self.set_snapshot()
         skills = self.home / "skills"
         self.env["FM_SLACK_TEST_SKILLS"] = str(skills)
 
-        def skill(name, description, invocable):
+        def skill(name, frontmatter):
             path = skills / name / "SKILL.md"
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(f"---\nname: {name}\ndescription: {description}\n"
-                            f"user-invocable: {invocable}\n---\n")
+            path.write_text(f"---\n{frontmatter}\n---\n")
             return path
 
-        old = skill("old-command", "Review old work.", "true")
-        skill("agent-only", "Use a private trigger.", "false")
+        old = skill("old-command", "name: old-command\ndescription: Sweep old work.\n"
+                                  "user-invocable: true")
+        skill("agent-only", "name: agent-only\ndescription: Use a private trigger.\n"
+                            "user-invocable: false")
         self.command("bearings")
-        self.assertIn("`!old-command` - Review old work.", self.canvas_body())
-        self.assertNotIn("agent-only", self.canvas_body())
+        # A bundled skill with no owner wording in the bridge is listed by name
+        # alone; its description is trigger text and never reaches the canvas.
+        self.assertIn("- `!old-command`", self.canvas_body())
+        self.assertNotRegex(self.canvas_body(), r"agent-only|Sweep old work")
 
         old.unlink()
-        skill("new-command", ">-\n  See your work.\n  Internal trigger details.", "true")
+        skill("new-command", "name: new-command\ndescription: See your work.\n"
+                             "user-invocable: true")
         self.command("bearings")
         self.assertEqual(len(self.calls), 2)
         self.elapse_canvas_check()
         self.command("bearings")
-        self.assertIn("`!new-command` - See your work.", self.canvas_body())
-        self.assertNotRegex(self.canvas_body(), r"old-command|Internal trigger")
+        self.assertIn("- `!new-command`", self.canvas_body())
+        self.assertNotIn("old-command", self.canvas_body())
         self.assertEqual(self.calls[-1][1]["canvas_id"], "FBEARINGS")
 
-        skill("new-command", "See updated work.", "true")
-        self.enable(2, canvas=True)
+        # An unparseable skill loses its own row only, never the digest.
+        skill("broken", "description: Nameless.\nuser-invocable: true")
+        skill("late-command", "name: late-command\ndescription: See late work.\n"
+                              "user-invocable: true")
+        self.elapse_canvas_check()
         self.command("bearings")
-        self.assertIn("`!new-command` - See updated work.", self.canvas_body())
+        self.assertIn("- `!late-command`", self.canvas_body())
+        self.assertIn("## Captain's Call", self.canvas_body())
+        self.assertNotIn("broken", self.canvas_body())
+        self.assertNotIn("error", json.loads(self.canvas.read_text()))
         self.assertEqual([call[0] for call in self.calls],
                          ["/api/conversations.canvases.create"] + ["/api/canvases.edit"] * 3)
 

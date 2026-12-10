@@ -19,10 +19,10 @@ drain
     check is due, start a bounded one-shot in parallel with posting.
 bearings
     Private drain entry point. Coalesce status changes with a five-minute
-    floor and check periodically as a 30-minute backstop. Refresh on bridge
-    enable and when bundled skill files change. Create the paired DM's
-    Bearings canvas once and replace its body only when its rendered content
-    (including the Firstmate command reference) differs from the last write.
+    floor and check periodically as a 30-minute backstop, including when
+    bundled skill files change. Create the paired DM's Bearings canvas once
+    and replace its body only when its rendered content (including the
+    Firstmate command reference) differs from the last confirmed write.
     The home-local receipt keeps only the pairing IDs, canvas ID, digest,
     cadence, create generation and diagnostic in state/slack/bearings.json.
     The canvas Slack created is kept and reused wherever Slack attached it, and
@@ -536,10 +536,8 @@ class Slack:
 
     @staticmethod
     def bearings_due(receipt, generation, events):
-        if receipt.get("generation") != generation:
-            return True
         if receipt.get("error") in BEARINGS_ENABLE_ERRORS:
-            return False
+            return receipt.get("generation") != generation
         now = time.time()
         return (now >= receipt.get("next_check", 0)
                 or (events != receipt.get("events") and now >= receipt.get("next_event_check", 0)))

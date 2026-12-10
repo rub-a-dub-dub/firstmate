@@ -1,7 +1,7 @@
 ---
 name: updatefirstmate
 description: >-
-  Update Firstmate and the teams it manages.
+  Self-update a running firstmate and its secondmates to the latest from origin, or from a configured self-update source.
   Use when the captain invokes /updatefirstmate (e.g. "/updatefirstmate", "update firstmate", "pull the latest firstmate").
 user-invocable: true
 metadata:
