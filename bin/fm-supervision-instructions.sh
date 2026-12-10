@@ -336,7 +336,7 @@ if [ "$READ_ONLY" -eq 0 ] && [ -f "$CONFIG/slack-bridge.enabled" ]; then
   printf '%s\n' \
     '- On each drain, inspect `UNANSWERED SLACK DMS` even when the wake queue is empty or the matching wake was already acknowledged.' \
     '  Collect saved messages with `bin/fm-slack.sh read <n>` and handle them as owner DMs.' \
-    '  For messages already marked read, recover the request from conversation context or the saved inbox record before deciding whether it still needs a reply or check.'
+    '  For messages already marked read, reprint the request with `bin/fm-slack.sh show <n>`, which changes no state, before deciding whether it still needs a reply or check.'
 fi
 printf '\n'
 render_snippet

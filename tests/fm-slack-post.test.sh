@@ -182,6 +182,9 @@ class PostingTest(unittest.TestCase):
         self.assertIn("Slack DM 46 (read,", second)
         self.assertEqual([], self.calls)
         self.shell("fm-slack.sh", "read", "45")
+        # The listed read record stays recoverable in full after the turn ends.
+        self.assertEqual(json.loads(self.shell("fm-slack.sh", "show", "45").stdout)["text"],
+                         "please recover\n" + "x" * 200)
         self.assertIn("Slack DM 45 (read,", self.shell("fm-wake-drain.sh").stdout)
 
         self.marker.unlink()

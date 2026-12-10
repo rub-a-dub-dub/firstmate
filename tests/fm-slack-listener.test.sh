@@ -439,6 +439,9 @@ async def scenario():
         collected = json.loads(run(listener, "read", attached["n"]).stdout)
         assert collected["text"].splitlines() == expected, collected
         assert "attachment_notices" not in collected
+        reprinted = json.loads(run(listener, "show", attached["n"]).stdout)
+        assert reprinted["text"] == collected["text"], \
+            "show reprints the attachment notices the session was handed"
         assert not release_download.is_set(), "collection happened before the stalled request returned"
         assert path.is_absolute() and path.read_bytes() == image_bytes
         assert path.stat().st_mode & 0o777 == 0o600
@@ -532,6 +535,12 @@ async def scenario():
     assert run(listener, "can-wake", old["n"]).returncode == 0
     collected = json.loads(run(listener, "read", first["n"]).stdout)
     assert collected["text"] == "do X"
+    shown = json.loads(run(listener, "show", first["n"]).stdout)
+    assert shown["text"] == "do X" and shown["state"] == "read", shown
+    assert inbox.get(first["n"])["state"] == "read", "show must not change a collected record"
+    assert run(listener, "show", old["n"]).returncode != 0, \
+        "a saved turn is collected with read, never reprinted unread"
+    assert inbox.get(old["n"])["state"] == "saved", "a refused show must not touch the record"
     assert len(wakes()) == waves + 2, "an already published doorbell is not rung again"
 
     # The catch-up window starts exactly at the last seen time.

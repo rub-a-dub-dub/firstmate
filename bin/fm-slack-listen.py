@@ -3,6 +3,8 @@
 
 fm-procevent-slack.sh owns startup and one machine-wide source per Slack app.
 python3 -I fm-slack-listen.py read N prints one private record as JSON.
+The show verb reprints an already collected record, changing no state, so a
+listed message outlives the turn that collected it.
 The unanswered verb lists every retained current message without a confirmed
 reply or check, without collecting messages or contacting Slack.
 The listener needs Python 3.10+ and the fm-slack-requirements.txt pins in
@@ -592,11 +594,22 @@ class Inbox:
                 raise Refused(f"Slack message refused ({reason}).")
             if self.enabled() != enabled:
                 raise Refused("Slack switched off during collection.")
-            record.pop("attachment_images", None)
-            notices = record.pop("attachment_notices", None)
-            if notices:
-                record["text"] = message_text(record["text"], notices)
-            return record
+            return self.presented(record)
+
+    def presented(self, record):
+        record.pop("attachment_images", None)
+        notices = record.pop("attachment_notices", None)
+        if notices:
+            record["text"] = message_text(record["text"], notices)
+        return record
+
+    def show(self, number):
+        enabled = self.enabled()
+        record = self.get(number) if enabled else None
+        if (not isinstance(record, dict) or record.get("generation") != enabled[0]
+                or record.get("state") != "read"):
+            raise Refused("Slack message is unavailable or was not collected.")
+        return self.presented(record)
 
     def status(self, *, connected, swept=True):
         write_json(self.status_path,
@@ -1248,6 +1261,9 @@ def main(argv):
     if len(argv) == 2 and argv[0] == "read" and NUMBER.fullmatch(argv[1]):
         print(json.dumps(inbox.collect(argv[1]), ensure_ascii=True))
         return 0
+    if len(argv) == 2 and argv[0] == "show" and NUMBER.fullmatch(argv[1]):
+        print(json.dumps(inbox.show(argv[1]), ensure_ascii=True))
+        return 0
     if argv == ["unanswered"]:
         inbox.unanswered()
         return 0
@@ -1278,7 +1294,7 @@ def main(argv):
         slack = Slack(keychain("app-token", "xapp-"), keychain("bot-token", "xoxb-"))
         asyncio.run(listen(Bridge(inbox, pairing, enable, slack), connect, socket_error))
         return 75
-    raise Refused("Usage: fm-slack-listen.py read <n> | unanswered | sweep | --help")
+    raise Refused("Usage: fm-slack-listen.py read <n> | show <n> | unanswered | sweep | --help")
 
 
 if __name__ == "__main__":
