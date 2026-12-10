@@ -5,7 +5,7 @@ set -eu
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-exec python3 - "$ROOT/bin/fm-slack-post.py" <<'PY'
+python3 - "$ROOT/bin/fm-slack-post.py" <<'PY'
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
