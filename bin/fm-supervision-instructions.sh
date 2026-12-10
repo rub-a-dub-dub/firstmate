@@ -336,7 +336,8 @@ if [ "$READ_ONLY" -eq 0 ] && [ -f "$CONFIG/slack-bridge.enabled" ]; then
   printf '%s\n' \
     '- On each drain, inspect `UNANSWERED SLACK DMS` even when the wake queue is empty or the matching wake was already acknowledged.' \
     '  Collect saved messages with `bin/fm-slack.sh read <n>` and handle them as owner DMs.' \
-    '  For messages already marked read, reprint the request with `bin/fm-slack.sh show <n>`, which changes no state, before deciding whether it still needs a reply or check.'
+    '  For messages already marked read, reprint the request with `bin/fm-slack.sh show <n>`, which changes no state, before deciding whether it still needs a reply or check.' \
+    '  An entry leaves the section only when a reply finishes posting to that message - `bin/fm-slack.sh post reply <n>`, a reply naming it in `--covers`, or an update bound to it with `--from <n>` - or when `bin/fm-slack.sh react <n> check` records that it needs no reply; nothing else clears it, so an unrecorded outcome is listed again every drain.'
 fi
 printf '\n'
 render_snippet
