@@ -684,7 +684,9 @@ class Inbox:
         age = now() - sent
         if age < -SKEW:
             return "expired"
-        # A waked turn is already the session's to answer at its next pause.
+        # An admitted turn stays the session's for its whole delivery window,
+        # waked or not. A record an older listener admitted carries no window
+        # and lapses on admission age alone once no wake has reached a session.
         if "wake_due" in record:
             if self.delivery_expired(record):
                 return "expired"

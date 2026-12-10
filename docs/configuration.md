@@ -3323,10 +3323,10 @@ A turn refused because no session is running gets the immediate reply and the wa
 An owner message admitted while the listener is online is saved before acknowledgement.
 A busy session or an inconclusive readiness or wake check leaves the message queued with 👀, and the listener retries with bounded backoff until it can hand the message to the session.
 Every queued message is acknowledged with 👀 as it is queued; the session is handed them in the order the owner sent them, while `!status`, `!help`, and `!mirror` are answered by the bridge itself and are not held behind them.
-Queued delivery expires four hours after admission, and ends at a sleep or a listener restart, since a turn no listener watched arrive has not reached a session's queue.
-An expired queued message is refused rather than run late, and gets the warning reaction and a line in the next missed-messages notice asking the owner to resend it.
+Delivery expires four hours after admission, whether the message is still queued or already handed to the session, and queueing also ends at a sleep or a listener restart, since a turn no listener watched arrive has not reached a session's queue.
+An expired message is refused rather than run late, and gets the warning reaction and a line in the next missed-messages notice asking the owner to resend it.
 A turn refused for the sleep window, or refused when the collecting session reads it, gets the warning reaction and a line in the next missed-messages notice.
-Refusal covers messages sent while the Mac was asleep or the listener was offline; a turn the owner sent while the Mac was awake that has already reached a session's queue is a live instruction and runs when that session next pauses, exactly like a terminal message typed before the lid closed.
+Refusal covers messages sent while the Mac was asleep or the listener was offline; a turn the owner sent while the Mac was awake that has already reached a session's queue is a live instruction and runs when that session next pauses inside that four-hour window, like a terminal message typed before the lid closed, and is refused with a resend notice when the session's turn runs past it.
 The bot marks an owner DM it accepts for the session with 👀, and adds ✅ to that same message after a successful reply.
 A confirmed ✅ makes a best-effort attempt to remove the bot's own 👀 and ⚠️ from that message and drops either reaction still waiting to retry.
 A confirmed ⚠️ removes the bot's own 👀 the same way, so a turn the bridge took but did not run stops showing as accepted.
