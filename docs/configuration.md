@@ -3335,14 +3335,14 @@ An entry leaves the section only when a reply finishes posting to that message -
 An entry marked `reply queued` already has a reply waiting on a Slack retry, so answering it again would post twice.
 `bin/fm-slack.sh show <n>` reprints a message already collected with `read` and changes no bridge state, so a listed message can be read again after the turn that collected it.
 
-When suggesting an exact reply, Firstmate can attach it to a reply or task/decision update with `--suggest-reply "merge 66"`.
+When a reply or task/decision update of Firstmate's proposes an exact wording for you to send back in that thread, it attaches that wording to the message with `--suggest-reply "merge 66"` and keeps the same wording typed in the text for an owner who would rather type it.
 Each click submits the suggested text as the paired owner's reply in the same thread, and the collected record carries `"source": "button"` so a click is auditable as one.
 The normal turn and reaction rules apply, with reactions placed on the Slack message that carried the button.
 The first click a session collects spends the whole offer: its buttons are replaced by `✅ merge 66 — sent by you`, and a later click on it is ignored with a private note.
 A click made while an earlier one is still being handled is held off with its own note, and stays available if that earlier click is not accepted.
 A click no session collects, because none is running or because the listener restarted before the turn was read, leaves the buttons clickable, so the same suggestion can be sent again once a session is ready.
 An offer expires with that same 30-day cleanup, or when the bridge switches enable generations; a click on an expired or unknown offer gets a private explanation in the DM, while a click from any other identity or channel is dropped without one.
-Use `--confirm-reply` instead for wording that moves money, which asks the owner to confirm before it is sent; merges and review approvals stay one click.
+Use `--confirm-reply` instead for wording that moves money, including a review approval that releases a payment, which asks the owner to confirm before it is sent; merges and ordinary review approvals stay one click.
 Pair and enable both install the pinned dependency from `bin/fm-slack-requirements.txt` into the private `state/slack/venv`, change no Python package outside that venv, and refuse if the list is missing.
 A custom pip install target makes the dependency install fail without writing to that target.
 Enable prepares the venv before publishing the new generation and marker or arming the listener.
