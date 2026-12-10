@@ -286,6 +286,7 @@ class Slack:
         }
         if args.command == "post":
             body = sys.stdin.read()
+            # An offer carries its part as a section block, which Slack caps at 3,000.
             job["parts"] = render(body, limit=3000) if args.suggestions else render(body)
             if not job["parts"]:
                 raise Refusal("Slack post text is empty")

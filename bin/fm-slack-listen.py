@@ -15,9 +15,10 @@ it; no path here installs anything.
 All sends and reactions go through fm-slack.sh. Slack text and credentials
 never appear in a queued wake, the process-event output, or a process argument.
 Owner images are best-effort during delivery and stored in state/slack/images.
-The heartbeat expires handled records and unreferenced images after 30
-days; the enable and disable switch runs that same pass through the sweep
-verb, so retention does not depend on a live listener.
+The heartbeat expires handled records, suggested-reply offers, and
+unreferenced images after 30 days; the enable and disable switch runs
+that same pass through the sweep verb, so retention does not depend on
+a live listener.
 """
 
 import asyncio

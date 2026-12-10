@@ -3291,7 +3291,7 @@ It checks up to ten attachments per message and accepts PNG, JPEG, GIF, and WebP
 A transfer gets 15 seconds between reads and two minutes in total.
 Collection proceeds immediately with a notice for skipped files and downloads that have failed or are still in progress.
 Local cleanup runs hourly while the bridge is on, including while reconnecting, and again after each completed switch: every `bin/fm-slack.sh disable`, including one whose listener retirement fails, and every `enable` that armed the listener, but not an enable refused before that; while the bridge stays off nothing runs, so anything already past 30 days waits for the next switch to be removed.
-A cleanup removes handled DM records and downloaded images after 30 days without an update, and keeps images still referenced by any retained record.
+A cleanup removes handled DM records, suggested-reply offers, and downloaded images after 30 days without an update, and keeps images still referenced by any retained record.
 An unread record, and a record awaiting a missed-message notice, are kept only while the enable that saved them can still collect them: once the bridge is switched off or a later enable advances the generation, they can never be read again and go after 30 days like everything else.
 A record the bridge can no longer read is removed on age alone and keeps no image.
 After a DM record expires, its number can no longer be used to reply or react.
@@ -3341,7 +3341,7 @@ The normal turn and reaction rules apply, with reactions placed on the Slack mes
 The first click a session collects spends the whole offer: its buttons are replaced by `✅ merge 66 — sent by you`, and a later click on it is ignored with a private note.
 A click made while an earlier one is still being handled is held off with its own note, and stays available if that earlier click is not accepted.
 A click no session collects, because none is running or because the listener restarted before the turn was read, leaves the buttons clickable, so the same suggestion can be sent again once a session is ready.
-An offer expires after 30 days or when the bridge switches enable generations; a click on an expired or unknown offer gets a private explanation in the DM, while a click from any other identity or channel is dropped without one.
+An offer expires with that same 30-day cleanup, or when the bridge switches enable generations; a click on an expired or unknown offer gets a private explanation in the DM, while a click from any other identity or channel is dropped without one.
 Use `--confirm-reply` instead for wording that moves money, which asks the owner to confirm before it is sent; merges and review approvals stay one click.
 Pair and enable both install the pinned dependency from `bin/fm-slack-requirements.txt` into the private `state/slack/venv`, change no Python package outside that venv, and refuse if the list is missing.
 A custom pip install target makes the dependency install fail without writing to that target.
