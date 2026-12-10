@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Drive fm-slack-post.py (including fm_slack_format.py) through its command
-# interface with a loopback Slack API and a new home for each case.
+# Drive fm-slack-post.py (including fm_slack_format.py and fm_slack_commands.py)
+# through its command interface with a loopback Slack API and a new home for each case.
 set -eu
 
 ROOT=$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
