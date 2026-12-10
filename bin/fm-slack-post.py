@@ -42,6 +42,12 @@ status
     Private read-only diagnostic, safe to poll while the bridge is off. Print
     "posting failing: <error>" when a job was last given up, and any current
     Bearings canvas failure.
+context-sample [--epoch <mark>] <home> [-- command [args...]] | context-reset <home>
+    Private entry points for fm-claude-context.sh. Record the status-line
+    sample or reset its thresholds after compaction. The listener moves
+    crossed thresholds into the existing outbox on its next drain. A sample
+    carries the compaction mark its wrapper read on entry, and is dropped when
+    a compaction has replaced that mark while the sample was in flight.
 
 The private spool and thread map are changed under one lock. Each accepted
 part advances its job on disk. An ambiguous response may repeat a post on
@@ -98,6 +104,7 @@ TERMINAL_ERRORS = {"invalid_auth", "token_revoked", "account_inactive",
 RETRY_LIMIT = 10
 RETRY_FLOOR = 30
 BEARINGS_INTERVAL = 30 * 60
+CONTEXT_WATERMARKS = [90, 95, 98, 99]
 BEARINGS_DEBOUNCE = 5 * 60
 BEARINGS_ERRORS = {
     "missing_scope": "add the canvases:write, im:read and files:read bot scopes, reinstall the"
@@ -164,6 +171,10 @@ def replace_json(path, value):
             temp.unlink(missing_ok=True)
 
 
+def context_watermark(mark):
+    return type(mark) is int and 1 <= mark <= 100
+
+
 class Slack:
     def __init__(self, home):
         self.home = home
@@ -173,6 +184,8 @@ class Slack:
         self.threads = self.state / "threads.json"
         self.mirror = self.state / "mirror"
         self.bearings_record = self.state / "bearings.json"
+        self.context = self.state / "claude-context.json"
+        self.epoch = self.state / "claude-context.epoch"
         self.token = None
 
     def enabled(self):
@@ -367,7 +380,8 @@ class Slack:
     def deliver(self, path, job):
         parent = job["thread_ts"]
         target = job["target"]
-        if not parent and not job.get("mirror"):
+        standalone = job.get("mirror") or job.get("standalone")
+        if not parent and not standalone:
             parent = read_json(self.threads, {}).get(target)
         if parent is not None and (not isinstance(parent, str) or not TIMESTAMP.fullmatch(parent)):
             raise Refusal("Slack thread binding is invalid")
@@ -379,7 +393,7 @@ class Slack:
             ts = self.attempt("post", payload, job, parent)
             if not parent:
                 parent = ts
-                if not job.get("mirror"):
+                if not standalone:
                     self.bind(target, parent)
             job["thread_ts"] = parent
             job["sent"] += 1
@@ -513,6 +527,7 @@ class Slack:
             self.sample_mirror(pairing, generation)
         except Refusal as error:
             failed = error
+        self.queue_context(pairing, generation)
         for path in sorted(self.pending.glob("*.json")):
             job = read_json(path, {})
             if not job:
@@ -531,6 +546,88 @@ class Slack:
                     break
         if failed:
             raise failed
+
+    def capture_context(self, raw, reset, epoch):
+        if not self.enabled():
+            return
+        sample = json.loads(raw)
+        session = sample.get("session_id")
+        if not isinstance(session, str) or not session or len(session) > 128:
+            return
+        if reset:
+            if sample.get("hook_event_name") != "PostCompact":
+                return
+        else:
+            percent = (sample.get("context_window") or {}).get("used_percentage")
+            if type(percent) not in (int, float) or not 0 <= percent <= 100:
+                return
+        self.state.mkdir(parents=True, exist_ok=True)
+        with (self.state / "claude-context.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            record = self.context_record()
+            same_session = record.get("session_id") == session
+            if reset:
+                replace_json(self.epoch, time.time_ns())
+                if same_session:
+                    replace_json(self.context, {"session_id": session, "fired": [], "pending": {}})
+                return
+            if self.context_epoch() != epoch:
+                return
+            watermarks = read_json(self.config / "slack-context-watermarks.json", CONTEXT_WATERMARKS)
+            if not isinstance(watermarks, list) or not all(map(context_watermark, watermarks)):
+                return
+            pending = record["pending"] if same_session else {}
+            fired = set(record["fired"]) if same_session else set()
+            crossed = sorted({mark for mark in watermarks if percent >= mark} - fired)
+            if crossed:
+                pending[f"{time.time_ns():024d}-{uuid4().hex}"] = crossed[-1]
+                fired.update(crossed)
+            latest = {"session_id": session, "fired": sorted(fired), "pending": pending}
+            if latest != record:
+                replace_json(self.context, latest)
+
+    def context_epoch(self):
+        try:
+            return self.epoch.read_text(encoding="utf-8").strip()
+        except OSError:
+            return ""
+
+    def context_record(self):
+        try:
+            record = read_json(self.context, {})
+        except ValueError:
+            return {}
+        if not isinstance(record, dict):
+            return {}
+        fired = record.get("fired")
+        pending = record.get("pending")
+        if (not isinstance(fired, list) or not all(map(context_watermark, fired))
+                or not isinstance(pending, dict) or not all(
+                    re.fullmatch(r"[0-9]{24}-[0-9a-f]{32}", event) and context_watermark(mark)
+                    for event, mark in pending.items())):
+            return {}
+        return record
+
+    def queue_context(self, pairing, generation):
+        if not self.context.is_file():
+            return
+        # The capture lock spans disk writes only. Drain holds posting.lock
+        # until these jobs are transferred, so an interrupted transfer reuses
+        # the same filenames before any of the jobs can be sent.
+        with (self.state / "claude-context.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            record = self.context_record()
+            if not record.get("pending"):
+                return
+            for event, mark in record["pending"].items():
+                replace_json(self.pending / f"{event}.json", {
+                    "generation": generation, "channel": pairing["SLACK_DM_CHANNEL_ID"],
+                    "target": f"context:{mark}", "standalone": True, "thread_ts": None,
+                    "parts": [f"Context is at {mark}%. Good time to !stow."],
+                    "sent": 0, "reaction": None,
+                })
+            record["pending"] = {}
+            replace_json(self.context, record)
 
     def bearings_state(self, pairing):
         receipt = read_json(self.bearings_record, {})
@@ -808,6 +905,11 @@ def parse_args():
     commands.add_parser("drain")
     commands.add_parser("bearings")
     commands.add_parser("status")
+    for name in ("context-sample", "context-reset"):
+        context = commands.add_parser(name)
+        context.add_argument("--epoch", default="")
+        context.add_argument("home", type=Path)
+        context.add_argument("chain", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if args.message is not None:
         args.target = f"msg:{args.message}"
@@ -819,9 +921,30 @@ def parse_args():
 
 def main():
     args = parse_args()
-    home = Path(os.environ.get("FM_HOME") or Path(__file__).resolve().parent.parent)
+    home = getattr(args, "home", None) or Path(os.environ.get("FM_HOME") or Path(__file__).resolve().parent.parent)
     mate = home / ".fm-secondmate-home"
     bridge = Slack(home)
+    if args.command in {"context-sample", "context-reset"}:
+        raw = sys.stdin.buffer.read()
+        old_umask = os.umask(0o077)
+        try:
+            parent = home / ".fm-secondmate-parent"
+            if not any(marker.exists() or marker.is_symlink() for marker in (mate, parent)):
+                bridge.capture_context(raw, args.command == "context-reset", args.epoch)
+        except (Refusal, OSError, ValueError, KeyError, AttributeError, TypeError):
+            # A bad or unavailable sample must not break the owner's status line.
+            pass
+        finally:
+            os.umask(old_umask)
+        chain = args.chain[1:] if args.chain[:1] == ["--"] else args.chain
+        if chain:
+            try:
+                result = subprocess.run(chain, input=raw, check=False)
+            except OSError as error:
+                print(f"{chain[0]}: {error.strerror}", file=sys.stderr)
+                return 127 if isinstance(error, FileNotFoundError) else 126
+            return result.returncode if result.returncode >= 0 else 128 - result.returncode
+        return 0
     os.umask(0o077)
     try:
         if mate.exists() or mate.is_symlink():
