@@ -19,11 +19,13 @@ MARKER="$FM_HOME/config/slack-bridge.enabled"
 usage() {
   cat <<'EOF'
 Usage: fm-slack.sh enable|disable|pair|status
+       fm-slack.sh unanswered
        fm-slack.sh read <n>
        fm-slack.sh post reply <n> [--covers <m>[,<k>...]]
        fm-slack.sh post update task:<id>|decision:<id> [--from <n>]
        fm-slack.sh react <n> eyes|check|warning
        fm-slack.sh mirror on|off
+Unanswered lists retained owner DMs with no confirmed reply or check.
 Post text is read from standard input.
 Pair and enable require confirmation at the controlling terminal.
 EOF
@@ -52,7 +54,7 @@ case "$1" in
     fi
     exec python3 -B "$SCRIPT_DIR/fm-slack-control.py" "$1"
     ;;
-  read) exec python3 -B "$SCRIPT_DIR/fm-slack-listen.py" "$@" ;;
+  read|unanswered) exec python3 -B "$SCRIPT_DIR/fm-slack-listen.py" "$@" ;;
   post|react|mirror) exec python3 -B "$SCRIPT_DIR/fm-slack-post.py" "$@" ;;
   *) usage >&2; exit 2 ;;
 esac

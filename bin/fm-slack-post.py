@@ -309,6 +309,14 @@ class Slack:
     def attempt(self, kind, payload, job, parent):
         log = {"kind": kind, "target": job["target"], "thread_ts": parent,
                "time": int(time.time())}
+        if kind == "reaction":
+            log["reaction"] = job["reaction"]
+        elif job["target"].startswith("msg:") and job.get("reaction_ts"):
+            # Only the final part confirms a reply, including messages it covers.
+            log["reply_to"] = (
+                [job["reaction_ts"], *job.get("covered_ts", [])]
+                if job["sent"] + 1 == len(job["parts"]) else []
+            )
         try:
             if kind == "post":
                 answer = self.api("chat.postMessage", payload, job)

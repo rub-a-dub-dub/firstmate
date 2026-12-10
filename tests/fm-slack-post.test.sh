@@ -3,13 +3,15 @@
 # interface with a loopback Slack API and a new home for each case.
 set -eu
 
-ROOT=$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=tests/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 exec python3 - "$ROOT/bin/fm-slack-post.py" <<'PY'
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import subprocess
 import sys
@@ -20,11 +22,12 @@ import unittest
 
 
 HELPER = sys.argv.pop()
+BIN = Path(HELPER).parent
 TRUNCATED = object()
-PAIRING = """SLACK_WORKSPACE_ID='TTEST'
-SLACK_APP_ID='ATEST'
-SLACK_OWNER_USER_ID='UTEST'
-SLACK_DM_CHANNEL_ID='DTEST'
+PAIRING = """SLACK_WORKSPACE_ID=TTEST
+SLACK_APP_ID=ATEST
+SLACK_OWNER_USER_ID=UTEST
+SLACK_DM_CHANNEL_ID=DTEST
 """
 
 
@@ -103,7 +106,7 @@ class PostingTest(unittest.TestCase):
         if not canvas:
             # Existing posting cases have no Bearings check due during them.
             self.canvas.write_text(json.dumps({
-                "pairing": dict(line.replace("'", "").split("=") for line in PAIRING.splitlines()),
+                "pairing": dict(line.split("=") for line in PAIRING.splitlines()),
                 "next_check": time.time() + 3600,
                 "next_event_check": time.time() + 3600,
             }))
@@ -131,6 +134,83 @@ class PostingTest(unittest.TestCase):
 
     def reactions(self):
         return [payload for path, payload, _ in self.calls if path == "/api/reactions.add"]
+
+    def shell(self, script, *args):
+        return subprocess.run(["bash", str(BIN / script), *args], check=True,
+                              text=True, capture_output=True, env=self.env, timeout=15)
+
+    def drain_home(self):
+        subprocess.run(["git", "-C", str(self.home), "init", "-q"], check=True, env=self.env)
+        (self.home / "AGENTS.md").touch()
+        (self.home / "bin").symlink_to(BIN)
+        (self.config / "supervision-host-off").touch()
+
+    def test_wake_ack_leaves_unanswered_messages_visible(self):
+        self.enable()
+        self.drain_home()
+        ts = f"{time.time() + 0.1:.6f}"
+        self.message(45, state="saved", slack_ts=ts, text="please recover\n" + "x" * 200)
+        self.message(46, state="read", text="already collected")
+        self.message(47, state="refused")
+        self.message(48, generation=0)
+        self.message(49, state="saved")
+        expired = time.time() - 31 * 86400
+        os.utime(self.state / "inbox" / "49.json", (expired, expired))
+
+        self.shell("fm-procevent-slack.sh", "wake", "45")
+        first = self.shell("fm-wake-drain.sh")
+        self.assertIn("check: slack-message 45", first.stdout)
+        self.assertIn("UNANSWERED SLACK DMS:", first.stdout)
+        self.assertRegex(first.stdout, r'Slack DM 45 \(saved, age \d+s\): "please recover x+\\u2026"')
+        self.assertNotIn("x" * 100, first.stdout)
+        self.assertIn("Slack DM 46 (read,", first.stdout)
+        for number in (47, 48, 49):
+            self.assertNotIn(f"Slack DM {number} ", first.stdout)
+        cutoff, generation = re.search(
+            r"--ack-through (\d+) --recovery-generation (\S+)", first.stderr
+        ).groups()
+        ack = self.shell("fm-wake-drain.sh", "--ack-through", cutoff, "--recovery-generation", generation)
+        self.assertNotIn("UNANSWERED SLACK DMS", ack.stdout)
+        second = self.shell("fm-wake-drain.sh").stdout
+        self.assertNotIn("check: slack-message 45", second)
+        self.assertIn("Slack DM 45 (saved,", second)
+        self.assertIn("Slack DM 46 (read,", second)
+        self.assertEqual([], self.calls)
+        self.shell("fm-slack.sh", "read", "45")
+        self.assertIn("Slack DM 45 (read,", self.shell("fm-wake-drain.sh").stdout)
+
+        self.marker.unlink()
+        self.assertNotIn("UNANSWERED SLACK DMS", self.shell("fm-wake-drain.sh").stdout)
+
+    def test_only_confirmed_reply_or_check_clears_a_message(self):
+        self.enable()
+        self.drain_home()
+        for number in range(1, 6):
+            self.message(number, thread_ts="999.000001")
+        # The old outbox format did not name reactions.
+        legacy = [
+            {"kind": "reaction", "target": "msg:5", "ts": "1000.000005"},
+            {"kind": "post", "target": "msg:4", "ts": "2000.000004"},
+        ]
+        self.outbox.write_text("".join(json.dumps(row) + "\n" for row in legacy))
+        self.command("react", "1", "eyes")
+        self.command("react", "1", "warning")
+        self.behaviors[3] = (503, {})
+        self.command("react", "1", "check", success=False)
+        self.behaviors[4] = (503, {})
+        self.command("post", "reply", "2", body="Answer", success=False)
+        out = self.shell("fm-wake-drain.sh").stdout
+        for number in (1, 2, 3, 5):
+            self.assertIn(f"Slack DM {number} (read,", out)
+        self.assertNotIn("Slack DM 4 ", out)
+
+        self.command("react", "1", "check")
+        self.behaviors[len(self.calls) + 2] = (503, {})
+        self.command("post", "reply", "2", "--covers", "3", body="Answer", success=False)
+        out = self.shell("fm-wake-drain.sh").stdout
+        for number in (1, 2, 3, 4):
+            self.assertNotIn(f"Slack DM {number} ", out)
+        self.assertIn("Slack DM 5 (read,", out)
 
     def elapse_backoff(self):
         queued, = self.spool.iterdir()
@@ -349,12 +429,14 @@ class PostingTest(unittest.TestCase):
 
     def test_multipart_retry_keeps_confirmed_parts_and_waits_to_react(self):
         self.enable()
+        self.drain_home()
         self.message()
         body = "\n\n".join(letter * 3500 for letter in "ABC")
         self.behaviors[2] = (503, {})
         result = self.command("post", "reply", "1", body=body, success=False)
         self.assertIn("queued for retry", result.stderr)
         self.assertEqual(self.reactions(), [])
+        self.assertIn("Slack DM 1 (read,", self.shell("fm-wake-drain.sh").stdout)
         pending, = self.spool.iterdir()
         self.assertEqual(stat.S_IMODE(pending.stat().st_mode), 0o600)
         self.command("drain")
@@ -368,6 +450,7 @@ class PostingTest(unittest.TestCase):
                             for p in self.posts()))
         self.assertEqual([r["name"] for r in self.reactions()], ["white_check_mark"])
         self.assertEqual(list(self.spool.iterdir()), [])
+        self.assertNotIn("UNANSWERED SLACK DMS", self.shell("fm-wake-drain.sh").stdout)
         self.assertIn('"error": "http_503"', self.outbox.read_text())
 
     def test_long_fenced_code_has_complete_fences_in_every_part(self):

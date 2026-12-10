@@ -3,12 +3,14 @@
 
 fm-procevent-slack.sh owns startup and one machine-wide source per Slack app.
 python3 -I fm-slack-listen.py read N prints one private record as JSON.
+The unanswered verb lists current, unexpired messages without a confirmed
+reply or check, without collecting messages or contacting Slack.
 The listener needs Python 3.10+ and the fm-slack-requirements.txt pins in
 the private venv at state/slack/venv, shared with attended pairing.
 fm-procevent-slack.sh verifies that interpreter and starts the socket with
 it; no path here installs anything.
 All sends and reactions go through fm-slack.sh. Slack text and credentials
-never appear in a wake, the process-event output, or a process argument.
+never appear in a queued wake, the process-event output, or a process argument.
 Owner images are best-effort during delivery and stored in state/slack/images.
 The heartbeat expires handled records and unreferenced images after 30
 days; the enable and disable switch runs that same pass through the sweep
@@ -175,6 +177,34 @@ def read_json(path, default=None):
         return json.loads(path.read_text())
     except FileNotFoundError:
         return default
+
+
+def answered_messages(outbox):
+    timestamps, legacy_numbers = set(), set()
+    with suppress(FileNotFoundError), outbox.open(encoding="utf-8") as stream:
+        for line in stream:
+            # A concurrent append can leave an incomplete tail in this scan.
+            if not line.endswith("\n"):
+                break
+            try:
+                receipt = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(receipt, dict) or not receipt.get("ts") or "error" in receipt:
+                continue
+            if receipt.get("kind") == "post":
+                if "reply_to" not in receipt:
+                    # Older posts identify only the primary message by number.
+                    target = receipt.get("target")
+                    if isinstance(target, str) and target.startswith("msg:"):
+                        legacy_numbers.add(target[4:])
+                elif isinstance(receipt["reply_to"], list):
+                    timestamps.update(ts for ts in receipt["reply_to"] if isinstance(ts, str))
+            elif receipt.get("kind") == "reaction" and receipt.get("reaction") == "check":
+                if isinstance(receipt["ts"], str):
+                    timestamps.add(receipt["ts"])
+            # An older reaction does not distinguish eyes, warning, and check.
+    return timestamps, legacy_numbers
 
 
 def atomic_write(path, payload):
@@ -499,6 +529,46 @@ class Inbox:
         record = self.get(number) if enabled else None
         return (record and record["state"] == "saved" and not self.uncollectable(record, enabled)
                 and self.enabled() == enabled)
+
+    def unanswered(self):
+        enabled = self.enabled()
+        if not enabled:
+            return
+        pairing = Pairing.load(self.pair_path)
+        now_s = time.time()
+        rows = []
+        for number in sorted(self.numbers()):
+            path = self.messages / f"{number}.json"
+            try:
+                metadata = path.lstat()
+                # Use the sweep's age basis without deleting any inbox records.
+                if not stat.S_ISREG(metadata.st_mode) or metadata.st_mtime < now_s - LOCAL_RETENTION:
+                    continue
+                record = self.get(number)
+            except (FileNotFoundError, ValueError):
+                continue
+            if not isinstance(record, dict) or record.get("n") != number:
+                continue
+            if (record.get("generation") != enabled[0] or record.get("channel") != pairing.dm
+                    or record.get("user") != pairing.owner or record.get("state") not in ("saved", "read")):
+                continue
+            text, timestamp = record.get("text"), record.get("slack_ts")
+            if not isinstance(text, str) or not isinstance(timestamp, str) or not TIMESTAMP.fullmatch(timestamp):
+                continue
+            age = int(max(0, now_s - float(timestamp)))
+            preview = " ".join(text.split())
+            if len(preview) > 100:
+                preview = preview[:100] + "…"
+            rows.append((number, timestamp, record["state"], age, json.dumps(preview)))
+        if not rows:
+            return
+        timestamps, legacy_numbers = answered_messages(self.root / "outbox.jsonl")
+        lines = [f"Slack DM {number} ({state}, age {age}s): {preview}"
+                 for number, ts, state, age, preview in rows
+                 if ts not in timestamps and str(number) not in legacy_numbers]
+        if lines and self.enabled() == enabled:
+            print("UNANSWERED SLACK DMS:")
+            print("\n".join(lines))
 
     def collect(self, number):
         if not self.enabled():
@@ -1177,6 +1247,9 @@ def main(argv):
     if len(argv) == 2 and argv[0] == "read" and NUMBER.fullmatch(argv[1]):
         print(json.dumps(inbox.collect(argv[1]), ensure_ascii=True))
         return 0
+    if argv == ["unanswered"]:
+        inbox.unanswered()
+        return 0
     if len(argv) == 2 and argv[0] == "can-wake" and NUMBER.fullmatch(argv[1]):
         return 0 if inbox.can_wake(argv[1]) else 1
     if argv == ["sweep"]:
@@ -1204,7 +1277,7 @@ def main(argv):
         slack = Slack(keychain("app-token", "xapp-"), keychain("bot-token", "xoxb-"))
         asyncio.run(listen(Bridge(inbox, pairing, enable, slack), connect, socket_error))
         return 75
-    raise Refused("Usage: fm-slack-listen.py read <n> | sweep | --help")
+    raise Refused("Usage: fm-slack-listen.py read <n> | unanswered | sweep | --help")
 
 
 if __name__ == "__main__":

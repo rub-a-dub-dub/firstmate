@@ -331,6 +331,13 @@ if [ -n "$HOST_SNIPPET" ]; then
   printf '%s\n' '- Supervision host: on; it takes away-posture wakes and, where the dialog mirror is verified, eligible attended wakes itself, and hands the rest to you (protocol at the end of this block).'
 fi
 ordinary_wake_line
+if [ "$READ_ONLY" -eq 0 ]; then
+  # shellcheck disable=SC2016  # backticks are literal markdown
+  printf '%s\n' \
+    '- On each drain, inspect `UNANSWERED SLACK DMS` even when the wake queue is empty or the matching wake was already acknowledged.' \
+    '  Collect saved messages with `bin/fm-slack.sh read <n>` and handle them as owner DMs.' \
+    '  For messages already marked read, recover the request from conversation context or the saved inbox record before deciding whether it still needs a reply or check.'
+fi
 printf '\n'
 render_snippet
 printf '\n'

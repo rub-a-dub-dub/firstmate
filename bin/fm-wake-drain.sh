@@ -6,6 +6,8 @@
 # newer branch outcome, OPEN DECISIONS, captain-call record divergence, and on
 # a supervision-host home the supervision session's new and unprocessed
 # outcomes (BRANCH OUTCOMES), then assert liveness.
+# Main also lists UNANSWERED SLACK DMS from the enabled bridge after releasing
+# the wake lock, including when the queue is empty. Ack never consults Slack.
 #
 # Keep sequence-bound row consumption independent from generation-bound episode
 # retirement; docs/watcher-continuity.md owns the recovery contract.
@@ -254,6 +256,20 @@ esac
 # Never let a guard hiccup change the drain's exit status.
 assert_watcher_liveness() {
   "$SCRIPT_DIR/fm-guard.sh" || true
+}
+
+print_unanswered_slack_section() {
+  local output
+  # Slack wakes belong to main. The bridge's posting state is home-relative.
+  [ "$ACTOR" = main ] && [ "$STATE" = "$FM_HOME/state" ] \
+    && [ "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" = "$FM_HOME/config" ] \
+    && [ -f "$FM_HOME/config/slack-bridge.enabled" ] || return 0
+  if output=$(FM_HOME="$FM_HOME" fm_run_timed "$PRESENTATION_LOCK_TIMEOUT" \
+    "$SCRIPT_DIR/fm-slack.sh" unanswered); then
+    [ -z "$output" ] || printf '%s\n' "$output"
+  else
+    printf 'UNANSWERED SLACK DMS UNAVAILABLE: retry on the next drain.\n' >&2
+  fi
 }
 
 # Mark presentation-stage inactive terminal outcomes only after the handling
@@ -865,6 +881,7 @@ else
   if [ "$lock_rc" -eq 124 ]; then
     printf 'WAKE DRAIN SKIPPED: queue lock remains held by live pid %s after %ss; retry on the next drain.\n' \
       "${FM_LOCK_HELD_PID:-unknown}" "$PRESENTATION_LOCK_TIMEOUT"
+    print_unanswered_slack_section
     exit 0
   fi
   printf 'wake drain: queue lock could not be acquired safely\n' >&2
@@ -1030,6 +1047,7 @@ if [ ! -s "$FM_WAKE_QUEUE" ]; then
   esac
   fm_lock_release "$FM_WAKE_QUEUE_LOCK"
   DRAIN_LOCK_HELD=false
+  print_unanswered_slack_section
   (print_status_presentation) || true
   print_branch_outcomes_section || BRANCH_OUTCOMES_RC=1
   if [ "$RECOVERY_ACK_REQUIRED" = true ]; then
@@ -1052,6 +1070,7 @@ if [ "$ACTOR" = main ]; then
     print_branch_held_notice
     fm_lock_release "$FM_WAKE_QUEUE_LOCK"
     DRAIN_LOCK_HELD=false
+    print_unanswered_slack_section
     (print_status_presentation) || true
     print_branch_outcomes_section || BRANCH_OUTCOMES_RC=1
     assert_watcher_liveness
@@ -1115,6 +1134,7 @@ DRAIN_LOCK_HELD=false
 printf 'WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through %s --recovery-generation %s\n' \
   "$ACK_THROUGH" "${RECOVERY_MARKER_TOKEN##*:}" >&2
 
+print_unanswered_slack_section
 (print_status_presentation "$RAW_ROWS") || true
 print_branch_outcomes_section || BRANCH_OUTCOMES_RC=1
 assert_watcher_liveness
