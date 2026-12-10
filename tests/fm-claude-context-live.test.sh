@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Exercise the installed Claude TUI's status-line JSON and process ancestry
 # against a synthetic loopback Messages API, with a separate tmux server.
+# The chain under test is bin/fm-claude-context.sh into bin/fm-slack-post.py.
 set -eu
 
 # shellcheck source=tests/lib.sh
@@ -79,21 +80,20 @@ percent=$(tmux -S "$SOCKET" capture-pane -p | sed -nE 's/.*CHAINED ([0-9][0-9.]*
 jq -e '(.session_id | length > 0) and (.fired == [1]) and ((.pending | length) == 1)' \
   "$SAMPLE" >/dev/null \
   || fail "$VERSION: the real status line did not capture the configured crossing"
+session=$(jq -er '.session_id' "$SAMPLE")
 crossing=$(jq -er '.pending | keys | first' "$SAMPLE")
 pass "$VERSION: lock-holding TUI sampled ${percent}% context and preserved the chained status line"
 
 tmux -S "$SOCKET" send-keys -l /compact
 tmux -S "$SOCKET" send-keys Enter
 for _ in $(seq 1 250); do
-  if jq -e --arg crossing "$crossing" \
-    '((.pending | has($crossing)) | not)
-     and ((.fired == [] and (.pending | length) == 0)
-          or (.fired == [1] and (.pending | length) == 1))' \
+  if jq -e --arg crossing "$crossing" --arg session "$session" \
+    '(.session_id == $session) and ((.pending | has($crossing)) | not)' \
     "$SAMPLE" >/dev/null 2>&1; then
-    pass "$VERSION: successful /compact expired the undelivered crossing and rearmed the watermark"
+    pass "$VERSION: successful /compact expired the undelivered crossing in the same session"
     exit 0
   fi
   sleep 0.1
 done
 tmux -S "$SOCKET" capture-pane -p >&2 || true
-fail "$VERSION: /compact did not expire the crossing and rearm the context watermark"
+fail "$VERSION: /compact did not expire the crossing in the same session"

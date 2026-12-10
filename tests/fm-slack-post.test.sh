@@ -325,8 +325,9 @@ class PostingTest(unittest.TestCase):
             "session_id": "session-a", "hook_event_name": "PostCompact",
             "compact_summary": "keep this out of the record",
         }))
-        settled = (self.state / "claude-context.json").stat().st_ino
         self.sample_context(25)
+        settled = (self.state / "claude-context.json").stat().st_ino
+        self.sample_context(26)
         self.sample_context(89.9)
         self.assertEqual((self.state / "claude-context.json").stat().st_ino, settled)
         self.sample_context(91)
@@ -335,13 +336,33 @@ class PostingTest(unittest.TestCase):
         }))
         self.command("drain")
         self.assertEqual(len(self.posts()), 2)
-        self.sample_context(91)
         self.sample_context(90, session="session-b")
         self.command("drain")
         self.assertEqual([p["text"] for p in self.posts()[2:]],
                          ["Context is at 90%. Good time to !stow."])
         record = json.loads((self.state / "claude-context.json").read_text())
         self.assertEqual(record, {"session_id": "session-b", "fired": [90], "pending": {}})
+
+    def test_context_compaction_fences_a_stale_sample_before_rearming(self):
+        self.enable()
+        self.sample_context(95)
+        self.command("drain")
+        self.assertEqual([p["text"] for p in self.posts()],
+                         ["Context is at 95%. Good time to !stow."])
+        self.command("context-reset", str(self.home), body=json.dumps({
+            "session_id": "session-a", "hook_event_name": "PostCompact",
+        }))
+        self.sample_context(99)
+        self.command("drain")
+        self.assertEqual(len(self.posts()), 1)
+        record = json.loads((self.state / "claude-context.json").read_text())
+        self.assertEqual(record, {"session_id": "session-a", "fired": [90, 95],
+                                  "pending": {}, "compacted": True})
+        self.sample_context(14.5)
+        self.sample_context(99)
+        self.command("drain")
+        self.assertEqual([p["text"] for p in self.posts()[1:]],
+                         ["Context is at 99%. Good time to !stow."])
 
     def test_context_config_disable_and_retry_use_the_existing_outbox(self):
         self.sample_context(99)

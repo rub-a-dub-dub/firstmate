@@ -989,7 +989,7 @@ Rerun this guard after a Claude Code upgrade.
 ```text
 $ FM_CLAUDE_CONTEXT_LIVE=1 bash tests/fm-claude-context-live.test.sh
 ok - 2.1.341 (Claude Code): lock-holding TUI sampled 13% context and preserved the chained status line
-ok - 2.1.341 (Claude Code): successful /compact expired the undelivered crossing and rearmed the watermark
+ok - 2.1.341 (Claude Code): successful /compact expired the undelivered crossing in the same session
 ```
 
 ### 2026-09-20 claude 2.1.236 statusLine footer through Herdr
