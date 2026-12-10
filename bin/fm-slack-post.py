@@ -544,26 +544,22 @@ class Slack:
         self.state.mkdir(parents=True, exist_ok=True)
         with (self.state / "claude-context.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            generation = self.generation()
             record = self.context_record()
             same_session = record.get("session_id") == session
             if reset:
                 if same_session:
-                    record["fired"] = []
-                    replace_json(self.context, record)
+                    replace_json(self.context, {"session_id": session, "fired": [], "pending": {}})
                 return
             watermarks = read_json(self.config / "slack-context-watermarks.json", CONTEXT_WATERMARKS)
             if not isinstance(watermarks, list) or not all(map(context_watermark, watermarks)):
                 return
-            carried = same_session and record.get("generation") == generation
-            pending = record["pending"] if carried else {}
+            pending = record["pending"] if same_session else {}
             fired = set(record["fired"]) if same_session else set()
             crossed = sorted({mark for mark in watermarks if percent >= mark} - fired)
             if crossed:
                 pending[f"{time.time_ns():024d}-{uuid4().hex}"] = crossed[-1]
                 fired.update(crossed)
-            latest = {"generation": generation, "session_id": session,
-                      "fired": sorted(fired), "pending": pending}
+            latest = {"session_id": session, "fired": sorted(fired), "pending": pending}
             if latest != record:
                 replace_json(self.context, latest)
 
@@ -592,7 +588,7 @@ class Slack:
         with (self.state / "claude-context.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             record = self.context_record()
-            if record.get("generation") != generation or not record.get("pending"):
+            if not record.get("pending"):
                 return
             for event, mark in record["pending"].items():
                 replace_json(self.pending / f"{event}.json", {

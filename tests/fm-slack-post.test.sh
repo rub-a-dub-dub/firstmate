@@ -330,13 +330,18 @@ class PostingTest(unittest.TestCase):
         self.sample_context(89.9)
         self.assertEqual((self.state / "claude-context.json").stat().st_ino, settled)
         self.sample_context(91)
+        self.command("context-reset", str(self.home), body=json.dumps({
+            "session_id": "session-a", "hook_event_name": "PostCompact",
+        }))
+        self.command("drain")
+        self.assertEqual(len(self.posts()), 2)
+        self.sample_context(91)
         self.sample_context(90, session="session-b")
         self.command("drain")
         self.assertEqual([p["text"] for p in self.posts()[2:]],
                          ["Context is at 90%. Good time to !stow."])
         record = json.loads((self.state / "claude-context.json").read_text())
-        self.assertEqual(record, {"generation": 1, "session_id": "session-b",
-                                  "fired": [90], "pending": {}})
+        self.assertEqual(record, {"session_id": "session-b", "fired": [90], "pending": {}})
 
     def test_context_config_disable_and_retry_use_the_existing_outbox(self):
         self.sample_context(99)
@@ -357,17 +362,21 @@ class PostingTest(unittest.TestCase):
         self.sample_context(100)
         self.command("drain")
         self.enable(generation=2)
+        self.command("drain")
+        self.assertEqual([p["text"] for p in self.posts()],
+                         ["Context is at 85%. Good time to !stow."])
         self.sample_context(85)
         self.command("drain")
-        self.assertEqual(self.posts(), [])
+        self.assertEqual(len(self.posts()), 1)
         self.sample_context(80, session="session-b")
-        self.behaviors[1] = (429, {"ok": False, "error": "ratelimited"})
+        self.behaviors[len(self.calls) + 1] = (429, {"ok": False, "error": "ratelimited"})
         self.command("drain", success=False)
         self.elapse_backoff()
         self.sample_context(84, session="session-b")
         self.command("drain")
         self.command("drain")
         self.assertEqual([p["text"] for p in self.posts()], [
+            "Context is at 85%. Good time to !stow.",
             "Context is at 80%. Good time to !stow.",
             "Context is at 80%. Good time to !stow.",
         ])
