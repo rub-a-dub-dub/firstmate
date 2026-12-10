@@ -3332,6 +3332,24 @@ Pair and enable also refuse a symlink or non-directory at `state/slack/venv` bef
 Run `bin/fm-slack.sh disable` from any shell, including when Firstmate is stopped, to remove the marker before retiring the listener.
 The pairing and Keychain items stay available for the next attended enable.
 
+### Claude Code context alerts
+
+In the primary Firstmate checkout's `.claude/settings.local.json`, set `statusLine.type` to `command` and use the absolute checkout path to `bin/fm-claude-context.sh` as `statusLine.command`.
+To retain an existing status line, keep its settings such as padding and prefix its command with the absolute wrapper path and `--`.
+For example, set the command to `\"/path/to/firstmate/bin/fm-claude-context.sh\" -- \"$HOME/.claude/statusline.sh\"` for an existing script, or pass an inline command as `-- bash -c 'your original command'`.
+The wrapper forwards the original JSON and displays the existing command's output.
+
+The lock-holding Claude Code session records the latest reported context percentage in `state/slack/claude-context.json` while the Slack bridge is enabled.
+By default, the paired bot DMs once at each observed crossing of 90%, 95%, 98%, and 99%, with fresh alerts after compaction or a new session.
+To change the thresholds, write a JSON array of integers from 1 to 100 to `config/slack-context-watermarks.json`, for example `[80, 90, 95]`.
+An empty array suppresses alerts and keeps sampling.
+Several crossed thresholds in one sample produce separate messages.
+Claude Code can compact before it reports the highest percentages, so 98% and 99% may never fire.
+Claude Code 2.1.336 and later reports usage relative to the auto-compact window when auto-compaction is enabled.
+See the [Claude Code status-line field reference](https://code.claude.com/docs/en/statusline#context-window-fields).
+
+### Bridge status and delivery
+
 `bin/fm-slack.sh status` reports the switch and the listener separately, so a disable whose retirement failed still shows the listener as running.
 The listener owns `state/slack/status.json` alone and publishes it by atomic replacement, writing a temporary file in `state/slack` and renaming that over the record, so a reader never sees a truncated or half-written one.
 The record carries two JSON integers — `pid`, its own process ID, and `heartbeat_at`, its last heartbeat in whole Unix seconds, refreshed at least every 30 seconds — and the JSON booleans `connected` for its Socket Mode connection and `retention_swept` for whether its last hourly cleanup ran.

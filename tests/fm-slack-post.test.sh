@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -23,6 +24,7 @@ import unittest
 
 HELPER = sys.argv.pop()
 BIN = Path(HELPER).parent
+WRAPPER = str(BIN / "fm-claude-context.sh")
 TRUNCATED = object()
 PAIRING = """SLACK_WORKSPACE_ID=TTEST
 SLACK_APP_ID=ATEST
@@ -290,6 +292,118 @@ class PostingTest(unittest.TestCase):
         self.assertEqual(numbers[0], 25)
         self.assertLess(len(numbers), 25)
         self.assertGreater(len(numbers), 0)
+
+    def sample_context(self, percent, session="session-a"):
+        self.command("context-sample", str(self.home), body=json.dumps({
+            "session_id": session, "context_window": {"used_percentage": percent},
+        }))
+
+    def test_context_crossings_stay_standalone_and_rearm_after_compaction(self):
+        self.enable()
+        self.sample_context(None)
+        self.sample_context(89.9)
+        self.sample_context(95)
+        self.sample_context(94.9)
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            list(pool.map(self.sample_context, [99] * 6))
+        self.assertEqual(self.posts(), [])
+        self.command("drain")
+        self.command("drain")
+        self.assertEqual([p["text"] for p in self.posts()], [
+            f"Context is at {mark}%. Good time to !stow." for mark in (90, 95, 98, 99)
+        ])
+        self.assertTrue(all(p["channel"] == "DTEST" and "thread_ts" not in p for p in self.posts()))
+        self.assertFalse((self.state / "threads.json").exists())
+        self.assertEqual(self.reactions(), [])
+        self.command("context-reset", str(self.home), body=json.dumps({
+            "session_id": "other-session", "hook_event_name": "PostCompact",
+        }))
+        self.sample_context(99)
+        self.command("drain")
+        self.assertEqual(len(self.posts()), 4)
+        self.command("context-reset", str(self.home), body=json.dumps({
+            "session_id": "session-a", "hook_event_name": "PostCompact",
+            "compact_summary": "keep this out of the record",
+        }))
+        self.sample_context(25)
+        self.sample_context(91)
+        self.sample_context(90, session="session-b")
+        self.command("drain")
+        self.assertEqual([p["text"] for p in self.posts()[4:]], [
+            "Context is at 90%. Good time to !stow.",
+            "Context is at 90%. Good time to !stow.",
+        ])
+        record = json.loads((self.state / "claude-context.json").read_text())
+        self.assertEqual(record, {"generation": 1, "session_id": "session-b",
+                                  "used_percentage": 90, "fired": [90], "pending": {}})
+
+    def test_context_config_disable_and_retry_use_the_existing_outbox(self):
+        self.sample_context(99)
+        self.assertFalse(self.state.exists())
+        self.enable()
+        config = self.config / "slack-context-watermarks.json"
+        config.write_text("[]")
+        self.sample_context(98)
+        self.command("drain")
+        self.assertEqual(self.posts(), [])
+        config.write_text("[true, 80]")
+        self.sample_context(85)
+        self.command("drain")
+        self.assertEqual(self.posts(), [])
+        config.write_text("[85, 80, 85]")
+        self.sample_context(85)
+        self.marker.unlink()
+        self.sample_context(100)
+        self.command("drain")
+        self.enable(generation=2)
+        self.sample_context(85)
+        self.command("drain")
+        self.assertEqual(self.posts(), [])
+        self.sample_context(80, session="session-b")
+        self.behaviors[1] = (429, {"ok": False, "error": "ratelimited"})
+        self.command("drain", success=False)
+        self.elapse_backoff()
+        self.sample_context(84, session="session-b")
+        self.command("drain")
+        self.command("drain")
+        self.assertEqual([p["text"] for p in self.posts()], [
+            "Context is at 80%. Good time to !stow.",
+            "Context is at 80%. Good time to !stow.",
+        ])
+        self.assertEqual(list(self.spool.iterdir()), [])
+
+    def test_context_wrapper_preserves_chain_and_requires_local_lock_owner(self):
+        self.enable()
+        subprocess.run(["git", "init", "-q", str(self.home)], env=self.env, check=True)
+        (self.home / "AGENTS.md").touch()
+        (self.home / "bin").mkdir()
+        for harness in ("claude", "pi"):
+            (self.home / harness).symlink_to(shutil.which("bash"))
+        raw = b'{"session_id":"s","context_window":{"used_percentage":90}}\n\n'
+        chain = [WRAPPER, "--", "bash", "-c", 'cat; printf "kept" >&2; exit 17']
+
+        def wrap(command):
+            result = subprocess.run(command, env=self.env, input=raw, capture_output=True, timeout=15)
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (17, raw, b"kept"))
+
+        def as_harness(harness):
+            wrap([str(self.home / harness), "-c",
+                  'printf "%s\\n" "$$" > "$FM_HOME/state/.lock"; "$@"; exit $?',
+                  "fixture", *chain])
+
+        wrap(chain)
+        self.assertFalse((self.state / "claude-context.json").exists())
+        as_harness("pi")
+        self.assertFalse((self.state / "claude-context.json").exists())
+        as_harness("claude")
+        self.assertTrue((self.state / "claude-context.json").exists())
+        (self.state / "claude-context.json").unlink()
+        (self.home / ".fm-secondmate-home").write_text("mate\n")
+        as_harness("claude")
+        self.assertFalse((self.state / "claude-context.json").exists())
+        self.marker.unlink()
+        wrap(chain)
+        self.assertFalse((self.state / "claude-context.json").exists())
 
     def elapse_backoff(self):
         queued, = self.spool.iterdir()

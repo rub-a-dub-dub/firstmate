@@ -981,6 +981,17 @@ ok - grok (grok 1.0.77 (50ca579fa996)): the same idle screen read cursorless is 
 
 After a Grok upgrade, rerun that live guard and refresh both this record and the 1.0.5 note above: each accepted width is pinned to an observed release, the 1.0.5 overhang has never been live-verified, and neither the approval wording nor either width carries a guarantee across a release.
 
+### 2026-12-09 Claude Code context sampling through tmux
+
+Verified the status-line command and same-session compaction reset on macOS with Claude Code 2.1.341, a private tmux server, and synthetic responses from the loopback Messages API fixture.
+Rerun this guard after a Claude Code upgrade.
+
+```text
+$ FM_CLAUDE_CONTEXT_LIVE=1 bash tests/fm-claude-context-live.test.sh
+ok - 2.1.341 (Claude Code): lock-holding TUI sampled 13% context and preserved the chained status line
+ok - 2.1.341 (Claude Code): successful /compact rearmed the watermark in the same session
+```
+
 ### 2026-09-20 claude 2.1.236 statusLine footer through Herdr
 
 Verified on 2026-09-20 on macOS arm64 (Darwin 25.6.0) against Claude Code 2.1.236 running as Firstmate workers in Herdr 0.8.0 panes, read through Herdr's ANSI capture with its exact capability descriptor (`styled=1`, `cursor=0`, `identity=1`, `rows=20`).
