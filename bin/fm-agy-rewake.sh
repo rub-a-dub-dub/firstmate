@@ -244,6 +244,10 @@ record_delivery_failure() {  # <last-rc> <attempts>
   other_rewaker_running && return 0
   notice="background wake delivery failed after $attempts attempts (last exit $last_rc); wake channel cleared so the next turn re-registers; see state/.agy-rewake.log"
   log "run: wake delivery exhausted ($attempts attempts, last rc=$last_rc) pid=$$; channel cleared and failure recorded"
+  # Clear the channel before publishing the notice that says it is cleared: the
+  # notice is the barrier the next Stop hook waits on, so a stale channel must
+  # never still be visible once the notice is.
+  rm -f "$CHANNEL" "$STATE/.agy-rewake-asked" 2>/dev/null || true
   # Leave existing wake-queue rows untouched and append a durable check wake so
   # bin/fm-wake-drain.sh (and session restart) always surface the delivery loss.
   fm_wake_append check agy-rewake-delivery "$notice" >/dev/null 2>&1 || true
@@ -255,7 +259,6 @@ record_delivery_failure() {  # <last-rc> <attempts>
       rm -f "$tmp" 2>/dev/null || true
     fi
   fi
-  rm -f "$CHANNEL" "$STATE/.agy-rewake-asked" 2>/dev/null || true
 }
 
 deliver() {  # <text>
