@@ -1,0 +1,10 @@
+Same demo script, run against the base commit 531388e8 (before this change)
+========================================================================
+
+
+FAILED at step 1: AssertionError: timed out: the queued DM is retried
+
+What the bot actually did in the owner's DM:
+    /api/reactions.add {"channel": "D123", "timestamp": "1796970180.005681", "name": "eyes"}
+    /api/chat.postMessage {"channel": "D123", "text": "The Firstmate session is unreachable. Send this again when Firstmate is ready.", "mrkdwn": true, "unfurl_links": false, "unfurl_media": false, "link_names": false, "thread_ts": "1796970180.00
+    /api/reactions.add {"channel": "D123", "timestamp": "1796970180.005681", "name": "warning"}

@@ -1,0 +1,91 @@
+Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=Firstmate Slack bridge, driven end to end against a loopback Slack API
+=
+
+[1] Owner DM 1 arrives while the wake call times out
+    state=saved reaction=['eyes'] retry_in=2s replies_posted=0 (before this change: refused with "The Firstmate session is unreachable.")
+
+[2] The restart gives up on DM 1: the notice goes out and the emoji follows it
+    reaction=['warning'] (eyes removed, warning added) notice='I did not run these messages sent from 2026-12-11T00:21:53-06:00 to 2026-12-11T00:21:53-06:00. Resend any you still need.'
+
+[3] Answering or repairing DM 1 clears the warning
+    `fm-slack.sh react 1 check` -> reaction=['white_check_mark']
+
+[4] A free session runs DM 2 and answers in its thread
+    collected text='Rebase fm/slack-asks-mirror onto main and push, please' reaction=['white_check_mark']
+
+[5] Firstmate opens the owner ask review:firstmate/42 and the bot DMs it once
+    routine drain posted nothing; ask posted '_Review needed_ - fm/slack-asks-mirror is ready for you.' with the PR link, top-level (thread=3000.000013)
+
+[6] The owner's Slack reply reaches the session with the ask's context
+    `fm-slack.sh read 3` -> text='Approved, merge it' bound_kind='ask' bound_id='review:firstmate/42'; reaction=['white_check_mark']
