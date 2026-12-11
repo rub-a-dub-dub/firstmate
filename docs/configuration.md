@@ -3332,7 +3332,6 @@ A confirmed ✅ makes a best-effort attempt to remove the bot's own 👀 and ⚠
 A confirmed ⚠️ removes the bot's own 👀 the same way, so a turn the bridge took but did not run stops showing as accepted.
 A substantive answer can also check a previously refused message, while an automated refusal notice leaves it unanswered.
 To repair the reactions on an already answered message, run `bin/fm-slack.sh react <n> check` with its local Slack message number.
-Use `--retained` for a retained message from an earlier enable of the same pairing.
 When one answer covers several owner messages, use `bin/fm-slack.sh post reply <n> --covers <m>[,<k>...]` with their message numbers.
 The reply stays in the thread of `<n>` and the same reaction swap applies to each listed message once all reply text has posted.
 Each listed message, `<n>` included, must belong to the active pairing and enable generation, and must already be collected with `read`, so an uncollected message is refused instead of marked answered.
@@ -3426,6 +3425,8 @@ On `check: slack-message <n>`, collect it with `bin/fm-slack.sh read <n>` and tr
 In an ask thread the collected `bound_kind` is `ask` and `bound_id` names the occurrence, so a short reply can be interpreted in context using the same approval rules as at the terminal.
 Respond in that thread with `bin/fm-slack.sh post reply <n>`.
 Ask records expire locally 30 days after the occurrence is opened.
+A delivered ask stays deduplicated for that window only while its enable generation is current: because a reply binds to the ask thread only for the enable that posted it, re-enabling the bridge lets the next `ask open` for that occurrence post it again, so the owner may see one repeat DM after a re-enable rather than a thread whose replies no longer carry the ask's context.
+A closed occurrence stays quiet across a re-enable.
 Turning the bridge off stops delivery, and pending asks from that enable are discarded on the next drain.
 If delivery is given up after its retry budget, `bin/fm-slack.sh status` names that occurrence as not delivered, and opening it again posts it afresh.
 

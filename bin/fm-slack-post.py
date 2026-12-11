@@ -11,16 +11,14 @@ post reply <n> [--covers <m>[,<k>...]] [--notice] | post update task:<id>|decisi
     the last part. Use the latter for wording that moves money: it asks the
     owner to confirm. The first click a session collects spends the offer.
     --notice leaves reactions to the listener for an unhandled message.
-react <n> eyes|check|warning [--retained]
+react <n> eyes|check|warning
     React to the original message, not its parent. A successful reply adds
     check after its last part unless --notice leaves reactions to the
     listener, which requests warning for a refused record. A confirmed check
     clears the bot's eyes and warning on a best-effort basis, and a warning
     clears the eyes of a turn the bridge took but did not run. A standalone
     check answers the message only if it was already collected when the check
-    was requested. --retained is for check only, to repair an answered message
-    from a prior enable of the same pairing without collecting or replying to
-    it.
+    was requested.
 slash-root <generation> <dm>
     Private listener entry point. Post a literal slash invocation, or the
     listener's notice about one whose receipt it lost, from stdin to the
@@ -260,15 +258,13 @@ class Slack:
             raise Refusal("Slack pairing is incomplete")
         return fields
 
-    def message(self, n, generation, pairing, *, retained=False):
+    def message(self, n, generation, pairing):
         record = read_json(self.state / "inbox" / f"{n}.json")
-        if (record.get("n") != n or (not retained and record.get("generation") != generation)
+        if (record.get("n") != n or record.get("generation") != generation
                 or record.get("channel") != pairing["SLACK_DM_CHANNEL_ID"]
                 or record.get("user") != pairing["SLACK_OWNER_USER_ID"]
                 or record.get("state") not in {"saved", "read", "refused"}):
             raise Refusal("saved message does not match the active Slack pairing")
-        if retained and record["state"] == "saved":
-            raise Refusal("Slack repair requires a read or refused message")
         ts = record.get("reaction_ts", record.get("slack_ts")) or ""
         parent = record.get("thread_ts") or ts
         if not isinstance(ts, str) or not isinstance(parent, str):
@@ -312,7 +308,7 @@ class Slack:
             if args.suggestions:
                 job.update(offer_id=uuid4().hex, pairing=pairing, suggestions=args.suggestions)
         if args.message is not None:
-            state, ts, parent = self.message(args.message, job["generation"], pairing, retained=args.retained)
+            state, ts, parent = self.message(args.message, job["generation"], pairing)
             job["thread_ts"] = parent
             job["reaction_ts"] = ts
             if args.command == "react":
@@ -582,8 +578,9 @@ class Slack:
                 self.finish_ask(path, prior, "closed")
             return
         if (prior and prior["expires"] > time.time()
-                and (prior["thread_ts"] or prior["state"] == "closed"
-                     or (prior["state"] == "pending" and prior["generation"] == generation))):
+                and (prior["state"] == "closed"
+                     or (prior["generation"] == generation
+                         and (prior["thread_ts"] or prior["state"] == "pending")))):
             return
         text = sys.stdin.read(4001)
         parts = render(text.strip())
@@ -1119,7 +1116,7 @@ class SuggestReply(argparse.Action):
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    parser.set_defaults(message=None, origin=None, covers=[], notice=False, retained=False)
+    parser.set_defaults(message=None, origin=None, covers=[], notice=False)
     commands = parser.add_subparsers(dest="command", required=True)
     post = commands.add_parser("post").add_subparsers(dest="kind", required=True)
     reply = post.add_parser("reply")
@@ -1136,7 +1133,6 @@ def parse_args():
     react = commands.add_parser("react")
     react.add_argument("message", type=message_number)
     react.add_argument("reaction", choices=REACTIONS)
-    react.add_argument("--retained", action="store_true")
     slash_root = commands.add_parser("slash-root")
     slash_root.add_argument("generation", type=message_number)
     slash_root.add_argument("dm")
@@ -1156,8 +1152,6 @@ def parse_args():
     args = parser.parse_args()
     if args.message is not None:
         args.target = f"msg:{args.message}"
-        if args.retained and args.reaction != "check":
-            parser.error("--retained is only available for a check reaction")
     elif args.command == "post":
         if not re.fullmatch(r"(task|decision):[A-Za-z0-9][A-Za-z0-9._:/-]*", args.target):
             parser.error("expected task:<id> or decision:<id>")

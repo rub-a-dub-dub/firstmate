@@ -25,7 +25,7 @@ Usage: fm-slack.sh enable|disable|pair|status
        fm-slack.sh post reply <n> [--covers <m>[,<k>...]] [--notice] [--suggest-reply <text>]...
        fm-slack.sh post update task:<id>|decision:<id> [--from <n>] [--suggest-reply <text>]...
        fm-slack.sh ask open|close <hold|review|decision|credential|blocker>:<occurrence>
-       fm-slack.sh react <n> eyes|check|warning [--retained]
+       fm-slack.sh react <n> eyes|check|warning
        fm-slack.sh mirror on|off
 Unanswered lists retained owner DMs with no confirmed reply or check.
 Show reprints a collected DM's record and changes no bridge state.

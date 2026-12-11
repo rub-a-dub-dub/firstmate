@@ -259,7 +259,7 @@ assert_watcher_liveness() {
 }
 
 print_unanswered_slack_section() {
-  local output line item_bytes=220 global_bytes=4000 bounded='' used=0 omitted=0 bytes
+  local output line item_bytes=220 global_bytes=4000 bounded='' used=0 omitted=0 bytes full=''
   # Slack wakes belong to main. The bridge's posting state is home-relative.
   [ "$ACTOR" = main ] && [ "$STATE" = "$FM_HOME/state" ] \
     && [ "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" = "$FM_HOME/config" ] \
@@ -271,12 +271,15 @@ print_unanswered_slack_section() {
   fi
   [ -n "$output" ] || return 0
   # Same bounded-line shape and disclosure the OPEN DECISIONS section pays,
-  # cut like BRANCH OUTCOMES because owner text is multibyte.
+  # cut like BRANCH OUTCOMES because owner text is multibyte. Overflow stops
+  # at the first entry that does not fit, so the omitted set is always the
+  # newest contiguous suffix the oldest-first order promises.
   while IFS= read -r line; do
     cap_outcome_line "$line" $((item_bytes - 1))
     line=$OUTCOME_LINE
     bytes=$(( OUTCOME_LINE_BYTES + 1 ))
-    if [ $((used + bytes)) -gt "$global_bytes" ]; then
+    if [ -n "$full" ] || [ $((used + bytes)) -gt "$global_bytes" ]; then
+      full=1
       omitted=$((omitted + 1))
       continue
     fi

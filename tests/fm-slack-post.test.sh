@@ -364,6 +364,23 @@ class PostingTest(unittest.TestCase):
         self.assertLess(len(numbers), 25)
         self.assertGreater(len(numbers), 0)
 
+    def test_byte_cap_omits_a_contiguous_newest_suffix(self):
+        self.enable()
+        self.drain_home()
+        # Mixed lengths: a short newer entry must not slip past the cap after a
+        # longer older one was already refused, or the session would handle a
+        # correction before the turn it corrects.
+        for number in range(1, 19):
+            self.message(number, state="saved", text="grüße " * 80)
+        for number in range(19, 22):
+            self.message(number, state="saved", text="short")
+        out = self.shell("fm-wake-drain.sh").stdout
+        listed = [int(line.split()[2]) for line in out.splitlines()
+                  if line.startswith("Slack DM ")]
+        self.assertEqual(listed, list(range(1, len(listed) + 1)))
+        self.assertLess(len(listed), 21)
+        self.assertIn(f"UNANSWERED SLACK DMS: {21 - len(listed)} more omitted (byte cap)", out)
+
     def test_unanswered_entries_are_listed_oldest_first(self):
         self.enable()
         self.drain_home()
@@ -783,14 +800,14 @@ class PostingTest(unittest.TestCase):
         self.command("post", "reply", "80", body="Answered")
         self.assertEqual([item["name"] for item in self.removed_reactions()], ["eyes", "warning"])
         self.assertEqual(list(self.spool.iterdir()), [])
-        self.enable(2)
-        self.command("react", "80", "check", success=False)
-        self.command("react", "80", "warning", "--retained", success=False)
-        self.command("react", "80", "check", "--retained")
+        self.command("react", "80", "check")
         self.assertEqual([item["name"] for item in self.reactions()],
                          ["warning", "white_check_mark", "white_check_mark"])
         self.assertEqual([item["name"] for item in self.removed_reactions()], ["eyes", "warning"] * 2)
         self.assertEqual(len(self.posts()), 1, "repair must not send another reply")
+        # A repair only ever acts on the enable that admitted the record.
+        self.enable(2)
+        self.command("react", "80", "check", success=False)
 
     def test_ask_survives_retry_and_deduplicates_confirmed_delivery(self):
         self.enable()
@@ -816,6 +833,28 @@ class PostingTest(unittest.TestCase):
         self.command("ask", "open", key, body="Already answered")
         self.command("drain")
         self.assertEqual(len(self.posts()), 2)
+
+    def test_delivered_ask_reopens_once_the_enable_generation_advances(self):
+        self.enable()
+        key = "review:firstmate/42"
+        text = "Please review https://example.test/firstmate/pull/42."
+        self.command("ask", "open", key, body=text)
+        self.command("drain")
+        self.command("ask", "open", key, body=text)
+        self.command("drain")
+        self.assertEqual([item["text"] for item in self.posts()], [text],
+                         "a delivered ask stays deduplicated within its enable")
+        # A re-enable retires the thread the receipt deduplicates against, so a
+        # reply there no longer binds; the ask has to reach the owner again.
+        self.enable(2)
+        self.command("ask", "open", key, body=text)
+        self.command("drain")
+        self.assertEqual([item["text"] for item in self.posts()], [text, text])
+        self.command("ask", "close", key)
+        self.enable(3)
+        self.command("ask", "open", key, body=text)
+        self.command("drain")
+        self.assertEqual(len(self.posts()), 2, "a closed ask stays quiet across a re-enable")
 
     def test_undelivered_ask_reopens_after_terminal_failure_or_discard(self):
         self.enable()
