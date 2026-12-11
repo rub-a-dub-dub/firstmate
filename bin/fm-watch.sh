@@ -3301,7 +3301,9 @@ EOF
 # pair once its row no longer qualifies, so a hold re-dated or answered starts
 # clean. An undated hold never fires, and an unreadable backlog changes
 # nothing. The backlog is read at most every CAPTAIN_HOLD_DUE_READ_SECS, failed
-# attempts included, and one read is bounded by CAPTAIN_HOLD_DUE_READ_TIMEOUT_SECS.
+# attempts included, one read is bounded by CAPTAIN_HOLD_DUE_READ_TIMEOUT_SECS,
+# and each pair the Slack consumer publishes is a liveness checkpoint, because
+# it costs its own bounded subprocess.
 CAPTAIN_HOLD_DUE_READ_SECS=300
 CAPTAIN_HOLD_DUE_READ_TIMEOUT_SECS=${CAPTAIN_HOLD_DUE_READ_TIMEOUT_SECS:-20}
 CAPTAIN_HOLD_DUE_REMINDER=
@@ -3349,6 +3351,7 @@ captain_hold_due_publish() {  # <ledger> <due-rows> [slack]
   fi
   while IFS=$'\t' read -r id until; do
     [ -n "$id" ] || continue
+    watcher_checkpoint
     case $'\n'"$old"$'\n' in
       *$'\n'"$id"$'\t'"$until"$'\n'*) ;;
       *)

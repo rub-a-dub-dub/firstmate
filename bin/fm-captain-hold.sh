@@ -1285,14 +1285,14 @@ command_hold() {
   if [ -n "$until" ] && [[ "$until" > "${hold_set%%T*}" ]]; then
     deferred=1
   fi
+  publish_parent_hold "$id" "$occurrence" needs-decision "$reason" "$until" \
+    "$(show_field_value "$show" title)" "$deferred"
   if [ "$deferred" = 1 ] && slack_ask_home; then
     write_hold_body_line "$id" "$(show_field "$show" body)" 'Captain hold ask' "$occurrence" \
       || printf 'actionable: captain hold %s did not record the Slack ask it defers to %s, so the owner is not asked on that date; re-run the same hold to record it\n' \
         "$id" "$until" >&2
     task_show_or_fail "$id" "task $id disappeared while recording its deferred ask"
   fi
-  publish_parent_hold "$id" "$occurrence" needs-decision "$reason" "$until" \
-    "$(show_field_value "$show" title)" "$deferred"
   if [ -n "$origin" ]; then
     write_hold_origin "$id" "$(show_field "$show" body)" "$origin" || exit $?
   fi
