@@ -3288,25 +3288,35 @@ EOF
   fi
 }
 
-# Opt-in wake for a main-home captain hold whose `hold --until` date has
+# Watcher check for a main-home captain hold whose `hold --until` date has
 # arrived (bin/fm-captain-hold.sh). The date is read from the backlog's
 # structured hold_until field only, never from note text, and counts from 00:00
 # UTC like the relayed-key re-arm above. A hold past its date is no longer held
 # to tasks-axi, so the read lists every row and keeps captain-kind rows with a
-# well-formed date on or before today. Each (task, date) fires once;
-# STATE/.captain-hold-due keeps those pairs across watcher restarts and drops a
+# well-formed date on or before today. Each (task, date) fires once per
+# consumer, and a separate ledger keeps each consumer's pairs across watcher
+# restarts so neither consumes the other's event: STATE/.captain-hold-due
+# records the pairs the opt-in terminal wake has queued and
+# STATE/.captain-hold-due-slack those the Slack ask has queued. Each drops a
 # pair once its row no longer qualifies, so a hold re-dated or answered starts
 # clean. An undated hold never fires, and an unreadable backlog changes
 # nothing. The backlog is read at most every CAPTAIN_HOLD_DUE_READ_SECS, failed
-# attempts included, and one read is bounded by CAPTAIN_HOLD_DUE_READ_TIMEOUT_SECS.
+# attempts included, one read is bounded by CAPTAIN_HOLD_DUE_READ_TIMEOUT_SECS,
+# and each pair the Slack consumer publishes is a liveness checkpoint, because
+# it costs its own bounded subprocess.
 CAPTAIN_HOLD_DUE_READ_SECS=300
 CAPTAIN_HOLD_DUE_READ_TIMEOUT_SECS=${CAPTAIN_HOLD_DUE_READ_TIMEOUT_SECS:-20}
 CAPTAIN_HOLD_DUE_REMINDER=
 
 captain_hold_due_tick() {  # [now-epoch], for deterministic clock callers
-  local now=${1:-} ledger checked last today out id until old='' kept='' due='' tmp
+  local now=${1:-} checked last today out due remind=0 slack=0
   CAPTAIN_HOLD_DUE_REMINDER=
-  [ -e "$CONFIG/open-decision-reminders" ] || return 0
+  [ ! -e "$CONFIG/open-decision-reminders" ] || remind=1
+  if [ -f "$CONFIG/slack-bridge.enabled" ] \
+    && [ ! -e "$FM_HOME/.fm-secondmate-home" ] && [ ! -L "$FM_HOME/.fm-secondmate-home" ]; then
+    slack=1
+  fi
+  [ "$remind" = 1 ] || [ "$slack" = 1 ] || return 0
   [ -n "$now" ] || fm_epoch_seconds_to now
   checked="$STATE/.captain-hold-due-checked"
   last=$(cat "$checked" 2>/dev/null || true)
@@ -3316,36 +3326,52 @@ captain_hold_due_tick() {  # [now-epoch], for deterministic clock callers
     return 0
   fi
   today=$(date -u -d "@$now" +%Y-%m-%d 2>/dev/null || date -u -r "$now" +%Y-%m-%d 2>/dev/null) || return 0
-  ledger="$STATE/.captain-hold-due"
-  if [ -e "$ledger" ] || [ -L "$ledger" ]; then
-    [ -f "$ledger" ] && [ -r "$ledger" ] && [ ! -L "$ledger" ] || return 1
-    old=$(cat "$ledger") || return 1
-  fi
   printf '%s\n' "$now" > "$checked" || return 1
   out=$(fm_run_timed "$CAPTAIN_HOLD_DUE_READ_TIMEOUT_SECS" env FM_HOME="$FM_HOME" \
     "$SCRIPT_DIR/fm-tasks-axi.sh" list --fields hold_kind,hold_until,held 2>/dev/null) || return 0
-  while IFS=$'\t' read -r id until; do
-    [ -n "$id" ] || continue
-    kept="$kept$id"$'\t'"$until"$'\n'
-    case $'\n'"$old"$'\n' in *$'\n'"$id"$'\t'"$until"$'\n'*) continue ;; esac
-    due="$due$id"$'\t'"$until"$'\n'
-  done <<EOF
-$(printf '%s\n' "$out" | awk -F, -v today="$today" '
+  due=$(printf '%s\n' "$out" | awk -F, -v today="$today" '
   /^  [A-Za-z0-9._-]+,/ {
     id = $1; sub(/^ +/, "", id)
     kind = $(NF - 2); until = $(NF - 1)
     if ($2 != "done" && kind == "captain" && until ~ /^[0-9][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]$/ && until <= today)
       printf "%s\t%s\n", id, until
   }')
-EOF
+  [ "$remind" = 0 ] || captain_hold_due_publish "$STATE/.captain-hold-due" "$due" || return 1
+  if [ "$slack" = 1 ]; then
+    captain_hold_due_publish "$STATE/.captain-hold-due-slack" "$due" slack \
+      || printf 'watcher: could not record Slack publication for due captain holds\n' >&2
+  fi
+}
+
+captain_hold_due_publish() {  # <ledger> <due-rows> [slack]
+  local ledger=$1 due=$2 mode=${3:-} id until old='' kept='' tmp
+  if [ -e "$ledger" ] || [ -L "$ledger" ]; then
+    [ -f "$ledger" ] && [ -r "$ledger" ] && [ ! -L "$ledger" ] || return 1
+    old=$(cat "$ledger") || return 1
+  fi
   while IFS=$'\t' read -r id until; do
     [ -n "$id" ] || continue
-    CAPTAIN_HOLD_DUE_REMINDER="check: captain hold $id recheck due $until"
-    fm_wake_append check "captain-hold-due:$id:$until" "$CAPTAIN_HOLD_DUE_REMINDER" || return 1
+    watcher_checkpoint
+    case $'\n'"$old"$'\n' in
+      *$'\n'"$id"$'\t'"$until"$'\n'*) ;;
+      *)
+        if [ "$mode" = slack ]; then
+          if ! fm_run_timed "$CAPTAIN_HOLD_DUE_READ_TIMEOUT_SECS" env FM_HOME="$FM_HOME" \
+            "$SCRIPT_DIR/fm-captain-hold.sh" slack-due "$id" "$until" </dev/null; then
+            printf 'watcher: could not queue the Slack ask for captain hold %s\n' "$id" >&2
+            continue
+          fi
+        else
+          CAPTAIN_HOLD_DUE_REMINDER="check: captain hold $id recheck due $until"
+          fm_wake_append check "captain-hold-due:$id:$until" "$CAPTAIN_HOLD_DUE_REMINDER" || return 1
+        fi
+        ;;
+    esac
+    kept="$kept$id"$'\t'"$until"$'\n'
   done <<EOF
 $due
 EOF
-  tmp=$(mktemp "$STATE/.captain-hold-due.XXXXXX") || return 1
+  tmp=$(mktemp "$ledger.XXXXXX") || return 1
   if ! printf '%s' "$kept" > "$tmp" || ! mv -f "$tmp" "$ledger"; then
     rm -f -- "$tmp"
     return 1

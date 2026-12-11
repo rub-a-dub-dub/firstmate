@@ -22,6 +22,7 @@
 # Usage:
 #   fm-captain-hold.sh hold <task-id> --reason <reason> \
 #     [--title <title>] [--repo <repo>] [--origin <origin-id>] [--until YYYY-MM-DD]
+#   fm-captain-hold.sh slack-due <task-id> <expected-until>   (watcher only)
 #   fm-captain-hold.sh answer <task-id> --decision-file <path> [--release]
 #   fm-captain-hold.sh pr-policy <task-id> <PR-url> <merged|closed|terminal> <close|release>
 #   fm-captain-hold.sh settle-pr <task-id> <PR-url>
@@ -52,9 +53,12 @@
 # hold preserves the existing timestamp, while re-holding released work starts
 # a new lifecycle. A task already closed is refused rather than reopened.
 # `--origin` also records the origin on a `Captain hold origin:` body line, which
-# `complete` and `verify` check. The reason may hold parentheses and line breaks:
-# tasks-axi refuses them, so `hold` escapes them where it writes the reason and
-# readers decode them (bin/fm-hold-reason-lib.sh owns the encoding).
+# `complete` and `verify` check. Where a Slack ask can exist at all, a hold
+# deferred to a future `--until` records the Slack occurrence it will publish
+# on a `Captain hold ask:` body line, so the due tick opens the same occurrence
+# the resolution closes. The reason may hold parentheses and line breaks:
+# tasks-axi refuses them, so `hold` escapes them where it writes the reason
+# and readers decode them (bin/fm-hold-reason-lib.sh owns the encoding).
 # `--until` records the captain's own deferral date through `tasks-axi hold
 # --until`, so a "revisit later" answer is stored as a date instead of a live
 # card.
@@ -261,11 +265,14 @@
 # structured `[until=YYYY-MM-DD]` field to that line, which the parent watcher's
 # open-decision reminders read to keep the relayed key quiet until that date
 # (bin/fm-watch.sh open_decision_reminder_tick). A paired main home queues the
-# same occurrence for Slack when the hold is recorded, whatever its date.
+# same occurrence for Slack immediately unless deferred to a future date, in
+# which case the watcher's due tick queues it if the hold is still open.
 # Closing the hold also closes its Slack occurrence.
 # The hold or answer is already durable in the backlog, so a channel that
 # cannot be written is reported as `actionable:` on stderr rather than undoing
 # the record; bin/fm-inactive-reconcile.sh's diagnostics name a broken binding.
+# A due date is the deferred ask's only chance, with nobody at the terminal to
+# read that line, so `slack-due` also queues one `check` wake for the decision.
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -298,9 +305,13 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 . "$SCRIPT_DIR/fm-afk-contract.sh"
 
 PARENT_HOLD_PUBLISHED=0
+slack_ask_home() {
+  [ -f "$CONFIG/slack-bridge.enabled" ] || return 1
+  [ ! -e "$FM_HOME/.fm-secondmate-home" ] && [ ! -L "$FM_HOME/.fm-secondmate-home" ]
+}
+
 publish_slack_hold() {  # <task-id> <occurrence> <verb> <note> [title]
-  [ -f "$CONFIG/slack-bridge.enabled" ] || return 0
-  [ ! -e "$FM_HOME/.fm-secondmate-home" ] && [ ! -L "$FM_HOME/.fm-secondmate-home" ] || return 0
+  slack_ask_home || return 0
   local id=$1 key="hold:$1/$2" verb=$3 note=$4 title=${5:-} pr=''
   if [ "$verb" = resolved ]; then
     FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-slack.sh" ask close "$key"
@@ -317,8 +328,8 @@ publish_slack_hold() {  # <task-id> <occurrence> <verb> <note> [title]
   } | FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-slack.sh" ask open "$key"
 }
 
-publish_parent_hold() {  # <task-id> <occurrence> <verb> <note> [until-date] [title]
-  local id=$1 occurrence=$2 verb=$3 note=$4 until=${5:-} head rc=0
+publish_parent_hold() {  # <task-id> <occurrence> <verb> <note> [until-date] [title] [deferred-0-or-1]
+  local id=$1 occurrence=$2 verb=$3 note=$4 until=${5:-} title=${6:-} deferred=${7:-0} head rc=0
   PARENT_HOLD_PUBLISHED=0
   head="$verb [key=captain-hold-$id-$occurrence]"
   [ -z "$until" ] || head="$head [until=$until]"
@@ -329,7 +340,10 @@ publish_parent_hold() {  # <task-id> <occurrence> <verb> <note> [until-date] [ti
     0|1) PARENT_HOLD_PUBLISHED=1 ;;
     *) printf 'actionable: task %s is held for the captain in this home but that did not reach the parent channel (rc=%s)\n' "$id" "$rc" >&2 ;;
   esac
-  publish_slack_hold "$id" "$occurrence" "$verb" "$note" "${6:-}" \
+  if [ "$verb" = needs-decision ] && [ "$deferred" = 1 ]; then
+    return 0
+  fi
+  publish_slack_hold "$id" "$occurrence" "$verb" "$note" "$title" \
     || printf 'actionable: could not update the Slack ask for captain hold %s\n' "$id" >&2
 }
 
@@ -978,6 +992,11 @@ body_hold_origin() {  # <decoded-task-body>
   printf '%s\n' "$1" | sed -n 's/^Captain hold origin: \(.*\)$/\1/p' | head -1
 }
 
+# The Slack occurrence a deferred hold reserved for its due-date ask.
+body_hold_ask_occurrence() {  # <decoded-task-body>
+  printf '%s\n' "$1" | sed -n 's/^Captain hold ask: \([1-9][0-9]*\)$/\1/p' | head -1
+}
+
 # An archived Done row carries its body as one line with `\n` escapes, so the
 # recorded origin is read back through the one body_hold_origin definition.
 archived_row_hold_origin() {  # <archived-row-body>
@@ -995,31 +1014,50 @@ task_identity() {
   printf '%s' "$id"
 }
 
-write_hold_origin() {  # <task-id> <shown-body> <origin>
-  local id=$1 body=$2 origin=$3 stamp rest new_body tmp
-  body=$(decode_shown_value "$body") \
-    || fail "could not decode the existing body for $id"
+# Rewrite one keyed line directly beneath the hold-set stamp, preserving the
+# body below it and replacing any earlier line with the same label. The stamp
+# is the anchor, so a body that lost it is refused. A backend that refuses the
+# write is reported by the caller, which owns what an unrecorded line costs.
+write_hold_body_line() {  # <task-id> <shown-body> <label> <value>
+  local id=$1 body=$2 label=$3 value=$4 stamp rest new_body tmp
+  if ! body=$(decode_shown_value "$body"); then
+    printf 'fm-captain-hold: could not decode the existing body for %s\n' "$id" >&2
+    return 1
+  fi
   stamp=$(printf '%s\n' "$body" | sed -n 1p)
-  [ -n "$(body_hold_set_timestamp "$body")" ] \
-    || fail "task $id lost its hold-set stamp before its origin was recorded"
-  rest=$(printf '%s\n' "$body" | sed 1d | awk '!/^Captain hold origin: /' \
+  if [ -z "$(body_hold_set_timestamp "$body")" ]; then
+    printf 'fm-captain-hold: task %s lost its hold-set stamp before %s was recorded\n' \
+      "$id" "$label" >&2
+    return 1
+  fi
+  rest=$(printf '%s\n' "$body" | sed 1d \
+    | awk -v prefix="$label: " 'index($0, prefix) != 1' \
     | awk 'NF || started { started = 1; print }')
-  new_body=$(printf '%s\nCaptain hold origin: %s' "$stamp" "$origin")
+  new_body=$(printf '%s\n%s: %s' "$stamp" "$label" "$value")
   if [ -n "$rest" ]; then
     new_body=$(printf '%s\n\n%s' "$new_body" "$rest")
   fi
-  tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-captain-hold-origin.XXXXXX") \
-    || fail "cannot stage the hold origin"
+  if ! tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-captain-hold-line.XXXXXX"); then
+    printf 'fm-captain-hold: cannot stage %s for %s\n' "$label" "$id" >&2
+    return 1
+  fi
   if ! printf '%s\n' "$new_body" > "$tmp"; then
     rm -f -- "$tmp"
-    fail "cannot stage the hold origin for $id"
+    printf 'fm-captain-hold: cannot stage %s for %s\n' "$label" "$id" >&2
+    return 1
   fi
   if ! tasks_axi update "$id" --body-file "$tmp" >/dev/null; then
     rm -f -- "$tmp"
-    printf 'fm-captain-hold: could not record the hold origin on %s\n' "$id" >&2
     return 1
   fi
   rm -f -- "$tmp"
+}
+
+write_hold_origin() {  # <task-id> <shown-body> <origin>
+  write_hold_body_line "$1" "$2" 'Captain hold origin' "$3" || {
+    printf 'fm-captain-hold: could not record the hold origin on %s\n' "$1" >&2
+    return 1
+  }
 }
 
 # Best-effort restoration removes a refused hold attempt's stamp while
@@ -1148,6 +1186,7 @@ EOF
 command_hold() {
   local id=${1:-} title='' reason='' repo='' origin='' until='' show state existing_title body='' hold_kind hold_set occurrence
   local existing_hold_kind='' existing_held='' preserve_hold_set=0 stored_reason original_body='' hold_status=0
+  local deferred=0
   [ "$#" -ge 1 ] || { usage >&2; exit 2; }
   shift
   while [ "$#" -gt 0 ]; do
@@ -1253,11 +1292,54 @@ command_hold() {
   [ -n "$(body_hold_set_timestamp "$(show_field_value "$show" body)")" ] \
     || fail "task $id lost its hold-set stamp while being held"
   occurrence=$(( $(resolution_record_count "$(show_field "$show" body)") + 1 ))
-  publish_parent_hold "$id" "$occurrence" needs-decision "$reason" "$until" "$(show_field_value "$show" title)"
+  if [ -n "$until" ] && [[ "$until" > "${hold_set%%T*}" ]]; then
+    deferred=1
+  fi
+  publish_parent_hold "$id" "$occurrence" needs-decision "$reason" "$until" \
+    "$(show_field_value "$show" title)" "$deferred"
+  if [ "$deferred" = 1 ] && slack_ask_home; then
+    write_hold_body_line "$id" "$(show_field "$show" body)" 'Captain hold ask' "$occurrence" \
+      || printf 'actionable: captain hold %s did not record the Slack ask it defers to %s, so the owner is not asked on that date; re-run the same hold to record it\n' \
+        "$id" "$until" >&2
+    task_show_or_fail "$id" "task $id disappeared while recording its deferred ask"
+  fi
   if [ -n "$origin" ]; then
     write_hold_origin "$id" "$(show_field "$show" body)" "$origin" || exit $?
   fi
   printf '%s\n' "$id"
+}
+
+# The scan owns the due-date decision. Recheck the hold itself under the same
+# lock as hold and answer, and open the occurrence the hold reserved: only a
+# hold that deferred reserved one, and a resolution record for it means the
+# captain has answered, so the resolution owns that key.
+command_slack_due() {  # <task-id> <expected-until>
+  [ "$#" -eq 2 ] || { usage >&2; return 2; }
+  local id=$1 until=$2 show body occurrence reason
+  validate_slug task-id "$id"
+  CAPTAIN_CONTROL_LOCK="$STATE/.control-$id.lock"
+  fm_lock_try_acquire "$CAPTAIN_CONTROL_LOCK" || return 1
+  CAPTAIN_CONTROL_LOCK_HELD=1
+  task_show "$id" || return 1
+  show=$TASK_SHOW_OUTPUT
+  [ "$(show_field_value "$show" state)" != "done" ] || return 0
+  [ "$(show_field_value "$show" hold_kind)" = captain ] || return 0
+  [ "$(show_field_value "$show" hold_until)" = "$until" ] || return 0
+  body=$(show_field "$show" body)
+  occurrence=$(body_hold_ask_occurrence "$(decode_shown_value "$body")")
+  [ -n "$occurrence" ] || return 0
+  [ "$(resolution_record_count "$body")" -lt "$occurrence" ] || return 0
+  show=$(printf '%s\n' "$show" | fm_hold_reason_decode_stream) || return 1
+  reason=$(show_field_value "$show" hold_reason)
+  if publish_slack_hold "$id" "$occurrence" needs-decision \
+    "$reason" "$(show_field_value "$show" title)"; then
+    return 0
+  fi
+  printf 'actionable: could not queue the Slack ask for captain hold %s\n' "$id" >&2
+  fm_wake_append check "captain-hold-ask:$id:$until" \
+    "check: captain hold $id came due on $until and its owner ask could not be sent; take the decision to the captain: $reason" \
+    || printf 'actionable: captain hold %s has no owner ask and no reminder for %s\n' "$id" "$until" >&2
+  return 0
 }
 
 # Record a resolution block beneath any leading active hold-set stamp,
@@ -2468,6 +2550,7 @@ command_open() {  # <task-id> [--identity] [--distinguish-absent]
 
 case "${1:-}" in
   hold) shift; command_hold "$@" ;;
+  slack-due) shift; command_slack_due "$@" ;;
   answer) shift; command_answer "$@" ;;
   answers) shift; command_answers "$@" ;;
   reconcile-requests) shift; command_reconcile_requests "$@" ;;

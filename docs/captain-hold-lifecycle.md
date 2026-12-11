@@ -34,6 +34,7 @@ It never reads report bodies, review artifacts, terminal output, or chat.
 | Subcommand | What it does | Details |
 | --- | --- | --- |
 | `hold` | Creates or reuses a task and holds it for the captain. | [Creating a hold](#creating-a-hold-hold) |
+| `slack-due` | Watcher-only publication of the owner ask a deferred hold reserved, once its date arrives. | [Creating a hold](#creating-a-hold-hold) |
 | `answer` | Records the captain's exact words and resolves the call. | [Answering a call](#answering-a-call-answer) |
 | `complete` | Records the reviewed captain-held task ids in the originating task's metadata. | [Recording a reviewed inventory](#recording-a-reviewed-inventory-complete) |
 | `verify` | Read-only check that scout teardown runs before removing source state. | [Checking before scout teardown](#checking-before-scout-teardown-verify) |
@@ -54,7 +55,12 @@ It works in this order:
 2. It records the task's UTC hold-set timestamp as the leading line of the task body.
 3. It invokes the underlying tasks-axi hold operation.
 4. It verifies the captain-hold annotations and timestamp.
-5. It publishes the verified hold: to the parent channel in a secondmate home, and, where the primary home has the Slack bridge enabled, as a Slack owner ask on `hold:<task-id>/<occurrence>`, which the recorded resolution closes ([owner asks and Slack replies](configuration.md#owner-asks-and-slack-replies)).
+5. It publishes the verified hold to the parent channel in a secondmate home.
+   In a primary home with the Slack bridge enabled, it queues an owner ask on `hold:<task-id>/<occurrence>` immediately for undated or already-due holds.
+   For a future `--until` date, it records the occurrence it reserved on a `Captain hold ask:` body line, and the watcher queues that exact ask on its next due check from 00:00 UTC on that date, if the hold is still open and no resolution for that occurrence has been recorded.
+   Only a home that can queue an owner ask reserves an occurrence, and a reservation the backlog refuses is reported as `actionable:` without undoing the hold, its parent-channel line, or its `--origin` record.
+   A due date is the deferred ask's one chance: a publication the Slack bridge refuses then is reported once and queues a single terminal `check` reminder for that decision rather than being retried on later ticks.
+   Moving the date later leaves an already-open ask in place, and recording the resolution closes the occurrence without sending a new message.
    That ask carries the task title, the hold reason, and the task's recorded pull request link when it has one.
 6. When `--origin` is supplied, it records the origin on the task, replacing any previous association only after the backend hold succeeds.
 
@@ -598,7 +604,7 @@ Neither tests the accepted merge-to-cleanup re-hold window or asynchronous queue
 - Hold-set stamping precedes visible hold state, preserves an active lifecycle's timestamp, and resets after release.
 - Interrupted answer closure retains the stamp until close and restores resolution-first ordering on retry.
 - Deferral through `--until` leaves `captain_actionable` false until due.
-- `test_captain_hold_opens_and_closes_one_slack_ask` pins the paired primary home's Slack publication: an exact `hold` retry leaves one pending ask carrying the title and reason, and `answer` closes that occurrence without sending another DM.
+- The Slack cases in `tests/fm-captain-hold-lifecycle.test.sh` cover immediate publication, publication when a deferral is due, resolution before and after queuing, an interrupted close that records its resolution before the due date, a channel that cannot be written when the deferral falls due, which reports once and queues one terminal `check` reminder naming the decision instead of retrying, and one due pair feeding both the terminal reminder and the Slack ask exactly once in a home that enables both.
 
 ### Legacy paths
 
