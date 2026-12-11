@@ -3426,6 +3426,7 @@ In an ask thread the collected `bound_kind` is `ask` and `bound_id` names the oc
 Respond in that thread with `bin/fm-slack.sh post reply <n>`.
 Ask records expire locally 30 days after the occurrence is opened.
 A delivered ask stays deduplicated for that window only while its enable generation is current: because a reply binds to the ask thread only for the enable that posted it, re-enabling the bridge lets the next `ask open` for that occurrence post it again, so the owner may see one repeat DM after a re-enable rather than a thread whose replies no longer carry the ask's context.
+That repost needs a caller to open the occurrence again, which only the session's own asks do on a repeated wake: an existing captain hold is published once when the hold is recorded and is never re-opened, so after a re-enable its thread is not posted again and an owner reply in it arrives as an ordinary unbound DM, handled without the `bound_kind` and `bound_id` context above.
 A closed occurrence stays quiet across a re-enable.
 Turning the bridge off stops delivery, and pending asks from that enable are discarded on the next drain.
 If delivery is given up after its retry budget, `bin/fm-slack.sh status` names that occurrence as not delivered, and opening it again posts it afresh.
