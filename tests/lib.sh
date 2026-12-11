@@ -613,6 +613,21 @@ fm_live_gate() {
   return 0
 }
 
+# fm_pi_agent_dir <dir> creates a disposable PI_CODING_AGENT_DIR and records
+# Pi's one-time startup animation as already played. Pi keeps that marker in
+# <dir>/settings.json ("radiusIntroShown", Pi 1.9.1 and later), so a fresh
+# agent directory plays a fullscreen intro over the composer that swallows the
+# keys a live TUI guard sends and hides the rows it reads; Enter on it opens a
+# sign-in selector. Pi's settings schema accepts unknown keys, so the marker is
+# inert on a Pi that has no such animation. Credentials are never written: a
+# guard that needs a model still configures one itself.
+fm_pi_agent_dir() {
+  local dir=$1
+  mkdir -p "$dir" || fail "fm_pi_agent_dir: could not create $dir"
+  printf '{"radiusIntroShown": true}\n' > "$dir/settings.json" \
+    || fail "fm_pi_agent_dir: could not write $dir/settings.json"
+}
+
 # fm_tmux_isolation_gate [<tmux-tmp-base>...] is the gate a test opens with
 # before it starts, kills, or cleans up a tmux server of its own. tmux resolves
 # its socket under TMUX_TMPDIR only while that directory exists and otherwise

@@ -28,7 +28,8 @@ SESSION=calm-queue-retention
 TMP_ROOT=$(fm_test_tmproot fm-calm-queue-retention)
 PROJECT="$TMP_ROOT/project"
 PROBE_OUT="$TMP_ROOT/session-members.json"
-mkdir -p "$PROJECT/.pi/extensions/lib" "$TMP_ROOT/home/config" "$TMP_ROOT/agent" "$TMP_ROOT/sessions"
+mkdir -p "$PROJECT/.pi/extensions/lib" "$TMP_ROOT/home/config" "$TMP_ROOT/sessions"
+fm_pi_agent_dir "$TMP_ROOT/agent"
 
 cleanup() {
   tmux -L "$SOCKET" kill-server 2>/dev/null || true
