@@ -613,10 +613,10 @@ class Slack:
                 if not re.fullmatch(r"[0-9a-f]{64}\.json", path.name):
                     continue
                 try:
-                    expires = read_json(path, {}).get("expires", 0)
-                except (AttributeError, ValueError):
-                    expires = path.stat().st_mtime + ASK_RETENTION
-                if expires <= now:
+                    stale = read_json(path, {}).get("expires", 0) <= now
+                except (AttributeError, TypeError, ValueError):
+                    stale = path.stat().st_mtime + ASK_RETENTION <= now
+                if stale:
                     path.unlink(missing_ok=True)
 
     def mirror_entries(self):

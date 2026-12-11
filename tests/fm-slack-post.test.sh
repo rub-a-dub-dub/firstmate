@@ -898,6 +898,20 @@ class PostingTest(unittest.TestCase):
         self.command("sweep-asks")
         self.assertEqual(list((self.state / "asks").glob("*.json")), [])
 
+    def test_ask_sweep_retires_a_corrupt_record_without_stalling(self):
+        self.enable()
+        self.command("ask", "open", "decision:task/expired", body="Which option?")
+        expired, = (self.state / "asks").glob("*.json")
+        data = json.loads(expired.read_text())
+        expired.write_text(json.dumps({**data, "expires": time.time() - 1}))
+        corrupt = self.state / "asks" / f"{'c' * 64}.json"
+        corrupt.write_text(json.dumps({**data, "expires": "whenever"}))
+        old = time.time() - 31 * 24 * 60 * 60
+        os.utime(corrupt, (old, old))
+        self.command("sweep-asks")
+        self.assertEqual(list((self.state / "asks").glob("*.json")), [],
+                         "a record with a non-numeric expiry must not stall the sweep")
+
     def test_invalid_saved_destination_and_generation_are_refused(self):
         self.enable()
         self.message(channel="DOTHER")
