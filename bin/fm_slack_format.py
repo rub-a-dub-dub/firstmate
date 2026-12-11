@@ -73,28 +73,28 @@ def split_at_breaks(text, limit):
         yield text
 
 
-def blocks(text):
+def blocks(text, limit):
     start = 0
     while opening := FENCE.search(text, start):
-        yield from split_at_breaks(prose(text[start:opening.start()]), LIMIT)
+        yield from split_at_breaks(prose(text[start:opening.start()]), limit)
         fence = opening[1]
         pattern = rf"(?m)^[ \t]*{fence[0]}{{{len(fence)},}}[ \t]*(?:\n|$)"
         closing = re.compile(pattern).search(text, opening.end())
         end = closing.start() if closing else len(text)
         literal = escape(text[opening.end():end])
-        for chunk in split_at_breaks(literal, LIMIT - 8):
+        for chunk in split_at_breaks(literal, limit - 8):
             yield "```\n" + chunk + ("" if chunk.endswith("\n") else "\n") + "```"
         start = closing.end() if closing else len(text)
         if closing and text[closing.start():closing.end()].endswith("\n"):
             yield "\n"
-    yield from split_at_breaks(prose(text[start:]), LIMIT)
+    yield from split_at_breaks(prose(text[start:]), limit)
 
 
-def render(text):
+def render(text, limit=LIMIT):
     parts = []
     current = ""
-    for block in blocks(text):
-        if len(current) + len(block) > LIMIT:
+    for block in blocks(text, limit):
+        if len(current) + len(block) > limit:
             if current.strip():
                 parts.append(current)
             current = ""

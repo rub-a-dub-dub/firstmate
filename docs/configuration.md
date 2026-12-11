@@ -3291,13 +3291,15 @@ It checks up to ten attachments per message and accepts PNG, JPEG, GIF, and WebP
 A transfer gets 15 seconds between reads and two minutes in total.
 Collection proceeds immediately with a notice for skipped files and downloads that have failed or are still in progress.
 Local cleanup runs hourly while the bridge is on, including while reconnecting, and again after each completed switch: every `bin/fm-slack.sh disable`, including one whose listener retirement fails, and every `enable` that armed the listener, but not an enable refused before that; while the bridge stays off nothing runs, so anything already past 30 days waits for the next switch to be removed.
-A cleanup removes handled DM records and downloaded images after 30 days without an update, and keeps images still referenced by any retained record.
+A cleanup removes handled DM records, suggested-reply offers, and downloaded images after 30 days without an update, and keeps images still referenced by any retained record.
 An unread record, and a record awaiting a missed-message notice, are kept only while the enable that saved them can still collect them: once the bridge is switched off or a later enable advances the generation, they can never be read again and go after 30 days like everything else.
 A record the bridge can no longer read is removed on age alone and keeps no image.
 After a DM record expires, its number can no longer be used to reply or react.
 
 1. In the workspace, create a dedicated Slack app with Socket Mode and the App Home Messages tab enabled.
 2. Create an app-level token with `connections:write` and subscribe to the `message.im` bot event.
+   Enable **Interactivity** in the Slack app settings for suggested replies (`settings.interactivity.is_enabled: true` in an app manifest).
+   Socket Mode carries these clicks without a Request URL.
 3. Install the app with the bot scopes `im:history`, `im:read`, `chat:write`, `reactions:write`, `files:read`, and `canvases:write`.
    To use `/fm`, also add the `commands` scope under OAuth & Permissions → Bot Token Scopes.
    Under Slash Commands, create `/fm` with the short description “Run a Firstmate command” and the usage hint `<command> [args]`.
@@ -3333,6 +3335,15 @@ An entry leaves the section only when a reply finishes posting to that message -
 An entry marked `reply queued` already has a reply waiting on a Slack retry, so answering it again would post twice.
 `bin/fm-slack.sh show <n>` reprints a message already collected with `read` and changes no bridge state, so a listed message can be read again after the turn that collected it.
 
+When a reply or task/decision update of Firstmate's proposes an exact wording for you to send back in that thread, it attaches that wording to the message with `--suggest-reply "merge 66"` and keeps the same wording typed in the text for an owner who would rather type it.
+Each click submits the suggested text as the paired owner's reply in the same thread, and the collected record carries `"source": "button"` so a click is auditable as one.
+The normal turn and reaction rules apply, with reactions placed on the Slack message that carried the button.
+The first click a session collects spends the whole offer: its buttons are replaced by `✅ merge 66 — sent by you`, and a later click on it is ignored with a private note.
+A click made while an earlier one is still being handled is held off with its own note, and stays available if that earlier click is not accepted.
+A click no session collects, because none is running or because the listener restarted before the turn was read, leaves the buttons clickable, so the same suggestion can be sent again once a session is ready.
+An offer expires with that same 30-day cleanup, or when the bridge switches enable generations; a click on an expired or unknown offer gets a private explanation in the DM, while a click from any other identity or channel is dropped without one.
+A click the listener never admitted - one that reached it while the Mac was asleep or the listener was offline - gets that same private explanation instead of a refused turn, so it carries no warning reaction and no missed-messages line, and its buttons stay clickable.
+Use `--confirm-reply` instead for wording that moves money, including a review approval that releases a payment, which asks the owner to confirm before it is sent; merges and ordinary review approvals stay one click.
 Pair and enable both install the pinned dependency from `bin/fm-slack-requirements.txt` into the private `state/slack/venv`, change no Python package outside that venv, and refuse if the list is missing.
 A custom pip install target makes the dependency install fail without writing to that target.
 Enable prepares the venv before publishing the new generation and marker or arming the listener.
@@ -3374,6 +3385,7 @@ A record that is unreadable, omits either integer, or spells either one as a fra
 Status adds a `retention:` line whenever a cleanup could not run: one for the listener's last hourly cleanup when `retention_swept` is false, and one for the last `enable` or `disable` cleanup, which the switch records for status alone in `state/slack/sweep.json`.
 A cleanup that fails never blocks the switch or the listener; the records and images it would have removed wait for the next cleanup.
 Once `bin/fm-slack-post.py` is installed, status also runs its `status` entry, which stays quiet while posting and the Bearings canvas are clear and otherwise reports the recorded posting failure, the current canvas failure, or both.
+The posting line skips the bookkeeping sends behind suggested replies - replacing a spent offer's buttons, and the private note about a click the bridge cannot run - because neither carries owner text, so neither a failure nor a success there changes what it reports; the click's own reply and reactions report as usual.
 That entry exits 0 whenever it ran, whether it printed a failure or stayed quiet, so any nonzero exit means the helper itself is broken.
 That entry is an addition and never invalidates the lines above it: if it cannot be reached, does not return, or exits nonzero, status reports `posting: status unavailable` and still succeeds.
 

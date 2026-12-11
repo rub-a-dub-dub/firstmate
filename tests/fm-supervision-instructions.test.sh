@@ -112,7 +112,7 @@ test_unknown_fallback() {
 }
 
 test_conditional_stanzas() {
-  local home config out
+  local home config out enabled_slack
   home="$TMP_ROOT/conditional-home"
   config="$TMP_ROOT/conditional-config"
   mkdir -p "$home/state" "$home/config" "$config"
@@ -128,10 +128,20 @@ test_conditional_stanzas() {
   assert_not_contains "$(FM_HOME="$home" FM_CONFIG_OVERRIDE="$config" "$RENDER" --harness codex)" \
     "UNANSWERED SLACK DMS" "a home without the bridge marker was told to handle Slack"
   : > "$config/slack-bridge.enabled"
-  assert_contains "$(FM_HOME="$home" FM_CONFIG_OVERRIDE="$config" "$RENDER" --harness codex)" \
-    "UNANSWERED SLACK DMS" "an enabled-bridge home lost the Slack drain stanza"
+  enabled_slack=$(FM_HOME="$home" FM_CONFIG_OVERRIDE="$config" "$RENDER" --harness codex)
+  assert_contains "$enabled_slack" "UNANSWERED SLACK DMS" "an enabled-bridge home lost the Slack drain stanza"
+  # The emitted block is the session's only instruction surface, so a proposed
+  # reply becomes a button only if this stanza says to attach one.
+  assert_contains "$enabled_slack" "\`--suggest-reply \"<text>\"\`" \
+    "the Slack stanza never tells the session to put a proposed reply on a button"
+  assert_contains "$enabled_slack" "\`--confirm-reply \"<text>\"\`" \
+    "the Slack stanza never tells the session which wording needs a confirm"
+  assert_contains "$enabled_slack" "merges and ordinary review approvals stay a single click" \
+    "the Slack stanza did not keep merges and ordinary approvals single-click"
   assert_not_contains "$(FM_HOME="$home" FM_CONFIG_OVERRIDE="$config" "$RENDER" --harness codex --read-only 1)" \
     "UNANSWERED SLACK DMS" "read-only session was told to handle Slack"
+  assert_not_contains "$(FM_HOME="$home" FM_CONFIG_OVERRIDE="$config" "$RENDER" --harness codex --read-only 1)" \
+    "suggest-reply" "read-only session was told to post suggestion buttons"
   rm -f "$config/slack-bridge.enabled"
   pass "renderer includes read-only, afk, and effective x-mode current-state stanzas"
 }

@@ -275,6 +275,38 @@ class PostingTest(unittest.TestCase):
         for number in (4, 5):
             self.assertIn(f"Slack DM {number} (read,", out)
 
+    def test_an_answered_suggestion_click_leaves_the_listing(self):
+        self.enable()
+        self.drain_home()
+        # A click's record carries the bot message that held the button, which
+        # is the target fm-slack-post.py replies to and reacts on, so the
+        # listing has to recognise an answer recorded against it.
+        for number, text in ((21, "merge 66"), (22, "ship it")):
+            self.message(number, source="button", button=["a" * 32, 0], text=text,
+                         reaction_ts=f"1000.{number + 900:06d}", thread_ts=f"999.{number:06d}")
+        out = self.shell("fm-wake-drain.sh").stdout
+        for number in (21, 22):
+            self.assertIn(f"Slack DM {number} (read,", out)
+        self.command("post", "reply", "21", body="Merged.")
+        self.command("react", "22", "check")
+        out = self.shell("fm-wake-drain.sh").stdout
+        for number in (21, 22):
+            self.assertNotIn(f"Slack DM {number} ", out)
+
+    def test_a_refused_click_explanation_leaves_a_live_click_listed(self):
+        self.enable()
+        self.drain_home()
+        # Every click on one offer is replied to on the same bot message, so an
+        # explanation posted for a refused click answers no other click.
+        for number, state in ((31, "refused"), (32, "read")):
+            self.message(number, source="button", button=["a" * 32, 0], text="merge 66",
+                         reaction_ts="1000.000900", thread_ts="999.000031", state=state,
+                         refuse_reason="no-session" if state == "refused" else None)
+        self.command("post", "reply", "31", body="No Firstmate session is running.")
+        self.assertIn("Slack DM 32 (read,", self.shell("fm-wake-drain.sh").stdout)
+        self.command("post", "reply", "32", body="Merged.")
+        self.assertNotIn("Slack DM 32 ", self.shell("fm-wake-drain.sh").stdout)
+
     def test_a_reply_waiting_on_retry_is_marked_in_the_listing(self):
         self.enable()
         self.drain_home()
@@ -521,6 +553,40 @@ class PostingTest(unittest.TestCase):
         self.command("bearings", success=False)
         self.command("post", "update", "decision:d", body="text", success=False)
         self.assertFalse(self.spool.exists())
+        self.assertEqual(self.calls, [])
+
+    def test_suggestions_attach_to_final_part_with_a_text_fallback(self):
+        self.enable()
+        self.message(thread_ts="999.000001")
+        self.command("post", "reply", "1", "--suggest-reply", "merge 66",
+                     "--suggest-reply", "approve r2", "--confirm-reply", "pay invoice 7",
+                     body="x" * 3500 + "\nReply in this thread.")
+        first, last = self.posts()
+        self.assertNotIn("blocks", first)
+        section, actions = last["blocks"]
+        self.assertEqual(section["text"]["text"], last["text"])
+        self.assertEqual(first["text"] + last["text"], "x" * 3500 + "\nReply in this thread.")
+        self.assertEqual(last["thread_ts"], "999.000001")
+        buttons = actions["elements"]
+        self.assertEqual([item["text"]["text"] for item in buttons],
+                         ["merge 66", "approve r2", "pay invoice 7"])
+        # A merge and a review approval stay one click; only the caller's own
+        # --confirm-reply wording asks the owner to confirm.
+        for button in buttons[:2]:
+            self.assertNotIn("confirm", button)
+        self.assertEqual(buttons[2]["confirm"]["title"]["text"], "Are you sure?")
+        self.assertEqual(buttons[2]["confirm"]["text"], buttons[2]["text"])
+        self.assertEqual(self.reactions()[0]["name"], "white_check_mark")
+
+    def test_unusable_suggestions_are_refused_before_posting(self):
+        self.enable()
+        for text in ("", " \n ", "a" * 76, "merge\n66"):
+            rejected = self.command("post", "update", "decision:test", "--suggest-reply", text,
+                                    body="update", success=False)
+            self.assertIn("must be one printable line", rejected.stderr)
+        repeated = self.command("post", "update", "decision:test", "--suggest-reply", "merge 66",
+                                "--confirm-reply", "merge 66", body="update", success=False)
+        self.assertIn("must be distinct", repeated.stderr)
         self.assertEqual(self.calls, [])
 
     def test_reply_uses_parent_and_only_answer_reacts_to_original(self):
@@ -791,6 +857,47 @@ class PostingTest(unittest.TestCase):
                          ("failed", "task:ship", "invalid_auth"))
         self.assertNotIn("Started", self.outbox.read_text())
         self.command("post", "update", "task:ship", body="Retry")
+        self.assertEqual(self.command("status").stdout, "")
+
+    def test_a_private_click_note_does_not_mask_a_failing_reply(self):
+        self.enable()
+        self.message()
+        self.behaviors[1] = (200, {"ok": False, "error": "invalid_auth"})
+        self.command("post", "reply", "1", body="Answer", success=False)
+        self.assertEqual(self.command("status").stdout, "posting failing: invalid_auth\n")
+        # The listener leaves a click explanation for the outbox to send; it is
+        # not a reply outcome, so it reports nothing about a failing reply.
+        (self.spool / f"note-{1:024d}.json").write_text(json.dumps({
+            "generation": 1, "channel": "DTEST", "target": "note", "user": "UTEST",
+            "pairing": dict(line.split("=") for line in PAIRING.splitlines()),
+            "note_text": "That suggestion was already used.",
+        }))
+        self.behaviors[len(self.calls) + 1] = (200, {"ok": True, "message_ts": "3000.000001"})
+        self.command("drain")
+        self.assertEqual([path for path, _, _ in self.calls[1:]], ["/api/chat.postEphemeral"])
+        self.assertEqual(json.loads(self.outbox.read_text().splitlines()[-1])["kind"], "note")
+        self.assertEqual(self.command("status").stdout, "posting failing: invalid_auth\n")
+
+    def test_a_given_up_click_note_is_not_reported_as_a_failing_reply(self):
+        self.enable()
+        # Giving up on a click explanation says nothing about whether the
+        # replies this status reports on are posting.
+        self.spool.mkdir(parents=True)
+        (self.spool / f"note-{1:024d}.json").write_text(json.dumps({
+            "generation": 1, "channel": "DTEST", "target": "note", "user": "UTEST",
+            "pairing": dict(line.split("=") for line in PAIRING.splitlines()),
+            "note_text": "That suggestion was already used.",
+        }))
+        self.behaviors.update({n: (200, {"ok": False, "error": "message_not_found"})
+                               for n in range(1, 11)})
+        self.command("drain", success=False)
+        for attempt in range(1, 10):
+            self.assertEqual(self.elapse_backoff()["attempts"], attempt)
+            self.command("drain", success=False)
+        self.assertEqual(list(self.spool.iterdir()), [])
+        given_up = json.loads(self.outbox.read_text().splitlines()[-1])
+        self.assertEqual((given_up["kind"], given_up["target"], given_up["error"]),
+                         ("failed", "note", "message_not_found"))
         self.assertEqual(self.command("status").stdout, "")
 
     def test_transient_failures_are_given_up_after_the_retry_budget(self):
