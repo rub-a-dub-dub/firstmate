@@ -271,6 +271,8 @@
 # The hold or answer is already durable in the backlog, so a channel that
 # cannot be written is reported as `actionable:` on stderr rather than undoing
 # the record; bin/fm-inactive-reconcile.sh's diagnostics name a broken binding.
+# A due date is the deferred ask's only chance, with nobody at the terminal to
+# read that line, so `slack-due` also queues one `check` wake for the decision.
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -1018,11 +1020,16 @@ task_identity() {
 # write is reported by the caller, which owns what an unrecorded line costs.
 write_hold_body_line() {  # <task-id> <shown-body> <label> <value>
   local id=$1 body=$2 label=$3 value=$4 stamp rest new_body tmp
-  body=$(decode_shown_value "$body") \
-    || fail "could not decode the existing body for $id"
+  if ! body=$(decode_shown_value "$body"); then
+    printf 'fm-captain-hold: could not decode the existing body for %s\n' "$id" >&2
+    return 1
+  fi
   stamp=$(printf '%s\n' "$body" | sed -n 1p)
-  [ -n "$(body_hold_set_timestamp "$body")" ] \
-    || fail "task $id lost its hold-set stamp before \`$label\` was recorded"
+  if [ -z "$(body_hold_set_timestamp "$body")" ]; then
+    printf 'fm-captain-hold: task %s lost its hold-set stamp before `%s` was recorded\n' \
+      "$id" "$label" >&2
+    return 1
+  fi
   rest=$(printf '%s\n' "$body" | sed 1d \
     | awk -v prefix="$label: " 'index($0, prefix) != 1' \
     | awk 'NF || started { started = 1; print }')
@@ -1030,11 +1037,14 @@ write_hold_body_line() {  # <task-id> <shown-body> <label> <value>
   if [ -n "$rest" ]; then
     new_body=$(printf '%s\n\n%s' "$new_body" "$rest")
   fi
-  tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-captain-hold-line.XXXXXX") \
-    || fail "cannot stage \`$label\` for $id"
+  if ! tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-captain-hold-line.XXXXXX"); then
+    printf 'fm-captain-hold: cannot stage `%s` for %s\n' "$label" "$id" >&2
+    return 1
+  fi
   if ! printf '%s\n' "$new_body" > "$tmp"; then
     rm -f -- "$tmp"
-    fail "cannot stage \`$label\` for $id"
+    printf 'fm-captain-hold: cannot stage `%s` for %s\n' "$label" "$id" >&2
+    return 1
   fi
   if ! tasks_axi update "$id" --body-file "$tmp" >/dev/null; then
     rm -f -- "$tmp"
@@ -1305,7 +1315,7 @@ command_hold() {
 # captain has answered, so the resolution owns that key.
 command_slack_due() {  # <task-id> <expected-until>
   [ "$#" -eq 2 ] || { usage >&2; return 2; }
-  local id=$1 until=$2 show body occurrence
+  local id=$1 until=$2 show body occurrence reason
   validate_slug task-id "$id"
   CAPTAIN_CONTROL_LOCK="$STATE/.control-$id.lock"
   fm_lock_try_acquire "$CAPTAIN_CONTROL_LOCK" || return 1
@@ -1320,9 +1330,16 @@ command_slack_due() {  # <task-id> <expected-until>
   [ -n "$occurrence" ] || return 0
   [ "$(resolution_record_count "$body")" -lt "$occurrence" ] || return 0
   show=$(printf '%s\n' "$show" | fm_hold_reason_decode_stream) || return 1
-  publish_slack_hold "$id" "$occurrence" needs-decision \
-    "$(show_field_value "$show" hold_reason)" "$(show_field_value "$show" title)" \
-    || printf 'actionable: could not queue the Slack ask for captain hold %s\n' "$id" >&2
+  reason=$(show_field_value "$show" hold_reason)
+  if publish_slack_hold "$id" "$occurrence" needs-decision \
+    "$reason" "$(show_field_value "$show" title)"; then
+    return 0
+  fi
+  printf 'actionable: could not queue the Slack ask for captain hold %s\n' "$id" >&2
+  fm_wake_append check "captain-hold-ask:$id:$until" \
+    "check: captain hold $id came due on $until and its owner ask could not be sent; take the decision to the captain: $reason" \
+    || printf 'actionable: captain hold %s has no owner ask and no reminder for %s\n' "$id" "$until" >&2
+  return 0
 }
 
 # Record a resolution block beneath any leading active hold-set stamp,

@@ -58,6 +58,7 @@ It works in this order:
    In a primary home with the Slack bridge enabled, it queues an owner ask on `hold:<task-id>/<occurrence>` immediately for undated or already-due holds.
    For a future `--until` date, it records the occurrence it reserved on a `Captain hold ask:` body line, and the watcher queues that exact ask on its next due check from 00:00 UTC on that date, if the hold is still open and no resolution for that occurrence has been recorded.
    Only a home that can queue an owner ask reserves an occurrence, and a reservation the backlog refuses is reported as `actionable:` without undoing the hold or its parent-channel line.
+   A due date is the deferred ask's one chance: a publication the Slack bridge refuses then is reported once and queues a single terminal `check` reminder for that decision rather than being retried on later ticks.
    Moving the date later leaves an already-open ask in place, and recording the resolution closes the occurrence without sending a new message.
    That ask carries the task title, the hold reason, and the task's recorded pull request link when it has one.
 6. When `--origin` is supplied, it records the origin on the task, replacing any previous association only after the backend hold succeeds.
@@ -602,7 +603,7 @@ Neither tests the accepted merge-to-cleanup re-hold window or asynchronous queue
 - Hold-set stamping precedes visible hold state, preserves an active lifecycle's timestamp, and resets after release.
 - Interrupted answer closure retains the stamp until close and restores resolution-first ordering on retry.
 - Deferral through `--until` leaves `captain_actionable` false until due.
-- The Slack cases in `tests/fm-captain-hold-lifecycle.test.sh` cover immediate publication, publication when a deferral is due, resolution before and after queuing, an interrupted close that records its resolution before the due date, a channel that cannot be written when the deferral falls due, and one due pair feeding both the terminal reminder and the Slack ask exactly once in a home that enables both.
+- The Slack cases in `tests/fm-captain-hold-lifecycle.test.sh` cover immediate publication, publication when a deferral is due, resolution before and after queuing, an interrupted close that records its resolution before the due date, a channel that cannot be written when the deferral falls due, which reports once and queues one terminal `check` reminder naming the decision instead of retrying, and one due pair feeding both the terminal reminder and the Slack ask exactly once in a home that enables both.
 
 ### Legacy paths
 

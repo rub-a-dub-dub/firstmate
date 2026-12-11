@@ -3216,7 +3216,11 @@ test_unwritable_channel_at_due_time_reports_once() {
   esac
   set -- "$home/state/slack/asks/"*.json
   [ ! -e "$1" ] || fail "an unwritable channel still recorded a Slack ask"
-  pass "a due hold whose channel cannot be written is reported once instead of retried"
+  [ "$(grep -c "captain-hold-ask:sample-slack:2099-02-01" "$home/state/.wake-queue")" -eq 1 ] \
+    || fail "a forfeited owner ask queued no terminal reminder"
+  grep -q "Choose north or south" "$home/state/.wake-queue" \
+    || fail "the terminal reminder did not name the pending decision"
+  pass "a due hold whose channel cannot be written is reported once and reaches the terminal instead"
 }
 
 test_interrupted_close_leaves_no_due_slack_ask() {

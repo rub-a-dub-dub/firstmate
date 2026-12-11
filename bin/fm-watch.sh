@@ -3357,7 +3357,7 @@ captain_hold_due_publish() {  # <ledger> <due-rows> [slack]
       *)
         if [ "$mode" = slack ]; then
           if ! fm_run_timed "$CAPTAIN_HOLD_DUE_READ_TIMEOUT_SECS" env FM_HOME="$FM_HOME" \
-            "$SCRIPT_DIR/fm-captain-hold.sh" slack-due "$id" "$until"; then
+            "$SCRIPT_DIR/fm-captain-hold.sh" slack-due "$id" "$until" </dev/null; then
             printf 'watcher: could not queue the Slack ask for captain hold %s\n' "$id" >&2
             continue
           fi
