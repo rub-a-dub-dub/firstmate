@@ -3423,6 +3423,7 @@ After recording the decision or confirming the requested action through the norm
 Use a new occurrence when a genuinely new request opens, and remove any superseded request by closing its former occurrence.
 On `check: slack-message <n>`, collect it with `bin/fm-slack.sh read <n>` and treat its text as ordinary owner input.
 In an ask thread the collected `bound_kind` is `ask` and `bound_id` names the occurrence, so a short reply can be interpreted in context using the same approval rules as at the terminal.
+The ask wins its own thread: once `post update task:<id>` or `decision:<id> --from <n>` has also bound its key to that thread, a later reply there still arrives as `ask` with the occurrence rather than under the task or decision key.
 Respond in that thread with `bin/fm-slack.sh post reply <n>`.
 Ask records expire locally 30 days after the occurrence is opened.
 A delivered ask stays deduplicated for that window only while its enable generation is current: because a reply binds to the ask thread only for the enable that posted it, re-enabling the bridge lets the next `ask open` for that occurrence post it again, so the owner may see one repeat DM after a re-enable rather than a thread whose replies no longer carry the ask's context.

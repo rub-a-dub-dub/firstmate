@@ -625,6 +625,7 @@ class Inbox:
             atomic_write(self.sequence, str(number + 1) + "\n")
             matches = [key.split(":", 1) for key, thread in self.bindings().items()
                        if key.startswith(("task:", "decision:", "ask:")) and thread == message["thread_ts"]]
+            matches = [match for match in matches if match[0] == "ask"] or matches
             kind, bound_id = matches[0] if len(matches) == 1 else (None, None)
             record = {
                 **message,
