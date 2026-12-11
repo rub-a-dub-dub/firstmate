@@ -1026,7 +1026,7 @@ write_hold_body_line() {  # <task-id> <shown-body> <label> <value>
   fi
   stamp=$(printf '%s\n' "$body" | sed -n 1p)
   if [ -z "$(body_hold_set_timestamp "$body")" ]; then
-    printf 'fm-captain-hold: task %s lost its hold-set stamp before `%s` was recorded\n' \
+    printf 'fm-captain-hold: task %s lost its hold-set stamp before %s was recorded\n' \
       "$id" "$label" >&2
     return 1
   fi
@@ -1038,12 +1038,12 @@ write_hold_body_line() {  # <task-id> <shown-body> <label> <value>
     new_body=$(printf '%s\n\n%s' "$new_body" "$rest")
   fi
   if ! tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-captain-hold-line.XXXXXX"); then
-    printf 'fm-captain-hold: cannot stage `%s` for %s\n' "$label" "$id" >&2
+    printf 'fm-captain-hold: cannot stage %s for %s\n' "$label" "$id" >&2
     return 1
   fi
   if ! printf '%s\n' "$new_body" > "$tmp"; then
     rm -f -- "$tmp"
-    printf 'fm-captain-hold: cannot stage `%s` for %s\n' "$label" "$id" >&2
+    printf 'fm-captain-hold: cannot stage %s for %s\n' "$label" "$id" >&2
     return 1
   fi
   if ! tasks_axi update "$id" --body-file "$tmp" >/dev/null; then
