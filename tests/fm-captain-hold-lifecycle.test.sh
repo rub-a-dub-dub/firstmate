@@ -3219,12 +3219,44 @@ test_unwritable_channel_at_due_time_reports_once() {
   pass "a due hold whose channel cannot be written is reported once instead of retried"
 }
 
+test_interrupted_close_leaves_no_due_slack_ask() {
+  local home ask
+  home=$(make_slack_hold_home slack-interrupted)
+  FM_CAPTAIN_HOLD_NOW=2099-01-01T00:00:00Z run_captain "$home" hold sample-slack \
+    --title "Choose a route" --repo sample --reason "Choose north or south" --until 2099-02-01 \
+    >/dev/null || fail "could not record a deferred hold"
+  cat > "$home/fakebin/tasks-axi" <<'SH'
+#!/usr/bin/env bash
+if [ "${1:-}" = done ]; then
+  printf 'error: the backlog refused the close\n' >&2
+  exit 70
+fi
+exec "${REAL_TASKS_AXI:?}" "$@"
+SH
+  chmod +x "$home/fakebin/tasks-axi"
+  printf 'Use north.\n' > "$home/answer.txt"
+  ! run_captain "$home" answer sample-slack --decision-file "$home/answer.txt" >/dev/null 2>&1 \
+    || fail "the fixture did not interrupt the close"
+  rm -f -- "$home/fakebin/tasks-axi"
+  run_slack_due_tick "$home" 2099-02-01T00:00:00Z || fail "watcher failed on the due date"
+  set -- "$home/state/slack/asks/"*.json
+  [ ! -e "$1" ] || fail "the due tick asked a question the captain had already answered"
+  run_captain "$home" answer sample-slack --decision-file "$home/answer.txt" >/dev/null \
+    || fail "could not finish the interrupted answer"
+  for ask in "$home/state/slack/asks/"*.json; do
+    [ ! -e "$ask" ] || jq -e '.state == "closed" and (.parts | not)' "$ask" >/dev/null \
+      || fail "finishing the interrupted answer left a deliverable Slack ask"
+  done
+  pass "a resolution recorded before the due date keeps the due tick from opening an orphan ask"
+}
+
 fm_test_run \
   test_captain_hold_opens_and_closes_one_slack_ask \
   test_captain_hold_defers_slack_ask_until_due \
   test_already_due_hold_queues_slack_ask_immediately \
   test_resolving_deferred_hold_does_not_queue_slack_ask \
   test_unwritable_channel_at_due_time_reports_once \
+  test_interrupted_close_leaves_no_due_slack_ask \
   test_answer_words_are_opt_in \
   test_hold_reason_round_trips_awkward_characters \
   test_uninventoried_report_decision_refuses_completion \

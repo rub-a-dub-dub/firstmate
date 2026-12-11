@@ -56,7 +56,7 @@ It works in this order:
 4. It verifies the captain-hold annotations and timestamp.
 5. It publishes the verified hold to the parent channel in a secondmate home.
    In a primary home with the Slack bridge enabled, it queues an owner ask on `hold:<task-id>/<occurrence>` immediately for undated or already-due holds.
-   For a future `--until` date, the watcher queues the ask on its next due check from 00:00 UTC on that date, if the hold is still open.
+   For a future `--until` date, it records the occurrence it reserved on a `Captain hold ask:` body line, and the watcher queues that exact ask on its next due check from 00:00 UTC on that date, if the hold is still open and no resolution for that occurrence has been recorded.
    Moving the date later leaves an already-open ask in place, and recording the resolution closes the occurrence without sending a new message.
    That ask carries the task title, the hold reason, and the task's recorded pull request link when it has one.
 6. When `--origin` is supplied, it records the origin on the task, replacing any previous association only after the backend hold succeeds.
@@ -601,7 +601,7 @@ Neither tests the accepted merge-to-cleanup re-hold window or asynchronous queue
 - Hold-set stamping precedes visible hold state, preserves an active lifecycle's timestamp, and resets after release.
 - Interrupted answer closure retains the stamp until close and restores resolution-first ordering on retry.
 - Deferral through `--until` leaves `captain_actionable` false until due.
-- The Slack cases in `tests/fm-captain-hold-lifecycle.test.sh` cover immediate publication, publication when a deferral is due, resolution before and after queuing, and a channel that cannot be written when the deferral falls due.
+- The Slack cases in `tests/fm-captain-hold-lifecycle.test.sh` cover immediate publication, publication when a deferral is due, resolution before and after queuing, an interrupted close that records its resolution before the due date, and a channel that cannot be written when the deferral falls due.
 
 ### Legacy paths
 

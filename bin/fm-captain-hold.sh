@@ -53,9 +53,12 @@
 # hold preserves the existing timestamp, while re-holding released work starts
 # a new lifecycle. A task already closed is refused rather than reopened.
 # `--origin` also records the origin on a `Captain hold origin:` body line, which
-# `complete` and `verify` check. The reason may hold parentheses and line breaks:
-# tasks-axi refuses them, so `hold` escapes them where it writes the reason and
-# readers decode them (bin/fm-hold-reason-lib.sh owns the encoding).
+# `complete` and `verify` check. A hold deferred to a future `--until` records
+# the Slack occurrence it will publish on a `Captain hold ask:` body line, so
+# the due tick opens the same occurrence the resolution closes. The reason may
+# hold parentheses and line breaks: tasks-axi refuses them, so `hold` escapes
+# them where it writes the reason and readers decode them
+# (bin/fm-hold-reason-lib.sh owns the encoding).
 # `--until` records the captain's own deferral date through `tasks-axi hold
 # --until`, so a "revisit later" answer is stored as a date instead of a live
 # card.
@@ -319,6 +322,10 @@ publish_slack_hold() {  # <task-id> <occurrence> <verb> <note> [title]
   } | FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-slack.sh" ask open "$key"
 }
 
+hold_ask_deferred() {  # <until-date> <today>
+  [ -n "$1" ] && [[ "$1" > "$2" ]]
+}
+
 publish_parent_hold() {  # <task-id> <occurrence> <verb> <note> [until-date] [title] [today]
   local id=$1 occurrence=$2 verb=$3 note=$4 until=${5:-} title=${6:-} today=${7:-} head rc=0
   PARENT_HOLD_PUBLISHED=0
@@ -331,7 +338,7 @@ publish_parent_hold() {  # <task-id> <occurrence> <verb> <note> [until-date] [ti
     0|1) PARENT_HOLD_PUBLISHED=1 ;;
     *) printf 'actionable: task %s is held for the captain in this home but that did not reach the parent channel (rc=%s)\n' "$id" "$rc" >&2 ;;
   esac
-  if [ "$verb" = needs-decision ] && [[ "$until" > "$today" ]]; then
+  if [ "$verb" = needs-decision ] && hold_ask_deferred "$until" "$today"; then
     return 0
   fi
   publish_slack_hold "$id" "$occurrence" "$verb" "$note" "$title" \
@@ -983,6 +990,11 @@ body_hold_origin() {  # <decoded-task-body>
   printf '%s\n' "$1" | sed -n 's/^Captain hold origin: \(.*\)$/\1/p' | head -1
 }
 
+# The Slack occurrence a deferred hold reserved for its due-date ask.
+body_hold_ask_occurrence() {  # <decoded-task-body>
+  printf '%s\n' "$1" | sed -n 's/^Captain hold ask: \([1-9][0-9]*\)$/\1/p' | head -1
+}
+
 # An archived Done row carries its body as one line with `\n` escapes, so the
 # recorded origin is read back through the one body_hold_origin definition.
 archived_row_hold_origin() {  # <archived-row-body>
@@ -1023,6 +1035,34 @@ write_hold_origin() {  # <task-id> <shown-body> <origin>
     rm -f -- "$tmp"
     printf 'fm-captain-hold: could not record the hold origin on %s\n' "$id" >&2
     return 1
+  fi
+  rm -f -- "$tmp"
+}
+
+# A deferred hold publishes nothing now, so the occurrence its due-date ask
+# will open is recorded beneath the stamp rather than recomputed on that date.
+write_hold_ask_occurrence() {  # <task-id> <shown-body> <occurrence>
+  local id=$1 body=$2 occurrence=$3 stamp rest new_body tmp
+  body=$(decode_shown_value "$body") \
+    || fail "could not decode the existing body for $id"
+  stamp=$(printf '%s\n' "$body" | sed -n 1p)
+  [ -n "$(body_hold_set_timestamp "$body")" ] \
+    || fail "task $id lost its hold-set stamp before its deferred ask was recorded"
+  rest=$(printf '%s\n' "$body" | sed 1d | awk '!/^Captain hold ask: /' \
+    | awk 'NF || started { started = 1; print }')
+  new_body=$(printf '%s\nCaptain hold ask: %s' "$stamp" "$occurrence")
+  if [ -n "$rest" ]; then
+    new_body=$(printf '%s\n\n%s' "$new_body" "$rest")
+  fi
+  tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-captain-hold-ask.XXXXXX") \
+    || fail "cannot stage the deferred ask occurrence"
+  if ! printf '%s\n' "$new_body" > "$tmp"; then
+    rm -f -- "$tmp"
+    fail "cannot stage the deferred ask occurrence for $id"
+  fi
+  if ! tasks_axi update "$id" --body-file "$tmp" >/dev/null; then
+    rm -f -- "$tmp"
+    fail "could not record the deferred ask occurrence on $id"
   fi
   rm -f -- "$tmp"
 }
@@ -1258,6 +1298,10 @@ command_hold() {
   [ -n "$(body_hold_set_timestamp "$(show_field_value "$show" body)")" ] \
     || fail "task $id lost its hold-set stamp while being held"
   occurrence=$(( $(resolution_record_count "$(show_field "$show" body)") + 1 ))
+  if hold_ask_deferred "$until" "${hold_set%%T*}"; then
+    write_hold_ask_occurrence "$id" "$(show_field "$show" body)" "$occurrence"
+    task_show_or_fail "$id" "task $id disappeared while recording its deferred ask"
+  fi
   publish_parent_hold "$id" "$occurrence" needs-decision "$reason" "$until" \
     "$(show_field_value "$show" title)" "${hold_set%%T*}"
   if [ -n "$origin" ]; then
@@ -1267,10 +1311,12 @@ command_hold() {
 }
 
 # The scan owns the due-date decision. Recheck the hold itself under the same
-# lock as hold and answer before queuing an ask for that occurrence.
+# lock as hold and answer, and open the occurrence the hold reserved: only a
+# hold that deferred reserved one, and a resolution record for it means the
+# captain has answered, so the resolution owns that key.
 command_slack_due() {  # <task-id> <expected-until>
   [ "$#" -eq 2 ] || { usage >&2; return 2; }
-  local id=$1 until=$2 show body hold_set occurrence
+  local id=$1 until=$2 show body occurrence
   validate_slug task-id "$id"
   CAPTAIN_CONTROL_LOCK="$STATE/.control-$id.lock"
   fm_lock_try_acquire "$CAPTAIN_CONTROL_LOCK" || return 1
@@ -1281,10 +1327,9 @@ command_slack_due() {  # <task-id> <expected-until>
   [ "$(show_field_value "$show" hold_kind)" = captain ] || return 0
   [ "$(show_field_value "$show" hold_until)" = "$until" ] || return 0
   body=$(show_field "$show" body)
-  hold_set=$(body_hold_set_timestamp "$(decode_shown_value "$body")")
-  # Holds already due when first recorded used the immediate publication path.
-  [ -n "$hold_set" ] && [[ "${hold_set%%T*}" < "$until" ]] || return 0
-  occurrence=$(( $(resolution_record_count "$body") + 1 ))
+  occurrence=$(body_hold_ask_occurrence "$(decode_shown_value "$body")")
+  [ -n "$occurrence" ] || return 0
+  [ "$(resolution_record_count "$body")" -lt "$occurrence" ] || return 0
   show=$(printf '%s\n' "$show" | fm_hold_reason_decode_stream) || return 1
   publish_slack_hold "$id" "$occurrence" needs-decision \
     "$(show_field_value "$show" hold_reason)" "$(show_field_value "$show" title)" \
