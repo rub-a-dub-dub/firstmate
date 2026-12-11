@@ -3623,7 +3623,7 @@ Firstmate mirrors an actionable owner request into one direct-message thread, in
 For review or merge approval, an escalated keyed decision, a login, or a blocker requiring the owner, queue the same owner-facing request with `bin/fm-slack.sh ask open <kind>:<occurrence>` and the text on stdin, including the full PR URL when applicable.
 Use the task and PR identity for review, or the task and existing decision key for a decision, so repeated wakes for the same open request reuse its occurrence.
 Queue only asks that still need the owner's action after checking the current state and merge authority, and for credentials ask the owner to sign in or provision access through the usual secure surface.
-Captain holds are queued by their existing hold wrapper and close when that wrapper records the resolution.
+See [the captain hold lifecycle](captain-hold-lifecycle.md#creating-a-hold-hold) for when a hold queues its Slack ask and how it closes.
 Routine progress and raw worker reports stay out of this feed.
 After recording the decision or confirming the requested action through the normal lifecycle, close the occurrence with `bin/fm-slack.sh ask close <kind>:<occurrence>` regardless of whether the owner answered in Slack or at the terminal.
 Use a new occurrence when a genuinely new request opens, and remove any superseded request by closing its former occurrence.

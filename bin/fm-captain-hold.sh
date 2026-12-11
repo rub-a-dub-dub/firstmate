@@ -22,6 +22,7 @@
 # Usage:
 #   fm-captain-hold.sh hold <task-id> --reason <reason> \
 #     [--title <title>] [--repo <repo>] [--origin <origin-id>] [--until YYYY-MM-DD]
+#   fm-captain-hold.sh slack-due <task-id> <expected-until>   (watcher only)
 #   fm-captain-hold.sh answer <task-id> --decision-file <path> [--release]
 #   fm-captain-hold.sh pr-policy <task-id> <PR-url> <merged|closed|terminal> <close|release>
 #   fm-captain-hold.sh settle-pr <task-id> <PR-url>
@@ -261,7 +262,8 @@
 # structured `[until=YYYY-MM-DD]` field to that line, which the parent watcher's
 # open-decision reminders read to keep the relayed key quiet until that date
 # (bin/fm-watch.sh open_decision_reminder_tick). A paired main home queues the
-# same occurrence for Slack when the hold is recorded, whatever its date.
+# same occurrence for Slack immediately unless deferred to a future date, in
+# which case the watcher's due tick queues it if the hold is still open.
 # Closing the hold also closes its Slack occurrence.
 # The hold or answer is already durable in the backlog, so a channel that
 # cannot be written is reported as `actionable:` on stderr rather than undoing
@@ -317,7 +319,7 @@ publish_slack_hold() {  # <task-id> <occurrence> <verb> <note> [title]
   } | FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-slack.sh" ask open "$key"
 }
 
-publish_parent_hold() {  # <task-id> <occurrence> <verb> <note> [until-date] [title]
+publish_parent_hold() {  # <task-id> <occurrence> <verb> <note> [until-date] [title] [today]
   local id=$1 occurrence=$2 verb=$3 note=$4 until=${5:-} head rc=0
   PARENT_HOLD_PUBLISHED=0
   head="$verb [key=captain-hold-$id-$occurrence]"
@@ -329,6 +331,9 @@ publish_parent_hold() {  # <task-id> <occurrence> <verb> <note> [until-date] [ti
     0|1) PARENT_HOLD_PUBLISHED=1 ;;
     *) printf 'actionable: task %s is held for the captain in this home but that did not reach the parent channel (rc=%s)\n' "$id" "$rc" >&2 ;;
   esac
+  if [ "$verb" = needs-decision ] && [[ "$until" > "${7:-}" ]]; then
+    return 0
+  fi
   publish_slack_hold "$id" "$occurrence" "$verb" "$note" "${6:-}" \
     || printf 'actionable: could not update the Slack ask for captain hold %s\n' "$id" >&2
 }
@@ -1253,11 +1258,39 @@ command_hold() {
   [ -n "$(body_hold_set_timestamp "$(show_field_value "$show" body)")" ] \
     || fail "task $id lost its hold-set stamp while being held"
   occurrence=$(( $(resolution_record_count "$(show_field "$show" body)") + 1 ))
-  publish_parent_hold "$id" "$occurrence" needs-decision "$reason" "$until" "$(show_field_value "$show" title)"
+  publish_parent_hold "$id" "$occurrence" needs-decision "$reason" "$until" \
+    "$(show_field_value "$show" title)" "${hold_set%%T*}"
   if [ -n "$origin" ]; then
     write_hold_origin "$id" "$(show_field "$show" body)" "$origin" || exit $?
   fi
   printf '%s\n' "$id"
+}
+
+# The scan supplies the observed date. Recheck under the same lock as hold
+# and answer before queuing an ask for that occurrence.
+command_slack_due() {  # <task-id> <expected-until>
+  [ "$#" -eq 2 ] || { usage >&2; return 2; }
+  local id=$1 until=$2 today show body hold_set occurrence
+  validate_slug task-id "$id"
+  today=${FM_CAPTAIN_HOLD_NOW:-$(date -u +%Y-%m-%d)}
+  fm_utc_iso_to_epoch "${until}T00:00:00Z" >/dev/null || return 2
+  [[ "$until" > "${today%%T*}" ]] && return 0
+  CAPTAIN_CONTROL_LOCK="$STATE/.control-$id.lock"
+  fm_lock_try_acquire "$CAPTAIN_CONTROL_LOCK" || return 1
+  CAPTAIN_CONTROL_LOCK_HELD=1
+  task_show "$id" || return 1
+  show=$TASK_SHOW_OUTPUT
+  [ "$(show_field_value "$show" state)" != "done" ] || return 0
+  [ "$(show_field_value "$show" hold_kind)" = captain ] || return 0
+  [ "$(show_field_value "$show" hold_until)" = "$until" ] || return 0
+  body=$(show_field "$show" body)
+  hold_set=$(body_hold_set_timestamp "$(decode_shown_value "$body")")
+  # Holds already due when first recorded used the immediate publication path.
+  [ -n "$hold_set" ] && [[ "${hold_set%%T*}" < "$until" ]] || return 0
+  occurrence=$(( $(resolution_record_count "$body") + 1 ))
+  show=$(printf '%s\n' "$show" | fm_hold_reason_decode_stream) || return 1
+  publish_slack_hold "$id" "$occurrence" needs-decision \
+    "$(show_field_value "$show" hold_reason)" "$(show_field_value "$show" title)"
 }
 
 # Record a resolution block beneath any leading active hold-set stamp,
@@ -2468,6 +2501,7 @@ command_open() {  # <task-id> [--identity] [--distinguish-absent]
 
 case "${1:-}" in
   hold) shift; command_hold "$@" ;;
+  slack-due) shift; command_slack_due "$@" ;;
   answer) shift; command_answer "$@" ;;
   answers) shift; command_answers "$@" ;;
   reconcile-requests) shift; command_reconcile_requests "$@" ;;
