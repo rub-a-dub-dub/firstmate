@@ -3497,6 +3497,7 @@ A transfer gets 15 seconds between reads and two minutes in total.
 Collection proceeds immediately with a notice for skipped files and downloads that have failed or are still in progress.
 Local cleanup runs hourly while the bridge is on, including while reconnecting, and again after each completed switch: every `bin/fm-slack.sh disable`, including one whose listener retirement fails, and every `enable` that armed the listener, but not an enable refused before that; while the bridge stays off nothing runs, so anything already past 30 days waits for the next switch to be removed.
 A cleanup removes handled DM records, suggested-reply offers, and downloaded images after 30 days without an update, and keeps images still referenced by any retained record.
+It also removes [owner ask](#owner-asks-and-slack-replies) records once they pass their own expiry.
 An unread record, and a record awaiting a missed-message notice, are kept only while the enable that saved them can still collect them: once the bridge is switched off or a later enable advances the generation, they can never be read again and go after 30 days like everything else.
 A record the bridge can no longer read is removed on age alone and keeps no image.
 After a DM record expires, its number can no longer be used to reply or react.
@@ -3523,17 +3524,26 @@ Pairing leaves the bridge off.
 The file `config/slack-bridge.enabled` is the on/off switch.
 Each enable advances `state/slack/generation`, which prevents earlier saved messages from being collected after a switch cycle.
 A turn refused because the bridge was switched off or the generation moved on is not reported in Slack, since the owner turned it off deliberately.
-A turn refused because no session is running, or because the session is unreachable, gets the immediate reply and the warning reaction and no notice line.
+A turn refused because no session is running gets the immediate reply and the warning reaction.
+An owner message admitted while the listener is online is saved before acknowledgement.
+A busy session or an inconclusive readiness or wake check leaves the message queued with 👀, and the listener retries with bounded backoff until it can hand the message to the session.
+Every queued message is acknowledged with 👀 as it is queued; the session is handed them in the order the owner sent them, while `!status`, `!help`, and `!mirror` are answered by the bridge itself and are not held behind them.
+Delivery expires four hours after admission, whether the message is still queued or already handed to the session, and queueing also ends at a sleep or a listener restart, since a turn no listener watched arrive has not reached a session's queue.
+An expired message is refused rather than run late, and gets the warning reaction and a line in the next missed-messages notice asking the owner to resend it.
 A turn refused for the sleep window, or refused when the collecting session reads it, gets the warning reaction and a line in the next missed-messages notice.
-Refusal covers messages sent while the Mac was asleep or the listener was offline; a turn the owner sent while the Mac was awake that has already reached a session's queue is a live instruction and runs when that session next pauses, exactly like a terminal message typed before the lid closed.
+Refusal covers messages sent while the Mac was asleep or the listener was offline; a turn the owner sent while the Mac was awake that has already reached a session's queue is a live instruction and runs when that session next pauses inside that four-hour window, like a terminal message typed before the lid closed, and is refused with a resend notice when the session's turn runs past it.
 The bot marks an owner DM it accepts for the session with 👀, and adds ✅ to that same message after a successful reply.
-A confirmed ✅ then makes one best-effort attempt to remove the bot's own 👀 from that message, and drops a 👀 still queued for retry there, so no later retry can re-add it after the ✅.
+A confirmed ✅ makes a best-effort attempt to remove the bot's own 👀 and ⚠️ from that message and drops either reaction still waiting to retry.
+A confirmed ⚠️ removes the bot's own 👀 the same way, so a turn the bridge took but did not run stops showing as accepted.
+A substantive answer can also check a previously refused message, while an automated refusal notice leaves it unanswered.
+To repair the reactions on an already answered message, run `bin/fm-slack.sh react <n> check` with its local Slack message number.
 When one answer covers several owner messages, use `bin/fm-slack.sh post reply <n> --covers <m>[,<k>...]` with their message numbers.
 The reply stays in the thread of `<n>` and the same reaction swap applies to each listed message once all reply text has posted.
 Each listed message, `<n>` included, must belong to the active pairing and enable generation, and must already be collected with `read`, so an uncollected message is refused instead of marked answered.
 
 Every drain the main session runs, including one with an empty wake queue, prints an `UNANSWERED SLACK DMS` section listing each retained owner DM of the active enable that has no recorded answer, so none can be cleared unseen.
-Entries come newest first, one bounded line each carrying the message number, its record state, its age, and a one-line preview of the owner's text; a message with an attachment is marked `[Slack attachment]`, and the local image paths stay with collection and never reach that line.
+Entries come oldest first and are handled in that order, so a later correction never reaches the session before the turn it corrects; overflow past the section's byte cap omits the newest entries, which stay omitted on every drain until the older ones are answered and free the budget.
+Each entry is one bounded line carrying the message number, its record state, its age, and a one-line preview of the owner's text; a message with an attachment is marked `[Slack attachment]`, and the local image paths stay with collection and never reach that line.
 `bin/fm-slack.sh unanswered` prints the same section on demand without contacting Slack or collecting anything.
 The away-mode return (`bin/fm-afk-return.sh`) drains as usual but keeps that section out of what it presents and out of its durable catch-up record, so the owner's DM text stays in the inbox under the retention above; every entry it leaves out is still listed by the next drain or by `bin/fm-slack.sh unanswered`.
 An entry leaves the section only when a reply finishes posting to that message - `post reply <n>`, a reply naming it in `--covers`, or `post update task:<id>|decision:<id> --from <n>` bound to its thread - or when `bin/fm-slack.sh react <n> check` records that the message needs no reply, which clears the entry only when that check was requested after the message had already been collected with `read`; a check requested while it was still listed as `saved` never clears the entry, not even once collection follows or that same check is retried after it, so a second check after collection is what clears it; nothing else clears it, so an unrecorded outcome is listed again on the next drain.
@@ -3589,7 +3599,7 @@ A running listener reads as `running, connected` while `connected` is true and a
 A record that is unreadable, omits either integer, or spells either one as a fraction or a string reads as not running.
 Status adds a `retention:` line whenever a cleanup could not run: one for the listener's last hourly cleanup when `retention_swept` is false, and one for the last `enable` or `disable` cleanup, which the switch records for status alone in `state/slack/sweep.json`.
 A cleanup that fails never blocks the switch or the listener; the records and images it would have removed wait for the next cleanup.
-Once `bin/fm-slack-post.py` is installed, status also runs its `status` entry, which stays quiet while posting and the Bearings canvas are clear and otherwise reports the recorded posting failure, the current canvas failure, or both.
+Once `bin/fm-slack-post.py` is installed, status also runs its `status` entry, which stays quiet while posting, the [owner asks](#owner-asks-and-slack-replies), and the Bearings canvas are all clear and otherwise reports the recorded posting failure, each undelivered owner ask, the current canvas failure, or any combination of them.
 The posting line skips the bookkeeping sends behind suggested replies - replacing a spent offer's buttons, and the private note about a click the bridge cannot run - because neither carries owner text, so neither a failure nor a success there changes what it reports; the click's own reply and reactions report as usual.
 That entry exits 0 whenever it ran, whether it printed a failure or stayed quiet, so any nonzero exit means the helper itself is broken.
 That entry is an addition and never invalidates the lines above it: if it cannot be reached, does not return, or exits nonzero, status reports `posting: status unavailable` and still succeeds.
@@ -3606,6 +3616,27 @@ When Slack creates the canvas without attaching it to the direct message, Firstm
 It writes only to a canvas it created itself, because maintaining one replaces its whole body; a canvas the direct message already carries is left untouched and reported by status, and must be removed from that conversation before Firstmate can keep one there.
 If Slack names no canvas on the paired direct message, or only one Firstmate did not create, refreshes pause and status names the step, then resume on the next `bin/fm-slack.sh enable`.
 Deleting the canvas is a reset: a check with nothing new to write confirms the stored canvas still resolves and creates a new **Bearings** canvas in that same check, while a check that has new content discovers the deletion on the write, reports it once, and creates the new canvas on the following check.
+
+### Owner asks and Slack replies
+
+Firstmate mirrors an actionable owner request into one direct-message thread, independent of the optional terminal transcript mirror.
+For review or merge approval, an escalated keyed decision, a login, or a blocker requiring the owner, queue the same owner-facing request with `bin/fm-slack.sh ask open <kind>:<occurrence>` and the text on stdin, including the full PR URL when applicable.
+Use the task and PR identity for review, or the task and existing decision key for a decision, so repeated wakes for the same open request reuse its occurrence.
+Queue only asks that still need the owner's action after checking the current state and merge authority, and for credentials ask the owner to sign in or provision access through the usual secure surface.
+Captain holds are queued by their existing hold wrapper and close when that wrapper records the resolution.
+Routine progress and raw worker reports stay out of this feed.
+After recording the decision or confirming the requested action through the normal lifecycle, close the occurrence with `bin/fm-slack.sh ask close <kind>:<occurrence>` regardless of whether the owner answered in Slack or at the terminal.
+Use a new occurrence when a genuinely new request opens, and remove any superseded request by closing its former occurrence.
+On `check: slack-message <n>`, collect it with `bin/fm-slack.sh read <n>` and treat its text as ordinary owner input.
+In an ask thread the collected `bound_kind` is `ask` and `bound_id` names the occurrence, so a short reply can be interpreted in context using the same approval rules as at the terminal.
+The ask wins its own thread: once `post update task:<id>` or `decision:<id> --from <n>` has also bound its key to that thread, a later reply there still arrives as `ask` with the occurrence rather than under the task or decision key.
+Respond in that thread with `bin/fm-slack.sh post reply <n>`.
+Ask records expire locally 30 days after the occurrence is opened.
+A delivered ask stays deduplicated for that window only while its enable generation is current: because a reply binds to the ask thread only for the enable that posted it, re-enabling the bridge lets the next `ask open` for that occurrence post it again, so the owner may see one repeat DM after a re-enable rather than a thread whose replies no longer carry the ask's context.
+That repost needs a caller to open the occurrence again, which only the session's own asks do on a repeated wake: an existing captain hold is published once when the hold is recorded and is never re-opened, so after a re-enable its thread is not posted again and an owner reply in it arrives as an ordinary unbound DM, handled without the `bound_kind` and `bound_id` context above.
+A closed occurrence stays quiet across a re-enable.
+Turning the bridge off stops delivery, and pending asks from that enable are discarded on the next drain.
+If delivery is given up after its retry budget, `bin/fm-slack.sh status` names that occurrence as not delivered, and opening it again posts it afresh.
 
 ## Trusted external process-event adapters (config/extensions.d)
 

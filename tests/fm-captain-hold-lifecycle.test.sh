@@ -3096,7 +3096,40 @@ SH
   pass "marked hold reasons round-trip through public reads, fleet, startup, and return without changing other fields"
 }
 
+test_captain_hold_opens_and_closes_one_slack_ask() {
+  local home ask
+  home=$(make_home slack-ask)
+  git -C "$home" init -q || fail "could not initialize the Slack primary fixture"
+  mkdir -p "$home/bin" "$home/state/slack"
+  : > "$home/AGENTS.md"
+  : > "$home/config/slack-bridge.enabled"
+  printf '1\n' > "$home/state/slack/generation"
+  cat > "$home/config/slack-bridge.env" <<'EOF'
+SLACK_WORKSPACE_ID=TTEST
+SLACK_APP_ID=ATEST
+SLACK_OWNER_USER_ID=UTEST
+SLACK_DM_CHANNEL_ID=DTEST
+EOF
+  for _ in 1 2; do
+    run_captain "$home" hold sample-slack --title "Choose a route" --repo sample \
+      --reason "Choose north or south" >/dev/null || fail "could not hold the Slack fixture task"
+  done
+  set -- "$home/state/slack/asks/"*.json
+  [ "$#" -eq 1 ] || fail "an exact hold retry created multiple Slack asks"
+  ask=$1
+  jq -e '.ask == "hold:sample-slack/1" and .state == "pending"
+         and .parts == ["*Choose a route*\n\nChoose north or south"]' \
+    "$ask" >/dev/null || fail "captain hold did not queue its Slack ask"
+  printf 'Use north.\n' > "$home/answer.txt"
+  run_captain "$home" answer sample-slack --decision-file "$home/answer.txt" >/dev/null \
+    || fail "could not answer the Slack fixture task"
+  jq -e '.state == "closed" and (.parts | not)' "$ask" >/dev/null \
+    || fail "answer did not cancel the pending Slack ask"
+  pass "captain hold queues one Slack ask and closes it at answer time"
+}
+
 fm_test_run \
+  test_captain_hold_opens_and_closes_one_slack_ask \
   test_answer_words_are_opt_in \
   test_hold_reason_round_trips_awkward_characters \
   test_uninventoried_report_decision_refuses_completion \

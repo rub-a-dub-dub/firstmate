@@ -54,7 +54,8 @@ It works in this order:
 2. It records the task's UTC hold-set timestamp as the leading line of the task body.
 3. It invokes the underlying tasks-axi hold operation.
 4. It verifies the captain-hold annotations and timestamp.
-5. In a secondmate home, it publishes the verified hold to the parent channel.
+5. It publishes the verified hold: to the parent channel in a secondmate home, and, where the primary home has the Slack bridge enabled, as a Slack owner ask on `hold:<task-id>/<occurrence>`, which the recorded resolution closes ([owner asks and Slack replies](configuration.md#owner-asks-and-slack-replies)).
+   That ask carries the task title, the hold reason, and the task's recorded pull request link when it has one.
 6. When `--origin` is supplied, it records the origin on the task, replacing any previous association only after the backend hold succeeds.
 
 Publishing the stamp first ensures a snapshot cannot observe a newly captain-held task without the timestamp that defines its age.
@@ -71,8 +72,8 @@ Repeat and edge cases:
 - If the backend hold fails, `hold` attempts to restore the previous body.
   If restoration also fails, the new stamp can remain, but the previous origin is unchanged.
   If the subsequent origin write fails, the command returns nonzero, but the successful captain hold and its stamp remain with the previous association (or with no recorded origin for a new task).
-  Parent publication is attempted before that write in a secondmate home, so an origin-write failure cannot skip delivery; a channel failure retains the existing `actionable:` diagnostic.
-  Re-running `hold` retries origin publication without duplicating the parent decision.
+  Publication is attempted before that write, so an origin-write failure cannot skip delivery; a parent channel or Slack failure retains the existing `actionable:` diagnostic.
+  Re-running `hold` retries origin publication without duplicating the parent decision or its open Slack ask.
 - If an incomplete hold leaves a stamp above an earlier answer, the [completion durability boundary](#recording-a-reviewed-inventory-complete) applies.
   When the task already records its previous origin, replaying the earlier `answer --release` can remove that stamp, and normal work completion can retain the answer, but neither transition changes the stored origin: neither can certify the failed move's new origin.
   Re-running `hold` completes the move, and re-running the same `answer --release` also normalizes a release interrupted before its stamp was removed.
@@ -597,6 +598,7 @@ Neither tests the accepted merge-to-cleanup re-hold window or asynchronous queue
 - Hold-set stamping precedes visible hold state, preserves an active lifecycle's timestamp, and resets after release.
 - Interrupted answer closure retains the stamp until close and restores resolution-first ordering on retry.
 - Deferral through `--until` leaves `captain_actionable` false until due.
+- `test_captain_hold_opens_and_closes_one_slack_ask` pins the paired primary home's Slack publication: an exact `hold` retry leaves one pending ask carrying the title and reason, and `answer` closes that occurrence without sending another DM.
 
 ### Legacy paths
 

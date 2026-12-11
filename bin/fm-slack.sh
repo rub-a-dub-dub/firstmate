@@ -22,13 +22,14 @@ Usage: fm-slack.sh enable|disable|pair|status
        fm-slack.sh unanswered
        fm-slack.sh read <n>
        fm-slack.sh show <n>
-       fm-slack.sh post reply <n> [--covers <m>[,<k>...]] [--suggest-reply <text>]...
+       fm-slack.sh post reply <n> [--covers <m>[,<k>...]] [--notice] [--suggest-reply <text>]...
        fm-slack.sh post update task:<id>|decision:<id> [--from <n>] [--suggest-reply <text>]...
+       fm-slack.sh ask open|close <hold|review|decision|credential|blocker>:<occurrence>
        fm-slack.sh react <n> eyes|check|warning
        fm-slack.sh mirror on|off
 Unanswered lists retained owner DMs with no confirmed reply or check.
 Show reprints a collected DM's record and changes no bridge state.
-Post text is read from standard input.
+Post and ask-open text is read from standard input.
 When a post proposes an exact reply, attach that wording with --suggest-reply
 <text> (one line, up to 75 characters, at most 25 buttons per post) and keep it
 typed in the message too. The first click a session collects spends the offer.
@@ -63,6 +64,6 @@ case "$1" in
     exec python3 -B "$SCRIPT_DIR/fm-slack-control.py" "$1"
     ;;
   read|show|unanswered) exec python3 -B "$SCRIPT_DIR/fm-slack-listen.py" "$@" ;;
-  post|react|mirror|slash-root) exec python3 -B "$SCRIPT_DIR/fm-slack-post.py" "$@" ;;
+  post|react|mirror|ask|slash-root) exec python3 -B "$SCRIPT_DIR/fm-slack-post.py" "$@" ;;
   *) usage >&2; exit 2 ;;
 esac

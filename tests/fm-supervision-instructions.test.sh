@@ -146,6 +146,33 @@ test_conditional_stanzas() {
   pass "renderer includes read-only, afk, and effective x-mode current-state stanzas"
 }
 
+# The Slack ask-and-reply nudge is the only line telling the session to mirror
+# an owner ask into Slack, so it must render exactly on a primary home whose
+# bridge is enabled and stay out of read-only and secondmate renders.
+test_slack_ask_stanza_follows_the_bridge() {
+  local home config out
+  home="$TMP_ROOT/slack-ask-home"
+  config="$TMP_ROOT/slack-ask-config"
+  mkdir -p "$home/state" "$config"
+  out=$(FM_HOME="$home" FM_CONFIG_OVERRIDE="$config" "$RENDER" --harness codex)
+  assert_not_contains "$out" "- Slack bridge:" "the ask protocol rendered with the bridge switched off"
+
+  : > "$config/slack-bridge.enabled"
+  out=$(FM_HOME="$home" FM_CONFIG_OVERRIDE="$config" "$RENDER" --harness codex)
+  assert_contains "$out" "- Slack bridge: before making or closing an owner ask"     "an enabled bridge did not render the owner ask protocol"
+  assert_contains "$out" "check: slack-message" "the ask protocol did not name the Slack wake"
+  assert_contains "$out" "docs/configuration.md" "the ask protocol did not point at the protocol doc"
+
+  out=$(FM_HOME="$home" FM_CONFIG_OVERRIDE="$config" "$RENDER" --harness codex --read-only 1)
+  assert_not_contains "$out" "- Slack bridge:" "a read-only render asked the session to act on Slack"
+
+  : > "$home/.fm-secondmate-home"
+  out=$(FM_HOME="$home" FM_CONFIG_OVERRIDE="$config" "$RENDER" --harness codex)
+  assert_not_contains "$out" "- Slack bridge:" "a secondmate render claimed the owner ask protocol"
+  rm -f "$home/.fm-secondmate-home"
+  pass "the owner ask protocol renders only for a writable primary home with the bridge enabled"
+}
+
 test_quiet_mode_stanzas() {
   local home config out
   home="$TMP_ROOT/quiet-home"
@@ -432,6 +459,7 @@ test_supervision_host_protocol_on_every_arm_owner
 test_selected_harness_block_only
 test_unknown_fallback
 test_conditional_stanzas
+test_slack_ask_stanza_follows_the_bridge
 test_quiet_mode_stanzas
 test_repair_lines
 test_omp_restart_guidance_depends_on_home_vs_checkout

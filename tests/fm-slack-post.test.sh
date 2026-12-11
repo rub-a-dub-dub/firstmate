@@ -137,6 +137,9 @@ class PostingTest(unittest.TestCase):
     def reactions(self):
         return [payload for path, payload, _ in self.calls if path == "/api/reactions.add"]
 
+    def removed_reactions(self):
+        return [payload for path, payload, _ in self.calls if path == "/api/reactions.remove"]
+
     def shell(self, script, *args):
         return subprocess.run(["bash", str(BIN / script), *args], check=True,
                               text=True, capture_output=True, env=self.env, timeout=15)
@@ -210,9 +213,10 @@ class PostingTest(unittest.TestCase):
         self.outbox.write_text("".join(json.dumps(row) + "\n" for row in legacy))
         self.command("react", "1", "eyes")
         self.command("react", "1", "warning")
-        self.behaviors[3] = (503, {})
+        # A warning clears the eyes it supersedes, so count calls rather than guess.
+        self.behaviors[len(self.calls) + 1] = (503, {})
         self.command("react", "1", "check", success=False)
-        self.behaviors[4] = (503, {})
+        self.behaviors[len(self.calls) + 1] = (503, {})
         self.command("post", "reply", "2", body="Answer", success=False)
         out = self.shell("fm-wake-drain.sh").stdout
         for number in (1, 2, 3, 5):
@@ -353,12 +357,47 @@ class PostingTest(unittest.TestCase):
                             for line in listed))
         self.assertNotIn("\ufffd", out)
         self.assertIn(f"UNANSWERED SLACK DMS: {25 - len(listed)} more omitted (byte cap)", out)
-        # The budget is spent on the newest DMs; overflow drops the oldest.
+        # Oldest first, so overflow drops the newest and the next drain lists it.
         numbers = [int(line.split()[2]) for line in listed]
-        self.assertEqual(numbers, sorted(numbers, reverse=True))
-        self.assertEqual(numbers[0], 25)
+        self.assertEqual(numbers, sorted(numbers))
+        self.assertEqual(numbers[0], 1)
         self.assertLess(len(numbers), 25)
         self.assertGreater(len(numbers), 0)
+
+    def test_byte_cap_omits_a_contiguous_newest_suffix(self):
+        self.enable()
+        self.drain_home()
+        # Mixed lengths: a short newer entry must not slip past the cap after a
+        # longer older one was already refused, or the session would handle a
+        # correction before the turn it corrects.
+        for number in range(1, 19):
+            self.message(number, state="saved", text="grüße " * 80)
+        for number in range(19, 22):
+            self.message(number, state="saved", text="short")
+        out = self.shell("fm-wake-drain.sh").stdout
+        listed = [int(line.split()[2]) for line in out.splitlines()
+                  if line.startswith("Slack DM ")]
+        self.assertEqual(listed, list(range(1, len(listed) + 1)))
+        self.assertLess(len(listed), 21)
+        self.assertIn(f"UNANSWERED SLACK DMS: {21 - len(listed)} more omitted (byte cap)", out)
+
+    def test_unanswered_entries_are_listed_oldest_first(self):
+        self.enable()
+        self.drain_home()
+        self.message(4, state="saved", text="do X")
+        self.message(5, state="saved", text="actually, do Y")
+        # Reconnect recovery admits a page of history newest first, so the
+        # admission number can invert send order.
+        self.message(10, state="saved", slack_ts="1000.000030", text="actually, do W")
+        self.message(11, state="saved", slack_ts="1000.000020", text="do W")
+        # A suggestion click reacts on the much older bot message that carried
+        # the button; the click's own send time is what orders it.
+        self.message(12, state="saved", slack_ts="1000.000040",
+                     reaction_ts="1000.000010", text="hold off")
+        out = self.shell("fm-wake-drain.sh").stdout
+        listed = [line for line in out.splitlines() if line.startswith("Slack DM ")]
+        self.assertEqual([int(line.split()[2]) for line in listed], [4, 5, 11, 10, 12])
+        self.assertIn("UNANSWERED SLACK DMS: handle oldest first", out)
 
     def context_epoch(self):
         path = self.state / "claude-context.epoch"
@@ -546,6 +585,7 @@ class PostingTest(unittest.TestCase):
         self.command("post", "update", "task:t", body="text", success=False)
         self.command("react", "1", "eyes", success=False)
         self.command("mirror", "on", success=False)
+        self.command("ask", "open", "decision:example", body="Review the result")
         self.assertEqual(list(self.home.iterdir()), [])
         self.enable()
         (self.home / ".fm-secondmate-home").write_text("mate\n")
@@ -600,7 +640,7 @@ class PostingTest(unittest.TestCase):
         ))
         self.assertEqual([path for path, _, _ in self.calls],
                          ["/api/reactions.add", "/api/chat.postMessage",
-                          "/api/reactions.add", "/api/reactions.remove"])
+                          "/api/reactions.add", "/api/reactions.remove", "/api/reactions.remove"])
         post, = self.posts()
         self.assertEqual(post["channel"], "DTEST")
         self.assertEqual(post["thread_ts"], "999.000001")
@@ -615,8 +655,8 @@ class PostingTest(unittest.TestCase):
         self.assertTrue(all(auth == "Bearer xoxb-fixture" for _, _, auth in self.calls))
         self.assertEqual([(r["name"], r["timestamp"]) for r in self.reactions()],
                          [("eyes", "1000.000001"), ("white_check_mark", "1000.000001")])
-        self.assertEqual(self.calls[-1][1],
-                         {"channel": "DTEST", "timestamp": "1000.000001", "name": "eyes"})
+        self.assertEqual([item["name"] for item in self.removed_reactions()], ["eyes", "warning"])
+        self.assertTrue(all(item["timestamp"] == "1000.000001" for item in self.removed_reactions()))
         self.assertFalse((self.state / "threads.json").exists())
         logs = [json.loads(line) for line in self.outbox.read_text().splitlines()]
         self.assertEqual([record["kind"] for record in logs], ["reaction", "post", "reaction"])
@@ -650,7 +690,7 @@ class PostingTest(unittest.TestCase):
                 self.command("drain")
                 self.assertEqual([path for path, _, _ in self.calls], [
                     "/api/chat.postMessage", "/api/reactions.add",
-                    "/api/reactions.add", "/api/reactions.remove",
+                    "/api/reactions.add", "/api/reactions.remove", "/api/reactions.remove",
                 ])
                 self.assertEqual(self.command("status").stdout, "")
 
@@ -665,12 +705,11 @@ class PostingTest(unittest.TestCase):
         self.command("drain")
         self.assertEqual([path for path, _, _ in self.calls], [
             "/api/reactions.add", "/api/chat.postMessage",
-            "/api/reactions.add", "/api/reactions.remove",
+            "/api/reactions.add", "/api/reactions.remove", "/api/reactions.remove",
         ])
         self.assertEqual([r["name"] for r in self.reactions()],
                          ["eyes", "white_check_mark"])
-        self.assertEqual(self.calls[-1][1],
-                         {"channel": "DTEST", "timestamp": "1000.000001", "name": "eyes"})
+        self.assertEqual([item["name"] for item in self.removed_reactions()], ["eyes", "warning"])
 
     def test_reply_covers_other_messages_and_retries_only_unconfirmed_checks(self):
         self.enable()
@@ -678,7 +717,7 @@ class PostingTest(unittest.TestCase):
         self.message(thread_ts="999.000001")
         self.message(2, thread_ts="999.000002")
         self.message(3)
-        self.behaviors.update({1: (503, {}), 6: (429, {}), 7: (503, {})})
+        self.behaviors.update({1: (503, {}), 7: (429, {}), 9: (503, {})})
         self.command("react", "2", "eyes", success=False)
         result = self.command("post", "reply", "1", "--covers", "2,3,2,1",
                               body="Answered all three", success=False)
@@ -696,11 +735,14 @@ class PostingTest(unittest.TestCase):
                 ("add", "eyes", "1000.000002"),
                 ("add", "white_check_mark", "1000.000001"),
                 ("remove", "eyes", "1000.000001"),
+                ("remove", "warning", "1000.000001"),
                 ("add", "white_check_mark", "1000.000002"),
                 ("remove", "eyes", "1000.000002"),
+                ("remove", "warning", "1000.000002"),
                 ("add", "white_check_mark", "1000.000003"),
                 ("add", "white_check_mark", "1000.000003"),
                 ("remove", "eyes", "1000.000003"),
+                ("remove", "warning", "1000.000003"),
             ],
         )
         self.assertEqual(list(self.spool.iterdir()), [])
@@ -741,12 +783,134 @@ class PostingTest(unittest.TestCase):
         self.message(state="refused", refuse_reason="no-session")
         self.behaviors[1] = (200, {"ok": False, "error": "already_reacted"})
         self.command("react", "1", "eyes")
-        self.command("post", "reply", "1", body="No Firstmate session is running. Send it again.")
+        self.command("post", "reply", "1", "--notice", body="No Firstmate session is running. Send it again.")
         self.command("react", "1", "warning")
         self.assertEqual([r["name"] for r in self.reactions()], ["eyes", "warning"])
-        self.assertEqual(len(self.calls), 3)
+        self.assertEqual([item["name"] for item in self.removed_reactions()], ["eyes"],
+                         "a refused turn stops wearing the acceptance mark")
+        self.assertEqual(len(self.calls), 4)
         self.assertEqual(self.posts()[0]["thread_ts"], "1000.000001")
         self.assertEqual(list(self.spool.iterdir()), [])
+
+    def test_answer_and_manual_repair_both_clear_refusal_warning(self):
+        self.enable()
+        self.message(80, state="refused", refuse_reason="unreachable")
+        self.behaviors[1] = (503, {})
+        self.command("react", "80", "warning", success=False)
+        self.command("post", "reply", "80", body="Answered")
+        self.assertEqual([item["name"] for item in self.removed_reactions()], ["eyes", "warning"])
+        self.assertEqual(list(self.spool.iterdir()), [])
+        self.command("react", "80", "check")
+        self.assertEqual([item["name"] for item in self.reactions()],
+                         ["warning", "white_check_mark", "white_check_mark"])
+        self.assertEqual([item["name"] for item in self.removed_reactions()], ["eyes", "warning"] * 2)
+        self.assertEqual(len(self.posts()), 1, "repair must not send another reply")
+        # A repair only ever acts on the enable that admitted the record.
+        self.enable(2)
+        self.command("react", "80", "check", success=False)
+
+    def test_ask_survives_retry_and_deduplicates_confirmed_delivery(self):
+        self.enable()
+        key = "review:firstmate/42"
+        text = "Please review https://example.test/firstmate/pull/42."
+        self.command("ask", "open", key, body=text)
+        self.command("ask", "open", key, body="Duplicate")
+        self.assertEqual(self.posts(), [])
+        self.behaviors[1] = (503, {})
+        self.command("drain", success=False)
+        path, = (self.state / "asks").glob("*.json")
+        job = json.loads(path.read_text())
+        self.assertGreater(job["not_before"], time.time())
+        path.write_text(json.dumps({**job, "not_before": 0}))
+        self.command("drain")
+        self.command("ask", "open", key, body="Duplicate again")
+        self.command("drain")
+        self.assertEqual([item["text"] for item in self.posts()], [text, text])
+        self.assertTrue(all("thread_ts" not in item for item in self.posts()))
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertNotIn(text, path.read_text())
+        self.command("ask", "close", key)
+        self.command("ask", "open", key, body="Already answered")
+        self.command("drain")
+        self.assertEqual(len(self.posts()), 2)
+
+    def test_delivered_ask_reopens_once_the_enable_generation_advances(self):
+        self.enable()
+        key = "review:firstmate/42"
+        text = "Please review https://example.test/firstmate/pull/42."
+        self.command("ask", "open", key, body=text)
+        self.command("drain")
+        self.command("ask", "open", key, body=text)
+        self.command("drain")
+        self.assertEqual([item["text"] for item in self.posts()], [text],
+                         "a delivered ask stays deduplicated within its enable")
+        # A re-enable retires the thread the receipt deduplicates against, so a
+        # reply there no longer binds; the ask has to reach the owner again.
+        self.enable(2)
+        self.command("ask", "open", key, body=text)
+        self.command("drain")
+        self.assertEqual([item["text"] for item in self.posts()], [text, text])
+        self.command("ask", "close", key)
+        self.enable(3)
+        self.command("ask", "open", key, body=text)
+        self.command("drain")
+        self.assertEqual(len(self.posts()), 2, "a closed ask stays quiet across a re-enable")
+
+    def test_undelivered_ask_reopens_after_terminal_failure_or_discard(self):
+        self.enable()
+        key = "review:firstmate/42"
+        self.behaviors[1] = (200, {"ok": False, "error": "channel_not_found"})
+        self.command("ask", "open", key, body="Review the PR")
+        self.command("drain", success=False)
+        self.command("drain")
+        self.assertEqual(len(self.posts()), 1, "a terminal failure stops retrying")
+        self.assertIn(f"owner ask not delivered: {key}; open it again to post it",
+                      self.command("status").stdout)
+        self.command("ask", "open", key, body="Review the PR")
+        self.command("drain")
+        self.assertEqual([item["text"] for item in self.posts()],
+                         ["Review the PR", "Review the PR"])
+        self.assertEqual(self.command("status").stdout, "")
+        self.command("ask", "open", "decision:task/7", body="Which option?")
+        self.enable(2)
+        self.command("drain")
+        self.assertEqual(len(self.posts()), 2, "a discarded ask sends nothing by itself")
+        self.command("ask", "open", "decision:task/7", body="Which option?")
+        self.command("drain")
+        self.assertEqual([item["text"] for item in self.posts()][-1], "Which option?")
+
+    def test_unsent_asks_stay_quiet_once_answered_or_switched_off(self):
+        self.enable()
+        self.command("ask", "open", "decision:task/answered", body="Which option?")
+        self.command("ask", "close", "decision:task/answered")
+        self.command("drain")
+        self.assertEqual(self.posts(), [])
+        self.command("ask", "open", "credential:forge", body="Sign in at the terminal.")
+        self.marker.unlink()
+        self.command("drain")
+        self.enable(2)
+        self.command("drain")
+        self.assertEqual(self.posts(), [])
+        for path in (self.state / "asks").glob("*.json"):
+            data = json.loads(path.read_text())
+            path.write_text(json.dumps({**data, "expires": time.time() - 1}))
+        self.marker.unlink()
+        self.command("sweep-asks")
+        self.assertEqual(list((self.state / "asks").glob("*.json")), [])
+
+    def test_ask_sweep_retires_a_corrupt_record_without_stalling(self):
+        self.enable()
+        self.command("ask", "open", "decision:task/expired", body="Which option?")
+        expired, = (self.state / "asks").glob("*.json")
+        data = json.loads(expired.read_text())
+        expired.write_text(json.dumps({**data, "expires": time.time() - 1}))
+        corrupt = self.state / "asks" / f"{'c' * 64}.json"
+        corrupt.write_text(json.dumps({**data, "expires": "whenever"}))
+        old = time.time() - 31 * 24 * 60 * 60
+        os.utime(corrupt, (old, old))
+        self.command("sweep-asks")
+        self.assertEqual(list((self.state / "asks").glob("*.json")), [],
+                         "a record with a non-numeric expiry must not stall the sweep")
 
     def test_invalid_saved_destination_and_generation_are_refused(self):
         self.enable()

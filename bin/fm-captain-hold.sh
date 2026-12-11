@@ -260,8 +260,9 @@
 # back to an earlier `--until` is still delivered. A `hold --until` adds the
 # structured `[until=YYYY-MM-DD]` field to that line, which the parent watcher's
 # open-decision reminders read to keep the relayed key quiet until that date
-# (bin/fm-watch.sh open_decision_reminder_tick). A main home has no channel and
-# publishes nothing.
+# (bin/fm-watch.sh open_decision_reminder_tick). A paired main home queues the
+# same occurrence for Slack when the hold is recorded, whatever its date.
+# Closing the hold also closes its Slack occurrence.
 # The hold or answer is already durable in the backlog, so a channel that
 # cannot be written is reported as `actionable:` on stderr rather than undoing
 # the record; bin/fm-inactive-reconcile.sh's diagnostics name a broken binding.
@@ -297,7 +298,26 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 . "$SCRIPT_DIR/fm-afk-contract.sh"
 
 PARENT_HOLD_PUBLISHED=0
-publish_parent_hold() {  # <task-id> <occurrence> <verb> <note> [until-date]
+publish_slack_hold() {  # <task-id> <occurrence> <verb> <note> [title]
+  [ -f "$CONFIG/slack-bridge.enabled" ] || return 0
+  [ ! -e "$FM_HOME/.fm-secondmate-home" ] && [ ! -L "$FM_HOME/.fm-secondmate-home" ] || return 0
+  local id=$1 key="hold:$1/$2" verb=$3 note=$4 title=${5:-} pr=''
+  if [ "$verb" = resolved ]; then
+    FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-slack.sh" ask close "$key"
+    return
+  fi
+  if [ -f "$STATE/$id.meta" ]; then
+    pr=$(meta_value "$STATE/$id.meta" pr)
+    case "$pr" in https://*[[:space:]]*|https://|'') pr='' ;; https://*) ;; *) pr='' ;; esac
+  fi
+  {
+    [ -z "$title" ] || printf '**%s**\n\n' "$title"
+    printf '%s\n' "$note"
+    [ -z "$pr" ] || printf '\n%s\n' "$pr"
+  } | FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-slack.sh" ask open "$key"
+}
+
+publish_parent_hold() {  # <task-id> <occurrence> <verb> <note> [until-date] [title]
   local id=$1 occurrence=$2 verb=$3 note=$4 until=${5:-} head rc=0
   PARENT_HOLD_PUBLISHED=0
   head="$verb [key=captain-hold-$id-$occurrence]"
@@ -309,6 +329,8 @@ publish_parent_hold() {  # <task-id> <occurrence> <verb> <note> [until-date]
     0|1) PARENT_HOLD_PUBLISHED=1 ;;
     *) printf 'actionable: task %s is held for the captain in this home but that did not reach the parent channel (rc=%s)\n' "$id" "$rc" >&2 ;;
   esac
+  publish_slack_hold "$id" "$occurrence" "$verb" "$note" "${6:-}" \
+    || printf 'actionable: could not update the Slack ask for captain hold %s\n' "$id" >&2
 }
 
 CAPTAIN_META_LOCK=
@@ -1231,7 +1253,7 @@ command_hold() {
   [ -n "$(body_hold_set_timestamp "$(show_field_value "$show" body)")" ] \
     || fail "task $id lost its hold-set stamp while being held"
   occurrence=$(( $(resolution_record_count "$(show_field "$show" body)") + 1 ))
-  publish_parent_hold "$id" "$occurrence" needs-decision "$reason" "$until"
+  publish_parent_hold "$id" "$occurrence" needs-decision "$reason" "$until" "$(show_field_value "$show" title)"
   if [ -n "$origin" ]; then
     write_hold_origin "$id" "$(show_field "$show" body)" "$origin" || exit $?
   fi

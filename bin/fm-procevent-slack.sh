@@ -62,7 +62,21 @@ case "${1-}:$#" in
     slack_wakeable "$2" || exit 1
     # shellcheck source=bin/fm-wake-lib.sh
     . "$SCRIPT_DIR/fm-wake-lib.sh"
-    fm_wake_append_guarded slack_wakeable check slack-push "check: slack-message $2" "$2"
+    # A timed-out caller may already have published this turn. Reuse that
+    # outstanding wake under the same lock that guards publication and ack.
+    payload="check: slack-message $2"
+    fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || exit 1
+    result=0
+    if [ -f "$FM_WAKE_QUEUE" ] && awk -F '\t' -v payload="$payload" '
+      $3 == "check" && $4 == "slack-push" && $5 == payload { present=1; exit }
+      END { exit !present }
+    ' "$FM_WAKE_QUEUE"; then
+      slack_wakeable "$2" || result=3
+    else
+      fm_wake_append_locked check slack-push "$payload" slack_wakeable "$2" || result=$?
+    fi
+    fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+    exit "$result"
     ;;
   *) exit 2 ;;
 esac

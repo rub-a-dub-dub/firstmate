@@ -340,12 +340,17 @@ fi
 if [ -n "$HOST_SNIPPET" ]; then
   printf '%s\n' '- Supervision host: on; it takes away-posture wakes and, where the dialog mirror is verified, eligible attended wakes itself, and hands the rest to you (protocol at the end of this block).'
 fi
+if [ "$READ_ONLY" -eq 0 ] && [ -f "$CONFIG/slack-bridge.enabled" ] &&
+  [ ! -e "$FM_HOME/.fm-secondmate-home" ] && [ ! -L "$FM_HOME/.fm-secondmate-home" ]; then
+  # shellcheck disable=SC2016 # Backticks belong to the rendered Markdown.
+  printf '%s\n' '- Slack bridge: before making or closing an owner ask, or on `check: slack-message`, follow the owner ask and reply protocol in `docs/configuration.md` under Slack bridge.'
+fi
 ordinary_wake_line
 if [ "$READ_ONLY" -eq 0 ] && [ -f "$CONFIG/slack-bridge.enabled" ]; then
   # shellcheck disable=SC2016  # backticks are literal markdown
   printf '%s\n' \
     '- On each drain, inspect `UNANSWERED SLACK DMS` even when the wake queue is empty or the matching wake was already acknowledged.' \
-    '  Collect saved messages with `bin/fm-slack.sh read <n>` and handle them as owner DMs.' \
+    '  Entries are listed oldest first; collect saved messages with `bin/fm-slack.sh read <n>` and handle them as owner DMs in that order, so a later correction never lands before the turn it corrects.' \
     '  For messages already marked read, reprint the request with `bin/fm-slack.sh show <n>`, which changes no state, before deciding whether it still needs a reply or check.' \
     '  An entry leaves the section only when a reply finishes posting to that message - `bin/fm-slack.sh post reply <n>`, a reply naming it in `--covers`, or an update bound to it with `--from <n>` - or when `bin/fm-slack.sh react <n> check` records that a message you collected needs no reply; a check on a message still listed as saved does not clear it, and nothing else clears it either, so an unrecorded outcome is listed again every drain.' \
     '  An entry marked `reply queued` already has a reply waiting on a Slack retry; let that finish instead of posting a second answer.' \
