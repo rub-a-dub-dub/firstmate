@@ -57,6 +57,7 @@ It works in this order:
 5. It publishes the verified hold to the parent channel in a secondmate home.
    In a primary home with the Slack bridge enabled, it queues an owner ask on `hold:<task-id>/<occurrence>` immediately for undated or already-due holds.
    For a future `--until` date, it records the occurrence it reserved on a `Captain hold ask:` body line, and the watcher queues that exact ask on its next due check from 00:00 UTC on that date, if the hold is still open and no resolution for that occurrence has been recorded.
+   Only a home that can queue an owner ask reserves an occurrence, and a reservation the backlog refuses is reported as `actionable:` without undoing the hold or its parent-channel line.
    Moving the date later leaves an already-open ask in place, and recording the resolution closes the occurrence without sending a new message.
    That ask carries the task title, the hold reason, and the task's recorded pull request link when it has one.
 6. When `--origin` is supplied, it records the origin on the task, replacing any previous association only after the backend hold succeeds.

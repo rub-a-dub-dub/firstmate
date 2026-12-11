@@ -3250,6 +3250,30 @@ SH
   pass "a resolution recorded before the due date keeps the due tick from opening an orphan ask"
 }
 
+test_due_tick_serves_both_consumers() {
+  local home ask wakes
+  home=$(make_slack_hold_home slack-and-reminders)
+  : > "$home/config/open-decision-reminders"
+  FM_CAPTAIN_HOLD_NOW=2099-01-01T00:00:00Z run_captain "$home" hold sample-slack \
+    --title "Choose a route" --repo sample --reason "Choose north or south" --until 2099-02-01 \
+    >/dev/null || fail "could not record a deferred hold"
+  run_slack_due_tick "$home" 2099-02-01T00:00:00Z || fail "watcher failed on the due date"
+  set -- "$home/state/slack/asks/"*.json
+  [ "$#" -eq 1 ] || fail "the due date did not queue exactly one Slack ask"
+  ask=$1
+  jq -e '.ask == "hold:sample-slack/1" and .state == "pending"' "$ask" >/dev/null \
+    || fail "the Slack consumer lost its event to the terminal reminder"
+  wakes=$(grep -c "captain-hold-due:sample-slack:2099-02-01" "$home/state/.wake-queue") \
+    || fail "the terminal consumer lost its event to the Slack ask"
+  [ "$wakes" -eq 1 ] || fail "the terminal consumer queued $wakes wakes for one due pair"
+  run_slack_due_tick "$home" 2099-02-01T00:06:00Z || fail "a later watcher check failed"
+  set -- "$home/state/slack/asks/"*.json
+  [ "$#" -eq 1 ] || fail "a rescan queued another Slack ask"
+  [ "$(grep -c "captain-hold-due:sample-slack:2099-02-01" "$home/state/.wake-queue")" -eq 1 ] \
+    || fail "a rescan queued another terminal reminder"
+  pass "one due pair feeds both the terminal reminder and the Slack ask exactly once"
+}
+
 fm_test_run \
   test_captain_hold_opens_and_closes_one_slack_ask \
   test_captain_hold_defers_slack_ask_until_due \
@@ -3257,6 +3281,7 @@ fm_test_run \
   test_resolving_deferred_hold_does_not_queue_slack_ask \
   test_unwritable_channel_at_due_time_reports_once \
   test_interrupted_close_leaves_no_due_slack_ask \
+  test_due_tick_serves_both_consumers \
   test_answer_words_are_opt_in \
   test_hold_reason_round_trips_awkward_characters \
   test_uninventoried_report_decision_refuses_completion \
