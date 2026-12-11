@@ -3293,10 +3293,13 @@ EOF
 # structured hold_until field only, never from note text, and counts from 00:00
 # UTC like the relayed-key re-arm above. A hold past its date is no longer held
 # to tasks-axi, so the read lists every row and keeps captain-kind rows with a
-# well-formed date on or before today. Each (task, date) fires once;
-# Independent ledgers keep the opt-in terminal wake and Slack publication
-# from consuming each other's event. Each drops pairs that no longer qualify.
-# An undated hold never fires, and an unreadable backlog changes
+# well-formed date on or before today. Each (task, date) fires once per
+# consumer, and a separate ledger keeps each consumer's pairs across watcher
+# restarts so neither consumes the other's event: STATE/.captain-hold-due
+# records the pairs the opt-in terminal wake has queued and
+# STATE/.captain-hold-due-slack those the Slack ask has queued. Each drops a
+# pair once its row no longer qualifies, so a hold re-dated or answered starts
+# clean. An undated hold never fires, and an unreadable backlog changes
 # nothing. The backlog is read at most every CAPTAIN_HOLD_DUE_READ_SECS, failed
 # attempts included, and one read is bounded by CAPTAIN_HOLD_DUE_READ_TIMEOUT_SECS.
 CAPTAIN_HOLD_DUE_READ_SECS=300
