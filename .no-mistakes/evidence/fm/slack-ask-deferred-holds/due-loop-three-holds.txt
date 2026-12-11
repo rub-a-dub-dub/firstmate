@@ -1,0 +1,9 @@
+three captain holds deferred to the same date 2027-02-01
+owner asks before the date: 0
+
+after the watcher due tick on 2027-02-01:
+  owner DM queued -> {"ask":"hold:quarter-call-1/1","state":"pending"}
+  owner DM queued -> {"ask":"hold:quarter-call-3/1","state":"pending"}
+  owner DM queued -> {"ask":"hold:quarter-call-2/1","state":"pending"}
+owner asks on the date: 3 (expected 3, one per due hold)
+watcher liveness beacon refreshed from inside the due loop: yes

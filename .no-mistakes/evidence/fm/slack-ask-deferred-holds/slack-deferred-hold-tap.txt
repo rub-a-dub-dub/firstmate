@@ -1,0 +1,9 @@
+1..7
+ok - captain hold queues one Slack ask and closes it at answer time
+ok - a deferred hold queues one Slack ask when due, independently of terminal reminders
+ok - an already-due hold queues its Slack ask immediately
+ok - a hold answered before its due date never queues a Slack message
+ok - a due hold whose channel cannot be written is reported once and reaches the terminal instead
+ok - a resolution recorded before the due date keeps the due tick from opening an orphan ask
+ok - one due pair feeds both the terminal reminder and the Slack ask exactly once
+FM_TEST_COMPLETE

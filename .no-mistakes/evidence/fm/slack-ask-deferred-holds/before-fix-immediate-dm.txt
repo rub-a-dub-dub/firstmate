@@ -1,0 +1,7 @@
+
+=== BEFORE (base edc1588d): same deferred hold, today 2027-01-01 ===
+$ fm-captain-hold.sh hold sample-slack --title "Pick the storage backend" --repo sample --reason "revisit after the quarter" --until 2027-02-01
+sample-slack
+
+=== Immediately after the hold ===
+owner DM queued -> {"ask":"hold:sample-slack/1","state":"pending","parts":["*Pick the storage backend*\n\nrevisit after the quarter"]}

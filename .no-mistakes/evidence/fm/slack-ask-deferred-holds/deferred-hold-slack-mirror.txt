@@ -1,0 +1,26 @@
+
+=== Captain defers a decision by a month (today is 2027-01-01) ===
+$ fm-captain-hold.sh hold sample-slack --title "Pick the storage backend" \
+    --repo sample --reason "revisit after the quarter" --until 2027-02-01
+sample-slack
+
+=== Immediately after the hold ===
+owner DM outbox: EMPTY (nothing sent to the owner)
+
+=== Watcher ticks the day before the deferral date (2027-01-31) ===
+owner DM outbox: EMPTY (nothing sent to the owner)
+
+=== Watcher ticks on the deferral date (2027-02-01) ===
+owner DM queued -> {"ask":"hold:sample-slack/1","state":"pending","parts":["*Pick the storage backend*\n\nrevisit after the quarter"]}
+
+=== What the owner reads in Slack ===
+*Pick the storage backend*
+
+revisit after the quarter
+
+=== A second decision the captain answers before its date never reaches the owner ===
+$ fm-captain-hold.sh answer sample-slack --decision-file answer.txt
+answered: sample-slack
+
+=== Owner DM outbox after the date, for a decision already answered ===
+owner DM queued -> {"ask":"hold:sample-slack/1","state":"closed","parts":null}
