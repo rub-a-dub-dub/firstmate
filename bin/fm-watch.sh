@@ -3333,13 +3333,13 @@ captain_hold_due_tick() {  # [now-epoch], for deterministic clock callers
   }')
   [ "$remind" = 0 ] || captain_hold_due_publish "$STATE/.captain-hold-due" "$due" || return 1
   if [ "$slack" = 1 ]; then
-    captain_hold_due_publish "$STATE/.captain-hold-due-slack" "$due" "$today" \
+    captain_hold_due_publish "$STATE/.captain-hold-due-slack" "$due" slack \
       || printf 'watcher: could not record Slack publication for due captain holds\n' >&2
   fi
 }
 
-captain_hold_due_publish() {  # <ledger> <due-rows> [slack-today]
-  local ledger=$1 due=$2 slack_today=${3:-} id until old='' kept='' tmp
+captain_hold_due_publish() {  # <ledger> <due-rows> [slack]
+  local ledger=$1 due=$2 mode=${3:-} id until old='' kept='' tmp
   if [ -e "$ledger" ] || [ -L "$ledger" ]; then
     [ -f "$ledger" ] && [ -r "$ledger" ] && [ ! -L "$ledger" ] || return 1
     old=$(cat "$ledger") || return 1
@@ -3349,9 +3349,9 @@ captain_hold_due_publish() {  # <ledger> <due-rows> [slack-today]
     case $'\n'"$old"$'\n' in
       *$'\n'"$id"$'\t'"$until"$'\n'*) ;;
       *)
-        if [ -n "$slack_today" ]; then
+        if [ "$mode" = slack ]; then
           if ! fm_run_timed "$CAPTAIN_HOLD_DUE_READ_TIMEOUT_SECS" env FM_HOME="$FM_HOME" \
-            FM_CAPTAIN_HOLD_NOW="$slack_today" "$SCRIPT_DIR/fm-captain-hold.sh" slack-due "$id" "$until"; then
+            "$SCRIPT_DIR/fm-captain-hold.sh" slack-due "$id" "$until"; then
             printf 'watcher: could not queue the Slack ask for captain hold %s\n' "$id" >&2
             continue
           fi

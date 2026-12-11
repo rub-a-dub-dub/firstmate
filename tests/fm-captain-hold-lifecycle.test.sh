@@ -3201,11 +3201,30 @@ test_resolving_deferred_hold_does_not_queue_slack_ask() {
   pass "a hold answered before its due date never queues a Slack message"
 }
 
+test_unwritable_channel_at_due_time_reports_once() {
+  local home err
+  home=$(make_slack_hold_home slack-unwritable)
+  FM_CAPTAIN_HOLD_NOW=2099-01-01T00:00:00Z run_captain "$home" hold sample-slack \
+    --title "Choose a route" --repo sample --reason "Choose north or south" --until 2099-02-01 \
+    >/dev/null || fail "could not record a deferred hold"
+  rm -f -- "$home/config/slack-bridge.env"
+  err=$(run_captain "$home" slack-due sample-slack 2099-02-01 2>&1 >/dev/null) \
+    || fail "an unwritable channel left the due publication retryable: $err"
+  case "$err" in
+    *"actionable: could not queue the Slack ask for captain hold sample-slack"*) ;;
+    *) fail "an unwritable channel was not reported as actionable: $err" ;;
+  esac
+  set -- "$home/state/slack/asks/"*.json
+  [ ! -e "$1" ] || fail "an unwritable channel still recorded a Slack ask"
+  pass "a due hold whose channel cannot be written is reported once instead of retried"
+}
+
 fm_test_run \
   test_captain_hold_opens_and_closes_one_slack_ask \
   test_captain_hold_defers_slack_ask_until_due \
   test_already_due_hold_queues_slack_ask_immediately \
   test_resolving_deferred_hold_does_not_queue_slack_ask \
+  test_unwritable_channel_at_due_time_reports_once \
   test_answer_words_are_opt_in \
   test_hold_reason_round_trips_awkward_characters \
   test_uninventoried_report_decision_refuses_completion \

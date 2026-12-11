@@ -601,7 +601,7 @@ Neither tests the accepted merge-to-cleanup re-hold window or asynchronous queue
 - Hold-set stamping precedes visible hold state, preserves an active lifecycle's timestamp, and resets after release.
 - Interrupted answer closure retains the stamp until close and restores resolution-first ordering on retry.
 - Deferral through `--until` leaves `captain_actionable` false until due.
-- The Slack cases in `tests/fm-captain-hold-lifecycle.test.sh` cover immediate publication, publication when a deferral is due, and resolution before and after queuing.
+- The Slack cases in `tests/fm-captain-hold-lifecycle.test.sh` cover immediate publication, publication when a deferral is due, resolution before and after queuing, and a channel that cannot be written when the deferral falls due.
 
 ### Legacy paths
 

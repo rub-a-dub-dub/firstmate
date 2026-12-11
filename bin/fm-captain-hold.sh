@@ -320,7 +320,7 @@ publish_slack_hold() {  # <task-id> <occurrence> <verb> <note> [title]
 }
 
 publish_parent_hold() {  # <task-id> <occurrence> <verb> <note> [until-date] [title] [today]
-  local id=$1 occurrence=$2 verb=$3 note=$4 until=${5:-} head rc=0
+  local id=$1 occurrence=$2 verb=$3 note=$4 until=${5:-} title=${6:-} today=${7:-} head rc=0
   PARENT_HOLD_PUBLISHED=0
   head="$verb [key=captain-hold-$id-$occurrence]"
   [ -z "$until" ] || head="$head [until=$until]"
@@ -331,10 +331,10 @@ publish_parent_hold() {  # <task-id> <occurrence> <verb> <note> [until-date] [ti
     0|1) PARENT_HOLD_PUBLISHED=1 ;;
     *) printf 'actionable: task %s is held for the captain in this home but that did not reach the parent channel (rc=%s)\n' "$id" "$rc" >&2 ;;
   esac
-  if [ "$verb" = needs-decision ] && [[ "$until" > "${7:-}" ]]; then
+  if [ "$verb" = needs-decision ] && [[ "$until" > "$today" ]]; then
     return 0
   fi
-  publish_slack_hold "$id" "$occurrence" "$verb" "$note" "${6:-}" \
+  publish_slack_hold "$id" "$occurrence" "$verb" "$note" "$title" \
     || printf 'actionable: could not update the Slack ask for captain hold %s\n' "$id" >&2
 }
 
@@ -1266,15 +1266,12 @@ command_hold() {
   printf '%s\n' "$id"
 }
 
-# The scan supplies the observed date. Recheck under the same lock as hold
-# and answer before queuing an ask for that occurrence.
+# The scan owns the due-date decision. Recheck the hold itself under the same
+# lock as hold and answer before queuing an ask for that occurrence.
 command_slack_due() {  # <task-id> <expected-until>
   [ "$#" -eq 2 ] || { usage >&2; return 2; }
-  local id=$1 until=$2 today show body hold_set occurrence
+  local id=$1 until=$2 show body hold_set occurrence
   validate_slug task-id "$id"
-  today=${FM_CAPTAIN_HOLD_NOW:-$(date -u +%Y-%m-%d)}
-  fm_utc_iso_to_epoch "${until}T00:00:00Z" >/dev/null || return 2
-  [[ "$until" > "${today%%T*}" ]] && return 0
   CAPTAIN_CONTROL_LOCK="$STATE/.control-$id.lock"
   fm_lock_try_acquire "$CAPTAIN_CONTROL_LOCK" || return 1
   CAPTAIN_CONTROL_LOCK_HELD=1
@@ -1290,7 +1287,8 @@ command_slack_due() {  # <task-id> <expected-until>
   occurrence=$(( $(resolution_record_count "$body") + 1 ))
   show=$(printf '%s\n' "$show" | fm_hold_reason_decode_stream) || return 1
   publish_slack_hold "$id" "$occurrence" needs-decision \
-    "$(show_field_value "$show" hold_reason)" "$(show_field_value "$show" title)"
+    "$(show_field_value "$show" hold_reason)" "$(show_field_value "$show" title)" \
+    || printf 'actionable: could not queue the Slack ask for captain hold %s\n' "$id" >&2
 }
 
 # Record a resolution block beneath any leading active hold-set stamp,
