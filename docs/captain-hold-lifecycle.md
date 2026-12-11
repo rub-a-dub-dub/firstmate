@@ -34,6 +34,7 @@ It never reads report bodies, review artifacts, terminal output, or chat.
 | Subcommand | What it does | Details |
 | --- | --- | --- |
 | `hold` | Creates or reuses a task and holds it for the captain. | [Creating a hold](#creating-a-hold-hold) |
+| `slack-due` | Watcher-only publication of the owner ask a deferred hold reserved, once its date arrives. | [Creating a hold](#creating-a-hold-hold) |
 | `answer` | Records the captain's exact words and resolves the call. | [Answering a call](#answering-a-call-answer) |
 | `complete` | Records the reviewed captain-held task ids in the originating task's metadata. | [Recording a reviewed inventory](#recording-a-reviewed-inventory-complete) |
 | `verify` | Read-only check that scout teardown runs before removing source state. | [Checking before scout teardown](#checking-before-scout-teardown-verify) |
@@ -57,7 +58,7 @@ It works in this order:
 5. It publishes the verified hold to the parent channel in a secondmate home.
    In a primary home with the Slack bridge enabled, it queues an owner ask on `hold:<task-id>/<occurrence>` immediately for undated or already-due holds.
    For a future `--until` date, it records the occurrence it reserved on a `Captain hold ask:` body line, and the watcher queues that exact ask on its next due check from 00:00 UTC on that date, if the hold is still open and no resolution for that occurrence has been recorded.
-   Only a home that can queue an owner ask reserves an occurrence, and a reservation the backlog refuses is reported as `actionable:` without undoing the hold or its parent-channel line.
+   Only a home that can queue an owner ask reserves an occurrence, and a reservation the backlog refuses is reported as `actionable:` without undoing the hold, its parent-channel line, or its `--origin` record.
    A due date is the deferred ask's one chance: a publication the Slack bridge refuses then is reported once and queues a single terminal `check` reminder for that decision rather than being retried on later ticks.
    Moving the date later leaves an already-open ask in place, and recording the resolution closes the occurrence without sending a new message.
    That ask carries the task title, the hold reason, and the task's recorded pull request link when it has one.
