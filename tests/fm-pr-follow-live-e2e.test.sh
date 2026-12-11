@@ -75,7 +75,8 @@ for harness in pi pi-signed claude; do
   fi
   version=$("$harness" --version)
   home="$TMP_ROOT/$harness"
-  mkdir -p "$home/config" "$home/state" "$home/data" "$home/project" "$home/agent"
+  mkdir -p "$home/config" "$home/state" "$home/data" "$home/project"
+  fm_pi_agent_dir "$home/agent"
   touch "$home/config/pr-follow"
   export FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" FM_CONFIG_OVERRIDE="$home/config" FM_ROOT_OVERRIDE="$ROOT"
   export FM_FOLLOW_FIXTURE="$home/forge.json"
