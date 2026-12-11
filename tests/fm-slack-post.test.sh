@@ -373,9 +373,13 @@ class PostingTest(unittest.TestCase):
         # admission number can invert send order.
         self.message(10, state="saved", slack_ts="1000.000030", text="actually, do W")
         self.message(11, state="saved", slack_ts="1000.000020", text="do W")
+        # A suggestion click reacts on the much older bot message that carried
+        # the button; the click's own send time is what orders it.
+        self.message(12, state="saved", slack_ts="1000.000040",
+                     reaction_ts="1000.000010", text="hold off")
         out = self.shell("fm-wake-drain.sh").stdout
         listed = [line for line in out.splitlines() if line.startswith("Slack DM ")]
-        self.assertEqual([int(line.split()[2]) for line in listed], [4, 5, 11, 10])
+        self.assertEqual([int(line.split()[2]) for line in listed], [4, 5, 11, 10, 12])
         self.assertIn("UNANSWERED SLACK DMS: handle oldest first", out)
 
     def context_epoch(self):

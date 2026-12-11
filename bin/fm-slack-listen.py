@@ -736,17 +736,17 @@ class Inbox:
             if record.get("attachment_notices"):
                 # Local attachment paths belong to collection, never the drain.
                 preview = " ".join(filter(None, (preview, "[Slack attachment]")))
-            rows.append((number, answer_ts, record["state"], age, preview))
+            rows.append((number, timestamp, answer_ts, record["state"], age, preview))
         if not rows:
             return
         # Send order, the same key queued delivery uses, so the session handles
         # the owner's turns in the order the owner sent them.
         rows.sort(key=lambda row: (Decimal(row[1]), row[0]))
-        timestamps_by_number = {f"msg:{number}": ts for number, ts, _, _, _ in rows}
+        timestamps_by_number = {f"msg:{number}": ts for number, _, ts, _, _, _ in rows}
         answered, legacy_numbers = answered_messages(self.root / "outbox.jsonl", timestamps_by_number)
         queued = queued_replies(self.root / "pending-posts")
         lines = []
-        for number, ts, state, age, preview in rows:
+        for number, _, ts, state, age, preview in rows:
             if ts in answered or str(number) in legacy_numbers:
                 continue
             if ts in queued:
