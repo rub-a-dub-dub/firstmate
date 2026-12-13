@@ -614,8 +614,6 @@ class Slack:
             if prior["generation"] == generation:
                 if prior["state"] == "sent" or (prior["state"] == "pending" and not args.already_posted):
                     return
-                if prior["state"] == "pending":
-                    expires = prior["expires"]
         job = {
             "ask": args.key, "generation": generation, "channel": pairing["SLACK_DM_CHANNEL_ID"],
             "expires": expires, "thread_ts": args.slack_thread,
