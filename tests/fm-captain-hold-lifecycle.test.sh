@@ -3394,7 +3394,8 @@ test_redeferring_an_already_posted_hold_asks_again_in_its_thread() {
   set -- "$home/state/slack/pending-posts/"*.json
   [ "$#" -eq 1 ] && [ -f "$1" ] || fail "the re-deferred hold did not queue one postponement reply"
   jq -e --arg thread "$thread" \
-    '.channel == "DTEST" and .thread_ts == $thread and (.parts | any(startswith("Postponed to 2099-01-04.")))' \
+    '.channel == "DTEST" and .thread_ts == $thread
+       and (.parts | any(startswith("Choose a route: postponed to 2099-01-04.")))' \
     "$1" >/dev/null || fail "the postponement reply was not queued in the origin thread"
 
   run_slack_due_tick "$home" 2099-01-03T23:54:59Z || fail "watcher failed before the due date"

@@ -28,6 +28,7 @@ ask open <hold|review|decision|credential|blocker>:<occurrence>
     (--slack-thread <root-ts> [--already-posted] | --top-level)
 ask close <hold|review|decision|credential|blocker>:<occurrence>
 ask retire <hold|review|decision|credential|blocker>:<occurrence> <YYYY-MM-DD>
+    [--title <text>]
     Open reads owner-facing Markdown on stdin and schedules one DM per
     occurrence. It states where that DM belongs: --slack-thread with the
     paired DM thread's root posts a reply there, and --top-level starts a new
@@ -38,8 +39,10 @@ ask retire <hold|review|decision|credential|blocker>:<occurrence> <YYYY-MM-DD>
     a pending ask or marks the sent ask answered without sending a DM. A closed
     occurrence cannot reopen, while a given-up occurrence is named by status
     so it can be opened again. Retire postpones a superseded ask to the given
-    date: a DM already sent for it gets one short reply in its thread, a
-    pending one is cancelled unsent, and the record is dropped either way, so
+    date: a DM already sent for it gets one short reply in its thread, naming
+    the decision when --title gives its owner-facing title so a thread holding
+    several asks stays legible, a pending one is cancelled unsent, and the
+    record is dropped either way, so
     the same occurrence can be opened afresh. Replies in the retired thread no
     longer carry the ask. Retire tolerates an absent record, so a retry
     converges. Every operation is quiet while switched off.
@@ -587,11 +590,12 @@ class Slack:
         if args.action == "retire":
             prior = read_json(path, {})
             if prior.get("thread_ts") and prior.get("state") == "sent":
+                subject = f"{args.title}: postponed" if args.title else "Postponed"
                 replace_json(self.pending / f"postponed-{digest}-{args.date}.json", {
                     "generation": generation, "channel": pairing["SLACK_DM_CHANNEL_ID"],
                     "target": f"ask:{digest}:postponed", "standalone": True,
                     "thread_ts": prior["thread_ts"], "reaction": None, "sent": 0,
-                    "parts": [f"Postponed to {args.date}."
+                    "parts": [f"{subject} to {args.date}."
                               " I'll ask again then; nothing needed now."],
                 })
             path.unlink(missing_ok=True)
@@ -1186,6 +1190,7 @@ def parse_args():
     ask.add_argument("--slack-thread")
     ask.add_argument("--already-posted", action="store_true")
     ask.add_argument("--top-level", action="store_true")
+    ask.add_argument("--title", default="")
     commands.add_parser("sweep-asks")
     commands.add_parser("drain")
     commands.add_parser("bearings")
@@ -1212,6 +1217,8 @@ def parse_args():
             parser.error("--slack-thread requires ask open and a Slack thread root timestamp")
         if args.top_level and (args.action != "open" or args.slack_thread is not None):
             parser.error("--top-level requires ask open and excludes --slack-thread")
+        if args.title and args.action != "retire":
+            parser.error("--title requires ask retire")
     return args
 
 

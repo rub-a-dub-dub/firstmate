@@ -28,6 +28,7 @@ Usage: fm-slack.sh enable|disable|pair|status
                             (--slack-thread <root-ts> [--already-posted] | --top-level)
        fm-slack.sh ask close <hold|review|decision|credential|blocker>:<occurrence>
        fm-slack.sh ask retire <hold|review|decision|credential|blocker>:<occurrence> <YYYY-MM-DD>
+                              [--title <text>]
        fm-slack.sh react <n> eyes|check|warning
        fm-slack.sh mirror on|off
 Unanswered lists retained owner DMs with no confirmed reply or check.

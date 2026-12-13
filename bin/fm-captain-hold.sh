@@ -325,7 +325,11 @@ publish_slack_hold() {  # <task-id> <occurrence> <verb> <note> [title] [thread] 
   local id=$1 key="hold:$1/$2" verb=$3 note=${4:-} title=${5:-} thread=${6:-} posted=${7:-} pr=''
   case "$verb" in
     resolved) FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-slack.sh" ask close "$key"; return ;;
-    deferred) FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-slack.sh" ask retire "$key" "$note"; return ;;
+    deferred)
+      set -- ask retire "$key" "$note"
+      [ -z "$title" ] || set -- "$@" --title "$title"
+      FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-slack.sh" "$@"
+      return ;;
   esac
   set -- ask open "$key"
   if [ -n "$thread" ]; then set -- "$@" --slack-thread "$thread"; else set -- "$@" --top-level; fi
@@ -1350,7 +1354,7 @@ command_hold() {
       fi
       # The due occurrence and its placement are reserved, so the prior ask can go.
       if [ "$reserved" = 1 ]; then
-        publish_slack_hold "$id" "$occurrence" deferred "$until" \
+        publish_slack_hold "$id" "$occurrence" deferred "$until" "$(show_field_value "$show" title)" \
           || printf 'actionable: could not retire the previous Slack ask for captain hold %s; re-run the same hold to defer it\n' "$id" >&2
       fi
     else

@@ -960,6 +960,23 @@ class PostingTest(unittest.TestCase):
         self.assertNotIn("thread_ts", self.posts()[-1],
                          "the fresh ask opens its own thread")
 
+    def test_a_titled_retirement_names_the_decision_in_a_shared_thread(self):
+        self.enable()
+        root = "1000.000001"
+        for key, text in (("hold:task/1", "Choose a route"), ("hold:other/1", "Pick a vendor")):
+            self.command("ask", "open", key, "--slack-thread", root, body=text)
+        self.command("drain")
+        self.command("ask", "retire", "hold:task/1", "2099-03-01", "--title", "Choose a route")
+        self.command("drain")
+        self.assertEqual(self.posts()[-1]["text"],
+                         "Choose a route: postponed to 2099-03-01."
+                         " I'll ask again then; nothing needed now.")
+        self.assertEqual(self.posts()[-1]["thread_ts"], root,
+                         "the named postponement stays in the shared thread")
+        self.command("ask", "open", "hold:other/1", "--slack-thread", root, body="Pick a vendor")
+        self.command("drain")
+        self.assertEqual(len(self.posts()), 3, "the sibling ask is untouched by the postponement")
+
     def test_retiring_an_unsent_ask_cancels_it_without_posting(self):
         self.enable()
         key = "decision:task/9"
