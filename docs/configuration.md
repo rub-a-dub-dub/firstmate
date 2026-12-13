@@ -3625,6 +3625,7 @@ Every `ask open` states where the DM belongs, and the bridge refuses one that do
 When the request comes from an existing Slack DM thread, pass that thread's root `thread_ts` from `bin/fm-slack.sh read <n>` to `--slack-thread` so the ask appears in the same conversation; pass `--top-level` only to start a new message for a request that thread does not already carry.
 If your reply in that thread will carry the question, send the contextual reply with `bin/fm-slack.sh post reply <n>` before opening the ask.
 When the question is already visible in the thread, add `--already-posted` to bind the occurrence without posting another copy.
+That flag trusts the caller rather than verifying delivery: it records the occurrence as sent without asking Slack, so check `bin/fm-slack.sh status` for a `posting failing:` line when the message carrying the question was queued in the same turn.
 Use the task and PR identity for review, or the task and existing decision key for a decision, so repeated wakes for the same open request reuse its occurrence.
 Queue only asks that still need the owner's action after checking the current state and merge authority, and for credentials ask the owner to sign in or provision access through the usual secure surface.
 See [the captain hold lifecycle](captain-hold-lifecycle.md#creating-a-hold-hold) for when holds queue, replace, and close their Slack asks.
