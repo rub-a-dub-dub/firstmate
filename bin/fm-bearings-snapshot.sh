@@ -89,7 +89,7 @@
 #   (default)        compact projection with bounded remote-ledger collection, TOON
 #   --json           the same projected model as JSON (machine/debug; parity form)
 #   --include-prs    ALSO do live GitHub open-PR discovery + checks
-#   --fields <list>  opt in to dropped surfaces: bodies,paths,actions,endpoints,gate-text
+#   --fields <list>  opt in to dropped surfaces: bodies,paths,actions,endpoints,gate-text,workers
 #   --full-titles    use full task titles in decisions, in-flight, gates and landed
 #   --all-in-flight  include every in-flight task
 #   --all-decisions  include every open decision and captain hold in the bounded snapshot
@@ -193,7 +193,8 @@ For every registered secondmate, readable structured facts from its own home are
   Parent events and bounded terminal reads are labeled fallback or contradiction
   evidence and never become current work. The provenance and freshness fields
   distinguish live and cached ledgers; a home without either is explicitly unreadable.
-Opt-in surfaces: --fields bodies|paths|actions|endpoints|gate-text
+Opt-in surfaces: --fields bodies|paths|actions|endpoints|gate-text|workers
+Workers lists this home's live ships and scouts with their recorded dispatch settings.
   (gate-text adds untruncated gates{title_full,reason_full}), --all-in-flight,
   --all-decisions (all open decisions and captain holds in the bounded snapshot),
   --all-secondmates, --all-landed, --all-reports, --all-queued, --all-recorded-prs,
@@ -515,6 +516,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   | (($fl | index("actions")) != null) as $f_actions
   | (($fl | index("endpoints")) != null) as $f_endpoints
   | (($fl | index("gate-text")) != null) as $f_gate_text
+  | (($fl | index("workers")) != null) as $f_workers
   | ([ .backlog.records[] | select(landed_record)
        | {id, title, kind, hold_kind, pr_url, report_path, local_note, completion,
           home:"(main)", home_id:"(main)"} ]) as $main_done
@@ -781,6 +783,10 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   | . + (if $f_paths then {paths:[ $snap.tasks[] | {id, worktree:(.paths.worktree.path // "-"), home:(.paths.home.path // "-"), status:.paths.status_log.path, report:.paths.report.path} ]} else {} end)
   | . + (if $f_actions then {actions:[ $snap.tasks[] | {id, watch:(.actions.watch // .actions.send // "-"), steer:(.actions.steer // .actions.send // "-")} ]} else {} end)
   | . + (if $f_endpoints then {endpoints:[ $snap.tasks[] | {id, backend, target:(.endpoint.target // "-"), exists:.endpoint.exists, agent:.endpoint.agent_alive} ]} else {} end)
+  | . + (if $f_workers then {workers:[ $snap.tasks[]
+       | select((.kind == "ship" or .kind == "scout") and .endpoint.exists == true)
+       | select(.current_state.state != "done" and .current_state.state != "failed")
+       | {id, title:(.backlog.title | limit_title(70)), tier, harness, model, effort} ]} else {} end)
   | . + {omitted: (
       [ (if $f_bodies then empty else {surface:"backlog item bodies", reveal:"--fields bodies"} end),
         (if $f_paths then empty else {surface:"task paths", reveal:"--fields paths"} end),

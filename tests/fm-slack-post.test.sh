@@ -1256,8 +1256,8 @@ class PostingTest(unittest.TestCase):
         self.assertTrue(all(call[2] == "Bearer xoxb-fixture" for call in self.calls))
         markdown = self.canvas_body()
         self.assertEqual([line for line in markdown.splitlines() if line.startswith("## ")],
-                         ["## Captain's Call", "## Recently Landed", "## Underway", "## Charted Next",
-                          "## Firstmate commands"])
+                         ["## Running Workers", "## Captain's Call", "## Recently Landed", "## Underway",
+                          "## Charted Next", "## Firstmate commands"])
         commands = markdown.split("## Firstmate commands\n")[1]
         self.assertIn("plain language", commands)
         for name in ("afk", "ahoy", "bearings", "quiet", "stow", "updatefirstmate"):
@@ -1393,6 +1393,10 @@ class PostingTest(unittest.TestCase):
         landed = f"{prefix} after landing the final patch"
         (data / "backlog.md").write_text(f"""## In flight
 - [ ] active-item - {underway} (repo: sample) (kind: ship) (since 2026-07-11)
+- [ ] scout-item - Inspect the queue (repo: sample) (kind: scout)
+- [ ] reader-item - Fix the reader (repo: sample) (kind: ship)
+- [ ] legacy-item - Stabilize the import (repo: sample) (kind: ship)
+- [ ] missing-item - Repair an old job (repo: sample) (kind: ship)
 
 ## Queued
 - [ ] held-item - {decision} (repo: sample) (kind: captain) (hold: private decision context) (hold-kind: captain)
@@ -1403,12 +1407,24 @@ class PostingTest(unittest.TestCase):
 """)
         (state / "active-item.meta").write_text(
             f"window=firstmate:fm-active-item\nworktree={work}\nproject=sample\n"
-            "harness=claude\nkind=ship\nmode=local-only\n")
+            "harness=claude\nkind=ship\nmode=local-only\ntier=3a\nmodel=opus\neffort=high\n"
+            "quota_substitution=private routing note\n")
         (state / "active-item.status").write_text("working: private progress context\n")
+        for ident, settings in (
+            ("scout-item", "kind=scout\nharness=codex\ntier=3a\nmodel=gpt-6\neffort=xhigh\n"),
+            ("reader-item", "kind=ship\nharness=codex\ntier=Tier 2\nmodel=gpt-6\neffort=medium\n"),
+            ("legacy-item", "kind=ship\nharness=codex\n"),
+            ("missing-item", "kind=ship\nharness=codex\ntier=4\nmodel=gpt-6\neffort=high\n"),
+        ):
+            (state / f"{ident}.meta").write_text(
+                f"window=firstmate:fm-{ident}\nworktree={work}\nproject=sample\n{settings}")
         fakebin = self.home / "fakebin"
         fakebin.mkdir()
-        for name, script in (("tmux", "case \"$1\" in display-message) echo %1;; list-windows) echo fm-active-item;; esac"),
-                             ("no-mistakes", "exit 0")):
+        for name, script in (
+            ("tmux", 'case "$1" in display-message) echo %1;; list-windows) '
+                     "printf '%s\\n' fm-active-item fm-scout-item fm-reader-item fm-legacy-item;; esac"),
+            ("no-mistakes", "exit 0"),
+        ):
             stub = fakebin / name
             stub.write_text(f"#!/bin/sh\n{script}\n")
             stub.chmod(0o755)
@@ -1423,6 +1439,15 @@ class PostingTest(unittest.TestCase):
 
         self.command("bearings")
         markdown = self.canvas_body()
+        workers, _ = markdown.split("## Captain's Call", 1)
+        self.assertEqual(workers.splitlines(), [
+            "## Running Workers", "", "Tier 3a: 2 · Tier 2: 1 · untiered: 1", "",
+            f"- {underway} · Tier 3a · opus · high effort",
+            "- Stabilize the import · untiered · codex default model · default effort",
+            "- Fix the reader · Tier 2 · gpt-6 · medium effort",
+            "- Inspect the queue · Tier 3a · gpt-6 · xhigh effort",
+            "",
+        ])
         calls, remaining = markdown.split("## Recently Landed")
         landed_section, remaining = remaining.split("## Underway")
         underway_section, charted_section = remaining.split("## Charted Next")
@@ -1431,6 +1456,7 @@ class PostingTest(unittest.TestCase):
             self.assertIn(f"- {title}", section)
         self.assertNotIn("private decision context", markdown)
         self.assertNotIn("private progress context", markdown)
+        self.assertNotIn("private routing note", markdown)
 
     def test_a_label_keeps_words_that_only_match_another_rows_id(self):
         self.enable(canvas=True)
@@ -1465,7 +1491,8 @@ class PostingTest(unittest.TestCase):
         self.enable(canvas=True)
         self.set_snapshot()
         self.command("bearings")
-        for empty in ("Nothing needs your action right now", "No recent completions", "Nothing is underway",
+        for empty in ("No workers running", "Nothing needs your action right now",
+                      "No recent completions", "Nothing is underway",
                       "Nothing is queued"):
             self.assertIn(empty, self.canvas_body())
         self.set_snapshot(generated="later")

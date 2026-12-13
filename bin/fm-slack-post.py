@@ -890,7 +890,8 @@ class Slack:
                     "FM_CONFIG_OVERRIDE", "FM_PROJECTS_OVERRIDE"):
             env.pop(key, None)
         return json.loads(subprocess.run(
-            [str(Path(__file__).resolve().with_name("fm-bearings-snapshot.sh")), "--json", "--full-titles"],
+            [str(Path(__file__).resolve().with_name("fm-bearings-snapshot.sh")),
+             "--json", "--full-titles", "--fields", "workers"],
             env=env, stdout=subprocess.PIPE,
             stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60, check=True,
         ).stdout)

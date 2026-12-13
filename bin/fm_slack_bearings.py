@@ -1,15 +1,16 @@
 """Render the Slack canvas adapted from the Bearings chat-response contract.
 
-The four sections and their order are that contract's; the coverage line keeps
-the checked/known total alone, without its per-actor contribution counts, and
-the labels are the snapshot's whole titles rather than the digest's bounded ones.
+Running Workers precedes the four digest sections in their original order.
+The coverage line keeps the checked/known total alone, without its per-actor
+contribution counts, and labels use the snapshot's whole titles.
 """
 
+from collections import Counter
 import re
 
 
-# Canvas labels come from task titles. Never render the free-form status,
-# decision reason, contribution verdict, or local artifact path verbatim.
+# Canvas labels come from task titles and recorded dispatch settings. Never
+# render the free-form status, decision reason, verdict, or local path verbatim.
 PRIVATE_TEXT = re.compile(
     r"(?i)\b(?:https?://\S+|(?:xox[a-z]|xapp|sk|gh[pousr]|github_pat)[-_][\w-]+"
     r"|(?:password|passphrase|token|secret|api[_ -]?key|authorization)\s*[:=]\s*.*"
@@ -55,6 +56,27 @@ def render(snapshot):
         value = " ".join(value.split()).strip(" /:-")
         # Preserve literal labels without allowing links, mentions, or formatting.
         return re.sub(r"([\\`*_\[\]<>@!~&#:])", r"\\\1", value) if value else fallback
+
+    worker_rows = []
+    tier_counts = Counter()
+    for row in snapshot.get("workers", []):
+        ident = row["id"]
+        tier = title(row.get("tier"), "", ident)
+        if tier and not tier.lower().startswith("tier "):
+            tier = f"Tier {tier}"
+        tier_counts[tier] += 1
+        name = title(row.get("title"), "Work item", ident)
+        model = title(row.get("model"), "default", ident)
+        harness = title(row.get("harness"), "", ident)
+        if model == "default":
+            model = f"{harness} default model" if harness else "default model"
+        effort = title(row.get("effort"), "default", ident)
+        worker_rows.append(f"- {name} · {tier or 'untiered'} · {model} · {effort} effort")
+    workers = "No workers running"
+    if worker_rows:
+        counts = " · ".join(f"{tier or 'untiered'}: {tier_counts[tier]}"
+                            for tier in sorted(tier_counts, reverse=True))
+        workers = counts + "\n\n" + "\n".join(worker_rows)
 
     decision_keys = {(row["owner"], row.get("key")) for row in decisions}
     decision_ids = {row["id"] for row in decisions}
@@ -152,6 +174,7 @@ def render(snapshot):
     if coverage:
         call_section += "\n\n" + " · ".join(coverage) + "."
     return "\n\n".join((
+        f"## Running Workers\n\n{workers}",
         call_section,
         section("Recently Landed",
                 [linked(title(row.get("what"), "Completed work", row.get("id")), row.get("artifact"))
