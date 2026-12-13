@@ -61,7 +61,7 @@ It works in this order:
    Only a home that can queue an owner ask reserves an occurrence, and a reservation the backlog refuses is reported as `actionable:` without undoing the hold, its parent-channel line, or its `--origin` record.
    A due date is the deferred ask's one chance: a publication the Slack bridge refuses then is reported once and queues a single terminal `check` reminder for that decision rather than being retried on later ticks.
    Re-holding for a future date closes an existing Slack ask and reserves a fresh occurrence for the watcher, which uses the current reason when that date arrives.
-   Undated or already-due re-holds reuse the current Slack occurrence.
+   An undated or already-due re-hold leaves the owner's existing Slack ask open with its original wording, so a new reason reaches the parent channel but not that ask.
    Recording the resolution closes the current occurrence without sending a new message.
    That ask carries the task title, the hold reason, and the task's recorded pull request link when it has one.
 6. When `--origin` is supplied, it records the origin on the task, replacing any previous association only after the backend hold succeeds.
