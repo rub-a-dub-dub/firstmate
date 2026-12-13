@@ -99,7 +99,6 @@ import argparse
 from contextlib import suppress
 import fcntl
 from hashlib import sha256
-from html import escape
 from http.client import HTTPException
 import json
 import os
@@ -302,7 +301,7 @@ class Slack:
     def slash_root(self, generation, channel, text):
         if channel != self.pairing()["SLACK_DM_CHANNEL_ID"]:
             raise Refusal("Slack slash command does not match the paired DM")
-        payload = {"channel": channel, "text": escape(text, quote=False), "mrkdwn": False,
+        payload = {"channel": channel, "text": escape(text), "mrkdwn": False,
                    "unfurl_links": False, "unfurl_media": False, "link_names": False}
         # One-shot root, never a reply: the log's reply_to stays empty.
         job = {"generation": generation, "channel": channel, "target": "slash-root",
