@@ -3374,6 +3374,39 @@ test_due_tick_serves_both_consumers() {
   pass "one due pair feeds both the terminal reminder and the Slack ask exactly once"
 }
 
+test_redeferring_an_already_posted_hold_asks_again_in_its_thread() {
+  local home ask thread=1000.000001
+  home=$(make_slack_hold_home slack-thread-redeferred)
+  FM_CAPTAIN_HOLD_NOW=2099-01-01T00:00:00Z run_captain "$home" hold sample-slack \
+    --title "Choose a route" --repo sample --reason "Choose north or south" \
+    --slack-thread "$thread" --already-posted >/dev/null || fail "could not bind the original question"
+  set -- "$home/state/slack/asks/"*.json
+  [ "$#" -eq 1 ] && [ -f "$1" ] || fail "the original hold did not bind one ask"
+  ask=$1
+  jq -e --arg thread "$thread" \
+    '.ask == "hold:sample-slack/1" and .state == "sent" and .thread_ts == $thread and (has("parts") | not)' \
+    "$ask" >/dev/null || fail "the already-posted hold queued a duplicate or did not bind"
+
+  FM_CAPTAIN_HOLD_NOW=2099-01-02T00:00:00Z run_captain "$home" hold sample-slack \
+    --reason "Choose after the route survey" --until 2099-01-04 --slack-thread "$thread" >/dev/null \
+    || fail "could not defer the already-posted hold"
+  [ ! -e "$ask" ] || fail "the re-deferred hold kept its old Slack binding"
+  set -- "$home/state/slack/pending-posts/"*.json
+  [ "$#" -eq 1 ] && [ -f "$1" ] || fail "the re-deferred hold did not queue one postponement reply"
+  jq -e --arg thread "$thread" \
+    '.channel == "DTEST" and .thread_ts == $thread and (.parts | any(startswith("Postponed to 2099-01-04.")))' \
+    "$1" >/dev/null || fail "the postponement reply was not queued in the origin thread"
+
+  run_slack_due_tick "$home" 2099-01-03T23:54:59Z || fail "watcher failed before the due date"
+  [ ! -e "$ask" ] || fail "the re-deferred hold opened another ask early"
+  run_slack_due_tick "$home" 2099-01-04T00:00:00Z || fail "watcher failed on the due date"
+  jq -e --arg thread "$thread" \
+    '.ask == "hold:sample-slack/1" and .state == "pending" and .thread_ts == $thread
+     and .parts == ["*Choose a route*\n\nChoose after the route survey"]' \
+    "$ask" >/dev/null || fail "the due date did not queue the updated question in the origin thread"
+  pass "re-deferring an already-posted hold postpones it and asks again in its thread when due"
+}
+
 fm_test_run \
   test_captain_hold_opens_and_closes_one_slack_ask \
   test_captain_hold_places_or_binds_asks_in_the_origin_thread \
@@ -3385,6 +3418,7 @@ fm_test_run \
   test_unwritable_channel_at_due_time_reports_once \
   test_interrupted_close_leaves_no_due_slack_ask \
   test_due_tick_serves_both_consumers \
+  test_redeferring_an_already_posted_hold_asks_again_in_its_thread \
   test_answer_words_are_opt_in \
   test_hold_reason_round_trips_awkward_characters \
   test_uninventoried_report_decision_refuses_completion \
