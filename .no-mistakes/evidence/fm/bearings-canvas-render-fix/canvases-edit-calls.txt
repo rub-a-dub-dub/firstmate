@@ -1,0 +1,10 @@
+Slack canvases.edit calls recorded by the fake Slack API for one Bearings refresh
+of an already-paired canvas (same fixture, same snapshot).
+
+=== before (ab37b58a) : one whole-canvas replace ===
+canvases.edit -> canvas_id=FBEARINGS operation=replace markdown="## Running Workers\n\nNo workers running\n\n## Captain's Call\n\n- Run the D ..."
+canvases.edit -> canvas_id=FBEARINGS operation=replace markdown='## Running Workers\n\nTier 2: 1\n\n- Run the Daily Spend gateway restage · ...'
+=== after (0d49d878) : placeholder reset, then the full Markdown ===
+canvases.edit -> canvas_id=FBEARINGS operation=replace markdown="## Running Workers\n\nNo workers running\n\n## Captain's Call\n\n- Run the D ..."
+canvases.edit -> canvas_id=FBEARINGS operation=replace markdown='Bearings will appear here. ...'
+canvases.edit -> canvas_id=FBEARINGS operation=replace markdown='## Running Workers\n\nTier 2: 1\n\n- Run the Daily Spend gateway restage · ...'

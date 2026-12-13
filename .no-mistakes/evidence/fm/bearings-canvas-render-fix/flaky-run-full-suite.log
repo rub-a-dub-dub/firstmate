@@ -1,0 +1,98 @@
+test_a_canvas_firstmate_did_not_create_is_left_alone (__main__.PostingTest.test_a_canvas_firstmate_did_not_create_is_left_alone) ... ok
+test_a_canvas_slack_never_names_on_the_dm_is_remade_on_the_next_enable (__main__.PostingTest.test_a_canvas_slack_never_names_on_the_dm_is_remade_on_the_next_enable) ... ok
+test_a_canvas_slack_no_longer_resolves_is_made_again (__main__.PostingTest.test_a_canvas_slack_no_longer_resolves_is_made_again) ... ok
+test_a_deleted_canvas_is_remade_on_a_check_with_nothing_new_to_write (__main__.PostingTest.test_a_deleted_canvas_is_remade_on_a_check_with_nothing_new_to_write) ... ok
+test_a_dm_with_no_canvas_of_its_own_waits_for_the_next_enable (__main__.PostingTest.test_a_dm_with_no_canvas_of_its_own_waits_for_the_next_enable) ... ok
+test_a_failed_reset_leaves_the_published_body_on_the_normal_cadence (__main__.PostingTest.test_a_failed_reset_leaves_the_published_body_on_the_normal_cadence) ... ok
+test_a_given_up_click_note_is_not_reported_as_a_failing_reply (__main__.PostingTest.test_a_given_up_click_note_is_not_reported_as_a_failing_reply) ... ok
+test_a_label_keeps_words_that_only_match_another_rows_id (__main__.PostingTest.test_a_label_keeps_words_that_only_match_another_rows_id) ... ok
+test_a_private_click_note_does_not_mask_a_failing_reply (__main__.PostingTest.test_a_private_click_note_does_not_mask_a_failing_reply) ... ok
+test_a_refused_click_explanation_leaves_a_live_click_listed (__main__.PostingTest.test_a_refused_click_explanation_leaves_a_live_click_listed) ... ok
+test_a_refused_lookup_never_makes_a_second_canvas_in_its_own_generation (__main__.PostingTest.test_a_refused_lookup_never_makes_a_second_canvas_in_its_own_generation) ... ok
+test_a_refused_lookup_reuses_the_canvas_slack_already_made (__main__.PostingTest.test_a_refused_lookup_reuses_the_canvas_slack_already_made) ... ok
+test_a_reply_waiting_on_retry_is_marked_in_the_listing (__main__.PostingTest.test_a_reply_waiting_on_retry_is_marked_in_the_listing) ... ok
+test_a_titled_retirement_names_the_decision_in_a_shared_thread (__main__.PostingTest.test_a_titled_retirement_names_the_decision_in_a_shared_thread) ... ok
+test_adopting_an_existing_question_cancels_its_pending_copy (__main__.PostingTest.test_adopting_an_existing_question_cancels_its_pending_copy) ... ok
+test_ambiguous_edit_rechecks_the_same_canvas_even_when_the_digest_reverts (__main__.PostingTest.test_ambiguous_edit_rechecks_the_same_canvas_even_when_the_digest_reverts) ... ok
+test_an_answered_suggestion_click_leaves_the_listing (__main__.PostingTest.test_an_answered_suggestion_click_leaves_the_listing) ... ok
+test_answer_and_manual_repair_both_clear_refusal_warning (__main__.PostingTest.test_answer_and_manual_repair_both_clear_refusal_warning) ... ok
+test_ask_posts_in_the_explicit_thread_and_keeps_it_on_retry (__main__.PostingTest.test_ask_posts_in_the_explicit_thread_and_keeps_it_on_retry) ... ok
+test_ask_survives_retry_and_deduplicates_confirmed_delivery (__main__.PostingTest.test_ask_survives_retry_and_deduplicates_confirmed_delivery) ... ok
+test_ask_sweep_retires_a_corrupt_record_without_stalling (__main__.PostingTest.test_ask_sweep_retires_a_corrupt_record_without_stalling) ... ok
+test_byte_cap_omits_a_contiguous_newest_suffix (__main__.PostingTest.test_byte_cap_omits_a_contiguous_newest_suffix) ... ok
+test_canvas_refresh_clears_sections_retained_by_partial_replace (__main__.PostingTest.test_canvas_refresh_clears_sections_retained_by_partial_replace) ... ok
+test_canvas_renders_full_durable_titles_from_the_snapshot (__main__.PostingTest.test_canvas_renders_full_durable_titles_from_the_snapshot) ... FAIL
+test_check_clears_only_a_dm_the_session_collected (__main__.PostingTest.test_check_clears_only_a_dm_the_session_collected) ... ok
+test_concurrent_first_updates_start_one_thread (__main__.PostingTest.test_concurrent_first_updates_start_one_thread) ... ok
+test_confirmed_check_cancels_a_queued_eyes_add (__main__.PostingTest.test_confirmed_check_cancels_a_queued_eyes_add) ... ok
+test_context_compaction_fences_a_sample_older_than_the_first_record (__main__.PostingTest.test_context_compaction_fences_a_sample_older_than_the_first_record) ... ok
+test_context_compaction_fences_a_stale_sample_before_rearming (__main__.PostingTest.test_context_compaction_fences_a_stale_sample_before_rearming) ... ok
+test_context_config_disable_and_retry_use_the_existing_outbox (__main__.PostingTest.test_context_config_disable_and_retry_use_the_existing_outbox) ... ok
+test_context_crossings_stay_standalone_and_rearm_after_compaction (__main__.PostingTest.test_context_crossings_stay_standalone_and_rearm_after_compaction) ... ok
+test_context_wrapper_preserves_chain_and_requires_local_lock_owner (__main__.PostingTest.test_context_wrapper_preserves_chain_and_requires_local_lock_owner) ... ok
+test_debounces_events_and_uses_periodic_backstop_without_rewriting_unchanged (__main__.PostingTest.test_debounces_events_and_uses_periodic_backstop_without_rewriting_unchanged) ... ok
+test_delivered_ask_reopens_once_the_enable_generation_advances (__main__.PostingTest.test_delivered_ask_reopens_once_the_enable_generation_advances) ... ok
+test_disable_between_create_and_edit_fences_the_body_and_keeps_the_canvas (__main__.PostingTest.test_disable_between_create_and_edit_fences_the_body_and_keeps_the_canvas) ... ok
+test_drain_creates_tab_with_digest_full_links_and_commands (__main__.PostingTest.test_drain_creates_tab_with_digest_full_links_and_commands) ... ok
+test_invalid_covered_messages_are_refused_before_posting (__main__.PostingTest.test_invalid_covered_messages_are_refused_before_posting) ... ok
+test_invalid_saved_destination_and_generation_are_refused (__main__.PostingTest.test_invalid_saved_destination_and_generation_are_refused) ... ok
+test_legacy_covered_receipts_distinguish_standalone_reactions (__main__.PostingTest.test_legacy_covered_receipts_distinguish_standalone_reactions) ... ok
+test_long_fenced_code_has_complete_fences_in_every_part (__main__.PostingTest.test_long_fenced_code_has_complete_fences_in_every_part) ... ok
+test_long_reply_keeps_posting_through_repeated_throttling (__main__.PostingTest.test_long_reply_keeps_posting_through_repeated_throttling) ... ok
+test_mirror_resumes_when_the_host_recreates_its_dialog_mirror (__main__.PostingTest.test_mirror_resumes_when_the_host_recreates_its_dialog_mirror) ... ok
+test_mirror_retry_is_discarded_after_toggle_off (__main__.PostingTest.test_mirror_retry_is_discarded_after_toggle_off) ... ok
+test_mirror_samples_new_complete_terminal_turns_only (__main__.PostingTest.test_mirror_samples_new_complete_terminal_turns_only) ... ok
+test_missing_scope_is_reported_once_and_suspends_checks_until_reenable (__main__.PostingTest.test_missing_scope_is_reported_once_and_suspends_checks_until_reenable) ... ok
+test_multipart_retry_keeps_confirmed_parts_and_waits_to_react (__main__.PostingTest.test_multipart_retry_keeps_confirmed_parts_and_waits_to_react) ... ok
+test_off_and_secondmate_leave_state_untouched (__main__.PostingTest.test_off_and_secondmate_leave_state_untouched) ... ok
+test_only_confirmed_reply_or_check_clears_a_message (__main__.PostingTest.test_only_confirmed_reply_or_check_clears_a_message) ... ok
+test_queued_mirror_turn_is_retried_after_the_host_recreates_its_mirror (__main__.PostingTest.test_queued_mirror_turn_is_retried_after_the_host_recreates_its_mirror) ... ok
+test_rate_limit_defers_the_job_instead_of_waiting_under_the_lock (__main__.PostingTest.test_rate_limit_defers_the_job_instead_of_waiting_under_the_lock) ... ok
+test_refused_reply_and_duplicate_eyes (__main__.PostingTest.test_refused_reply_and_duplicate_eyes) ... ok
+test_removal_waits_for_confirmed_check_and_never_retries (__main__.PostingTest.test_removal_waits_for_confirmed_check_and_never_retries) ... ok
+test_reply_covers_other_messages_and_retries_only_unconfirmed_checks (__main__.PostingTest.test_reply_covers_other_messages_and_retries_only_unconfirmed_checks) ... ok
+test_reply_uses_parent_and_only_answer_reacts_to_original (__main__.PostingTest.test_reply_uses_parent_and_only_answer_reacts_to_original) ... ok
+test_retiring_a_pending_threaded_ask_cancels_it_silently (__main__.PostingTest.test_retiring_a_pending_threaded_ask_cancels_it_silently) ... ok
+test_retiring_a_sent_ask_postpones_it_in_its_own_thread (__main__.PostingTest.test_retiring_a_sent_ask_postpones_it_in_its_own_thread) ... ok
+test_retiring_an_undelivered_threaded_ask_posts_no_postponement (__main__.PostingTest.test_retiring_an_undelivered_threaded_ask_posts_no_postponement) ... ok
+test_retiring_an_unsent_ask_cancels_it_without_posting (__main__.PostingTest.test_retiring_an_unsent_ask_cancels_it_without_posting) ... ok
+test_retry_does_not_turn_a_premature_check_into_an_answer (__main__.PostingTest.test_retry_does_not_turn_a_premature_check_into_an_answer) ... ok
+test_skill_changes_update_only_the_existing_canvas_after_debounce (__main__.PostingTest.test_skill_changes_update_only_the_existing_canvas_after_debounce) ... ok
+test_status_is_quiet_and_writes_nothing_while_slack_is_off (__main__.PostingTest.test_status_is_quiet_and_writes_nothing_while_slack_is_off) ... ok
+test_stopped_lanes_leave_the_running_worker_counts_and_rows (__main__.PostingTest.test_stopped_lanes_leave_the_running_worker_counts_and_rows) ... ok
+test_suggestions_attach_to_final_part_with_a_text_fallback (__main__.PostingTest.test_suggestions_attach_to_final_part_with_a_text_fallback) ... ok
+test_switch_is_checked_again_between_parts_and_fences_stale_jobs (__main__.PostingTest.test_switch_is_checked_again_between_parts_and_fences_stale_jobs) ... ok
+test_task_origin_and_new_decision_thread_survive_process_restart (__main__.PostingTest.test_task_origin_and_new_decision_thread_survive_process_restart) ... ok
+test_task_update_answers_the_dm_it_is_bound_to (__main__.PostingTest.test_task_update_answers_the_dm_it_is_bound_to) ... ok
+test_terminal_slack_error_is_given_up_and_reported_by_status (__main__.PostingTest.test_terminal_slack_error_is_given_up_and_reported_by_status) ... ok
+test_the_snapshot_verdict_decides_review_versus_a_neutral_pr_row (__main__.PostingTest.test_the_snapshot_verdict_decides_review_versus_a_neutral_pr_row) ... ok
+test_transient_failures_are_given_up_after_the_retry_budget (__main__.PostingTest.test_transient_failures_are_given_up_after_the_retry_budget) ... ok
+test_truncated_api_response_is_queued_not_crashed (__main__.PostingTest.test_truncated_api_response_is_queued_not_crashed) ... ok
+test_unanswered_entries_are_listed_oldest_first (__main__.PostingTest.test_unanswered_entries_are_listed_oldest_first) ... ok
+test_unanswered_section_is_bounded_with_an_omission_line (__main__.PostingTest.test_unanswered_section_is_bounded_with_an_omission_line) ... ok
+test_undelivered_ask_reopens_after_terminal_failure_or_discard (__main__.PostingTest.test_undelivered_ask_reopens_after_terminal_failure_or_discard) ... ok
+test_unsent_asks_stay_quiet_once_answered_or_switched_off (__main__.PostingTest.test_unsent_asks_stay_quiet_once_answered_or_switched_off) ... ok
+test_unusable_suggestions_are_refused_before_posting (__main__.PostingTest.test_unusable_suggestions_are_refused_before_posting) ... ok
+test_wake_ack_leaves_unanswered_messages_visible (__main__.PostingTest.test_wake_ack_leaves_unanswered_messages_visible) ... ok
+
+======================================================================
+FAIL: test_canvas_renders_full_durable_titles_from_the_snapshot (__main__.PostingTest.test_canvas_renders_full_durable_titles_from_the_snapshot)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<stdin>", line 1624, in test_canvas_renders_full_durable_titles_from_the_snapshot
+AssertionError: Lists differ: ['## [18 chars]'', 'No workers running', ''] != ['## [18 chars]'', 'Tier 3a: 3 · Tier Tier 2: 1 · Tier overni[585 chars], '']
+
+First differing element 2:
+'No workers running'
+'Tier 3a: 3 · Tier Tier 2: 1 · Tier overni[48 chars]d: 1'
+
+Second list contains 7 additional elements.
+First extra element 4:
+'- Review the subscription and release workflow for the reporting migration after the compatibility updates are available while the new checks are running · Tier 3a · opus · high effort'
+
+Diff is 771 characters long. Set self.maxDiff to None to see it.
+
+----------------------------------------------------------------------
+Ran 76 tests in 95.828s
+
+FAILED (failures=1)
