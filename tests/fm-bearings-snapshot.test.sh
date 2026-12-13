@@ -1593,7 +1593,7 @@ test_worker_rows_share_the_in_flight_bound_with_full_tier_totals() {
   pass "worker rows share the in-flight bound and disclosure while tier totals count every live worker"
 }
 
-test_a_bounded_current_state_read_keeps_a_declared_stop_out_of_workers() {
+test_a_bounded_current_state_read_keeps_the_lane_in_workers() {
   local home fakebin json id tier
   home=$(make_home worker-bounded-read)
   printf '## In flight\n' > "$home/data/backlog.md"
@@ -1628,14 +1628,14 @@ SH
   chmod +x "$fakebin/tmux"
   json=$(FM_SNAPSHOT_CREW_STATE_TIMEOUT=1 run "$home" "$fakebin" --json --fields workers)
   printf '%s' "$json" | jq -e '
-    (.workers | map(.id) | sort) == ["busy-lane"]
-    and ([.worker_tiers[] | select(.tier == "3a") | .count] == [1])
+    (.workers | map(.id) | sort) == ["busy-lane", "stopped-lane"]
+    and ([.worker_tiers[] | select(.tier == "3a") | .count] == [2])
   ' >/dev/null \
-    || fail "a lane whose status declared a stop was counted as running once its state read was bounded: $json"
+    || fail "a bounded read with no state incorrectly excluded a lane: $json"
   printf '%s' "$json" | jq -e '
-    [.in_flight[] | select(.id == "stopped-lane")] | length == 1
-  ' >/dev/null || fail "the stopped lane left Underway instead of only the worker section: $json"
-  pass "a bounded current-state read keeps a declared stop out of the running worker counts and rows"
+    [.in_flight[] | select(.id == "stopped-lane" and .state == "unknown")] | length == 1
+  ' >/dev/null || fail "the bounded lane did not reach Underway with unknown state: $json"
+  pass "a bounded current-state read keeps the lane in worker counts and rows"
 }
 
 test_section_caps_and_expansion_flags() {
@@ -4085,7 +4085,7 @@ fm_test_run \
   test_perl_fallback_bounds_github_call \
   test_section_caps_and_expansion_flags \
   test_worker_rows_share_the_in_flight_bound_with_full_tier_totals \
-  test_a_bounded_current_state_read_keeps_a_declared_stop_out_of_workers \
+  test_a_bounded_current_state_read_keeps_the_lane_in_workers \
   test_collapsed_captain_call_deferral_and_landed \
   test_undated_hold_phrasing_and_aging_projection \
   test_blocked_deferred_hold_has_concrete_disclosure \

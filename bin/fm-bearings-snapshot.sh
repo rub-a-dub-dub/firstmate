@@ -203,11 +203,10 @@ Workers lists this home's running ships and scouts with their recorded dispatch
   worker_tiers counts every running worker regardless of that bound. A lane
   leaves both on a structured captain hold or positive stop evidence: a
   classified stopped state (parked, paused, blocked, done or failed), an unknown
-  state whose reason names the agent or the worktree as gone, or - for any lane
-  with no classified state, whether its harness never reports one or the read
-  came back empty - a last status declaration of done, failed, paused, blocked
-  or needs-decision. That historical verb only subtracts from this section; it
-  never becomes the lane's reported state.
+  state whose reason names the agent or the worktree as gone, or - for a Codex
+  lane, whose pane state is never classified - a last status declaration of
+  done, failed, paused, blocked or needs-decision. That historical verb only
+  subtracts from this section; it never becomes the lane's reported state.
 Raise FM_BEARINGS_PR_LIMIT to expand per-repository open-PR results.
 EOF
 }
@@ -436,9 +435,10 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   def unknown_lane_running:
     (.current_state.detail // "") as $why
     | ($why | test("agent gone|worktree gone")) as $gone
+    | ($why | test("codex-unverified")) as $unclassified
     | ((.paths.status_log.last_event.state // "")
        | IN("done", "failed", "blocked", "needs-decision", $paused_verb)) as $declared_stop
-    | ($gone | not) and ($declared_stop | not);
+    | ($gone | not) and (($unclassified and $declared_stop) | not);
   def fit($n):
     tostring | gsub("\\s+"; " ")
     | if $n <= 0 then ""
