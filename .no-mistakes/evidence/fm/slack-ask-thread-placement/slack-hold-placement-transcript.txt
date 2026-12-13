@@ -1,0 +1,44 @@
+Owner DM 1 (DSYNTH, ts 1000.000001):
+  Three things: the mail table, the mid-December build batch, and the spare berth.
+  What do you need from me?
+
+$ fm-slack.sh post reply 1   # Firstmate's contextual answer, in the owner's thread
+
+$ fm-captain-hold.sh hold synth-mail-table ... --slack-thread 1000.000001 --already-posted
+synth-mail-table
+
+$ fm-captain-hold.sh hold synth-build-batch ... --slack-thread 1000.000001 --already-posted
+synth-build-batch
+
+$ fm-captain-hold.sh hold synth-lane-choice ... --slack-thread 1000.000001   # question not yet asked
+synth-lane-choice
+
+$ fm-captain-hold.sh hold synth-unplaced ...   # no placement stated
+fm-captain-hold: this home mirrors owner asks to Slack: pass --slack-thread <root-ts> for the DM thread that produced this decision, or --top-level to start a new DM
+(refused, exit 1)
+
+$ fm-captain-hold.sh hold synth-newtopic ... --top-level   # a decision with no thread behind it
+synth-newtopic
+
+$ fm-slack-post.py drain   # deliver every queued owner message
+
+# Private ask records (state/slack/asks):
+{"ask":"hold:synth-mail-table/1","state":"sent","thread_ts":"1000.000001","shared_thread":true,"queued_text":false}
+{"ask":"hold:synth-newtopic/1","state":"sent","thread_ts":"2000.000005","shared_thread":null,"queued_text":false}
+{"ask":"hold:synth-lane-choice/1","state":"sent","thread_ts":"1000.000001","shared_thread":true,"queued_text":false}
+{"ask":"hold:synth-build-batch/1","state":"sent","thread_ts":"1000.000001","shared_thread":true,"queued_text":false}
+
+# What Slack actually received (chat.postMessage payloads)
+
+## AFTER  (this branch)
+  [reply in thread 1000.000001] Here is where each one stands.
+  [NEW TOP-LEVEL DM] *Renew the mooring*
+  [reply in thread 1000.000001] *CI lane for the batch*
+  -> 1 new top-level DM(s)
+
+## BEFORE (--top-level, base c3a1991e's only placement)
+  [reply in thread 1000.000001] Here is where each one stands.
+  [NEW TOP-LEVEL DM] *Mail table placement*
+  [NEW TOP-LEVEL DM] *CI lane for the batch*
+  [NEW TOP-LEVEL DM] *Build batch window*
+  -> 3 new top-level DM(s)

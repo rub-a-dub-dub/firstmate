@@ -1,0 +1,102 @@
+{
+  "thread_root": "1000.000001",
+  "steps": [
+    {
+      "command": "fm-captain-hold.sh hold stow-the-spare-anchor --title Stow the spare anchor --repo sample --reason Stow it forward or aft?",
+      "now": null,
+      "exit": 1,
+      "stderr": "fm-captain-hold: this home mirrors owner asks to Slack: pass --slack-thread <root-ts> for the DM thread that produced this decision, or --top-level to start a new DM",
+      "stdout": ""
+    },
+    {
+      "command": "fm-captain-hold.sh hold stow-the-spare-anchor --title Stow the spare anchor --repo sample --reason Stow it forward or aft? --until 2099-02-01 --slack-thread 1000.000001 --already-posted",
+      "now": "2099-01-01T00:00:00Z",
+      "exit": 1,
+      "stderr": "fm-captain-hold: --already-posted cannot carry a future --until: the owner is asked on 2099-02-01, so defer with --slack-thread alone",
+      "stdout": ""
+    },
+    {
+      "command": "fm-captain-hold.sh hold stow-the-spare-anchor --title Stow the spare anchor --repo sample --reason Stow it forward or aft? --slack-thread 1000.000001 --already-posted",
+      "now": "2099-01-01T00:00:00Z",
+      "exit": 0,
+      "stderr": "",
+      "stdout": "stow-the-spare-anchor"
+    },
+    {
+      "command": "fm-slack-post.py drain",
+      "exit": 0,
+      "stderr": "",
+      "stdout": ""
+    },
+    {
+      "note": "bound without posting",
+      "owner_messages": []
+    },
+    {
+      "command": "fm-captain-hold.sh hold stow-the-spare-anchor --repo sample --reason Stow it after the refit survey --until 2099-01-04 --slack-thread 1000.000001",
+      "now": "2099-01-02T00:00:00Z",
+      "exit": 0,
+      "stderr": "",
+      "stdout": "stow-the-spare-anchor"
+    },
+    {
+      "command": "fm-slack-post.py drain",
+      "exit": 0,
+      "stderr": "",
+      "stdout": ""
+    },
+    {
+      "note": "re-deferred",
+      "owner_messages": [
+        {
+          "thread_ts": "1000.000001",
+          "text": "Stow the spare anchor: postponed to 2099-01-04. I'll ask again then; nothing needed now."
+        }
+      ]
+    },
+    {
+      "command": "fm-captain-hold.sh slack-due stow-the-spare-anchor 2099-01-04",
+      "now": null,
+      "exit": 0,
+      "stderr": "",
+      "stdout": ""
+    },
+    {
+      "command": "fm-slack-post.py drain",
+      "exit": 0,
+      "stderr": "",
+      "stdout": ""
+    },
+    {
+      "note": "due date reached",
+      "owner_messages": [
+        {
+          "thread_ts": "1000.000001",
+          "text": "Stow the spare anchor: postponed to 2099-01-04. I'll ask again then; nothing needed now."
+        },
+        {
+          "thread_ts": "1000.000001",
+          "text": "*Stow the spare anchor*\n\nStow it after the refit survey"
+        }
+      ]
+    }
+  ],
+  "owner_messages": [
+    {
+      "thread_ts": "1000.000001",
+      "text": "Stow the spare anchor: postponed to 2099-01-04. I'll ask again then; nothing needed now."
+    },
+    {
+      "thread_ts": "1000.000001",
+      "text": "*Stow the spare anchor*\n\nStow it after the refit survey"
+    }
+  ],
+  "ask_records": [
+    {
+      "ask": "hold:stow-the-spare-anchor/1",
+      "thread_ts": "1000.000001",
+      "shared_thread": true,
+      "state": "sent"
+    }
+  ]
+}

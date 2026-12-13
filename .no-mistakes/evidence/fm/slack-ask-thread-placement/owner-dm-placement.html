@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>Owner DM placement</title>
+<style>
+:root { color-scheme: light; }
+body { margin: 0; padding: 28px; background: #f8f8fa;
+       font: 15px/1.46 -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color: #1d1c1d; }
+h1 { font-size: 21px; margin: 0 0 4px; }
+.sub { color: #616061; font-size: 13px; margin: 0 0 22px; }
+.cols { display: flex; gap: 22px; align-items: flex-start; }
+.col { flex: 1 1 0; min-width: 0; }
+.col > h2 { font-size: 14px; margin: 0 0 8px; text-transform: uppercase; letter-spacing: .04em; }
+.bad > h2 { color: #a81b1b; }
+.good > h2 { color: #136c3a; }
+.dm { background: #fff; border: 1px solid #e3e3e5; border-radius: 10px; overflow: hidden; }
+.dmhead { padding: 10px 14px; border-bottom: 1px solid #ededee; font-weight: 700; font-size: 14px; }
+.dmhead span { font-weight: 400; color: #616061; }
+.msg { display: flex; gap: 9px; padding: 9px 14px; }
+.msg + .msg { border-top: 1px solid #f4f4f5; }
+.av { width: 34px; height: 34px; border-radius: 5px; flex: 0 0 34px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 11px; font-weight: 700; color: #fff; background: #4a154b; }
+.av.owner { background: #2d7d9a; }
+.who { font-weight: 700; font-size: 14px; }
+.who .app { background: #e8e8e8; color: #616061; font-size: 9px; font-weight: 700;
+            border-radius: 3px; padding: 1px 4px; margin-left: 5px; vertical-align: 1px; }
+.who time { font-weight: 400; color: #616061; font-size: 12px; margin-left: 6px; }
+.body { white-space: pre-wrap; margin-top: 1px; }
+.thread { border-left: 3px solid #cfd3d8; margin: 0 14px 10px 57px; padding-left: 11px; }
+.threadlabel { color: #1264a3; font-size: 12.5px; font-weight: 700; margin: 2px 0 6px 57px; }
+.thread .msg { padding: 7px 0; border: 0; }
+.tag { font-size: 10.5px; font-weight: 700; letter-spacing: .03em; border-radius: 3px;
+       padding: 1px 6px; margin-left: 7px; vertical-align: 1px; }
+.tag.captured { background: #e4f2e7; color: #136c3a; }
+.tag.dup { background: #fde7e7; color: #a81b1b; }
+.tag.ctx { background: #eee; color: #616061; }
+.verdict { margin-top: 10px; font-size: 13px; padding: 9px 12px; border-radius: 8px; }
+.bad .verdict { background: #fdeeee; color: #8d1a1a; }
+.good .verdict { background: #e9f6ee; color: #115c33; }
+.rules { margin-top: 26px; }
+.rules table { border-collapse: collapse; width: 100%; background: #fff;
+               border: 1px solid #e3e3e5; border-radius: 10px; font-size: 13px; }
+.rules th, .rules td { text-align: left; padding: 8px 11px; border-bottom: 1px solid #f0f0f1;
+                       vertical-align: top; }
+.rules th { background: #fafafb; font-size: 11.5px; text-transform: uppercase;
+            letter-spacing: .04em; color: #616061; }
+code { font-family: ui-monospace, Menlo, monospace; font-size: 12.2px;
+       background: #f3f3f4; border-radius: 3px; padding: 1px 4px; }
+.none { color: #616061; font-style: italic; padding: 12px 14px; }
+</style>
+<body>
+<h1>Owner asks stay in the DM thread that produced the decision</h1>
+<p class="sub">Firstmate answered the owner inside one DM thread and then registered two of
+those decisions as captain holds. Every bubble tagged <em>captured</em> is a
+<code>chat.postMessage</code> payload the product really sent during the demo run against a
+loopback Slack API; synthetic hold names and a synthetic thread root
+(<code>1000.000001</code>) stand in for the reported ones.</p>
+<div class="cols">
+<div class="col bad"><h2>Before — base c3a1991e</h2><div class="dm"><div class="dmhead">Firstmate <span>· direct message</span></div><div class="threadlabel">↳ thread · 1 replies</div><div class="thread"><div class="msg"><div class="av owner">PC</div><div><div class="who">Owner<time>9:21</time><span class="tag ctx">thread context</span></div><div class="body">Three things to decide before the refit — your read?</div></div></div><div class="msg"><div class="av">FM</div><div><div class="who">Firstmate<span class=app>APP</span><time>9:22</time><span class="tag ctx">thread context</span></div><div class="body">Here&#x27;s my read on all three, with the roster and the route plan both needing your call:
+• Pick the crew roster — keep the current roster, or swap in the relief crew?
+• Refine the route plan — now, or after the survey?
+• Spare anchor stowage — forward or aft?</div></div></div></div><div class="msg"><div class="av">FM</div><div><div class="who">Firstmate<span class=app>APP</span><time>9:24</time><span class="tag dup">captured — new top-level DM</span></div><div class="body"><strong>Pick the crew roster</strong>
+
+Keep the current roster or swap in the relief crew?</div></div></div><div class="msg"><div class="av">FM</div><div><div class="who">Firstmate<span class=app>APP</span><time>9:25</time><span class="tag dup">captured — new top-level DM</span></div><div class="body"><strong>Refine the route plan</strong>
+
+Refine the route plan now or after the survey?</div></div></div></div><div class="verdict">Both questions are asked a second time as new top-level DMs, away from the thread that already carried them with context — the reported duplication.</div></div>
+<div class="col good"><h2>After — this branch</h2><div class="dm"><div class="dmhead">Firstmate <span>· direct message</span></div><div class="threadlabel">↳ thread · 2 replies</div><div class="thread"><div class="msg"><div class="av owner">PC</div><div><div class="who">Owner<time>9:21</time><span class="tag ctx">thread context</span></div><div class="body">Three things to decide before the refit — your read?</div></div></div><div class="msg"><div class="av">FM</div><div><div class="who">Firstmate<span class=app>APP</span><time>9:22</time><span class="tag ctx">thread context</span></div><div class="body">Here&#x27;s my read on all three, with the roster and the route plan both needing your call:
+• Pick the crew roster — keep the current roster, or swap in the relief crew?
+• Refine the route plan — now, or after the survey?
+• Spare anchor stowage — forward or aft?</div></div></div><div class="msg"><div class="av">FM</div><div><div class="who">Firstmate<span class=app>APP</span><time>9:24</time><span class="tag captured">captured chat.postMessage</span></div><div class="body"><strong>Refine the route plan</strong>
+
+Refine the route plan now or after the survey?</div></div></div></div></div><div class="verdict">The question already written in the thread binds silently (no message at all), and the one question still to ask arrives as a reply in that same thread. No top-level DM.</div></div>
+</div>
+<div class="rules">
+<h2>Placement is stated, never inferred — CLI transcript</h2>
+<table><tr><th>command</th><th>outcome</th><th>owner-facing message</th></tr>
+<tr><td><code>fm-captain-hold.sh hold stow-the-spare-anchor --title Stow the spare anchor --repo sample --reason Stow it forward or aft?</code></td><td>refused (exit 1)</td><td>fm-captain-hold: this home mirrors owner asks to Slack: pass --slack-thread &lt;root-ts&gt; for the DM thread that produced this decision, or --top-level to start a new DM</td></tr><tr><td><code>fm-captain-hold.sh hold stow-the-spare-anchor --title Stow the spare anchor --repo sample --reason Stow it forward or aft? --until 2099-02-01 --slack-thread 1000.000001 --already-posted</code></td><td>refused (exit 1)</td><td>fm-captain-hold: --already-posted cannot carry a future --until: the owner is asked on 2099-02-01, so defer with --slack-thread alone</td></tr><tr><td><code>fm-captain-hold.sh hold stow-the-spare-anchor --title Stow the spare anchor --repo sample --reason Stow it forward or aft? --slack-thread 1000.000001 --already-posted</code></td><td>accepted (exit 0)</td><td>—</td></tr><tr><td><code>fm-captain-hold.sh hold stow-the-spare-anchor --repo sample --reason Stow it after the refit survey --until 2099-01-04 --slack-thread 1000.000001</code></td><td>accepted (exit 0)</td><td>—</td></tr><tr><td><code>fm-captain-hold.sh slack-due stow-the-spare-anchor 2099-01-04</code></td><td>accepted (exit 0)</td><td>—</td></tr></table>
+<p class="sub" style="margin-top:12px">Messages the re-deferral and its due date actually
+posted, both in the same thread:</p>
+<ul><li><code>thread_ts=1000.000001</code> — Stow the spare anchor: postponed to 2099-01-04. I&#x27;ll ask again then; nothing needed now.</li><li><code>thread_ts=1000.000001</code> — <strong>Stow the spare anchor</strong>
+
+Stow it after the refit survey</li></ul>
+</div>
+</body></html>

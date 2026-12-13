@@ -1,0 +1,31 @@
+### branch f73381f7 as-is: /fm slash command root post
+  exit=0
+  ask record: {"ask": "hold:route/1", "channel": "DTEST", "expires": 1799740260.834093, "generation": 1, "shared_thread": true, "state": "closed", "thread_ts": null}
+  ask record: {"ask": "hold:date/1", "channel": "DTEST", "expires": 1799740260.926419, "generation": 1, "shared_thread": true, "state": "sent", "thread_ts": "1000.000001"}
+$ fm-slack-post.py slash-root 1 DTEST
+  exit=1
+  fm-slack-post: could not read or update local Slack state
+
+slash-root exit: 1
+
+### same run, broad except removed, to show the cause
+  exit=1
+  Traceback (most recent call last):
+  File "/private/var/folders/f_/hcy8g0q91p9fdyghn_9ypx5r0000gn/T/fm-dbg.BYmWFF/fm-slack-post.py", line 1270, in main
+    bridge.slash_root(args.generation, args.dm, sys.stdin.read())
+    ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/private/var/folders/f_/hcy8g0q91p9fdyghn_9ypx5r0000gn/T/fm-dbg.BYmWFF/fm-slack-post.py", line 305, in slash_root
+    payload = {"channel": channel, "text": escape(text, quote=False), "mrkdwn": False,
+                                           ~~~~~~^^^^^^^^^^^^^^^^^^^
+TypeError: escape() got an unexpected keyword argument 'quote'
+fm-slack-post: could not read or update local Slack state
+
+slash-root exit: 1
+
+### with the one-line remedy (drop the shadowed html.escape import, call escape(text))
+  ask record: {"ask": "hold:date/1", "channel": "DTEST", "expires": 1799740262.075171, "generation": 1, "shared_thread": true, "state": "sent", "thread_ts": "1000.000001"}
+$ fm-slack-post.py slash-root 1 DTEST
+  exit=0
+  2000.000001
+
+slash-root exit: 0

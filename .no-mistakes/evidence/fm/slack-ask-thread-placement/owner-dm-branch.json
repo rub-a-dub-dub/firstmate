@@ -1,0 +1,42 @@
+{
+  "label": "branch",
+  "thread_root": "1000.000001",
+  "transcript": [
+    {
+      "command": "hold pick-crew-roster --title Pick the crew roster --repo sample --reason Keep the current roster or swap in the relief crew? --slack-thread 1000.000001 --already-posted",
+      "exit": 0,
+      "stderr": ""
+    },
+    {
+      "command": "hold refine-route-plan --title Refine the route plan --repo sample --reason Refine the route plan now or after the survey? --slack-thread 1000.000001",
+      "exit": 0,
+      "stderr": ""
+    },
+    {
+      "command": "fm-slack-post.py drain",
+      "exit": 0,
+      "stderr": ""
+    }
+  ],
+  "owner_messages": [
+    {
+      "channel": "DTEST",
+      "thread_ts": "1000.000001",
+      "text": "*Refine the route plan*\n\nRefine the route plan now or after the survey?"
+    }
+  ],
+  "ask_records": [
+    {
+      "ask": "hold:pick-crew-roster/1",
+      "thread_ts": "1000.000001",
+      "shared_thread": true,
+      "state": "sent"
+    },
+    {
+      "ask": "hold:refine-route-plan/1",
+      "thread_ts": "1000.000001",
+      "shared_thread": true,
+      "state": "sent"
+    }
+  ]
+}

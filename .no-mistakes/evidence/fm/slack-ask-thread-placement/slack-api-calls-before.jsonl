@@ -1,0 +1,7 @@
+{"path": "/api/chat.postMessage", "payload": {"channel": "DSYNTH", "text": "Here is where each one stands.\n\n*Mail table* - I can put it in the hall or the study; the hall blocks the coat rack.\n\n*Build batch* - mid-December or after the holidays; mid-December needs the slower CI lane.\n\n*Spare berth* - no decision needed from you yet.\n", "mrkdwn": true, "unfurl_links": false, "unfurl_media": false, "link_names": false, "thread_ts": "1000.000001"}}
+{"path": "/api/reactions.add", "payload": {"channel": "DSYNTH", "timestamp": "1000.000001", "name": "white_check_mark"}}
+{"path": "/api/reactions.remove", "payload": {"channel": "DSYNTH", "timestamp": "1000.000001", "name": "eyes"}}
+{"path": "/api/reactions.remove", "payload": {"channel": "DSYNTH", "timestamp": "1000.000001", "name": "warning"}}
+{"path": "/api/chat.postMessage", "payload": {"channel": "DSYNTH", "text": "*Mail table placement*\n\nHall or study for the mail table", "mrkdwn": true, "unfurl_links": false, "unfurl_media": false, "link_names": false}}
+{"path": "/api/chat.postMessage", "payload": {"channel": "DSYNTH", "text": "*CI lane for the batch*\n\nSlower shared lane or the paid lane", "mrkdwn": true, "unfurl_links": false, "unfurl_media": false, "link_names": false}}
+{"path": "/api/chat.postMessage", "payload": {"channel": "DSYNTH", "text": "*Build batch window*\n\nMid-December or after the holidays", "mrkdwn": true, "unfurl_links": false, "unfurl_media": false, "link_names": false}}
