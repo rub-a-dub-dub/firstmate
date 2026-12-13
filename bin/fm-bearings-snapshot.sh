@@ -203,9 +203,9 @@ Workers lists this home's running ships and scouts with their recorded dispatch
   worker_tiers counts every running worker regardless of that bound. A lane
   leaves both on positive stop evidence: a classified stopped state (parked,
   paused, blocked, done or failed), an unknown state whose reason names the
-  agent or the worktree as gone, or - for a harness whose pane state cannot be
-  classified at all, which is Codex always - a last status declaration of done,
-  failed, paused, blocked or needs-decision. That historical verb only subtracts
+  agent or the worktree as gone, or - for a Codex lane, whose pane state is
+  never classified - a last status declaration of done, failed, paused,
+  blocked or needs-decision. That historical verb only subtracts
   from this section; it never becomes the lane's reported state.
 Raise FM_BEARINGS_PR_LIMIT to expand per-repository open-PR results.
 EOF
