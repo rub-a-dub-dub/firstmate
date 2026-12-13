@@ -1,0 +1,36 @@
+==============================================================
+ AFTER
+ Slack DM channel D0CQCKRL2JJ, owner thread root 1797131686.646359
+ Firstmate already answered the owner IN THAT THREAD with three
+ decisions, and now registers two of them as captain holds.
+==============================================================
+
+# 1. A question that is ALREADY in the thread binds, it is not restated.
+$ fm-captain-hold.sh hold sri-682-home-mail-table --reason ... --slack-thread 1797131686.646359 --already-posted
+sri-682-home-mail-table
+$ fm-captain-hold.sh hold refine-build-batch-dec12 --reason ... --slack-thread 1797131686.646359 --already-posted
+refine-build-batch-dec12
+
+# 2. A NEW question from that conversation is asked as a reply in the thread.
+$ fm-captain-hold.sh hold berth-choice-dec12 --reason ... --slack-thread 1797131686.646359
+berth-choice-dec12
+
+# 3. Placement is never inferred: a hold that states none is refused.
+$ fm-captain-hold.sh hold unplaced-decision --reason "East or west?"
+fm-captain-hold: this home mirrors owner asks to Slack: pass --slack-thread <root-ts> for the DM thread that produced this decision, or --top-level to start a new DM
+  (exit status 1)
+
+# 4. A deferred hold cannot adopt a question the owner is never asked again.
+$ FM_CAPTAIN_HOLD_NOW=2099-01-01... hold deferred-posted --until 2099-02-01 --slack-thread ... --already-posted
+fm-captain-hold: --already-posted cannot carry a future --until: the owner is asked on 2099-02-01, so defer with --slack-thread alone
+
+--------------------------------------------------------------
+ What Slack actually received (every chat.postMessage sent):
+--------------------------------------------------------------
+  [1] REPLY in thread 1797131686.646359
+      channel: D0CQCKRL2JJ
+      | *Berth choice*
+      | 
+      | East or west berth?
+
+  top-level DMs: 0   thread replies: 1

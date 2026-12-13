@@ -1,0 +1,27 @@
+==============================================================
+ BEFORE
+ Slack DM channel D0CQCKRL2JJ, owner thread root 1797131686.646359
+ Firstmate already answered the owner IN THAT THREAD with three
+ decisions, and now registers two of them as captain holds.
+==============================================================
+
+$ fm-captain-hold.sh hold sri-682-home-mail-table --reason "Which table for the home mail?"
+sri-682-home-mail-table
+$ fm-captain-hold.sh hold refine-build-batch-dec12 --reason "Refine or batch the Dec 12 build?"
+refine-build-batch-dec12
+
+--------------------------------------------------------------
+ What Slack actually received (every chat.postMessage sent):
+--------------------------------------------------------------
+  [1] NEW TOP-LEVEL DM
+      channel: D0CQCKRL2JJ
+      | *Home mail table*
+      | 
+      | Which table should the home mail land on?
+  [2] NEW TOP-LEVEL DM
+      channel: D0CQCKRL2JJ
+      | *Dec 12 build*
+      | 
+      | Refine the build or batch it?
+
+  top-level DMs: 2   thread replies: 0
