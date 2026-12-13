@@ -1629,7 +1629,8 @@ async def lane_c_closes_the_turn():
                     "SLACK_OWNER_USER_ID": pairing.owner, "SLACK_DM_CHANNEL_ID": pairing.dm},
         "next_check": time.time() + 3600, "next_event_check": time.time() + 3600,
     }))
-    await dispatch("fm-slack.sh", "ask", "open", key, body="Review https://example.test/pull/42")
+    await dispatch("fm-slack.sh", "ask", "open", key, "--top-level",
+                   body="Review https://example.test/pull/42")
     await dispatch("fm-slack-post.py", "drain")
     assert api_calls[-1] == ("/api/chat.postMessage", {
         "channel": pairing.dm, "text": "Review https://example.test/pull/42", "mrkdwn": True,

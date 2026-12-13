@@ -3621,8 +3621,8 @@ Deleting the canvas is a reset: a check with nothing new to write confirms the s
 
 Firstmate mirrors an actionable owner request into one direct-message thread, independent of the optional terminal transcript mirror.
 For review or merge approval, an escalated keyed decision, a login, or a blocker requiring the owner, queue the same owner-facing request with `bin/fm-slack.sh ask open <kind>:<occurrence>` and the text on stdin, including the full PR URL when applicable.
-An ask with no Slack thread origin starts a new top-level message in the paired DM.
-When the request comes from an existing Slack DM thread, pass that thread's root `thread_ts` from `bin/fm-slack.sh read <n>` to `--slack-thread` so the ask appears in the same conversation.
+Every `ask open` states where the DM belongs, and the bridge refuses one that does not: there is no inferred placement.
+When the request comes from an existing Slack DM thread, pass that thread's root `thread_ts` from `bin/fm-slack.sh read <n>` to `--slack-thread` so the ask appears in the same conversation; pass `--top-level` only to start a new message for a request that thread does not already carry.
 If your reply in that thread will carry the question, send the contextual reply with `bin/fm-slack.sh post reply <n>` before opening the ask.
 When the question is already visible in the thread, add `--already-posted` to bind the occurrence without posting another copy.
 Use the task and PR identity for review, or the task and existing decision key for a decision, so repeated wakes for the same open request reuse its occurrence.

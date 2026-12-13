@@ -3118,7 +3118,8 @@ test_captain_hold_opens_and_closes_one_slack_ask() {
   home=$(make_slack_hold_home slack-ask)
   for _ in 1 2; do
     run_captain "$home" hold sample-slack --title "Choose a route" --repo sample \
-      --reason "Choose north or south" >/dev/null || fail "could not hold the Slack fixture task"
+      --reason "Choose north or south" --top-level >/dev/null \
+      || fail "could not hold the Slack fixture task"
   done
   set -- "$home/state/slack/asks/"*.json
   [ "$#" -eq 1 ] || fail "an exact hold retry created multiple Slack asks"
@@ -3144,6 +3145,21 @@ test_captain_hold_places_or_binds_asks_in_the_origin_thread() {
   run_captain "$home" hold sample-posted --title "Choose a date" --repo sample \
     --reason "Choose Friday or Saturday" --slack-thread "$thread" --already-posted >/dev/null \
     || fail "could not hold a question already posted in the Slack thread"
+  if run_captain "$home" hold sample-unplaced --title "Choose a berth" --repo sample \
+    --reason "Choose east or west" >/dev/null 2>&1; then
+    fail "a Slack home accepted a hold that stated no ask placement"
+  fi
+  run_captain "$home" open sample-unplaced --distinguish-absent >/dev/null 2>&1
+  [ "$?" -eq 3 ] || fail "a refused placement still created the task"
+  if run_captain "$home" hold sample-both --title "Choose a berth" --repo sample \
+    --reason "Choose east or west" --slack-thread "$thread" --top-level >/dev/null 2>&1; then
+    fail "a hold accepted both placements at once"
+  fi
+  if FM_CAPTAIN_HOLD_NOW=2099-01-01T00:00:00Z run_captain "$home" hold sample-deferred-posted \
+    --title "Choose a berth" --repo sample --reason "Choose east or west" --until 2099-02-01 \
+    --slack-thread "$thread" --already-posted >/dev/null 2>&1; then
+    fail "a deferred hold adopted a question the owner would never be asked on its date"
+  fi
   set -- "$home/state/slack/asks/"*.json
   [ "$#" -eq 2 ] || fail "the thread did not carry both occurrences"
   jq -es --arg thread "$thread" \
@@ -3167,7 +3183,7 @@ test_captain_hold_defers_slack_ask_until_due() {
   home=$(make_slack_hold_home slack-deferred)
   FM_CAPTAIN_HOLD_NOW=2099-01-01T00:00:00Z run_captain "$home" hold sample-slack \
     --title "Choose a route" --repo sample --reason "Choose north (or south)" --until 2099-02-01 \
-    >/dev/null || fail "could not record a deferred hold"
+    --top-level >/dev/null || fail "could not record a deferred hold"
   run_slack_due_tick "$home" 2099-01-31T23:54:59Z || fail "watcher failed before the due date"
   set -- "$home/state/slack/asks/"*.json
   [ ! -e "$1" ] || fail "a future hold queued a Slack ask early"
@@ -3190,23 +3206,25 @@ test_redeferring_a_published_hold_replaces_its_slack_ask() {
   home=$(make_slack_hold_home slack-redeferred)
   FM_CAPTAIN_HOLD_NOW=2099-02-01T00:00:00Z run_captain "$home" hold sample-slack \
     --title "Choose a route" --repo sample --reason "Choose north (or south)" \
-    >/dev/null || fail "could not record the original hold"
+    --top-level >/dev/null || fail "could not record the original hold"
   set -- "$home/state/slack/asks/"*.json
   [ "$#" -eq 1 ] || fail "the original hold did not queue one ask"
   original=$1
   jq -e '.ask == "hold:sample-slack/1" and .state == "pending"' "$original" >/dev/null \
     || fail "the original hold did not queue its ask"
   FM_CAPTAIN_HOLD_NOW=2099-02-01T00:00:00Z run_captain "$home" hold sample-slack \
-    --reason "Still deciding" >/dev/null || fail "an undated re-hold failed"
+    --reason "Still deciding" --top-level >/dev/null || fail "an undated re-hold failed"
   FM_CAPTAIN_HOLD_NOW=2099-02-01T00:00:00Z run_captain "$home" hold sample-slack \
-    --reason "Still deciding today" --until 2099-02-01 >/dev/null || fail "an already-due re-hold failed"
+    --reason "Still deciding today" --until 2099-02-01 --top-level >/dev/null \
+    || fail "an already-due re-hold failed"
   jq -e '.state == "pending" and .parts == ["*Choose a route*\n\nChoose north (or south)"]' \
     "$original" >/dev/null || fail "an undated or already-due re-hold changed the original ask"
   FM_CAPTAIN_HOLD_NOW=2099-02-01T00:01:00Z run_captain "$home" hold sample-slack \
-    --reason "Wait longer" --until 2099-03-01 >/dev/null || fail "could not re-date a deferred hold"
+    --reason "Wait longer" --until 2099-03-01 --top-level >/dev/null \
+    || fail "could not re-date a deferred hold"
   [ ! -e "$original" ] || fail "re-dating left the original Slack ask in place"
   FM_CAPTAIN_HOLD_NOW=2099-02-02T00:00:00Z run_captain "$home" hold sample-slack \
-    --reason "Wait for the revised route" --until 2099-03-01 >/dev/null \
+    --reason "Wait for the revised route" --until 2099-03-01 --top-level >/dev/null \
     || fail "could not update the deferred reason"
   run_slack_due_tick "$home" 2099-02-28T23:54:59Z || fail "watcher failed before the new date"
   set -- "$home/state/slack/asks/"*.json
@@ -3232,19 +3250,20 @@ test_deferred_slack_hold_keeps_the_thread_on_a_later_invocation() {
   home=$(make_slack_hold_home slack-thread-deferred)
   FM_CAPTAIN_HOLD_NOW=2099-01-01T00:00:00Z run_captain "$home" hold sample-slack \
     --title "Choose a route" --repo sample --reason "Choose north or south" --until 2099-02-01 \
-    --slack-thread 1000.000001 --already-posted >/dev/null || fail "could not defer the threaded hold"
+    --slack-thread 1000.000001 >/dev/null || fail "could not defer the threaded hold"
   set -- "$home/state/slack/asks/"*.json
   [ ! -e "$1" ] || fail "a deferred threaded hold opened its ask early"
   FM_CAPTAIN_HOLD_NOW=2099-01-02T00:00:00Z run_captain "$home" hold sample-slack \
-    --reason "Choose north or south" --until 2099-02-02 >/dev/null || fail "could not re-date the threaded hold"
+    --reason "Choose north or south" --until 2099-02-02 --slack-thread 1000.000001 >/dev/null \
+    || fail "could not re-date the threaded hold"
   run_slack_due_tick "$home" 2099-02-02T00:00:00Z || fail "watcher failed on the due date"
   set -- "$home/state/slack/asks/"*.json
   [ "$#" -eq 1 ] || fail "the due check created multiple Slack asks"
   ask=$1
-  jq -e '.ask == "hold:sample-slack/1" and .state == "sent" and .thread_ts == "1000.000001"
-         and (has("parts") | not)' "$ask" >/dev/null \
-    || fail "the due tick did not bind to the already-posted Slack question"
-  pass "the deferred hold retains its origin and binds quietly when due"
+  jq -e '.ask == "hold:sample-slack/1" and .state == "pending" and .thread_ts == "1000.000001"
+         and .parts == ["*Choose a route*\n\nChoose north or south"]' "$ask" >/dev/null \
+    || fail "the due tick did not queue the reserved ask in its origin thread"
+  pass "the deferred hold keeps its origin thread and asks there when due"
 }
 
 test_already_due_hold_queues_slack_ask_immediately() {
@@ -3252,7 +3271,7 @@ test_already_due_hold_queues_slack_ask_immediately() {
   home=$(make_slack_hold_home slack-already-due)
   FM_CAPTAIN_HOLD_NOW=2099-02-02T00:00:00Z run_captain "$home" hold sample-slack \
     --title "Choose a route" --repo sample --reason "Choose north or south" --until 2099-02-01 \
-    >/dev/null || fail "could not record an already-due hold"
+    --top-level >/dev/null || fail "could not record an already-due hold"
   set -- "$home/state/slack/asks/"*.json
   [ "$#" -eq 1 ] || fail "an already-due hold created multiple Slack asks"
   ask=$1
@@ -3266,7 +3285,7 @@ test_resolving_deferred_hold_does_not_queue_slack_ask() {
   home=$(make_slack_hold_home slack-answered-early)
   FM_CAPTAIN_HOLD_NOW=2099-01-01T00:00:00Z run_captain "$home" hold sample-slack \
     --title "Choose a route" --repo sample --reason "Choose north or south" --until 2099-02-01 \
-    >/dev/null || fail "could not record a deferred hold"
+    --top-level >/dev/null || fail "could not record a deferred hold"
   printf 'Use north.\n' > "$home/answer.txt"
   run_captain "$home" answer sample-slack --decision-file "$home/answer.txt" >/dev/null \
     || fail "could not answer a hold before its Slack ask opened"
@@ -3283,7 +3302,7 @@ test_unwritable_channel_at_due_time_reports_once() {
   home=$(make_slack_hold_home slack-unwritable)
   FM_CAPTAIN_HOLD_NOW=2099-01-01T00:00:00Z run_captain "$home" hold sample-slack \
     --title "Choose a route" --repo sample --reason "Choose north or south" --until 2099-02-01 \
-    >/dev/null || fail "could not record a deferred hold"
+    --top-level >/dev/null || fail "could not record a deferred hold"
   rm -f -- "$home/config/slack-bridge.env"
   err=$(run_captain "$home" slack-due sample-slack 2099-02-01 2>&1 >/dev/null) \
     || fail "an unwritable channel left the due publication retryable: $err"
@@ -3305,7 +3324,7 @@ test_interrupted_close_leaves_no_due_slack_ask() {
   home=$(make_slack_hold_home slack-interrupted)
   FM_CAPTAIN_HOLD_NOW=2099-01-01T00:00:00Z run_captain "$home" hold sample-slack \
     --title "Choose a route" --repo sample --reason "Choose north or south" --until 2099-02-01 \
-    >/dev/null || fail "could not record a deferred hold"
+    --top-level >/dev/null || fail "could not record a deferred hold"
   cat > "$home/fakebin/tasks-axi" <<'SH'
 #!/usr/bin/env bash
 if [ "${1:-}" = done ]; then
@@ -3337,7 +3356,7 @@ test_due_tick_serves_both_consumers() {
   : > "$home/config/open-decision-reminders"
   FM_CAPTAIN_HOLD_NOW=2099-01-01T00:00:00Z run_captain "$home" hold sample-slack \
     --title "Choose a route" --repo sample --reason "Choose north or south" --until 2099-02-01 \
-    >/dev/null || fail "could not record a deferred hold"
+    --top-level >/dev/null || fail "could not record a deferred hold"
   run_slack_due_tick "$home" 2099-02-01T00:00:00Z || fail "watcher failed on the due date"
   set -- "$home/state/slack/asks/"*.json
   [ "$#" -eq 1 ] || fail "the due date did not queue exactly one Slack ask"

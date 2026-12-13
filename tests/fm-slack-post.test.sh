@@ -813,8 +813,8 @@ class PostingTest(unittest.TestCase):
         self.enable()
         key = "review:firstmate/42"
         text = "Please review https://example.test/firstmate/pull/42."
-        self.command("ask", "open", key, body=text)
-        self.command("ask", "open", key, body="Duplicate")
+        self.command("ask", "open", key, "--top-level", body=text)
+        self.command("ask", "open", key, "--top-level", body="Duplicate")
         self.assertEqual(self.posts(), [])
         self.behaviors[1] = (503, {})
         self.command("drain", success=False)
@@ -823,14 +823,14 @@ class PostingTest(unittest.TestCase):
         self.assertGreater(job["not_before"], time.time())
         path.write_text(json.dumps({**job, "not_before": 0}))
         self.command("drain")
-        self.command("ask", "open", key, body="Duplicate again")
+        self.command("ask", "open", key, "--top-level", body="Duplicate again")
         self.command("drain")
         self.assertEqual([item["text"] for item in self.posts()], [text, text])
         self.assertTrue(all("thread_ts" not in item for item in self.posts()))
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
         self.assertNotIn(text, path.read_text())
         self.command("ask", "close", key)
-        self.command("ask", "open", key, body="Already answered")
+        self.command("ask", "open", key, "--top-level", body="Already answered")
         self.command("drain")
         self.assertEqual(len(self.posts()), 2)
 
@@ -838,21 +838,21 @@ class PostingTest(unittest.TestCase):
         self.enable()
         key = "review:firstmate/42"
         text = "Please review https://example.test/firstmate/pull/42."
-        self.command("ask", "open", key, body=text)
+        self.command("ask", "open", key, "--top-level", body=text)
         self.command("drain")
-        self.command("ask", "open", key, body=text)
+        self.command("ask", "open", key, "--top-level", body=text)
         self.command("drain")
         self.assertEqual([item["text"] for item in self.posts()], [text],
                          "a delivered ask stays deduplicated within its enable")
         # A re-enable retires the thread the receipt deduplicates against, so a
         # reply there no longer binds; the ask has to reach the owner again.
         self.enable(2)
-        self.command("ask", "open", key, body=text)
+        self.command("ask", "open", key, "--top-level", body=text)
         self.command("drain")
         self.assertEqual([item["text"] for item in self.posts()], [text, text])
         self.command("ask", "close", key)
         self.enable(3)
-        self.command("ask", "open", key, body=text)
+        self.command("ask", "open", key, "--top-level", body=text)
         self.command("drain")
         self.assertEqual(len(self.posts()), 2, "a closed ask stays quiet across a re-enable")
 
@@ -882,7 +882,13 @@ class PostingTest(unittest.TestCase):
         options = ("--slack-thread", "1000.000001", "--already-posted")
         self.command("ask", "open", key, "--already-posted", success=False)
         self.command("ask", "open", key, "--slack-thread", "not-a-root", body="Invalid", success=False)
-        self.command("ask", "open", key, body="Which option?")
+        # Placement is never inferred: an ask that states neither is refused,
+        # and no record is written for it.
+        self.command("ask", "open", key, body="Unplaced", success=False)
+        self.command("ask", "open", key, "--top-level", "--slack-thread", "1000.000001",
+                     body="Both", success=False)
+        self.assertEqual(list((self.state / "asks").glob("*.json")), [])
+        self.command("ask", "open", key, "--top-level", body="Which option?")
         self.command("ask", "open", key, *options)
         self.command("ask", "open", key, *options)
         self.command("drain")
@@ -895,32 +901,32 @@ class PostingTest(unittest.TestCase):
         self.enable()
         key = "review:firstmate/42"
         self.behaviors[1] = (200, {"ok": False, "error": "channel_not_found"})
-        self.command("ask", "open", key, body="Review the PR")
+        self.command("ask", "open", key, "--top-level", body="Review the PR")
         self.command("drain", success=False)
         self.command("drain")
         self.assertEqual(len(self.posts()), 1, "a terminal failure stops retrying")
         self.assertIn(f"owner ask not delivered: {key}; open it again to post it",
                       self.command("status").stdout)
-        self.command("ask", "open", key, body="Review the PR")
+        self.command("ask", "open", key, "--top-level", body="Review the PR")
         self.command("drain")
         self.assertEqual([item["text"] for item in self.posts()],
                          ["Review the PR", "Review the PR"])
         self.assertEqual(self.command("status").stdout, "")
-        self.command("ask", "open", "decision:task/7", body="Which option?")
+        self.command("ask", "open", "decision:task/7", "--top-level", body="Which option?")
         self.enable(2)
         self.command("drain")
         self.assertEqual(len(self.posts()), 2, "a discarded ask sends nothing by itself")
-        self.command("ask", "open", "decision:task/7", body="Which option?")
+        self.command("ask", "open", "decision:task/7", "--top-level", body="Which option?")
         self.command("drain")
         self.assertEqual([item["text"] for item in self.posts()][-1], "Which option?")
 
     def test_unsent_asks_stay_quiet_once_answered_or_switched_off(self):
         self.enable()
-        self.command("ask", "open", "decision:task/answered", body="Which option?")
+        self.command("ask", "open", "decision:task/answered", "--top-level", body="Which option?")
         self.command("ask", "close", "decision:task/answered")
         self.command("drain")
         self.assertEqual(self.posts(), [])
-        self.command("ask", "open", "credential:forge", body="Sign in at the terminal.")
+        self.command("ask", "open", "credential:forge", "--top-level", body="Sign in at the terminal.")
         self.marker.unlink()
         self.command("drain")
         self.enable(2)
@@ -971,7 +977,7 @@ class PostingTest(unittest.TestCase):
 
     def test_ask_sweep_retires_a_corrupt_record_without_stalling(self):
         self.enable()
-        self.command("ask", "open", "decision:task/expired", body="Which option?")
+        self.command("ask", "open", "decision:task/expired", "--top-level", body="Which option?")
         expired, = (self.state / "asks").glob("*.json")
         data = json.loads(expired.read_text())
         expired.write_text(json.dumps({**data, "expires": time.time() - 1}))

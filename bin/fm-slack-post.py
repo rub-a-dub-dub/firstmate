@@ -25,11 +25,14 @@ slash-root <generation> <dm>
     paired DM, and print its confirmed root timestamp. Do not retry an
     unconfirmed post: the listener requires a receipt to admit the turn.
 ask open <hold|review|decision|credential|blocker>:<occurrence>
-    [--slack-thread <root-ts> [--already-posted]]
+    (--slack-thread <root-ts> [--already-posted] | --top-level)
 ask close <hold|review|decision|credential|blocker>:<occurrence>
 ask retire <hold|review|decision|credential|blocker>:<occurrence> <YYYY-MM-DD>
     Open reads owner-facing Markdown on stdin and schedules one DM per
-    occurrence. Supply the paired DM's thread root to post a reply there.
+    occurrence. It states where that DM belongs: --slack-thread with the
+    paired DM thread's root posts a reply there, and --top-level starts a new
+    message. There is no default, so a question the owner already has in a
+    thread is never duplicated by omission.
     --already-posted binds a question already asked in that thread without
     reading stdin or posting; it also cancels a pending copy. Close cancels
     a pending ask or marks the sent ask answered without sending a DM. A closed
@@ -601,6 +604,8 @@ class Slack:
             if prior.get("state") != "closed":
                 self.finish_ask(path, prior, "closed")
             return
+        if args.slack_thread is None and not args.top_level:
+            raise Refusal("Slack ask requires --slack-thread <root-ts> or --top-level for its placement")
         now = time.time()
         expires = now + ASK_RETENTION
         if prior and prior["expires"] > now:
@@ -1182,6 +1187,7 @@ def parse_args():
     ask.add_argument("date", nargs="?", default="")
     ask.add_argument("--slack-thread")
     ask.add_argument("--already-posted", action="store_true")
+    ask.add_argument("--top-level", action="store_true")
     commands.add_parser("sweep-asks")
     commands.add_parser("drain")
     commands.add_parser("bearings")
@@ -1206,6 +1212,8 @@ def parse_args():
             parser.error("--already-posted requires --slack-thread")
         if args.slack_thread is not None and (args.action != "open" or not ASK_THREAD.fullmatch(args.slack_thread)):
             parser.error("--slack-thread requires ask open and a Slack thread root timestamp")
+        if args.top_level and (args.action != "open" or args.slack_thread is not None):
+            parser.error("--top-level requires ask open and excludes --slack-thread")
     return args
 
 

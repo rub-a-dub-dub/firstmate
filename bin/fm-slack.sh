@@ -25,7 +25,7 @@ Usage: fm-slack.sh enable|disable|pair|status
        fm-slack.sh post reply <n> [--covers <m>[,<k>...]] [--notice] [--suggest-reply <text>]...
        fm-slack.sh post update task:<id>|decision:<id> [--from <n>] [--suggest-reply <text>]...
        fm-slack.sh ask open <hold|review|decision|credential|blocker>:<occurrence>
-                            [--slack-thread <root-ts> [--already-posted]]
+                            (--slack-thread <root-ts> [--already-posted] | --top-level)
        fm-slack.sh ask close <hold|review|decision|credential|blocker>:<occurrence>
        fm-slack.sh ask retire <hold|review|decision|credential|blocker>:<occurrence> <YYYY-MM-DD>
        fm-slack.sh react <n> eyes|check|warning

@@ -57,9 +57,9 @@ It works in this order:
 4. It verifies the captain-hold annotations and timestamp.
 5. It publishes the verified hold to the parent channel in a secondmate home.
    In a primary home with the Slack bridge enabled, it opens an owner ask on `hold:<task-id>/<occurrence>` immediately for undated or already-due holds.
-   For a decision from a Slack DM thread, pass the root `thread_ts` to `hold --slack-thread` and add `--already-posted` when the question already appears there, following the [owner ask and reply protocol](configuration.md#owner-asks-and-slack-replies).
-   The `Captain hold ask:` body line stores the current occurrence's thread placement or future publication reservation.
-   For a future `--until` date, the watcher opens the reserved ask on its next due check from 00:00 UTC on that date, if the hold is still open and no resolution for that occurrence has been recorded.
+   Such a home refuses a `hold` that does not state where that ask belongs: pass the root `thread_ts` of the Slack DM thread the decision came from to `--slack-thread`, following the [owner ask and reply protocol](configuration.md#owner-asks-and-slack-replies), or `--top-level` to start a new DM.
+   Add `--already-posted` to a threaded hold whose question already appears there; it is refused together with a future `--until`, whose ask is published on the date rather than now.
+   For a future `--until` date, the `Captain hold ask:` body line records the reserved occurrence and the thread its publication must reply in, and the watcher opens that ask on its next due check from 00:00 UTC on that date, if the hold is still open and no resolution for that occurrence has been recorded.
    Only a home that can queue an owner ask reserves an occurrence, and a reservation the backlog refuses is reported as `actionable:` without undoing the hold, its parent-channel line, or its `--origin` record.
    A due date is the deferred ask's one chance: a publication the Slack bridge refuses then is reported once and queues a single terminal `check` reminder for that decision rather than being retried on later ticks.
    Re-holding for a future date retires the ask for that occurrence, replying in an already-sent DM that the decision is postponed to the new date, so the watcher opens that occurrence afresh with the current reason when the date arrives.
