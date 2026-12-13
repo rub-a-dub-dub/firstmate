@@ -1648,7 +1648,7 @@ async def lane_c_closes_the_turn():
     assert (collected["text"], collected["bound_kind"], collected["bound_id"]) == ("Approved", "ask", key)
     await dispatch("fm-slack.sh", "post", "update", "task:firstmate/42",
                    "--from", str(answer["n"]), body="Review recorded")
-    assert inbox.bindings(pairing.dm)["task:firstmate/42"] == thread
+    assert inbox.bindings()["task:firstmate/42"] == thread
     followed = await send(socket, event("askFollowUp", message("Hold off", thread_ts=thread)))
     later = next(record for record in followed if record["slack_event_id"] == "EvaskFollowUp")
     await until(lambda: inbox.marked(later["n"], "waked"))
