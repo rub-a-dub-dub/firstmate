@@ -3123,7 +3123,7 @@ test_captain_hold_opens_and_closes_one_slack_ask() {
   set -- "$home/state/slack/asks/"*.json
   [ "$#" -eq 1 ] || fail "an exact hold retry created multiple Slack asks"
   ask=$1
-  jq -e '.ask == "hold:sample-slack/1" and .state == "pending"
+  jq -e '.ask == "hold:sample-slack/1" and .state == "pending" and .thread_ts == null
          and .parts == ["*Choose a route*\n\nChoose north or south"]' \
     "$ask" >/dev/null || fail "captain hold did not queue its Slack ask"
   printf 'Use north.\n' > "$home/answer.txt"
@@ -3132,6 +3132,27 @@ test_captain_hold_opens_and_closes_one_slack_ask() {
   jq -e '.state == "closed" and (.parts | not)' "$ask" >/dev/null \
     || fail "answer did not cancel the pending Slack ask"
   pass "captain hold queues one Slack ask and closes it at answer time"
+}
+
+test_captain_hold_places_or_binds_asks_in_the_origin_thread() {
+  local home thread
+  home=$(make_slack_hold_home slack-thread)
+  thread=1000.000001
+  run_captain "$home" hold sample-threaded --title "Choose a route" --repo sample \
+    --reason "Choose north or south" --slack-thread "$thread" >/dev/null \
+    || fail "could not hold a decision from the Slack thread"
+  run_captain "$home" hold sample-posted --title "Choose a date" --repo sample \
+    --reason "Choose Friday or Saturday" --slack-thread "$thread" --already-posted >/dev/null \
+    || fail "could not hold a question already posted in the Slack thread"
+  set -- "$home/state/slack/asks/"*.json
+  [ "$#" -eq 2 ] || fail "the thread did not carry both occurrences"
+  jq -es --arg thread "$thread" \
+    'any(.[]; .ask == "hold:sample-threaded/1" and .state == "pending" and .thread_ts == $thread)' "$@" >/dev/null \
+    || fail "the unposted hold was not queued as a thread reply"
+  jq -es --arg thread "$thread" \
+    'any(.[]; .ask == "hold:sample-posted/1" and .state == "sent" and .thread_ts == $thread and (has("parts") | not))' "$@" >/dev/null \
+    || fail "the already-posted hold queued a duplicate or did not bind"
+  pass "captain hold queues a reply or binds to the thread when it already contains the question"
 }
 
 run_slack_due_tick() {  # <home> <UTC-timestamp>
@@ -3204,6 +3225,26 @@ test_redeferring_a_published_hold_replaces_its_slack_ask() {
   jq -e '.state == "closed" and (.parts | not)' "$original" >/dev/null \
     || fail "resolution did not close the fresh Slack ask"
   pass "re-deferral retires the old ask and resolution closes its replacement"
+}
+
+test_deferred_slack_hold_keeps_the_thread_on_a_later_invocation() {
+  local home ask
+  home=$(make_slack_hold_home slack-thread-deferred)
+  FM_CAPTAIN_HOLD_NOW=2099-01-01T00:00:00Z run_captain "$home" hold sample-slack \
+    --title "Choose a route" --repo sample --reason "Choose north or south" --until 2099-02-01 \
+    --slack-thread 1000.000001 --already-posted >/dev/null || fail "could not defer the threaded hold"
+  set -- "$home/state/slack/asks/"*.json
+  [ ! -e "$1" ] || fail "a deferred threaded hold opened its ask early"
+  FM_CAPTAIN_HOLD_NOW=2099-01-02T00:00:00Z run_captain "$home" hold sample-slack \
+    --reason "Choose north or south" --until 2099-02-02 >/dev/null || fail "could not re-date the threaded hold"
+  run_slack_due_tick "$home" 2099-02-02T00:00:00Z || fail "watcher failed on the due date"
+  set -- "$home/state/slack/asks/"*.json
+  [ "$#" -eq 1 ] || fail "the due check created multiple Slack asks"
+  ask=$1
+  jq -e '.ask == "hold:sample-slack/1" and .state == "sent" and .thread_ts == "1000.000001"
+         and (has("parts") | not)' "$ask" >/dev/null \
+    || fail "the due tick did not bind to the already-posted Slack question"
+  pass "the deferred hold retains its origin and binds quietly when due"
 }
 
 test_already_due_hold_queues_slack_ask_immediately() {
@@ -3316,8 +3357,10 @@ test_due_tick_serves_both_consumers() {
 
 fm_test_run \
   test_captain_hold_opens_and_closes_one_slack_ask \
+  test_captain_hold_places_or_binds_asks_in_the_origin_thread \
   test_captain_hold_defers_slack_ask_until_due \
   test_redeferring_a_published_hold_replaces_its_slack_ask \
+  test_deferred_slack_hold_keeps_the_thread_on_a_later_invocation \
   test_already_due_hold_queues_slack_ask_immediately \
   test_resolving_deferred_hold_does_not_queue_slack_ask \
   test_unwritable_channel_at_due_time_reports_once \

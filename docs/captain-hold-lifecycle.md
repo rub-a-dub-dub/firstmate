@@ -56,8 +56,10 @@ It works in this order:
 3. It invokes the underlying tasks-axi hold operation.
 4. It verifies the captain-hold annotations and timestamp.
 5. It publishes the verified hold to the parent channel in a secondmate home.
-   In a primary home with the Slack bridge enabled, it queues an owner ask on `hold:<task-id>/<occurrence>` immediately for undated or already-due holds.
-   For a future `--until` date, it records the occurrence it reserved on a `Captain hold ask:` body line, and the watcher queues that exact ask on its next due check from 00:00 UTC on that date, if the hold is still open and no resolution for that occurrence has been recorded.
+   In a primary home with the Slack bridge enabled, it opens an owner ask on `hold:<task-id>/<occurrence>` immediately for undated or already-due holds.
+   For a decision from a Slack DM thread, pass the root `thread_ts` to `hold --slack-thread` and add `--already-posted` when the question already appears there, following the [owner ask and reply protocol](configuration.md#owner-asks-and-slack-replies).
+   The `Captain hold ask:` body line stores the current occurrence's thread placement or future publication reservation.
+   For a future `--until` date, the watcher opens the reserved ask on its next due check from 00:00 UTC on that date, if the hold is still open and no resolution for that occurrence has been recorded.
    Only a home that can queue an owner ask reserves an occurrence, and a reservation the backlog refuses is reported as `actionable:` without undoing the hold, its parent-channel line, or its `--origin` record.
    A due date is the deferred ask's one chance: a publication the Slack bridge refuses then is reported once and queues a single terminal `check` reminder for that decision rather than being retried on later ticks.
    Re-holding for a future date retires the ask for that occurrence, replying in an already-sent DM that the decision is postponed to the new date, so the watcher opens that occurrence afresh with the current reason when the date arrives.

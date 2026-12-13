@@ -70,6 +70,7 @@ The absence of a routed work item is not a divergence and the guard never requir
 1. Read the complete investigation result and complete the visual review before declaring either complete.
 2. Inventory only genuine unresolved choices that require the captain, and find the task each one gates.
 3. Firstmate holds that task - or creates one captain-held task for the review's open questions - with a concise reason carrying the question and options.
+   When a decision comes from a Slack DM thread, carry that origin into the [hold command](../../../docs/captain-hold-lifecycle.md#creating-a-hold-hold).
 4. Attest the full inventory for that review pass under the caller authority in Policy above.
 5. When the home enables [answer words](../../../docs/configuration.md#answer-words-confighold-answer-words), use this interview sequence.
    Register one keyed task before presenting the questions, feed each answer with that task id and its displayed option words, then verify that the task closed and retains its selected answer.

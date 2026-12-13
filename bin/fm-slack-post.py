@@ -24,11 +24,15 @@ slash-root <generation> <dm>
     listener's notice about one whose receipt it lost, from stdin to the
     paired DM, and print its confirmed root timestamp. Do not retry an
     unconfirmed post: the listener requires a receipt to admit the turn.
-ask open|close <hold|review|decision|credential|blocker>:<occurrence>
+ask open <hold|review|decision|credential|blocker>:<occurrence>
+    [--slack-thread <root-ts> [--already-posted]]
+ask close <hold|review|decision|credential|blocker>:<occurrence>
 ask retire <hold|review|decision|credential|blocker>:<occurrence> <YYYY-MM-DD>
-    Private Firstmate ask record. Open reads owner-facing Markdown on stdin
-    and schedules one top-level DM per occurrence. Close cancels a pending
-    ask or marks the sent ask answered without sending another DM. A closed
+    Open reads owner-facing Markdown on stdin and schedules one DM per
+    occurrence. Supply the paired DM's thread root to post a reply there.
+    --already-posted binds a question already asked in that thread without
+    reading stdin or posting; it also cancels a pending copy. Close cancels
+    a pending ask or marks the sent ask answered without sending a DM. A closed
     occurrence cannot reopen, while a given-up occurrence is named by status
     so it can be opened again. Retire postpones a superseded ask to the given
     date: a DM already sent for it gets one short reply in its thread, a
@@ -112,6 +116,7 @@ from fm_slack_format import render
 
 
 TIMESTAMP = re.compile(r"[0-9]+\.[0-9]+")
+ASK_THREAD = re.compile(r"[1-9][0-9]{0,11}\.[0-9]{6}")
 ASK_KEY = re.compile(r"(?:hold|review|decision|credential|blocker):[A-Za-z0-9][A-Za-z0-9._:/-]{0,239}")
 ASK_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 ASK_RETENTION = 30 * 24 * 60 * 60
@@ -578,7 +583,7 @@ class Slack:
             raise Refusal("Slack ask record is redirected")
         if args.action == "retire":
             prior = read_json(path, {})
-            if prior.get("thread_ts"):
+            if prior.get("thread_ts") and prior.get("state") != "pending":
                 replace_json(self.pending / f"postponed-{digest}-{args.date}.json", {
                     "generation": generation, "channel": pairing["SLACK_DM_CHANNEL_ID"],
                     "target": f"ask:{digest}:postponed", "standalone": True,
@@ -596,25 +601,40 @@ class Slack:
             if prior.get("state") != "closed":
                 self.finish_ask(path, prior, "closed")
             return
-        if (prior and prior["expires"] > time.time()
-                and (prior["state"] == "closed"
-                     or (prior["generation"] == generation
-                         and (prior["thread_ts"] or prior["state"] == "pending")))):
+        now = time.time()
+        expires = now + ASK_RETENTION
+        if prior and prior["expires"] > now:
+            if prior["state"] == "closed":
+                return
+            if prior["generation"] == generation:
+                if prior["state"] == "sent" or (prior["state"] == "pending" and not args.already_posted):
+                    return
+                if prior["state"] == "pending":
+                    expires = prior["expires"]
+        job = {
+            "ask": args.key, "generation": generation, "channel": pairing["SLACK_DM_CHANNEL_ID"],
+            "expires": expires, "thread_ts": args.slack_thread,
+            "shared_thread": args.slack_thread is not None,
+        }
+        if args.already_posted:
+            self.finish_ask(path, job, "sent")
             return
         text = sys.stdin.read(4001)
         parts = render(text.strip())
         if len(text) > 4000 or len(parts) != 1:
             raise Refusal("Slack ask requires owner-facing text that fits one message")
         replace_json(path, {
-            "ask": args.key, "target": f"ask:{digest}", "state": "pending",
-            "generation": generation, "channel": pairing["SLACK_DM_CHANNEL_ID"],
-            "expires": time.time() + ASK_RETENTION, "thread_ts": None, "parts": parts,
+            **job, "target": f"ask:{digest}", "state": "pending", "parts": parts,
             "not_before": 0, "sent": 0, "reaction": None,
         })
 
     @staticmethod
     def finish_ask(path, job, state):
         receipt = {key: job[key] for key in ("ask", "generation", "channel", "expires", "thread_ts")}
+        if job.get("shared_thread"):
+            receipt["shared_thread"] = True
+            if state == "closed":
+                receipt["thread_ts"] = None
         replace_json(path, {**receipt, "state": state})
 
     def sweep_asks(self):
@@ -1160,6 +1180,8 @@ def parse_args():
     ask.add_argument("action", choices=("open", "close", "retire"))
     ask.add_argument("key")
     ask.add_argument("date", nargs="?", default="")
+    ask.add_argument("--slack-thread")
+    ask.add_argument("--already-posted", action="store_true")
     commands.add_parser("sweep-asks")
     commands.add_parser("drain")
     commands.add_parser("bearings")
@@ -1180,6 +1202,10 @@ def parse_args():
             parser.error("expected hold|review|decision|credential|blocker:<occurrence>")
         if (args.action == "retire") != bool(ASK_DATE.fullmatch(args.date)):
             parser.error("ask retire expects the new YYYY-MM-DD date; open and close take none")
+        if args.already_posted and args.slack_thread is None:
+            parser.error("--already-posted requires --slack-thread")
+        if args.slack_thread is not None and (args.action != "open" or not ASK_THREAD.fullmatch(args.slack_thread)):
+            parser.error("--slack-thread requires ask open and a Slack thread root timestamp")
     return args
 
 

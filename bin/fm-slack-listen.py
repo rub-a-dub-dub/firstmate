@@ -439,7 +439,7 @@ class Inbox:
         return (int(path.stem) for path in self.messages.glob("*.json")
                 if NUMBER.fullmatch(path.stem))
 
-    def bindings(self):
+    def bindings(self, channel):
         try:
             bound = read_json(self.binding, {})
         except ValueError:
@@ -451,15 +451,23 @@ class Inbox:
         asks = self.root / "asks"
         if asks.is_symlink():
             return bound
+        active, closed = {}, {}
         for path in asks.glob("*.json"):
             if path.is_symlink():
                 continue
             with suppress(OSError, ValueError, TypeError):
                 ask = read_json(path, {})
                 if (isinstance(ask, dict) and ask.get("generation") == enabled[0]
+                        and ask.get("channel") == channel and ask.get("state") in {"sent", "closed"}
                         and ask.get("expires", 0) > time.time() and isinstance(ask.get("ask"), str)
                         and isinstance(ask.get("thread_ts"), str)):
-                    bound[f"ask:{ask['ask']}"] = ask["thread_ts"]
+                    target = active if ask["state"] == "sent" else closed
+                    target[f"ask:{ask['ask']}"] = ask["thread_ts"]
+        # A follow-up in a closed standalone ask's thread keeps its context
+        # unless a new open ask is now waiting for an answer there.
+        active_threads = set(active.values())
+        bound.update({key: thread for key, thread in closed.items() if thread not in active_threads})
+        bound.update(active)
         return bound
 
     def records(self):
@@ -623,7 +631,7 @@ class Inbox:
                 raise Refused("Invalid Slack message sequence.")
             number = max(int(next_id), max(self.numbers(), default=0) + 1)
             atomic_write(self.sequence, str(number + 1) + "\n")
-            matches = [key.split(":", 1) for key, thread in self.bindings().items()
+            matches = [key.split(":", 1) for key, thread in self.bindings(message["channel"]).items()
                        if key.startswith(("task:", "decision:", "ask:")) and thread == message["thread_ts"]]
             matches = [match for match in matches if match[0] == "ask"] or matches
             kind, bound_id = matches[0] if len(matches) == 1 else (None, None)
@@ -637,6 +645,8 @@ class Inbox:
                 "bound_kind": kind,
                 "bound_id": bound_id,
             }
+            if len(matches) > 1 and matches[0][0] == "ask":
+                record["ask_ids"] = sorted(match[1] for match in matches)
             if queued and not reason:
                 record["wake_due"] = 0
             self.put(record)
@@ -1395,7 +1405,7 @@ class Bridge:
             root, sent = record["thread_ts"], Decimal(record["slack_ts"])
             if record["generation"] == self.enable[0] and TIMESTAMP.fullmatch(root):
                 active[root] = max(sent, active.get(root, sent))
-        for key, thread in self.inbox.bindings().items():
+        for key, thread in self.inbox.bindings(self.pairing.dm).items():
             if key.startswith(("task:", "decision:", "ask:")) and isinstance(thread, str) \
                     and TIMESTAMP.fullmatch(thread):
                 active.setdefault(thread, Decimal(thread))

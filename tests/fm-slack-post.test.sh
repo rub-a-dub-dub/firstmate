@@ -856,6 +856,41 @@ class PostingTest(unittest.TestCase):
         self.command("drain")
         self.assertEqual(len(self.posts()), 2, "a closed ask stays quiet across a re-enable")
 
+    def test_ask_posts_in_the_explicit_thread_and_keeps_it_on_retry(self):
+        self.enable()
+        key = "decision:task/7"
+        root = "1000.000001"
+        options = ("--slack-thread", root)
+        self.behaviors[1] = (200, {"ok": False, "error": "thread_not_found"})
+        self.command("ask", "open", key, *options, body="Which option?")
+        self.command("drain", success=False)
+        # A failed post to an invalid or unavailable thread never falls back
+        # to a new top-level message.
+        path, = (self.state / "asks").glob("*.json")
+        job = json.loads(path.read_text())
+        self.assertGreater(job["not_before"], time.time())
+        path.write_text(json.dumps({**job, "not_before": 0}))
+        self.command("drain")
+        self.command("ask", "open", key, *options, body="Duplicate")
+        self.command("drain")
+        self.assertEqual([(post["text"], post["thread_ts"]) for post in self.posts()],
+                         [("Which option?", root)] * 2)
+
+    def test_adopting_an_existing_question_cancels_its_pending_copy(self):
+        self.enable()
+        key = "hold:task/1"
+        options = ("--slack-thread", "1000.000001", "--already-posted")
+        self.command("ask", "open", key, "--already-posted", success=False)
+        self.command("ask", "open", key, "--slack-thread", "not-a-root", body="Invalid", success=False)
+        self.command("ask", "open", key, body="Which option?")
+        self.command("ask", "open", key, *options)
+        self.command("ask", "open", key, *options)
+        self.command("drain")
+        self.enable(2)
+        self.command("ask", "open", key, *options)
+        self.command("drain")
+        self.assertEqual(self.posts(), [], "binding an existing question must never post")
+
     def test_undelivered_ask_reopens_after_terminal_failure_or_discard(self):
         self.enable()
         key = "review:firstmate/42"

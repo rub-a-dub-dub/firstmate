@@ -21,7 +21,8 @@
 #
 # Usage:
 #   fm-captain-hold.sh hold <task-id> --reason <reason> \
-#     [--title <title>] [--repo <repo>] [--origin <origin-id>] [--until YYYY-MM-DD]
+#     [--title <title>] [--repo <repo>] [--origin <origin-id>] [--until YYYY-MM-DD] \
+#     [--slack-thread <root-ts> [--already-posted]]
 #   fm-captain-hold.sh slack-due <task-id> <expected-until>   (watcher only)
 #   fm-captain-hold.sh answer <task-id> --decision-file <path> [--release]
 #   fm-captain-hold.sh pr-policy <task-id> <PR-url> <merged|closed|terminal> <close|release>
@@ -56,7 +57,11 @@
 # `complete` and `verify` check. Where a Slack ask can exist at all, a hold
 # deferred to a future `--until` records the Slack occurrence it will publish
 # on a `Captain hold ask:` body line, so the due tick opens the same occurrence
-# the resolution closes. The reason may hold parentheses and line breaks:
+# the resolution closes. Use `--slack-thread` for the root timestamp of the
+# paired Slack DM thread that produced the hold. Use `--already-posted` with
+# it if the question is already in that thread and only needs a reply binding.
+# The same body line keeps the placement for retries and the due tick.
+# The reason may hold parentheses and line breaks:
 # tasks-axi refuses them, so `hold` escapes them where it writes the reason
 # and readers decode them (bin/fm-hold-reason-lib.sh owns the encoding).
 # `--until` records the captain's own deferral date through `tasks-axi hold
@@ -306,18 +311,25 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 . "$SCRIPT_DIR/fm-afk-contract.sh"
 
 PARENT_HOLD_PUBLISHED=0
+SLACK_THREAD_PATTERN='[1-9][0-9]{0,11}\.[0-9]{6}'
 slack_ask_home() {
   [ -f "$CONFIG/slack-bridge.enabled" ] || return 1
   [ ! -e "$FM_HOME/.fm-secondmate-home" ] && [ ! -L "$FM_HOME/.fm-secondmate-home" ]
 }
 
-publish_slack_hold() {  # <task-id> <occurrence> <verb> <note> [title]
+publish_slack_hold() {  # <task-id> <occurrence> <verb> <note> [title] [thread] [posted]
   slack_ask_home || return 0
-  local id=$1 key="hold:$1/$2" verb=$3 note=${4:-} title=${5:-} pr=''
+  local id=$1 key="hold:$1/$2" verb=$3 note=${4:-} title=${5:-} thread=${6:-} posted=${7:-} pr=''
   case "$verb" in
     resolved) FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-slack.sh" ask close "$key"; return ;;
     deferred) FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-slack.sh" ask retire "$key" "$note"; return ;;
   esac
+  set -- ask open "$key"
+  [ -z "$thread" ] || set -- "$@" --slack-thread "$thread"
+  if [ -n "$posted" ]; then
+    FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-slack.sh" "$@" --already-posted
+    return
+  fi
   if [ -f "$STATE/$id.meta" ]; then
     pr=$(meta_value "$STATE/$id.meta" pr)
     case "$pr" in https://*[[:space:]]*|https://|'') pr='' ;; https://*) ;; *) pr='' ;; esac
@@ -326,7 +338,7 @@ publish_slack_hold() {  # <task-id> <occurrence> <verb> <note> [title]
     [ -z "$title" ] || printf '**%s**\n\n' "$title"
     printf '%s\n' "$note"
     [ -z "$pr" ] || printf '\n%s\n' "$pr"
-  } | FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-slack.sh" ask open "$key"
+  } | FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-slack.sh" "$@"
 }
 
 publish_parent_hold() {  # <task-id> <occurrence> <verb> <note> [until-date]
@@ -988,9 +1000,14 @@ body_hold_origin() {  # <decoded-task-body>
   printf '%s\n' "$1" | sed -n 's/^Captain hold origin: \(.*\)$/\1/p' | head -1
 }
 
-# The Slack occurrence a deferred hold reserved for its due-date ask.
-body_hold_ask_occurrence() {  # <decoded-task-body>
-  printf '%s\n' "$1" | sed -n 's/^Captain hold ask: \([1-9][0-9]*\)$/\1/p' | head -1
+# A bare occurrence is a deferred ask without a Slack origin. Threaded asks
+# record when to open (now or due), the root, and whether the question exists.
+body_hold_ask() {  # <decoded-task-body>
+  local record pattern="^[1-9][0-9]*( (now|due) $SLACK_THREAD_PATTERN( posted)?)?$"
+  record=$(printf '%s\n' "$1" | sed -n 's/^Captain hold ask: //p' | head -1)
+  if [[ "$record" =~ $pattern ]]; then
+    printf '%s' "$record"
+  fi
 }
 
 publish_hold_resolution() {  # <task-id> <occurrence> <note>
@@ -1188,6 +1205,8 @@ EOF
 command_hold() {
   local id=${1:-} title='' reason='' repo='' origin='' until='' show state existing_title body='' hold_kind hold_set occurrence
   local existing_hold_kind='' existing_held='' preserve_hold_set=0 stored_reason original_body='' hold_status=0
+  local deferred=0 slack_thread='' slack_posted='' ask record_occurrence record_thread record_posted
+  local placement reserved
   [ "$#" -ge 1 ] || { usage >&2; exit 2; }
   shift
   while [ "$#" -gt 0 ]; do
@@ -1197,12 +1216,18 @@ command_hold() {
       --repo) shift; repo=${1:-} ;;
       --origin) shift; origin=${1:-} ;;
       --until) shift; until=${1:-} ;;
+      --slack-thread)
+        shift; slack_thread=${1:-}
+        [[ "$slack_thread" =~ ^$SLACK_THREAD_PATTERN$ ]] || fail "--slack-thread requires a Slack thread root timestamp"
+        ;;
+      --already-posted) slack_posted=posted ;;
       *) usage >&2; exit 2 ;;
     esac
     shift
   done
   validate_slug task-id "$id"
   [ -n "$reason" ] || fail "reason must not be empty"
+  [ -z "$slack_posted" ] || [ -n "$slack_thread" ] || fail "--already-posted requires --slack-thread"
   # bin/fm-hold-reason-lib.sh owns the storage constraint and reversible encoding.
   stored_reason=$(fm_hold_reason_encode "$reason") || fail "could not encode the hold reason"
   if [ -n "$origin" ]; then
@@ -1293,19 +1318,45 @@ command_hold() {
   [ -n "$(body_hold_set_timestamp "$(show_field_value "$show" body)")" ] \
     || fail "task $id lost its hold-set stamp while being held"
   occurrence=$(( $(resolution_record_count "$(show_field "$show" body)") + 1 ))
+  if [ -n "$until" ] && [[ "$until" > "${hold_set%%T*}" ]]; then
+    deferred=1
+  fi
+  body=$(show_field "$show" body)
+  ask=$(body_hold_ask "$(decode_shown_value "$body")")
+  read -r record_occurrence _ record_thread record_posted <<< "$ask"
+  if [ "$record_occurrence" = "$occurrence" ]; then
+    slack_thread=${slack_thread:-$record_thread}
+    # Deferring retires the posted question, so the due tick must ask afresh.
+    if [ "$deferred" != 1 ] && [ "$slack_thread" = "$record_thread" ]; then
+      slack_posted=${slack_posted:-$record_posted}
+    fi
+  fi
   publish_parent_hold "$id" "$occurrence" needs-decision "$reason" "$until"
   if slack_ask_home; then
-    if [ -n "$until" ] && [[ "$until" > "${hold_set%%T*}" ]]; then
-      if write_hold_body_line "$id" "$(show_field "$show" body)" 'Captain hold ask' "$occurrence"; then
-        task_show_or_fail "$id" "task $id disappeared while recording its deferred ask"
+    placement=$occurrence
+    reserved=1
+    if [ -n "$slack_thread" ]; then
+      if [ "$deferred" = 1 ]; then placement="$placement due"; else placement="$placement now"; fi
+      placement="$placement $slack_thread${slack_posted:+ $slack_posted}"
+    fi
+    if { [ "$deferred" = 1 ] || [ -n "$slack_thread" ]; } && [ "$placement" != "$ask" ]; then
+      if write_hold_body_line "$id" "$body" 'Captain hold ask' "$placement"; then
+        task_show_or_fail "$id" "task $id disappeared while recording its Slack ask"
+      else
+        reserved=0
+        printf 'actionable: captain hold %s did not record its Slack ask placement; re-run the same hold to record it\n' \
+          "$id" >&2
+      fi
+    fi
+    if [ "$deferred" = 1 ]; then
+      # The due occurrence and its placement are reserved, so the prior ask can go.
+      if [ "$reserved" = 1 ]; then
         publish_slack_hold "$id" "$occurrence" deferred "$until" \
           || printf 'actionable: could not retire the previous Slack ask for captain hold %s; re-run the same hold to defer it\n' "$id" >&2
-      else
-        printf 'actionable: captain hold %s did not record the Slack ask it defers to %s, so the owner is not asked on that date; re-run the same hold to record it\n' \
-          "$id" "$until" >&2
       fi
     else
       publish_slack_hold "$id" "$occurrence" needs-decision "$reason" "$(show_field_value "$show" title)" \
+        "$slack_thread" "$slack_posted" \
         || printf 'actionable: could not update the Slack ask for captain hold %s\n' "$id" >&2
     fi
   fi
@@ -1321,7 +1372,7 @@ command_hold() {
 # captain has answered, so the resolution owns that key.
 command_slack_due() {  # <task-id> <expected-until>
   [ "$#" -eq 2 ] || { usage >&2; return 2; }
-  local id=$1 until=$2 show body occurrence reason
+  local id=$1 until=$2 show body occurrence reason placement thread posted
   validate_slug task-id "$id"
   CAPTAIN_CONTROL_LOCK="$STATE/.control-$id.lock"
   fm_lock_try_acquire "$CAPTAIN_CONTROL_LOCK" || return 1
@@ -1332,13 +1383,14 @@ command_slack_due() {  # <task-id> <expected-until>
   [ "$(show_field_value "$show" hold_kind)" = captain ] || return 0
   [ "$(show_field_value "$show" hold_until)" = "$until" ] || return 0
   body=$(show_field "$show" body)
-  occurrence=$(body_hold_ask_occurrence "$(decode_shown_value "$body")")
+  read -r occurrence placement thread posted <<< "$(body_hold_ask "$(decode_shown_value "$body")")"
   [ -n "$occurrence" ] || return 0
+  [ "$placement" != now ] || return 0
   [ "$(resolution_record_count "$body")" -lt "$occurrence" ] || return 0
   show=$(printf '%s\n' "$show" | fm_hold_reason_decode_stream) || return 1
   reason=$(show_field_value "$show" hold_reason)
   if publish_slack_hold "$id" "$occurrence" needs-decision \
-    "$reason" "$(show_field_value "$show" title)"; then
+    "$reason" "$(show_field_value "$show" title)" "$thread" "$posted"; then
     return 0
   fi
   printf 'actionable: could not queue the Slack ask for captain hold %s\n' "$id" >&2
