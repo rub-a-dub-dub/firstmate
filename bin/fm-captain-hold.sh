@@ -1295,12 +1295,14 @@ command_hold() {
   publish_parent_hold "$id" "$occurrence" needs-decision "$reason" "$until"
   if slack_ask_home; then
     if [ -n "$until" ] && [[ "$until" > "${hold_set%%T*}" ]]; then
-      write_hold_body_line "$id" "$(show_field "$show" body)" 'Captain hold ask' "$occurrence" \
-        || printf 'actionable: captain hold %s did not record the Slack ask it defers to %s, so the owner is not asked on that date; re-run the same hold to record it\n' \
+      if write_hold_body_line "$id" "$(show_field "$show" body)" 'Captain hold ask' "$occurrence"; then
+        task_show_or_fail "$id" "task $id disappeared while recording its deferred ask"
+        publish_slack_hold "$id" "$occurrence" deferred \
+          || printf 'actionable: could not retire the previous Slack ask for captain hold %s; re-run the same hold to defer it\n' "$id" >&2
+      else
+        printf 'actionable: captain hold %s did not record the Slack ask it defers to %s, so the owner is not asked on that date; re-run the same hold to record it\n' \
           "$id" "$until" >&2
-      task_show_or_fail "$id" "task $id disappeared while recording its deferred ask"
-      publish_slack_hold "$id" "$occurrence" deferred \
-        || printf 'actionable: could not retire the previous Slack ask for captain hold %s; re-run the same hold to defer it\n' "$id" >&2
+      fi
     else
       publish_slack_hold "$id" "$occurrence" needs-decision "$reason" "$(show_field_value "$show" title)" \
         || printf 'actionable: could not update the Slack ask for captain hold %s\n' "$id" >&2
