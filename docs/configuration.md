@@ -3626,8 +3626,9 @@ Queue only asks that still need the owner's action after checking the current st
 See [the captain hold lifecycle](captain-hold-lifecycle.md#creating-a-hold-hold) for when holds queue, replace, and close their Slack asks.
 Routine progress and raw worker reports stay out of this feed.
 After recording the decision or confirming the requested action through the normal lifecycle, close the occurrence with `bin/fm-slack.sh ask close <kind>:<occurrence>` regardless of whether the owner answered in Slack or at the terminal.
-A superseded request that will be asked again on the same occurrence is dropped instead with `bin/fm-slack.sh ask retire <kind>:<occurrence>`, which cancels any pending DM and leaves that occurrence open to post afresh.
-Use a new occurrence when a genuinely new request opens, and remove any superseded request by closing its former occurrence.
+A request that will be asked again on the same occurrence is postponed instead with `bin/fm-slack.sh ask retire <kind>:<occurrence> <YYYY-MM-DD>`: a DM already sent for it gets one short reply in its thread naming that date, a DM still pending is cancelled unsent, and the record is dropped either way, so the occurrence is open to post afresh.
+Nothing further is posted to the retired thread, and a later reply in it arrives as an ordinary unbound DM rather than under that ask, so the fresh DM at the new date carries the decision.
+Use a new occurrence when a genuinely new request opens, and close the former occurrence of a request that a distinct new occurrence supersedes.
 On `check: slack-message <n>`, collect it with `bin/fm-slack.sh read <n>` and treat its text as ordinary owner input.
 In an ask thread the collected `bound_kind` is `ask` and `bound_id` names the occurrence, so a short reply can be interpreted in context using the same approval rules as at the terminal.
 The ask wins its own thread: once `post update task:<id>` or `decision:<id> --from <n>` has also bound its key to that thread, a later reply there still arrives as `ask` with the occurrence rather than under the task or decision key.

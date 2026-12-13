@@ -266,8 +266,9 @@
 # open-decision reminders read to keep the relayed key quiet until that date
 # (bin/fm-watch.sh open_decision_reminder_tick). A paired main home queues a
 # Slack ask immediately unless deferred to a future date. A future re-hold
-# retires any ask already sent for that occurrence, so the due tick asks again
-# with the current reason. Resolution closes the current Slack occurrence.
+# retires the ask for that occurrence, telling the owner in a DM already sent
+# that the decision is postponed, so the due tick asks again with the current
+# reason. Resolution closes the current Slack occurrence.
 # The hold or answer is already durable in the backlog, so a channel that
 # cannot be written is reported as `actionable:` on stderr rather than undoing
 # the record; bin/fm-inactive-reconcile.sh's diagnostics name a broken binding.
@@ -315,7 +316,7 @@ publish_slack_hold() {  # <task-id> <occurrence> <verb> <note> [title]
   local id=$1 key="hold:$1/$2" verb=$3 note=${4:-} title=${5:-} pr=''
   case "$verb" in
     resolved) FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-slack.sh" ask close "$key"; return ;;
-    deferred) FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-slack.sh" ask retire "$key"; return ;;
+    deferred) FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-slack.sh" ask retire "$key" "$note"; return ;;
   esac
   if [ -f "$STATE/$id.meta" ]; then
     pr=$(meta_value "$STATE/$id.meta" pr)
@@ -1297,7 +1298,7 @@ command_hold() {
     if [ -n "$until" ] && [[ "$until" > "${hold_set%%T*}" ]]; then
       if write_hold_body_line "$id" "$(show_field "$show" body)" 'Captain hold ask' "$occurrence"; then
         task_show_or_fail "$id" "task $id disappeared while recording its deferred ask"
-        publish_slack_hold "$id" "$occurrence" deferred \
+        publish_slack_hold "$id" "$occurrence" deferred "$until" \
           || printf 'actionable: could not retire the previous Slack ask for captain hold %s; re-run the same hold to defer it\n' "$id" >&2
       else
         printf 'actionable: captain hold %s did not record the Slack ask it defers to %s, so the owner is not asked on that date; re-run the same hold to record it\n' \

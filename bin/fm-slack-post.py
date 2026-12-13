@@ -24,15 +24,18 @@ slash-root <generation> <dm>
     listener's notice about one whose receipt it lost, from stdin to the
     paired DM, and print its confirmed root timestamp. Do not retry an
     unconfirmed post: the listener requires a receipt to admit the turn.
-ask open|close|retire <hold|review|decision|credential|blocker>:<occurrence>
+ask open|close <hold|review|decision|credential|blocker>:<occurrence>
+ask retire <hold|review|decision|credential|blocker>:<occurrence> <YYYY-MM-DD>
     Private Firstmate ask record. Open reads owner-facing Markdown on stdin
     and schedules one top-level DM per occurrence. Close cancels a pending
     ask or marks the sent ask answered without sending another DM. A closed
     occurrence cannot reopen, while a given-up occurrence is named by status
-    so it can be opened again. Retire drops the record of a superseded ask,
-    cancelling a pending DM, so the same occurrence can be opened afresh; it
-    tolerates an absent record, so a retry converges. Every operation is
-    quiet while switched off.
+    so it can be opened again. Retire postpones a superseded ask to the given
+    date: a DM already sent for it gets one short reply in its thread, a
+    pending one is cancelled unsent, and the record is dropped either way, so
+    the same occurrence can be opened afresh. Replies in the retired thread no
+    longer carry the ask. Retire tolerates an absent record, so a retry
+    converges. Every operation is quiet while switched off.
 mirror on|off
     Copy subsequent completed terminal turns from the host dialog mirror.
 drain
@@ -110,6 +113,7 @@ from fm_slack_format import render
 
 TIMESTAMP = re.compile(r"[0-9]+\.[0-9]+")
 ASK_KEY = re.compile(r"(?:hold|review|decision|credential|blocker):[A-Za-z0-9][A-Za-z0-9._:/-]{0,239}")
+ASK_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 ASK_RETENTION = 30 * 24 * 60 * 60
 PAIRING_FIELDS = {
     "SLACK_WORKSPACE_ID": r"T[A-Z0-9]+",
@@ -573,6 +577,15 @@ class Slack:
         if path.is_symlink():
             raise Refusal("Slack ask record is redirected")
         if args.action == "retire":
+            prior = read_json(path, {})
+            if prior.get("thread_ts"):
+                replace_json(self.pending / f"postponed-{digest}-{args.date}.json", {
+                    "generation": generation, "channel": pairing["SLACK_DM_CHANNEL_ID"],
+                    "target": f"ask:{digest}:postponed", "standalone": True,
+                    "thread_ts": prior["thread_ts"], "reaction": None, "sent": 0,
+                    "parts": [f"Postponed to {args.date}."
+                              " I'll ask again then; nothing needed now."],
+                })
             path.unlink(missing_ok=True)
             return
         prior = read_json(path, {})
@@ -1146,6 +1159,7 @@ def parse_args():
     ask = commands.add_parser("ask")
     ask.add_argument("action", choices=("open", "close", "retire"))
     ask.add_argument("key")
+    ask.add_argument("date", nargs="?", default="")
     commands.add_parser("sweep-asks")
     commands.add_parser("drain")
     commands.add_parser("bearings")
@@ -1161,8 +1175,11 @@ def parse_args():
     elif args.command == "post":
         if not re.fullmatch(r"(task|decision):[A-Za-z0-9][A-Za-z0-9._:/-]*", args.target):
             parser.error("expected task:<id> or decision:<id>")
-    elif args.command == "ask" and not ASK_KEY.fullmatch(args.key):
-        parser.error("expected hold|review|decision|credential|blocker:<occurrence>")
+    elif args.command == "ask":
+        if not ASK_KEY.fullmatch(args.key):
+            parser.error("expected hold|review|decision|credential|blocker:<occurrence>")
+        if (args.action == "retire") != bool(ASK_DATE.fullmatch(args.date)):
+            parser.error("ask retire expects the new YYYY-MM-DD date; open and close take none")
     return args
 
 
