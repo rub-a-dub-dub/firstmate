@@ -55,6 +55,7 @@
 #     generation changes while observations run, its selected metadata remains
 #     but mutable current-state, status, report, and endpoint evidence is discarded
 #     rather than attributed to the replacement generation.
+#     harness, tier, model, and effort come from the captured task metadata.
 #     Local current_state is parsed from bin/fm-crew-state.sh <id> and preserves
 #     state, source, detail, and raw line separately. Remote secondmate rows use
 #     an explicit unknown value because their endpoint liveness belongs to
@@ -878,6 +879,9 @@ task_json_row() {  # <captured-meta> <id>
     --arg id "$id" \
     --arg kind "$kind" \
     --arg harness "$harness" \
+    --arg tier "$(meta_value "$meta" tier)" \
+    --arg model "$(meta_value "$meta" model)" \
+    --arg effort "$(meta_value "$meta" effort)" \
     --arg mode "$mode" \
     --arg yolo "$yolo" \
     --arg branch "$branch" \
@@ -911,6 +915,9 @@ task_json_row() {  # <captured-meta> <id>
       id:$id,
       kind:$kind,
       harness:($harness // ""),
+      tier:$tier,
+      model:$model,
+      effort:$effort,
       mode:($mode // ""),
       yolo:($yolo // ""),
       branch:($branch | if . == "" then null else . end),

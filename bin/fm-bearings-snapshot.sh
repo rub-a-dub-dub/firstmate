@@ -89,9 +89,9 @@
 #   (default)        compact projection with bounded remote-ledger collection, TOON
 #   --json           the same projected model as JSON (machine/debug; parity form)
 #   --include-prs    ALSO do live GitHub open-PR discovery + checks
-#   --fields <list>  opt in to dropped surfaces: bodies,paths,actions,endpoints,gate-text
-#   --full-titles    use full task titles in decisions, in-flight, gates and landed
-#   --all-in-flight  include every in-flight task
+#   --fields <list>  opt in to dropped surfaces: bodies,paths,actions,endpoints,gate-text,workers
+#   --full-titles    use full task titles in decisions, in-flight, gates, landed and workers
+#   --all-in-flight  include every in-flight task and worker row
 #   --all-decisions  include every open decision and captain hold in the bounded snapshot
 #   --all-secondmates include every aggregated secondmate record
 #   --all-landed     include every landed record from every home (default: bounded)
@@ -182,7 +182,7 @@ Decision presentation uses question, the full title and hold reason; title is th
   bare bounded task title, while summary remains a bounded overview and neither
   substitutes for the question/options.
 --full-titles lifts the title character limit for decisions, in-flight work,
-  gates and landed work. Older secondmate ledgers supply their recorded labels.
+  gates, landed work and workers. Older secondmate ledgers supply their recorded labels.
 landed merges this home's Done with registered secondmate homes' Done, bounded by
   a per-home cap (FM_BEARINGS_LANDED_PER_HOME) and an overall cap (FM_BEARINGS_LANDED),
   with omitted[] disclosure. Default selection is balanced across deterministic home
@@ -193,11 +193,20 @@ For every registered secondmate, readable structured facts from its own home are
   Parent events and bounded terminal reads are labeled fallback or contradiction
   evidence and never become current work. The provenance and freshness fields
   distinguish live and cached ledgers; a home without either is explicitly unreadable.
-Opt-in surfaces: --fields bodies|paths|actions|endpoints|gate-text
+Opt-in surfaces: --fields bodies|paths|actions|endpoints|gate-text|workers
   (gate-text adds untruncated gates{title_full,reason_full}), --all-in-flight,
   --all-decisions (all open decisions and captain holds in the bounded snapshot),
   --all-secondmates, --all-landed, --all-reports, --all-queued, --all-recorded-prs,
   --all-unhealthy, --all-pr-repos, --include-prs (adds candidate_prs).
+Workers lists this home's running ships and scouts with their recorded dispatch
+  settings, sharing the in-flight bound and its omitted[] disclosure, while
+  worker_tiers counts every running worker regardless of that bound. A lane
+  leaves both on positive stop evidence: a classified stopped state (parked,
+  paused, blocked, done or failed), an unknown state whose reason names the
+  agent or the worktree as gone, or - for a Codex lane, whose pane state is
+  never classified - a last status declaration of done, failed, paused,
+  blocked or needs-decision. That historical verb only subtracts
+  from this section; it never becomes the lane's reported state.
 Raise FM_BEARINGS_PR_LIMIT to expand per-repository open-PR results.
 EOF
 }
@@ -415,6 +424,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   --argjson pr_rows_capped "$PR_ROWS_CAPPED" \
   --argjson pr_rows_min_total "$PR_ROWS_MIN_TOTAL" \
   --argjson return_catchup "$RETURN_CATCHUP" \
+  --arg paused_verb "${FM_CLASSIFY_PAUSED_VERB:-paused}" \
   --argjson candidate_prs "$CANDIDATE_PRS" "$FM_LANDED_JQ_DEFS"'
   def oneline: if . == null then null else (tostring | gsub("\\s+"; " ")) end;
   def trunc($n): if . == null then null else
@@ -422,6 +432,13 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   def durable_title(fallback):
     if $full_titles == 1 then (.full_title // fallback) else fallback end;
   def limit_title($n): if $full_titles == 1 then . else trunc($n) end;
+  def unknown_lane_running:
+    (.current_state.detail // "") as $why
+    | ($why | test("agent gone|worktree gone")) as $gone
+    | ($why | test("codex-unverified")) as $unclassified
+    | ((.paths.status_log.last_event.state // "")
+       | IN("done", "failed", "blocked", "needs-decision", $paused_verb)) as $declared_stop
+    | ($gone | not) and (($unclassified and $declared_stop) | not);
   def fit($n):
     tostring | gsub("\\s+"; " ")
     | if $n <= 0 then ""
@@ -515,6 +532,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   | (($fl | index("actions")) != null) as $f_actions
   | (($fl | index("endpoints")) != null) as $f_endpoints
   | (($fl | index("gate-text")) != null) as $f_gate_text
+  | (($fl | index("workers")) != null) as $f_workers
   | ([ .backlog.records[] | select(landed_record)
        | {id, title, kind, hold_kind, pr_url, report_path, local_note, completion,
           home:"(main)", home_id:"(main)"} ]) as $main_done
@@ -781,12 +799,23 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   | . + (if $f_paths then {paths:[ $snap.tasks[] | {id, worktree:(.paths.worktree.path // "-"), home:(.paths.home.path // "-"), status:.paths.status_log.path, report:.paths.report.path} ]} else {} end)
   | . + (if $f_actions then {actions:[ $snap.tasks[] | {id, watch:(.actions.watch // .actions.send // "-"), steer:(.actions.steer // .actions.send // "-")} ]} else {} end)
   | . + (if $f_endpoints then {endpoints:[ $snap.tasks[] | {id, backend, target:(.endpoint.target // "-"), exists:.endpoint.exists, agent:.endpoint.agent_alive} ]} else {} end)
+  | ([ $snap.tasks[]
+       | select((.kind == "ship" or .kind == "scout") and .endpoint.exists == true)
+       | select(.current_state.state == "working"
+                or (.current_state.state == "unknown" and unknown_lane_running))
+       | {id, title:(.backlog.title | limit_title(70)), tier:((.tier // "") | trunc(40)), harness, model, effort} ]) as $workers_all
+  | . + (if $f_workers then
+           {workers:(if $all_in_flight == 1 then $workers_all else $workers_all[:$in_flight_n] end),
+            worker_tiers:[ $workers_all | group_by(.tier)[] | {tier:.[0].tier, count:length} ]}
+         else {} end)
   | . + {omitted: (
       [ (if $f_bodies then empty else {surface:"backlog item bodies", reveal:"--fields bodies"} end),
         (if $f_paths then empty else {surface:"task paths", reveal:"--fields paths"} end),
         (if $f_actions then empty else {surface:"watch/steer actions", reveal:"--fields actions"} end),
         (if $f_endpoints then empty else {surface:"healthy endpoint detail", reveal:"--fields endpoints"} end),
         (if $f_gate_text then empty else {surface:"full gate title and reason text", reveal:"--fields gate-text"} end),
+        (if $f_workers then empty else {surface:"live ship and scout dispatch settings", reveal:"--fields workers"} end),
+        (if $f_workers and $all_in_flight == 0 and ($workers_all | length) > $in_flight_n then {surface:("workers showing \($in_flight_n) of \($workers_all | length)"), reveal:"--all-in-flight"} else empty end),
         (if $all_reports == 1 then empty else {surface:"full scout-report inventory", reveal:"--all-reports"} end),
         (if $all_landed == 0 and ($per_home_capped | length) > ($done | length) then {surface:("landed showing \($done | length) of \($per_home_capped | length)" + (($done | map(.home_id) | unique | map(select(. != "(main)")) | length) as $k | if $k > 0 then " (incl. \($k) secondmate home(s))" else "" end)), reveal:"--all-landed"} else empty end),
         (if $all_landed == 0 and $home_cap_dropped > 0 then {surface:("landed per-home capped at \($landed_per_home_n) for \($home_cap_dropped) home(s)"), reveal:"--all-landed"} else empty end),
