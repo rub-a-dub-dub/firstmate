@@ -270,16 +270,25 @@ pass "real herdr: BOTH workspace ids/labels AND both tasks' pane ids survive a s
 
 fm_backend_herdr_kill "$SESSION:$SM_PANE_ID"
 
+# The shell in the pane restored by the stop/restart above reaches its prompt
+# on its own schedule, so wait for the marker instead of a fixed sleep.
+capture_until() {  # <target> <lines> <marker>; echoes the last capture
+  local out=''
+  for _ in $(seq 1 40); do
+    out=$(fm_backend_herdr_capture "$1" "$2")
+    case "$out" in *"$3"*) printf '%s' "$out"; return 0 ;; esac
+    sleep 0.25
+  done
+  printf '%s' "$out"
+  return 1
+}
+
 # --- send_text_line (atomic run) ---------------------------------------------
 
 fm_backend_herdr_send_text_line "$TARGET" "echo captain-on-deck-line" \
   || fail "send_text_line failed"
-sleep 0.5
-out=$(fm_backend_herdr_capture "$TARGET" 20) || fail "capture failed after send_text_line"
-case "$out" in
-  *captain-on-deck-line*) : ;;
-  *) fail "real herdr: send_text_line did not run and echo the line"$'\n'"$out" ;;
-esac
+out=$(capture_until "$TARGET" 20 captain-on-deck-line) \
+  || fail "real herdr: send_text_line did not run and echo the line"$'\n'"$out"
 pass "real herdr: send_text_line runs a command atomically (pane run) and its output is capturable"
 
 # --- send_literal + send_key(Enter), the two-step launch-command form -------
@@ -288,12 +297,8 @@ fm_backend_herdr_send_literal "$TARGET" 'echo literal-then-key-captain' \
   || fail "send_literal failed"
 sleep 0.2
 fm_backend_herdr_send_key "$TARGET" Enter || fail "send_key Enter failed"
-sleep 0.5
-out=$(fm_backend_herdr_capture "$TARGET" 20) || fail "capture failed after send_literal+send_key"
-case "$out" in
-  *literal-then-key-captain*) : ;;
-  *) fail "real herdr: send_literal + send_key(Enter) did not submit and echo the line"$'\n'"$out" ;;
-esac
+out=$(capture_until "$TARGET" 20 literal-then-key-captain) \
+  || fail "real herdr: send_literal + send_key(Enter) did not submit and echo the line"$'\n'"$out"
 pass "real herdr: send_literal + send_key Enter submit as two separate steps (verified: send-text does NOT auto-submit)"
 
 # --- current_path -------------------------------------------------------------
