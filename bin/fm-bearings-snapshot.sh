@@ -90,7 +90,7 @@
 #   --json           the same projected model as JSON (machine/debug; parity form)
 #   --include-prs    ALSO do live GitHub open-PR discovery + checks
 #   --fields <list>  opt in to dropped surfaces: bodies,paths,actions,endpoints,gate-text,workers
-#   --full-titles    use full task titles in decisions, in-flight, gates and landed
+#   --full-titles    use full task titles in decisions, in-flight, gates, landed and workers
 #   --all-in-flight  include every in-flight task
 #   --all-decisions  include every open decision and captain hold in the bounded snapshot
 #   --all-secondmates include every aggregated secondmate record
@@ -182,7 +182,7 @@ Decision presentation uses question, the full title and hold reason; title is th
   bare bounded task title, while summary remains a bounded overview and neither
   substitutes for the question/options.
 --full-titles lifts the title character limit for decisions, in-flight work,
-  gates and landed work. Older secondmate ledgers supply their recorded labels.
+  gates, landed work and workers. Older secondmate ledgers supply their recorded labels.
 landed merges this home's Done with registered secondmate homes' Done, bounded by
   a per-home cap (FM_BEARINGS_LANDED_PER_HOME) and an overall cap (FM_BEARINGS_LANDED),
   with omitted[] disclosure. Default selection is balanced across deterministic home
@@ -194,11 +194,11 @@ For every registered secondmate, readable structured facts from its own home are
   evidence and never become current work. The provenance and freshness fields
   distinguish live and cached ledgers; a home without either is explicitly unreadable.
 Opt-in surfaces: --fields bodies|paths|actions|endpoints|gate-text|workers
-Workers lists this home's live ships and scouts with their recorded dispatch settings.
   (gate-text adds untruncated gates{title_full,reason_full}), --all-in-flight,
   --all-decisions (all open decisions and captain holds in the bounded snapshot),
   --all-secondmates, --all-landed, --all-reports, --all-queued, --all-recorded-prs,
   --all-unhealthy, --all-pr-repos, --include-prs (adds candidate_prs).
+Workers lists this home's live ships and scouts with their recorded dispatch settings.
 Raise FM_BEARINGS_PR_LIMIT to expand per-repository open-PR results.
 EOF
 }
@@ -786,13 +786,14 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   | . + (if $f_workers then {workers:[ $snap.tasks[]
        | select((.kind == "ship" or .kind == "scout") and .endpoint.exists == true)
        | select(.current_state.state != "done" and .current_state.state != "failed")
-       | {id, title:(.backlog.title | limit_title(70)), tier, harness, model, effort} ]} else {} end)
+       | {id, title:(.backlog.title | limit_title(70)), tier:(.tier | trunc(40)), harness, model, effort} ]} else {} end)
   | . + {omitted: (
       [ (if $f_bodies then empty else {surface:"backlog item bodies", reveal:"--fields bodies"} end),
         (if $f_paths then empty else {surface:"task paths", reveal:"--fields paths"} end),
         (if $f_actions then empty else {surface:"watch/steer actions", reveal:"--fields actions"} end),
         (if $f_endpoints then empty else {surface:"healthy endpoint detail", reveal:"--fields endpoints"} end),
         (if $f_gate_text then empty else {surface:"full gate title and reason text", reveal:"--fields gate-text"} end),
+        (if $f_workers then empty else {surface:"live ship and scout dispatch settings", reveal:"--fields workers"} end),
         (if $all_reports == 1 then empty else {surface:"full scout-report inventory", reveal:"--all-reports"} end),
         (if $all_landed == 0 and ($per_home_capped | length) > ($done | length) then {surface:("landed showing \($done | length) of \($per_home_capped | length)" + (($done | map(.home_id) | unique | map(select(. != "(main)")) | length) as $k | if $k > 0 then " (incl. \($k) secondmate home(s))" else "" end)), reveal:"--all-landed"} else empty end),
         (if $all_landed == 0 and $home_cap_dropped > 0 then {surface:("landed per-home capped at \($landed_per_home_n) for \($home_cap_dropped) home(s)"), reveal:"--all-landed"} else empty end),

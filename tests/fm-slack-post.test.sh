@@ -1397,6 +1397,7 @@ class PostingTest(unittest.TestCase):
 - [ ] reader-item - Fix the reader (repo: sample) (kind: ship)
 - [ ] legacy-item - Stabilize the import (repo: sample) (kind: ship)
 - [ ] missing-item - Repair an old job (repo: sample) (kind: ship)
+- [ ] long-item - Backfill the ledger (repo: sample) (kind: ship)
 
 ## Queued
 - [ ] held-item - {decision} (repo: sample) (kind: captain) (hold: private decision context) (hold-kind: captain)
@@ -1415,6 +1416,7 @@ class PostingTest(unittest.TestCase):
             ("reader-item", "kind=ship\nharness=codex\ntier=Tier 2\nmodel=gpt-6\neffort=medium\n"),
             ("legacy-item", "kind=ship\nharness=codex\n"),
             ("missing-item", "kind=ship\nharness=codex\ntier=4\nmodel=gpt-6\neffort=high\n"),
+            ("long-item", "kind=ship\nharness=codex\neffort=high\nmodel=gpt-6\ntier=overnight-backfill-crew-for-the-reporting-migration\n"),
         ):
             (state / f"{ident}.meta").write_text(
                 f"window=firstmate:fm-{ident}\nworktree={work}\nproject=sample\n{settings}")
@@ -1422,7 +1424,7 @@ class PostingTest(unittest.TestCase):
         fakebin.mkdir()
         for name, script in (
             ("tmux", 'case "$1" in display-message) echo %1;; list-windows) '
-                     "printf '%s\\n' fm-active-item fm-scout-item fm-reader-item fm-legacy-item;; esac"),
+                     "printf '%s\\n' fm-active-item fm-scout-item fm-reader-item fm-legacy-item fm-long-item;; esac"),
             ("no-mistakes", "exit 0"),
         ):
             stub = fakebin / name
@@ -1440,12 +1442,15 @@ class PostingTest(unittest.TestCase):
         self.command("bearings")
         markdown = self.canvas_body()
         workers, _ = markdown.split("## Captain's Call", 1)
+        long_tier = "Tier overnight-backfill-crew-for-the-reportin…"
         self.assertEqual(workers.splitlines(), [
-            "## Running Workers", "", "Tier 3a: 2 · Tier 2: 1 · untiered: 1", "",
+            "## Running Workers", "",
+            f"Tier 3a: 2 · untiered: 1 · Tier 2: 1 · {long_tier}: 1", "",
             f"- {underway} · Tier 3a · opus · high effort",
+            "- Inspect the queue · Tier 3a · gpt-6 · xhigh effort",
             "- Stabilize the import · untiered · codex default model · default effort",
             "- Fix the reader · Tier 2 · gpt-6 · medium effort",
-            "- Inspect the queue · Tier 3a · gpt-6 · xhigh effort",
+            f"- Backfill the ledger · {long_tier} · gpt-6 · high effort",
             "",
         ])
         calls, remaining = markdown.split("## Recently Landed")

@@ -71,12 +71,13 @@ def render(snapshot):
         if model == "default":
             model = f"{harness} default model" if harness else "default model"
         effort = title(row.get("effort"), "default", ident)
-        worker_rows.append(f"- {name} · {tier or 'untiered'} · {model} · {effort} effort")
+        worker_rows.append((tier, f"- {name} · {tier or 'untiered'} · {model} · {effort} effort"))
     workers = "No workers running"
     if worker_rows:
-        counts = " · ".join(f"{tier or 'untiered'}: {tier_counts[tier]}"
-                            for tier in sorted(tier_counts, reverse=True))
-        workers = counts + "\n\n" + "\n".join(worker_rows)
+        order = sorted(tier_counts, key=lambda tier: (-tier_counts[tier], tier))
+        counts = " · ".join(f"{tier or 'untiered'}: {tier_counts[tier]}" for tier in order)
+        worker_rows.sort(key=lambda row: order.index(row[0]))
+        workers = counts + "\n\n" + "\n".join(row for _, row in worker_rows)
 
     decision_keys = {(row["owner"], row.get("key")) for row in decisions}
     decision_ids = {row["id"] for row in decisions}

@@ -1100,6 +1100,13 @@ test_default_is_bounded_and_local_only() {
     .schema == "fm-bearings.v1"
       and (.in_flight | any(.id == "ship-task" and .repo == "firstmate"))
   ' >/dev/null || fail "json schema or main Underway repository wrong: $json"
+  printf '%s' "$json" | jq -e '
+    (has("workers") | not) and (.omitted | any(.reveal == "--fields workers"))
+  ' >/dev/null || fail "default must disclose the dropped workers surface: $json"
+  local with_workers; with_workers=$(run "$home" "$fakebin" --json --fields workers)
+  printf '%s' "$with_workers" | jq -e '
+    (.workers | type) == "array" and (.omitted | any(.reveal == "--fields workers") | not)
+  ' >/dev/null || fail "--fields workers must reveal the surface and drop its disclosure: $with_workers"
   pass "default output is bounded, local-only, and marks omitted surfaces"
 }
 
