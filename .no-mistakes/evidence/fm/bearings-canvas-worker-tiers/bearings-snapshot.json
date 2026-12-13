@@ -1,0 +1,207 @@
+{
+  "schema": "fm-bearings.v1",
+  "home": "/fm-workers-demo.J751sE",
+  "generated": "2026-12-13T06:40:31Z",
+  "prs": "not_requested (run: /bearings include PRs)",
+  "contributions": {
+    "scope": "owned contributions per home",
+    "known": 0,
+    "checked": 0,
+    "counts": {
+      "captain": 0,
+      "fleet": 0,
+      "maintainer": 0,
+      "nobody": 0
+    },
+    "complete": true,
+    "proven_clear": true,
+    "unmeasured_homes": 0,
+    "unreadable_records": 0,
+    "unmeasured": 0,
+    "stale_verdicts": 0,
+    "missing_verdicts": 0,
+    "captain_omitted": 0,
+    "captain": []
+  },
+  "in_flight": [
+    {
+      "id": "codex-done",
+      "kind": "ship",
+      "state": "unknown",
+      "repo": "firstmate",
+      "name": "Finished codex lane",
+      "doing": "harness state unavailable (unknown codex-unverified)",
+      "ready": false,
+      "merged": false
+    },
+    {
+      "id": "import-work",
+      "kind": "ship",
+      "state": "unknown",
+      "repo": "firstmate",
+      "name": "Stabilize the nightly import",
+      "doing": "backend unreachable (tmux endpoint state: unreadable)",
+      "ready": false,
+      "merged": false
+    },
+    {
+      "id": "ledger-backfill",
+      "kind": "ship",
+      "state": "working",
+      "repo": "firstmate",
+      "name": "Backfill the reporting ledger",
+      "doing": "harness busy (claude-hook)",
+      "ready": false,
+      "merged": false
+    },
+    {
+      "id": "parked-review",
+      "kind": "ship",
+      "state": "paused",
+      "repo": "firstmate",
+      "name": "Wait on review for the parked lane",
+      "doing": "parked on review: PR 42 at deadbeef since 2026-12-13T06:40Z; agent stopped, relaunches on …",
+      "ready": false,
+      "merged": false
+    },
+    {
+      "id": "queue-audit",
+      "kind": "scout",
+      "state": "unknown",
+      "repo": "firstmate",
+      "name": "Inspect the dispatch queue for stalled lanes",
+      "doing": "backend unreachable (tmux endpoint state: unreadable)",
+      "ready": false,
+      "merged": false
+    },
+    {
+      "id": "reader-fix",
+      "kind": "ship",
+      "state": "unknown",
+      "repo": "firstmate",
+      "name": "Fix the status reader",
+      "doing": "harness state unavailable (unknown codex-unverified)",
+      "ready": false,
+      "merged": false
+    },
+    {
+      "id": "slack-canvas",
+      "kind": "ship",
+      "state": "working",
+      "repo": "firstmate",
+      "name": "Show running worker tiers in the Slack Bearings canvas",
+      "doing": "harness busy (claude-hook)",
+      "ready": false,
+      "merged": false
+    }
+  ],
+  "secondmates": [],
+  "secondmate_reconcile": [],
+  "decisions_open": [],
+  "landed": [
+    {
+      "id": "landed-one",
+      "what": "Land the earlier canvas fix",
+      "artifact": "-",
+      "owner": "(main)"
+    }
+  ],
+  "gates": [
+    {
+      "id": "next-up",
+      "title": "Rotate the signing keys",
+      "blocked_by": "-",
+      "reason": "-",
+      "owner": "(main)",
+      "filed": null
+    }
+  ],
+  "reports": [],
+  "recorded_prs": [],
+  "workers": [
+    {
+      "id": "import-work",
+      "title": "Stabilize the nightly import",
+      "tier": "",
+      "harness": "codex",
+      "model": "",
+      "effort": ""
+    },
+    {
+      "id": "ledger-backfill",
+      "title": "Backfill the reporting ledger",
+      "tier": "4",
+      "harness": "claude",
+      "model": "sonnet",
+      "effort": "medium"
+    },
+    {
+      "id": "queue-audit",
+      "title": "Inspect the dispatch queue for stalled lanes",
+      "tier": "3a",
+      "harness": "codex",
+      "model": "gpt-6",
+      "effort": "xhigh"
+    },
+    {
+      "id": "reader-fix",
+      "title": "Fix the status reader",
+      "tier": "3a",
+      "harness": "codex",
+      "model": "gpt-6",
+      "effort": "medium"
+    },
+    {
+      "id": "slack-canvas",
+      "title": "Show running worker tiers in the Slack Bearings canvas",
+      "tier": "3a",
+      "harness": "claude",
+      "model": "opus",
+      "effort": "high"
+    }
+  ],
+  "worker_tiers": [
+    {
+      "tier": "",
+      "count": 1
+    },
+    {
+      "tier": "3a",
+      "count": 3
+    },
+    {
+      "tier": "4",
+      "count": 1
+    }
+  ],
+  "omitted": [
+    {
+      "surface": "backlog item bodies",
+      "reveal": "--fields bodies"
+    },
+    {
+      "surface": "task paths",
+      "reveal": "--fields paths"
+    },
+    {
+      "surface": "watch/steer actions",
+      "reveal": "--fields actions"
+    },
+    {
+      "surface": "healthy endpoint detail",
+      "reveal": "--fields endpoints"
+    },
+    {
+      "surface": "full gate title and reason text",
+      "reveal": "--fields gate-text"
+    },
+    {
+      "surface": "full scout-report inventory",
+      "reveal": "--all-reports"
+    },
+    {
+      "surface": "live PR discovery + checks",
+      "reveal": "--include-prs"
+    }
+  ]
+}
