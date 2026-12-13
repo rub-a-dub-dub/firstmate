@@ -1,0 +1,4 @@
+1. POST /api/conversations.canvases.create
+2. POST /api/canvases.edit  canvas_id=FBEARINGS  operation=replace  body='## Running Workers\n\nNo workers running\n\n## Cap'
+3. POST /api/canvases.edit  canvas_id=FBEARINGS  operation=replace  body='Bearings will appear here.'
+4. POST /api/canvases.edit  canvas_id=FBEARINGS  operation=replace  body='## Running Workers\n\nTier 3a: 2\n\n- Busy codex l'

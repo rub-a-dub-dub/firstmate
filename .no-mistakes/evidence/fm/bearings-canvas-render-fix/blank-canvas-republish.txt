@@ -1,0 +1,15 @@
+--- 1. steady state: full Bearings published ---
+owner's Bearings tab holds: ## Running Workers ...
+canvas document bytes: 1125
+receipt next_check due in: +1800s
+$ bin/fm-slack.sh status -> (nothing to report)
+--- 2. refresh: placeholder landed, content edit failed (503) ---
+owner's Bearings tab holds: Bearings will appear here.
+canvas document bytes: 26
+receipt next_check due in: -0s
+$ bin/fm-slack.sh status -> Bearings canvas: Slack did not confirm the canvas update
+--- 3. very next Bearings check, cadence NOT elapsed ---
+owner's Bearings tab holds: ## Running Workers ...
+canvas document bytes: 1125
+receipt next_check due in: +1800s
+$ bin/fm-slack.sh status -> (nothing to report)

@@ -1,0 +1,27 @@
+### BEFORE - base commit ab37b58a
+$ FM_HOME=<fixture> <base-tree>/bin/fm-bearings-snapshot.sh --fields workers
+workers[3]{id,title,tier,harness,model,effort}:
+  codex-live,Busy codex lane,3a,codex,gpt-6.2-sol,high
+  runner,Keep the lane moving,3a,claude,opus,high
+  spend-restage,Run the Daily Spend gateway restage,"2",codex,gpt-6.2-sol,high
+worker_tiers[2]{tier,count}:
+  "2",1
+  3a,2
+omitted[7]{surface,reveal}:
+  backlog item bodies,"--fields bodies"
+  task paths,"--fields paths"
+  watch/steer actions,"--fields actions"
+
+### AFTER - fm/bearings-canvas-render-fix @ ff981122
+$ FM_HOME=<fixture> <repo>/bin/fm-bearings-snapshot.sh --fields workers
+workers[2]{id,title,tier,harness,model,effort}:
+  codex-live,Busy codex lane,3a,codex,gpt-6.2-sol,high
+  runner,Keep the lane moving,3a,claude,opus,high
+worker_tiers[1]{tier,count}:
+  3a,2
+omitted[7]{surface,reveal}:
+  backlog item bodies,"--fields bodies"
+  task paths,"--fields paths"
+  watch/steer actions,"--fields actions"
+  healthy endpoint detail,"--fields endpoints"
+  full gate title and reason text,"--fields gate-text"
