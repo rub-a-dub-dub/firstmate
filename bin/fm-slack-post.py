@@ -24,12 +24,15 @@ slash-root <generation> <dm>
     listener's notice about one whose receipt it lost, from stdin to the
     paired DM, and print its confirmed root timestamp. Do not retry an
     unconfirmed post: the listener requires a receipt to admit the turn.
-ask open|close <hold|review|decision|credential|blocker>:<occurrence> [--if-present]
+ask open|close|retire <hold|review|decision|credential|blocker>:<occurrence>
     Private Firstmate ask record. Open reads owner-facing Markdown on stdin
     and schedules one top-level DM per occurrence. Close cancels a pending
     ask or marks the sent ask answered without sending another DM. A closed
     occurrence cannot reopen, while a given-up occurrence is named by status
-    so it can be opened again. Both operations are quiet while switched off.
+    so it can be opened again. Retire drops the record of a superseded ask,
+    cancelling a pending DM, so the same occurrence can be opened afresh; it
+    tolerates an absent record, so a retry converges. Every operation is
+    quiet while switched off.
 mirror on|off
     Copy subsequent completed terminal turns from the host dialog mirror.
 drain
@@ -569,17 +572,16 @@ class Slack:
         path = self.asks / f"{digest}.json"
         if path.is_symlink():
             raise Refusal("Slack ask record is redirected")
+        if args.action == "retire":
+            path.unlink(missing_ok=True)
+            return
         prior = read_json(path, {})
         if args.action == "close":
             if not prior:
-                if args.if_present:
-                    return
                 prior = {"ask": args.key, "generation": generation, "channel": pairing["SLACK_DM_CHANNEL_ID"],
                          "expires": time.time() + ASK_RETENTION, "thread_ts": None}
             if prior.get("state") != "closed":
                 self.finish_ask(path, prior, "closed")
-            if args.if_present:
-                print("closed")
             return
         if (prior and prior["expires"] > time.time()
                 and (prior["state"] == "closed"
@@ -1142,10 +1144,8 @@ def parse_args():
     slash_root.add_argument("dm")
     commands.add_parser("mirror").add_argument("mode", choices=("on", "off"))
     ask = commands.add_parser("ask")
-    ask.add_argument("action", choices=("open", "close"))
+    ask.add_argument("action", choices=("open", "close", "retire"))
     ask.add_argument("key")
-    ask.add_argument("--if-present", action="store_true",
-                     help="close only an existing record and print 'closed' if found, including on retry")
     commands.add_parser("sweep-asks")
     commands.add_parser("drain")
     commands.add_parser("bearings")
@@ -1161,11 +1161,8 @@ def parse_args():
     elif args.command == "post":
         if not re.fullmatch(r"(task|decision):[A-Za-z0-9][A-Za-z0-9._:/-]*", args.target):
             parser.error("expected task:<id> or decision:<id>")
-    elif args.command == "ask":
-        if not ASK_KEY.fullmatch(args.key):
-            parser.error("expected hold|review|decision|credential|blocker:<occurrence>")
-        if args.if_present and args.action != "close":
-            parser.error("--if-present requires ask close")
+    elif args.command == "ask" and not ASK_KEY.fullmatch(args.key):
+        parser.error("expected hold|review|decision|credential|blocker:<occurrence>")
     return args
 
 

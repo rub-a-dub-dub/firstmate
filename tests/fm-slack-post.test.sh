@@ -898,20 +898,30 @@ class PostingTest(unittest.TestCase):
         self.command("sweep-asks")
         self.assertEqual(list((self.state / "asks").glob("*.json")), [])
 
-    def test_conditional_close_leaves_missing_asks_available_and_closes_delivered_asks(self):
+    def test_retiring_an_ask_frees_its_occurrence_for_a_fresh_dm(self):
         self.enable()
         key = "hold:task/1"
-        self.assertEqual(self.command("ask", "close", key, "--if-present").stdout, "")
+        self.command("ask", "retire", key)
         self.assertEqual(list((self.state / "asks").glob("*.json")), [])
         self.command("ask", "open", key, body="Choose a route")
         self.command("drain")
-        receipt, = (self.state / "asks").glob("*.json")
-        self.assertEqual(self.command("ask", "close", key, "--if-present").stdout, "closed\n")
-        self.assertEqual(json.loads(receipt.read_text())["state"], "closed")
-        self.assertEqual(self.command("ask", "close", key, "--if-present").stdout, "closed\n")
-        self.command("ask", "open", key, body="Already superseded")
+        self.command("ask", "retire", key)
+        self.assertEqual(list((self.state / "asks").glob("*.json")), [])
+        self.command("ask", "retire", key)
+        self.command("ask", "open", key, body="Still deciding")
         self.command("drain")
-        self.assertEqual([item["text"] for item in self.posts()], ["Choose a route"])
+        self.assertEqual([item["text"] for item in self.posts()],
+                         ["Choose a route", "Still deciding"])
+        self.command("ask", "open", "decision:task/9", body="Which option?")
+        self.command("ask", "retire", "decision:task/9")
+        self.command("drain")
+        self.assertEqual(len(self.posts()), 2, "retiring an unsent ask cancels its DM")
+        self.command("ask", "close", key)
+        receipt, = (self.state / "asks").glob("*.json")
+        self.assertEqual(json.loads(receipt.read_text())["state"], "closed")
+        self.command("ask", "open", key, body="Already answered")
+        self.command("drain")
+        self.assertEqual(len(self.posts()), 2, "a closed occurrence stays closed")
 
     def test_ask_sweep_retires_a_corrupt_record_without_stalling(self):
         self.enable()

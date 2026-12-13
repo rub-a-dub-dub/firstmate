@@ -60,7 +60,7 @@ It works in this order:
    For a future `--until` date, it records the occurrence it reserved on a `Captain hold ask:` body line, and the watcher queues that exact ask on its next due check from 00:00 UTC on that date, if the hold is still open and no resolution for that occurrence has been recorded.
    Only a home that can queue an owner ask reserves an occurrence, and a reservation the backlog refuses is reported as `actionable:` without undoing the hold, its parent-channel line, or its `--origin` record.
    A due date is the deferred ask's one chance: a publication the Slack bridge refuses then is reported once and queues a single terminal `check` reminder for that decision rather than being retried on later ticks.
-   Re-holding for a future date closes an existing Slack ask and reserves a fresh occurrence for the watcher, which uses the current reason when that date arrives.
+   Re-holding for a future date retires an ask already sent for that occurrence, so the watcher opens it afresh with the current reason when the new date arrives.
    An undated or already-due re-hold leaves the owner's existing Slack ask open with its original wording, so a new reason reaches the parent channel but not that ask.
    Recording the resolution closes the current occurrence without sending a new message.
    That ask carries the task title, the hold reason, and the task's recorded pull request link when it has one.

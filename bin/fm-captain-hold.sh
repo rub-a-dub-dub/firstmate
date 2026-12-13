@@ -266,9 +266,8 @@
 # open-decision reminders read to keep the relayed key quiet until that date
 # (bin/fm-watch.sh open_decision_reminder_tick). A paired main home queues a
 # Slack ask immediately unless deferred to a future date. A future re-hold
-# closes any existing ask and reserves a fresh Slack occurrence for the due
-# tick without changing the parent decision key. Resolution closes the
-# current Slack occurrence.
+# retires any ask already sent for that occurrence, so the due tick asks again
+# with the current reason. Resolution closes the current Slack occurrence.
 # The hold or answer is already durable in the backlog, so a channel that
 # cannot be written is reported as `actionable:` on stderr rather than undoing
 # the record; bin/fm-inactive-reconcile.sh's diagnostics name a broken binding.
@@ -316,7 +315,7 @@ publish_slack_hold() {  # <task-id> <occurrence> <verb> <note> [title]
   local id=$1 key="hold:$1/$2" verb=$3 note=${4:-} title=${5:-} pr=''
   case "$verb" in
     resolved) FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-slack.sh" ask close "$key"; return ;;
-    deferred) FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-slack.sh" ask close "$key" --if-present; return ;;
+    deferred) FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-slack.sh" ask retire "$key"; return ;;
   esac
   if [ -f "$STATE/$id.meta" ]; then
     pr=$(meta_value "$STATE/$id.meta" pr)
@@ -989,25 +988,13 @@ body_hold_origin() {  # <decoded-task-body>
 }
 
 # The Slack occurrence a deferred hold reserved for its due-date ask.
-# A suffix distinguishes replacements within the same parent occurrence.
 body_hold_ask_occurrence() {  # <decoded-task-body>
-  printf '%s\n' "$1" | sed -n 's/^Captain hold ask: \([1-9][0-9]*\(\.[1-9][0-9]\{0,8\}\)\{0,1\}\)$/\1/p' | head -1
+  printf '%s\n' "$1" | sed -n 's/^Captain hold ask: \([1-9][0-9]*\)$/\1/p' | head -1
 }
 
-hold_slack_occurrence() {  # <shown-body> <parent-occurrence>
-  local reserved
-  reserved=$(body_hold_ask_occurrence "$(decode_shown_value "$1")")
-  if [ "${reserved%%.*}" = "$2" ]; then
-    printf '%s\n' "$reserved"
-  else
-    printf '%s\n' "$2"
-  fi
-}
-
-publish_hold_resolution() {  # <task-id> <parent-occurrence> <note> <shown-body>
+publish_hold_resolution() {  # <task-id> <occurrence> <note>
   publish_parent_hold "$1" "$2" resolved "$3"
-  slack_ask_home || return 0
-  publish_slack_hold "$1" "$(hold_slack_occurrence "$4" "$2")" resolved \
+  publish_slack_hold "$1" "$2" resolved \
     || printf 'actionable: could not update the Slack ask for captain hold %s\n' "$1" >&2
 }
 
@@ -1200,7 +1187,6 @@ EOF
 command_hold() {
   local id=${1:-} title='' reason='' repo='' origin='' until='' show state existing_title body='' hold_kind hold_set occurrence
   local existing_hold_kind='' existing_held='' preserve_hold_set=0 stored_reason original_body='' hold_status=0
-  local slack_occurrence closed revision
   [ "$#" -ge 1 ] || { usage >&2; exit 2; }
   shift
   while [ "$#" -gt 0 ]; do
@@ -1308,23 +1294,15 @@ command_hold() {
   occurrence=$(( $(resolution_record_count "$(show_field "$show" body)") + 1 ))
   publish_parent_hold "$id" "$occurrence" needs-decision "$reason" "$until"
   if slack_ask_home; then
-    slack_occurrence=$(hold_slack_occurrence "$(show_field "$show" body)" "$occurrence")
     if [ -n "$until" ] && [[ "$until" > "${hold_set%%T*}" ]]; then
-      closed=$(publish_slack_hold "$id" "$slack_occurrence" deferred) \
-        || printf 'actionable: could not close the previous Slack ask for captain hold %s; re-run the same hold to defer it\n' "$id" >&2
-      if [ "$closed" = closed ]; then
-        # An already-closed receipt lets a retry finish an interrupted
-        # reservation without reusing the retired key.
-        revision=0
-        [ "$slack_occurrence" = "$occurrence" ] || revision=${slack_occurrence#*.}
-        slack_occurrence="$occurrence.$((revision + 1))"
-      fi
-      write_hold_body_line "$id" "$(show_field "$show" body)" 'Captain hold ask' "$slack_occurrence" \
+      publish_slack_hold "$id" "$occurrence" deferred \
+        || printf 'actionable: could not retire the previous Slack ask for captain hold %s; re-run the same hold to defer it\n' "$id" >&2
+      write_hold_body_line "$id" "$(show_field "$show" body)" 'Captain hold ask' "$occurrence" \
         || printf 'actionable: captain hold %s did not record the Slack ask it defers to %s, so the owner is not asked on that date; re-run the same hold to record it\n' \
           "$id" "$until" >&2
       task_show_or_fail "$id" "task $id disappeared while recording its deferred ask"
     else
-      publish_slack_hold "$id" "$slack_occurrence" needs-decision "$reason" "$(show_field_value "$show" title)" \
+      publish_slack_hold "$id" "$occurrence" needs-decision "$reason" "$(show_field_value "$show" title)" \
         || printf 'actionable: could not update the Slack ask for captain hold %s\n' "$id" >&2
     fi
   fi
@@ -1353,7 +1331,7 @@ command_slack_due() {  # <task-id> <expected-until>
   body=$(show_field "$show" body)
   occurrence=$(body_hold_ask_occurrence "$(decode_shown_value "$body")")
   [ -n "$occurrence" ] || return 0
-  [ "${occurrence%%.*}" = "$(( $(resolution_record_count "$body") + 1 ))" ] || return 0
+  [ "$(resolution_record_count "$body")" -lt "$occurrence" ] || return 0
   show=$(printf '%s\n' "$show" | fm_hold_reason_decode_stream) || return 1
   reason=$(show_field_value "$show" hold_reason)
   if publish_slack_hold "$id" "$occurrence" needs-decision \
@@ -1518,9 +1496,9 @@ command_answer() {
         || fail "task $id records this answer with mode ${recorded_mode:-unknown}; --release cannot reopen a closed task"
       remove_interrupted_answer_stamp "$id"
       if [ "$recorded_mode" = repaired ]; then
-        publish_parent_resolution_then_retire "$id" $((occurrence - 1)) "answered (repaired)" "$body"
+        publish_parent_resolution_then_retire "$id" $((occurrence - 1)) "answered (repaired)"
       else
-        publish_parent_resolution_then_retire "$id" $((occurrence - 1)) answered "$body"
+        publish_parent_resolution_then_retire "$id" $((occurrence - 1)) answered
       fi
       printf 'answered: %s\n' "$id"
       return 0
@@ -1538,7 +1516,7 @@ command_answer() {
     [ "$(show_field "$show" state)" = "done" ] || fail "recording the answer reopened closed task $id"
     body_has_resolution_record "$(show_field "$show" body)" \
       || fail "captain-held task $id did not retain its durable resolution record"
-    publish_parent_resolution_then_retire "$id" "$occurrence" "answered (repaired)" "$body"
+    publish_parent_resolution_then_retire "$id" "$occurrence" "answered (repaired)"
     printf 'repaired: %s\n' "$id"
     return 0
   fi
@@ -1562,7 +1540,7 @@ command_answer() {
         fail "could not close answered captain-held task $id"
       fi
       remove_interrupted_answer_stamp "$id"
-      publish_parent_resolution_then_retire "$id" $((occurrence - 1)) "$outcome" "$body"
+      publish_parent_resolution_then_retire "$id" $((occurrence - 1)) "$outcome"
       printf '%s: %s\n' "$outcome" "$id"
       return 0
     fi
@@ -1575,7 +1553,7 @@ command_answer() {
     show=$TASK_SHOW_OUTPUT
     body_has_resolution_record "$(show_field "$show" body)" \
       || fail "captain-held task $id did not retain its durable resolution record"
-    publish_parent_resolution_then_retire "$id" "$occurrence" "$outcome" "$body"
+    publish_parent_resolution_then_retire "$id" "$occurrence" "$outcome"
     printf '%s: %s\n' "$outcome" "$id"
     return 0
   fi
@@ -1588,7 +1566,7 @@ command_answer() {
     [ "$recorded_mode" = released ] && [ "$release" = 1 ] \
       || fail "task $id records this answer with mode ${recorded_mode:-unknown}; replay requires matching --release"
     remove_interrupted_answer_stamp "$id"
-    publish_parent_resolution_then_retire "$id" $((occurrence - 1)) released "$body"
+    publish_parent_resolution_then_retire "$id" $((occurrence - 1)) released
     printf 'released: %s\n' "$id"
     return 0
   fi
@@ -1809,9 +1787,9 @@ command_answers() {
           && [ "$hold_kind" != captain ] && [ "$recorded_mode" = released ]; }; then
         occurrence=$(resolution_record_count "$body")
         case "$recorded_mode" in
-          repaired) publish_parent_resolution_then_retire "$id" "$occurrence" "answered (repaired)" "$body" ;;
-          released) publish_parent_resolution_then_retire "$id" "$occurrence" released "$body" ;;
-          *) publish_parent_resolution_then_retire "$id" "$occurrence" answered "$body" ;;
+          repaired) publish_parent_resolution_then_retire "$id" "$occurrence" "answered (repaired)" ;;
+          released) publish_parent_resolution_then_retire "$id" "$occurrence" released ;;
+          *) publish_parent_resolution_then_retire "$id" "$occurrence" answered ;;
         esac
         printf 'closed: %s\n' "$id"
         closed=$((closed + 1))
@@ -1898,10 +1876,10 @@ reconcile_request_retire() {  # <task-id>
     || fail "could not retire the pending reconcile request for $1"
 }
 
-publish_parent_resolution_then_retire() {  # <task-id> <occurrence> <note> <shown-body>
+publish_parent_resolution_then_retire() {  # <task-id> <occurrence> <note>
   local id=$1 occurrence=$2 note=$3 request
   request=$(reconcile_request_path "$id")
-  publish_hold_resolution "$id" "$occurrence" "$note" "$4"
+  publish_hold_resolution "$id" "$occurrence" "$note"
   if [ -e "$request" ] && [ "$PARENT_HOLD_PUBLISHED" != 1 ]; then
     fail "could not publish the answered captain-held task $id to its parent"
   fi
@@ -2081,7 +2059,7 @@ Settlement policy: $(jq -r .on "$policy") -> $action"
   if [ "$action" = close ]; then close_answered "$id" 0
   else tasks_axi unhold "$id" >/dev/null; fi
   remove_interrupted_answer_stamp "$id"
-  publish_hold_resolution "$id" "$occurrence" "PR $event: $url ($action)" "$body"
+  publish_hold_resolution "$id" "$occurrence" "PR $event: $url ($action)"
   [ "$PARENT_HOLD_PUBLISHED" = 1 ] || fail "could not publish PR settlement for $id"
   reconcile_request_retire "$id"
   rm -f -- "$policy"
@@ -2152,7 +2130,7 @@ reconcile_close() {
       || fail "task $id was not closed by reconciliation"
     occurrence=$(resolution_record_count "$body")
     remove_interrupted_answer_stamp "$id"
-    publish_hold_resolution "$id" "$occurrence" reconciled "$body"
+    publish_hold_resolution "$id" "$occurrence" reconciled
     [ "$PARENT_HOLD_PUBLISHED" = 1 ] \
       || fail "could not publish the reconciled captain-held task $id to its parent"
     reconcile_request_retire "$id"
@@ -2175,7 +2153,7 @@ reconcile_close() {
   task_show_or_fail "$id" "task $id disappeared after closing"
   body_has_resolution_record "$(show_field "$show" body)" \
     || fail "captain-held task $id did not retain its durable resolution record"
-  publish_hold_resolution "$id" "$occurrence" reconciled "$body"
+  publish_hold_resolution "$id" "$occurrence" reconciled
   [ "$PARENT_HOLD_PUBLISHED" = 1 ] \
     || fail "could not publish the reconciled captain-held task $id to its parent"
   reconcile_request_retire "$id"

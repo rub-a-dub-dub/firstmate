@@ -3164,7 +3164,7 @@ test_captain_hold_defers_slack_ask_until_due() {
   pass "a deferred hold queues one Slack ask when due, independently of terminal reminders"
 }
 
-test_redeferring_a_published_hold_rotates_its_slack_ask() {
+test_redeferring_a_published_hold_replaces_its_slack_ask() {
   local home original now
   home=$(make_slack_hold_home slack-redeferred)
   FM_CAPTAIN_HOLD_NOW=2099-02-01T00:00:00Z run_captain "$home" hold sample-slack \
@@ -3183,26 +3183,27 @@ test_redeferring_a_published_hold_rotates_its_slack_ask() {
     "$original" >/dev/null || fail "an undated or already-due re-hold changed the original ask"
   FM_CAPTAIN_HOLD_NOW=2099-02-01T00:01:00Z run_captain "$home" hold sample-slack \
     --reason "Wait longer" --until 2099-03-01 >/dev/null || fail "could not re-date a deferred hold"
-  jq -e '.state == "closed" and (.parts | not)' "$original" >/dev/null \
-    || fail "re-dating left the original Slack ask open"
+  [ ! -e "$original" ] || fail "re-dating left the original Slack ask in place"
   FM_CAPTAIN_HOLD_NOW=2099-02-02T00:00:00Z run_captain "$home" hold sample-slack \
     --reason "Wait for the revised route" --until 2099-03-01 >/dev/null \
     || fail "could not update the deferred reason"
   run_slack_due_tick "$home" 2099-02-28T23:54:59Z || fail "watcher failed before the new date"
   set -- "$home/state/slack/asks/"*.json
-  [ "$#" -eq 1 ] || fail "re-dating queued another Slack ask early"
+  [ ! -e "$1" ] || fail "re-dating queued another Slack ask early"
   for now in 2099-03-01T00:00:00Z 2099-03-01T00:06:00Z; do
     run_slack_due_tick "$home" "$now" || fail "a later watcher check failed"
   done
-  jq -se 'length == 2 and ([.[] | select(.state == "pending") | .parts] ==
-    [["*Choose a route*\n\nWait for the revised route"]])' "$home/state/slack/asks/"*.json >/dev/null \
+  set -- "$home/state/slack/asks/"*.json
+  [ "$#" -eq 1 ] || fail "the new date did not queue exactly one Slack ask"
+  jq -e '.ask == "hold:sample-slack/1" and .state == "pending"
+         and .parts == ["*Choose a route*\n\nWait for the revised route"]' "$original" >/dev/null \
     || fail "the new date did not queue one fresh Slack ask with the latest reason"
   printf 'Use north.\n' > "$home/answer.txt"
   run_captain "$home" answer sample-slack --decision-file "$home/answer.txt" >/dev/null \
     || fail "could not resolve the re-deferred hold"
-  jq -se 'length == 2 and all(.[]; .state == "closed" and (.parts | not))' \
-    "$home/state/slack/asks/"*.json >/dev/null || fail "resolution did not close the fresh Slack ask"
-  pass "re-deferral closes the old ask and resolution closes its replacement"
+  jq -e '.state == "closed" and (.parts | not)' "$original" >/dev/null \
+    || fail "resolution did not close the fresh Slack ask"
+  pass "re-deferral retires the old ask and resolution closes its replacement"
 }
 
 test_already_due_hold_queues_slack_ask_immediately() {
@@ -3316,7 +3317,7 @@ test_due_tick_serves_both_consumers() {
 fm_test_run \
   test_captain_hold_opens_and_closes_one_slack_ask \
   test_captain_hold_defers_slack_ask_until_due \
-  test_redeferring_a_published_hold_rotates_its_slack_ask \
+  test_redeferring_a_published_hold_replaces_its_slack_ask \
   test_already_due_hold_queues_slack_ask_immediately \
   test_resolving_deferred_hold_does_not_queue_slack_ask \
   test_unwritable_channel_at_due_time_reports_once \

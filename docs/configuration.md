@@ -3626,6 +3626,7 @@ Queue only asks that still need the owner's action after checking the current st
 See [the captain hold lifecycle](captain-hold-lifecycle.md#creating-a-hold-hold) for when holds queue, replace, and close their Slack asks.
 Routine progress and raw worker reports stay out of this feed.
 After recording the decision or confirming the requested action through the normal lifecycle, close the occurrence with `bin/fm-slack.sh ask close <kind>:<occurrence>` regardless of whether the owner answered in Slack or at the terminal.
+A superseded request that will be asked again on the same occurrence is dropped instead with `bin/fm-slack.sh ask retire <kind>:<occurrence>`, which cancels any pending DM and leaves that occurrence open to post afresh.
 Use a new occurrence when a genuinely new request opens, and remove any superseded request by closing its former occurrence.
 On `check: slack-message <n>`, collect it with `bin/fm-slack.sh read <n>` and treat its text as ordinary owner input.
 In an ask thread the collected `bound_kind` is `ask` and `bound_id` names the occurrence, so a short reply can be interpreted in context using the same approval rules as at the terminal.
