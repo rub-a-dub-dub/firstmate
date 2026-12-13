@@ -60,6 +60,10 @@ bearings
     as a 30-minute backstop. Create the paired DM's Bearings canvas once
     and replace its body only when its rendered content (including the
     Firstmate command reference) differs from the last confirmed write.
+    Replacing an existing body first publishes one placeholder paragraph, so
+    no section of the previous revision survives the new Markdown; when only
+    that placeholder lands, the next check republishes without waiting out
+    the cadence.
     The home-local receipt keeps only the pairing IDs, canvas ID, digest,
     cadence, create generation and diagnostic in state/slack/bearings.json.
     The canvas Slack created is kept and reused wherever Slack attached it, and
