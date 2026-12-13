@@ -1,0 +1,42 @@
+Same scenario replayed against the BASE commit a1200e7d (before this change).
+Base code + the new tests tree, driven by the identical evidence script.
+The owner never learns of the postponement and the new reason never reaches the DM.
+Captain-hold Slack ask re-deferral, end to end.
+Loopback Slack API captures every chat.postMessage the owner would receive.
+
+$ fm-captain-hold.sh hold sample-slack --title 'Choose a route' --reason 'Choose north (or south)'   # 2099-02-01
+
+--- owner DM channel after: the hold is recorded ---
+[new top-level DM] *Choose a route*
+
+Choose north (or south)
+
+$ fm-captain-hold.sh hold sample-slack --reason 'Wait for the revised route' --until 2099-03-01   # 2099-02-01, the decision is pushed back
+
+--- owner DM channel after: the hold is re-deferred to 2099-03-01 ---
+[new top-level DM] *Choose a route*
+
+Choose north (or south)
+
+$ # watcher tick on 2099-02-28, before the new date
+
+--- owner DM channel after: a watcher tick before the new date ---
+[new top-level DM] *Choose a route*
+
+Choose north (or south)
+
+$ # watcher tick on 2099-03-01, the new date arrives
+
+--- owner DM channel after: the new date falls due ---
+[new top-level DM] *Choose a route*
+
+Choose north (or south)
+
+$ fm-captain-hold.sh answer sample-slack --decision-file answer.txt   # the owner decides
+
+--- owner DM channel after: the decision is recorded ---
+[new top-level DM] *Choose a route*
+
+Choose north (or south)
+
+(Each block lists the whole DM channel from the start, so an unchanged block means nothing new was sent.)

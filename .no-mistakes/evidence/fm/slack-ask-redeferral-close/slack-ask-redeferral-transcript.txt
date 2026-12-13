@@ -1,0 +1,49 @@
+Captain-hold Slack ask re-deferral, end to end.
+Loopback Slack API captures every chat.postMessage the owner would receive.
+
+$ fm-captain-hold.sh hold sample-slack --title 'Choose a route' --reason 'Choose north (or south)'   # 2099-02-01
+
+--- owner DM channel after: the hold is recorded ---
+[new top-level DM] *Choose a route*
+
+Choose north (or south)
+
+$ fm-captain-hold.sh hold sample-slack --reason 'Wait for the revised route' --until 2099-03-01   # 2099-02-01, the decision is pushed back
+
+--- owner DM channel after: the hold is re-deferred to 2099-03-01 ---
+[new top-level DM] *Choose a route*
+
+Choose north (or south)
+[reply in thread 2000.000001] Postponed to 2099-03-01. I'll ask again then; nothing needed now.
+
+$ # watcher tick on 2099-02-28, before the new date
+
+--- owner DM channel after: a watcher tick before the new date ---
+[new top-level DM] *Choose a route*
+
+Choose north (or south)
+[reply in thread 2000.000001] Postponed to 2099-03-01. I'll ask again then; nothing needed now.
+
+$ # watcher tick on 2099-03-01, the new date arrives
+
+--- owner DM channel after: the new date falls due ---
+[new top-level DM] *Choose a route*
+
+Choose north (or south)
+[reply in thread 2000.000001] Postponed to 2099-03-01. I'll ask again then; nothing needed now.
+[new top-level DM] *Choose a route*
+
+Wait for the revised route
+
+$ fm-captain-hold.sh answer sample-slack --decision-file answer.txt   # the owner decides
+
+--- owner DM channel after: the decision is recorded ---
+[new top-level DM] *Choose a route*
+
+Choose north (or south)
+[reply in thread 2000.000001] Postponed to 2099-03-01. I'll ask again then; nothing needed now.
+[new top-level DM] *Choose a route*
+
+Wait for the revised route
+
+(Each block lists the whole DM channel from the start, so an unchanged block means nothing new was sent.)
