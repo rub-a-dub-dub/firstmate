@@ -1445,12 +1445,12 @@ class PostingTest(unittest.TestCase):
         long_tier = "Tier overnight-backfill-crew-for-the-reportin…"
         self.assertEqual(workers.splitlines(), [
             "## Running Workers", "",
-            f"Tier 3a: 2 · untiered: 1 · Tier 2: 1 · {long_tier}: 1", "",
+            f"Tier 3a: 2 · Tier Tier 2: 1 · {long_tier}: 1 · untiered: 1", "",
             f"- {underway} · Tier 3a · opus · high effort",
             "- Inspect the queue · Tier 3a · gpt-6 · xhigh effort",
-            "- Stabilize the import · untiered · codex default model · default effort",
-            "- Fix the reader · Tier 2 · gpt-6 · medium effort",
+            "- Fix the reader · Tier Tier 2 · gpt-6 · medium effort",
             f"- Backfill the ledger · {long_tier} · gpt-6 · high effort",
+            "- Stabilize the import · untiered · codex default model · default effort",
             "",
         ])
         calls, remaining = markdown.split("## Recently Landed")

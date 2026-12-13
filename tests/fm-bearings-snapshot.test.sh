@@ -1556,6 +1556,43 @@ write_large_fixture() {  # <home> <count>
   done
 }
 
+test_worker_rows_share_the_in_flight_bound_with_full_tier_totals() {
+  local home fakebin json expanded i tier
+  home=$(make_home worker-caps)
+  printf '## In flight\n' > "$home/data/backlog.md"
+  i=1
+  while [ "$i" -le 5 ]; do
+    mkdir -p "$home/projects/live-$i"
+    printf -- '- [ ] live-%s - Ship change %s (repo: repo-%s) (kind: ship)\n' "$i" "$i" "$i" >> "$home/data/backlog.md"
+    if [ "$i" -le 3 ]; then tier=3a; else tier=4; fi
+    fm_write_meta "$home/state/live-$i.meta" \
+      "window=firstmate:fm-live-$i" \
+      "worktree=$home/projects/live-$i" \
+      "project=repo-$i" \
+      "harness=codex" \
+      "kind=ship" \
+      "mode=local-only" \
+      "tier=$tier"
+    printf 'working: step %s\n' "$i" > "$home/state/live-$i.status"
+    i=$((i + 1))
+  done
+  printf '\n## Queued\n\n## Done\n' >> "$home/data/backlog.md"
+  fakebin=$(make_fakebin "$home")
+  json=$(FM_BEARINGS_IN_FLIGHT=2 run "$home" "$fakebin" --json --fields workers)
+  printf '%s' "$json" | jq -e '
+    (.workers | length) == 2
+    and ([.omitted[].surface] | index("workers showing 2 of 5") != null)
+    and ([.worker_tiers[] | select(.tier == "3a") | .count] == [3])
+    and ([.worker_tiers[] | select(.tier == "4") | .count] == [2])
+  ' >/dev/null || fail "worker rows were not capped with counted disclosure over every live worker: $json"
+  expanded=$(FM_BEARINGS_IN_FLIGHT=2 run "$home" "$fakebin" --json --fields workers --all-in-flight)
+  printf '%s' "$expanded" | jq -e '
+    (.workers | length) == 5
+    and ([.omitted[].surface] | any(startswith("workers showing")) | not)
+  ' >/dev/null || fail "--all-in-flight did not reveal every worker row: $expanded"
+  pass "worker rows share the in-flight bound and disclosure while tier totals count every live worker"
+}
+
 test_section_caps_and_expansion_flags() {
   local home fakebin json expanded
   home=$(make_home caps); write_large_fixture "$home" 5
@@ -4002,6 +4039,7 @@ fm_test_run \
   test_partial_github_failure_degrades \
   test_perl_fallback_bounds_github_call \
   test_section_caps_and_expansion_flags \
+  test_worker_rows_share_the_in_flight_bound_with_full_tier_totals \
   test_collapsed_captain_call_deferral_and_landed \
   test_undated_hold_phrasing_and_aging_projection \
   test_blocked_deferred_hold_has_concrete_disclosure \

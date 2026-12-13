@@ -91,7 +91,7 @@
 #   --include-prs    ALSO do live GitHub open-PR discovery + checks
 #   --fields <list>  opt in to dropped surfaces: bodies,paths,actions,endpoints,gate-text,workers
 #   --full-titles    use full task titles in decisions, in-flight, gates, landed and workers
-#   --all-in-flight  include every in-flight task
+#   --all-in-flight  include every in-flight task and worker row
 #   --all-decisions  include every open decision and captain hold in the bounded snapshot
 #   --all-secondmates include every aggregated secondmate record
 #   --all-landed     include every landed record from every home (default: bounded)
@@ -198,7 +198,9 @@ Opt-in surfaces: --fields bodies|paths|actions|endpoints|gate-text|workers
   --all-decisions (all open decisions and captain holds in the bounded snapshot),
   --all-secondmates, --all-landed, --all-reports, --all-queued, --all-recorded-prs,
   --all-unhealthy, --all-pr-repos, --include-prs (adds candidate_prs).
-Workers lists this home's live ships and scouts with their recorded dispatch settings.
+Workers lists this home's live ships and scouts with their recorded dispatch
+  settings, sharing the in-flight bound and its omitted[] disclosure, while
+  worker_tiers counts every live worker regardless of that bound.
 Raise FM_BEARINGS_PR_LIMIT to expand per-repository open-PR results.
 EOF
 }
@@ -783,10 +785,14 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   | . + (if $f_paths then {paths:[ $snap.tasks[] | {id, worktree:(.paths.worktree.path // "-"), home:(.paths.home.path // "-"), status:.paths.status_log.path, report:.paths.report.path} ]} else {} end)
   | . + (if $f_actions then {actions:[ $snap.tasks[] | {id, watch:(.actions.watch // .actions.send // "-"), steer:(.actions.steer // .actions.send // "-")} ]} else {} end)
   | . + (if $f_endpoints then {endpoints:[ $snap.tasks[] | {id, backend, target:(.endpoint.target // "-"), exists:.endpoint.exists, agent:.endpoint.agent_alive} ]} else {} end)
-  | . + (if $f_workers then {workers:[ $snap.tasks[]
+  | ([ $snap.tasks[]
        | select((.kind == "ship" or .kind == "scout") and .endpoint.exists == true)
        | select(.current_state.state != "done" and .current_state.state != "failed")
-       | {id, title:(.backlog.title | limit_title(70)), tier:(.tier | trunc(40)), harness, model, effort} ]} else {} end)
+       | {id, title:(.backlog.title | limit_title(70)), tier:((.tier // "") | trunc(40)), harness, model, effort} ]) as $workers_all
+  | . + (if $f_workers then
+           {workers:(if $all_in_flight == 1 then $workers_all else $workers_all[:$in_flight_n] end),
+            worker_tiers:[ $workers_all | group_by(.tier)[] | {tier:.[0].tier, count:length} ]}
+         else {} end)
   | . + {omitted: (
       [ (if $f_bodies then empty else {surface:"backlog item bodies", reveal:"--fields bodies"} end),
         (if $f_paths then empty else {surface:"task paths", reveal:"--fields paths"} end),
@@ -794,6 +800,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
         (if $f_endpoints then empty else {surface:"healthy endpoint detail", reveal:"--fields endpoints"} end),
         (if $f_gate_text then empty else {surface:"full gate title and reason text", reveal:"--fields gate-text"} end),
         (if $f_workers then empty else {surface:"live ship and scout dispatch settings", reveal:"--fields workers"} end),
+        (if $f_workers and $all_in_flight == 0 and ($workers_all | length) > $in_flight_n then {surface:("workers showing \($in_flight_n) of \($workers_all | length)"), reveal:"--all-in-flight"} else empty end),
         (if $all_reports == 1 then empty else {surface:"full scout-report inventory", reveal:"--all-reports"} end),
         (if $all_landed == 0 and ($per_home_capped | length) > ($done | length) then {surface:("landed showing \($done | length) of \($per_home_capped | length)" + (($done | map(.home_id) | unique | map(select(. != "(main)")) | length) as $k | if $k > 0 then " (incl. \($k) secondmate home(s))" else "" end)), reveal:"--all-landed"} else empty end),
         (if $all_landed == 0 and $home_cap_dropped > 0 then {surface:("landed per-home capped at \($landed_per_home_n) for \($home_cap_dropped) home(s)"), reveal:"--all-landed"} else empty end),

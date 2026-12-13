@@ -5,7 +5,6 @@ The coverage line keeps the checked/known total alone, without its per-actor
 contribution counts, and labels use the snapshot's whole titles.
 """
 
-from collections import Counter
 import re
 
 
@@ -57,26 +56,28 @@ def render(snapshot):
         # Preserve literal labels without allowing links, mentions, or formatting.
         return re.sub(r"([\\`*_\[\]<>@!~&#:])", r"\\\1", value) if value else fallback
 
+    def tier_label(value):
+        label = title(value, "", "")
+        return f"Tier {label}" if label else "untiered"
+
+    tier_counts = {tier_label(row["tier"]): row["count"]
+                   for row in snapshot.get("worker_tiers", [])}
+    order = sorted(tier_counts, key=lambda tier: (-tier_counts[tier], tier))
     worker_rows = []
-    tier_counts = Counter()
     for row in snapshot.get("workers", []):
         ident = row["id"]
-        tier = title(row.get("tier"), "", ident)
-        if tier and not tier.lower().startswith("tier "):
-            tier = f"Tier {tier}"
-        tier_counts[tier] += 1
+        tier = tier_label(row.get("tier"))
         name = title(row.get("title"), "Work item", ident)
         model = title(row.get("model"), "default", ident)
         harness = title(row.get("harness"), "", ident)
         if model == "default":
             model = f"{harness} default model" if harness else "default model"
         effort = title(row.get("effort"), "default", ident)
-        worker_rows.append((tier, f"- {name} · {tier or 'untiered'} · {model} · {effort} effort"))
+        worker_rows.append((order.index(tier), f"- {name} · {tier} · {model} · {effort} effort"))
     workers = "No workers running"
     if worker_rows:
-        order = sorted(tier_counts, key=lambda tier: (-tier_counts[tier], tier))
-        counts = " · ".join(f"{tier or 'untiered'}: {tier_counts[tier]}" for tier in order)
-        worker_rows.sort(key=lambda row: order.index(row[0]))
+        counts = " · ".join(f"{tier}: {tier_counts[tier]}" for tier in order)
+        worker_rows.sort(key=lambda row: row[0])
         workers = counts + "\n\n" + "\n".join(row for _, row in worker_rows)
 
     decision_keys = {(row["owner"], row.get("key")) for row in decisions}
