@@ -1037,6 +1037,8 @@ class Slack:
         digest = sha256(b"reset-body\0" + markdown.encode()).hexdigest()
         pairing = receipt["pairing"]
         canvas_id = receipt.get("canvas_id")
+        blanked = False
+        retry_after = 0
         try:
             if self.pairing() != pairing:
                 raise Refusal("Slack pairing changed")
@@ -1077,6 +1079,7 @@ class Slack:
                         "operation": "replace",
                         "document_content": {"type": "markdown", "markdown": body},
                     }]}, receipt)
+                    blanked = body is not markdown
             except DeliveryError as error:
                 if str(error) in CANVAS_GONE_ERRORS:
                     for key in ("canvas_id", "created", "created_generation"):
@@ -1085,12 +1088,16 @@ class Slack:
         except DeliveryError as error:
             self.bearings_cooldown(receipt, error.retry_after)
             receipt["error"] = "missing_scope" if str(error) == "missing_scope" else "update_failed"
+            retry_after = error.retry_after
         except Refusal:
             receipt["error"] = "update_failed"
         else:
             self.bearings_cooldown(receipt)
             receipt["digest"] = digest
             receipt.pop("error", None)
+            return
+        if blanked:
+            receipt["next_check"] = receipt["next_event_check"] = time.time() + retry_after
 
     def bearings_status(self):
         if not self.enabled() or not self.bearings_record.is_file():

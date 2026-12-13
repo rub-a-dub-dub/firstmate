@@ -1985,14 +1985,33 @@ class PostingTest(unittest.TestCase):
         self.command("bearings")
         self.assertIn("did not confirm", self.command("status").stdout)
         self.assertEqual(len(self.canvas_sections["FBEARINGS"]), 1)
-        self.assertNotIn("digest", json.loads(self.canvas.read_text()))
+        receipt = json.loads(self.canvas.read_text())
+        self.assertNotIn("digest", receipt)
+        self.assertLessEqual(receipt["next_check"], time.time())
+        self.assertLessEqual(receipt["next_event_check"], time.time())
         self.set_snapshot()
-        self.elapse_canvas_check(periodic=True)
         self.command("bearings")
         self.assertEqual([call[0] for call in self.calls],
                          ["/api/conversations.canvases.create"] + ["/api/canvases.edit"] * 5)
         self.assertEqual(self.canvas_body(), initial)
+        self.assertEqual("".join(self.canvas_sections["FBEARINGS"]), initial)
         self.assertEqual(self.command("status").stdout, "")
+
+    def test_a_failed_reset_leaves_the_published_body_on_the_normal_cadence(self):
+        self.enable(canvas=True)
+        self.set_snapshot()
+        self.command("bearings")
+        initial = self.canvas_body()
+        self.set_snapshot(gates=[{"id": "new-id", "title": "Add an import"}])
+        self.behaviors[3] = (503, {})
+        self.elapse_canvas_check(periodic=True)
+        self.command("bearings")
+        self.assertIn("did not confirm", self.command("status").stdout)
+        self.assertEqual("".join(self.canvas_sections["FBEARINGS"]), initial)
+        self.assertGreater(json.loads(self.canvas.read_text())["next_check"], time.time() + 60)
+        self.command("bearings")
+        self.assertEqual([call[0] for call in self.calls],
+                         ["/api/conversations.canvases.create"] + ["/api/canvases.edit"] * 2)
 
 
 unittest.main(verbosity=2)

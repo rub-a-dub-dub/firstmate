@@ -3619,6 +3619,7 @@ Its owner-facing wording lives in `bin/fm_slack_commands.py`, so skill descripti
 Task status, backlog and bundled skill changes prompt a fresh Bearings check, with a 30-minute check as a backstop.
 The bridge refreshes the canvas at most once every five minutes when the rendered content changes.
 Refreshing an existing canvas briefly replaces its body with a single paragraph to clear the previous sections before publishing the full Markdown.
+When that paragraph lands but the Markdown behind it does not, the next Bearings check republishes immediately rather than waiting out the cadence, so the tab is never left holding only the placeholder.
 If Slack reports a missing scope, refreshes pause and `bin/fm-slack.sh status` reports which scopes to add.
 After adding them and reinstalling the app, run `bin/fm-slack.sh enable` again to resume checks.
 When Slack creates the canvas without attaching it to the direct message, Firstmate keeps that canvas and reuses it as soon as Slack names it on the direct message, and creates another only on the next `bin/fm-slack.sh enable` that still finds none there.
