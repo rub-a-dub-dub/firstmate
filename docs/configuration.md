@@ -3606,7 +3606,7 @@ That entry is an addition and never invalidates the lines above it: if it cannot
 
 The enabled bridge maintains a **Bearings** canvas tab in the paired direct message under the Firstmate bot identity.
 **Running Workers** at the top counts this home's active ships and scouts by tier, busiest tier first, and lists each task under that same tier order with its recorded model and effort.
-Workers without a recorded tier appear as **untiered**, and a long tier label is bounded like every other canvas label.
+Workers without a recorded tier appear as **untiered**, and the tier label alone is bounded at 40 characters so one long label cannot garble the counts line.
 Canvas rows carry each task's whole title, unlike the chat digest, whose compact projection bounds it; a registered secondmate home whose published summary ledger predates that durable title still supplies only the bounded labels it recorded, until that home republishes.
 The **Firstmate commands** section at the bottom lists the bundled skills marked `user-invocable: true` and then the commands the listener answers itself.
 Its owner-facing wording lives in `bin/fm_slack_commands.py`, so skill descriptions stay the harness's trigger index; a bundled skill with no wording there is listed by name alone, and one the bridge cannot read, or whose frontmatter carries no name, is left out without affecting the rest of the canvas.
