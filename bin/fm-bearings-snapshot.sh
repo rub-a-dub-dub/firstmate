@@ -199,9 +199,12 @@ Opt-in surfaces: --fields bodies|paths|actions|endpoints|gate-text|workers
   --all-secondmates, --all-landed, --all-reports, --all-queued, --all-recorded-prs,
   --all-unhealthy, --all-pr-repos, --include-prs (adds candidate_prs).
 Workers lists this home's running ships and scouts with their recorded dispatch
-  settings, skipping lanes whose agent has stopped (parked, paused, blocked,
-  done or failed), sharing the in-flight bound and its omitted[] disclosure,
-  while worker_tiers counts every running worker regardless of that bound.
+  settings, sharing the in-flight bound and its omitted[] disclosure, while
+  worker_tiers counts every running worker regardless of that bound. A lane
+  leaves both on positive stop evidence: a classified stopped state (parked,
+  paused, blocked, done or failed), or an unknown state whose reason names the
+  agent or the worktree as gone. A lane whose harness state cannot be
+  classified at all stays listed, since that is not evidence either way.
 Raise FM_BEARINGS_PR_LIMIT to expand per-repository open-PR results.
 EOF
 }
@@ -788,7 +791,9 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   | . + (if $f_endpoints then {endpoints:[ $snap.tasks[] | {id, backend, target:(.endpoint.target // "-"), exists:.endpoint.exists, agent:.endpoint.agent_alive} ]} else {} end)
   | ([ $snap.tasks[]
        | select((.kind == "ship" or .kind == "scout") and .endpoint.exists == true)
-       | select(.current_state.state == "working" or .current_state.state == "unknown")
+       | select(.current_state.state == "working"
+                or (.current_state.state == "unknown"
+                    and ((.current_state.detail // "") | test("agent gone|worktree gone") | not)))
        | {id, title:(.backlog.title | limit_title(70)), tier:((.tier // "") | trunc(40)), harness, model, effort} ]) as $workers_all
   | . + (if $f_workers then
            {workers:(if $all_in_flight == 1 then $workers_all else $workers_all[:$in_flight_n] end),

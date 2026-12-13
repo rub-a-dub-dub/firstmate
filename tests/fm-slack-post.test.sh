@@ -1466,7 +1466,7 @@ class PostingTest(unittest.TestCase):
         self.assertNotIn("private progress context", markdown)
         self.assertNotIn("private routing note", markdown)
 
-    def test_parked_lanes_leave_the_running_worker_counts_and_rows(self):
+    def test_stopped_lanes_leave_the_running_worker_counts_and_rows(self):
         self.enable(canvas=True)
         self.env.pop("FM_SLACK_TEST_BEARINGS_SNAPSHOT")
         self.env["FM_BEARINGS_NOW"] = "2026-07-11T18:00:00Z"
@@ -1479,6 +1479,7 @@ class PostingTest(unittest.TestCase):
 - [ ] runner - Keep the lane moving (repo: sample) (kind: ship)
 - [ ] parked-a - Hold for review A (repo: sample) (kind: ship)
 - [ ] parked-b - Hold for review B (repo: sample) (kind: ship)
+- [ ] gone-item - Torn down lane (repo: sample) (kind: ship)
 """)
         for ident in ("runner", "parked-a", "parked-b"):
             (state / f"{ident}.meta").write_text(
@@ -1487,12 +1488,15 @@ class PostingTest(unittest.TestCase):
         for ident in ("parked-a", "parked-b"):
             (state / f"{ident}.review-park").write_text(
                 f"pr=42\nhead=deadbeef\nparked_at={int(time.time())}\n")
+        (state / "gone-item.meta").write_text(
+            f"window=firstmate:fm-gone-item\nworktree={self.home / 'vanished'}\nproject=sample\n"
+            "harness=claude\nkind=ship\nmode=local-only\ntier=3a\nmodel=opus\neffort=high\n")
         (state / "runner.status").write_text("working: step one\n")
         fakebin = self.home / "fakebin"
         fakebin.mkdir()
         for name, script in (
             ("tmux", 'case "$1" in display-message) echo %1;; list-windows) '
-                     "printf '%s\\n' fm-runner fm-parked-a fm-parked-b;; "
+                     "printf '%s\\n' fm-runner fm-parked-a fm-parked-b fm-gone-item;; "
                      'capture-pane) echo "esc to interrupt";; esac'),
             ("no-mistakes", "exit 0"),
         ):
@@ -1520,6 +1524,7 @@ class PostingTest(unittest.TestCase):
         underway = rest.split("## Underway", 1)[1]
         self.assertIn("- Hold for review A \u00b7 Waiting", underway)
         self.assertIn("- Hold for review B \u00b7 Waiting", underway)
+        self.assertIn("- Torn down lane \u00b7 Status unavailable", underway)
 
     def test_a_label_keeps_words_that_only_match_another_rows_id(self):
         self.enable(canvas=True)
