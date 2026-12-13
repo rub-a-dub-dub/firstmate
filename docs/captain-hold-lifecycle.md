@@ -60,7 +60,10 @@ It works in this order:
    For a future `--until` date, it records the occurrence it reserved on a `Captain hold ask:` body line, and the watcher queues that exact ask on its next due check from 00:00 UTC on that date, if the hold is still open and no resolution for that occurrence has been recorded.
    Only a home that can queue an owner ask reserves an occurrence, and a reservation the backlog refuses is reported as `actionable:` without undoing the hold, its parent-channel line, or its `--origin` record.
    A due date is the deferred ask's one chance: a publication the Slack bridge refuses then is reported once and queues a single terminal `check` reminder for that decision rather than being retried on later ticks.
-   Moving the date later leaves an already-open ask in place, and recording the resolution closes the occurrence without sending a new message.
+   Re-holding for a future date retires the ask for that occurrence, replying in an already-sent DM that the decision is postponed to the new date, so the watcher opens that occurrence afresh with the current reason when the date arrives.
+   That note is informational, posted once as a reply in the thread of the DM that was already sent: a further re-hold before the date arrives moves the ask again but leaves the first note's date standing, because retiring the ask dropped the record that named its thread.
+   An undated or already-due re-hold leaves the owner's existing Slack ask open with its original wording, so a new reason reaches the parent channel but not that ask.
+   Recording the resolution closes the current occurrence without sending a new message.
    That ask carries the task title, the hold reason, and the task's recorded pull request link when it has one.
 6. When `--origin` is supplied, it records the origin on the task, replacing any previous association only after the backend hold succeeds.
 
@@ -79,7 +82,7 @@ Repeat and edge cases:
   If restoration also fails, the new stamp can remain, but the previous origin is unchanged.
   If the subsequent origin write fails, the command returns nonzero, but the successful captain hold and its stamp remain with the previous association (or with no recorded origin for a new task).
   Publication is attempted before that write, so an origin-write failure cannot skip delivery; a parent channel or Slack failure retains the existing `actionable:` diagnostic.
-  Re-running `hold` retries origin publication without duplicating the parent decision or its open Slack ask.
+  Re-running `hold` retries origin publication without duplicating the parent decision; step 5 above owns what that re-run does to an open Slack ask.
 - If an incomplete hold leaves a stamp above an earlier answer, the [completion durability boundary](#recording-a-reviewed-inventory-complete) applies.
   When the task already records its previous origin, replaying the earlier `answer --release` can remove that stamp, and normal work completion can retain the answer, but neither transition changes the stored origin: neither can certify the failed move's new origin.
   Re-running `hold` completes the move, and re-running the same `answer --release` also normalizes a release interrupted before its stamp was removed.
@@ -604,7 +607,7 @@ Neither tests the accepted merge-to-cleanup re-hold window or asynchronous queue
 - Hold-set stamping precedes visible hold state, preserves an active lifecycle's timestamp, and resets after release.
 - Interrupted answer closure retains the stamp until close and restores resolution-first ordering on retry.
 - Deferral through `--until` leaves `captain_actionable` false until due.
-- The Slack cases in `tests/fm-captain-hold-lifecycle.test.sh` cover immediate publication, publication when a deferral is due, resolution before and after queuing, an interrupted close that records its resolution before the due date, a channel that cannot be written when the deferral falls due, which reports once and queues one terminal `check` reminder naming the decision instead of retrying, and one due pair feeding both the terminal reminder and the Slack ask exactly once in a home that enables both.
+- The Slack cases in `tests/fm-captain-hold-lifecycle.test.sh` cover immediate publication, publication when a deferral is due, re-deferral after an ask has opened, resolution before and after queuing, an interrupted close that records its resolution before the due date, a channel that cannot be written when the deferral falls due, which reports once and queues one terminal `check` reminder naming the decision instead of retrying, and one due pair feeding both the terminal reminder and the Slack ask exactly once in a home that enables both.
 
 ### Legacy paths
 

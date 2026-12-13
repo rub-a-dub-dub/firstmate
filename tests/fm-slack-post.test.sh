@@ -898,6 +898,42 @@ class PostingTest(unittest.TestCase):
         self.command("sweep-asks")
         self.assertEqual(list((self.state / "asks").glob("*.json")), [])
 
+    def test_retiring_a_sent_ask_postpones_it_in_its_own_thread(self):
+        self.enable()
+        key = "hold:task/1"
+        self.command("ask", "open", key, body="Choose a route")
+        self.command("drain")
+        record, = (self.state / "asks").glob("*.json")
+        root = json.loads(record.read_text())["thread_ts"]
+        self.command("ask", "retire", key, "2099-03-01")
+        self.assertEqual(list((self.state / "asks").glob("*.json")), [])
+        self.command("drain")
+        self.assertEqual(self.posts()[-1]["text"],
+                         "Postponed to 2099-03-01. I'll ask again then; nothing needed now.")
+        self.assertEqual(self.posts()[-1]["thread_ts"], root)
+        self.command("drain")
+        self.assertEqual(len(self.posts()), 2, "the postponement is posted once")
+        self.command("ask", "open", key, body="Still deciding")
+        self.command("drain")
+        self.assertEqual([item["text"] for item in self.posts()][-1], "Still deciding")
+        self.assertNotIn("thread_ts", self.posts()[-1],
+                         "the fresh ask opens its own thread")
+
+    def test_retiring_an_unsent_ask_cancels_it_without_posting(self):
+        self.enable()
+        key = "decision:task/9"
+        self.command("ask", "retire", key, "2099-03-01")
+        self.assertEqual(list((self.state / "asks").glob("*.json")), [])
+        self.command("ask", "open", key, body="Which option?")
+        self.command("ask", "retire", key, "2099-03-01")
+        self.assertEqual(list((self.state / "asks").glob("*.json")), [])
+        self.command("ask", "retire", key, "2099-03-01")
+        self.command("drain")
+        self.assertEqual(self.posts(), [])
+        self.command("ask", "open", key, body="Which option now?")
+        self.command("drain")
+        self.assertEqual([item["text"] for item in self.posts()], ["Which option now?"])
+
     def test_ask_sweep_retires_a_corrupt_record_without_stalling(self):
         self.enable()
         self.command("ask", "open", "decision:task/expired", body="Which option?")

@@ -264,10 +264,11 @@
 # back to an earlier `--until` is still delivered. A `hold --until` adds the
 # structured `[until=YYYY-MM-DD]` field to that line, which the parent watcher's
 # open-decision reminders read to keep the relayed key quiet until that date
-# (bin/fm-watch.sh open_decision_reminder_tick). A paired main home queues the
-# same occurrence for Slack immediately unless deferred to a future date, in
-# which case the watcher's due tick queues it if the hold is still open.
-# Closing the hold also closes its Slack occurrence.
+# (bin/fm-watch.sh open_decision_reminder_tick). A paired main home queues a
+# Slack ask immediately unless deferred to a future date. A future re-hold
+# retires the ask for that occurrence, telling the owner in a DM already sent
+# that the decision is postponed, so the due tick asks again with the current
+# reason. Resolution closes the current Slack occurrence.
 # The hold or answer is already durable in the backlog, so a channel that
 # cannot be written is reported as `actionable:` on stderr rather than undoing
 # the record; bin/fm-inactive-reconcile.sh's diagnostics name a broken binding.
@@ -312,11 +313,11 @@ slack_ask_home() {
 
 publish_slack_hold() {  # <task-id> <occurrence> <verb> <note> [title]
   slack_ask_home || return 0
-  local id=$1 key="hold:$1/$2" verb=$3 note=$4 title=${5:-} pr=''
-  if [ "$verb" = resolved ]; then
-    FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-slack.sh" ask close "$key"
-    return
-  fi
+  local id=$1 key="hold:$1/$2" verb=$3 note=${4:-} title=${5:-} pr=''
+  case "$verb" in
+    resolved) FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-slack.sh" ask close "$key"; return ;;
+    deferred) FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-slack.sh" ask retire "$key" "$note"; return ;;
+  esac
   if [ -f "$STATE/$id.meta" ]; then
     pr=$(meta_value "$STATE/$id.meta" pr)
     case "$pr" in https://*[[:space:]]*|https://|'') pr='' ;; https://*) ;; *) pr='' ;; esac
@@ -328,8 +329,8 @@ publish_slack_hold() {  # <task-id> <occurrence> <verb> <note> [title]
   } | FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-slack.sh" ask open "$key"
 }
 
-publish_parent_hold() {  # <task-id> <occurrence> <verb> <note> [until-date] [title] [deferred-0-or-1]
-  local id=$1 occurrence=$2 verb=$3 note=$4 until=${5:-} title=${6:-} deferred=${7:-0} head rc=0
+publish_parent_hold() {  # <task-id> <occurrence> <verb> <note> [until-date]
+  local id=$1 occurrence=$2 verb=$3 note=$4 until=${5:-} head rc=0
   PARENT_HOLD_PUBLISHED=0
   head="$verb [key=captain-hold-$id-$occurrence]"
   [ -z "$until" ] || head="$head [until=$until]"
@@ -340,11 +341,6 @@ publish_parent_hold() {  # <task-id> <occurrence> <verb> <note> [until-date] [ti
     0|1) PARENT_HOLD_PUBLISHED=1 ;;
     *) printf 'actionable: task %s is held for the captain in this home but that did not reach the parent channel (rc=%s)\n' "$id" "$rc" >&2 ;;
   esac
-  if [ "$verb" = needs-decision ] && [ "$deferred" = 1 ]; then
-    return 0
-  fi
-  publish_slack_hold "$id" "$occurrence" "$verb" "$note" "$title" \
-    || printf 'actionable: could not update the Slack ask for captain hold %s\n' "$id" >&2
 }
 
 CAPTAIN_META_LOCK=
@@ -997,6 +993,12 @@ body_hold_ask_occurrence() {  # <decoded-task-body>
   printf '%s\n' "$1" | sed -n 's/^Captain hold ask: \([1-9][0-9]*\)$/\1/p' | head -1
 }
 
+publish_hold_resolution() {  # <task-id> <occurrence> <note>
+  publish_parent_hold "$1" "$2" resolved "$3"
+  publish_slack_hold "$1" "$2" resolved \
+    || printf 'actionable: could not update the Slack ask for captain hold %s\n' "$1" >&2
+}
+
 # An archived Done row carries its body as one line with `\n` escapes, so the
 # recorded origin is read back through the one body_hold_origin definition.
 archived_row_hold_origin() {  # <archived-row-body>
@@ -1186,7 +1188,6 @@ EOF
 command_hold() {
   local id=${1:-} title='' reason='' repo='' origin='' until='' show state existing_title body='' hold_kind hold_set occurrence
   local existing_hold_kind='' existing_held='' preserve_hold_set=0 stored_reason original_body='' hold_status=0
-  local deferred=0
   [ "$#" -ge 1 ] || { usage >&2; exit 2; }
   shift
   while [ "$#" -gt 0 ]; do
@@ -1292,16 +1293,21 @@ command_hold() {
   [ -n "$(body_hold_set_timestamp "$(show_field_value "$show" body)")" ] \
     || fail "task $id lost its hold-set stamp while being held"
   occurrence=$(( $(resolution_record_count "$(show_field "$show" body)") + 1 ))
-  if [ -n "$until" ] && [[ "$until" > "${hold_set%%T*}" ]]; then
-    deferred=1
-  fi
-  publish_parent_hold "$id" "$occurrence" needs-decision "$reason" "$until" \
-    "$(show_field_value "$show" title)" "$deferred"
-  if [ "$deferred" = 1 ] && slack_ask_home; then
-    write_hold_body_line "$id" "$(show_field "$show" body)" 'Captain hold ask' "$occurrence" \
-      || printf 'actionable: captain hold %s did not record the Slack ask it defers to %s, so the owner is not asked on that date; re-run the same hold to record it\n' \
-        "$id" "$until" >&2
-    task_show_or_fail "$id" "task $id disappeared while recording its deferred ask"
+  publish_parent_hold "$id" "$occurrence" needs-decision "$reason" "$until"
+  if slack_ask_home; then
+    if [ -n "$until" ] && [[ "$until" > "${hold_set%%T*}" ]]; then
+      if write_hold_body_line "$id" "$(show_field "$show" body)" 'Captain hold ask' "$occurrence"; then
+        task_show_or_fail "$id" "task $id disappeared while recording its deferred ask"
+        publish_slack_hold "$id" "$occurrence" deferred "$until" \
+          || printf 'actionable: could not retire the previous Slack ask for captain hold %s; re-run the same hold to defer it\n' "$id" >&2
+      else
+        printf 'actionable: captain hold %s did not record the Slack ask it defers to %s, so the owner is not asked on that date; re-run the same hold to record it\n' \
+          "$id" "$until" >&2
+      fi
+    else
+      publish_slack_hold "$id" "$occurrence" needs-decision "$reason" "$(show_field_value "$show" title)" \
+        || printf 'actionable: could not update the Slack ask for captain hold %s\n' "$id" >&2
+    fi
   fi
   if [ -n "$origin" ]; then
     write_hold_origin "$id" "$(show_field "$show" body)" "$origin" || exit $?
@@ -1876,7 +1882,7 @@ reconcile_request_retire() {  # <task-id>
 publish_parent_resolution_then_retire() {  # <task-id> <occurrence> <note>
   local id=$1 occurrence=$2 note=$3 request
   request=$(reconcile_request_path "$id")
-  publish_parent_hold "$id" "$occurrence" resolved "$note"
+  publish_hold_resolution "$id" "$occurrence" "$note"
   if [ -e "$request" ] && [ "$PARENT_HOLD_PUBLISHED" != 1 ]; then
     fail "could not publish the answered captain-held task $id to its parent"
   fi
@@ -2056,7 +2062,7 @@ Settlement policy: $(jq -r .on "$policy") -> $action"
   if [ "$action" = close ]; then close_answered "$id" 0
   else tasks_axi unhold "$id" >/dev/null; fi
   remove_interrupted_answer_stamp "$id"
-  publish_parent_hold "$id" "$occurrence" resolved "PR $event: $url ($action)"
+  publish_hold_resolution "$id" "$occurrence" "PR $event: $url ($action)"
   [ "$PARENT_HOLD_PUBLISHED" = 1 ] || fail "could not publish PR settlement for $id"
   reconcile_request_retire "$id"
   rm -f -- "$policy"
@@ -2127,7 +2133,7 @@ reconcile_close() {
       || fail "task $id was not closed by reconciliation"
     occurrence=$(resolution_record_count "$body")
     remove_interrupted_answer_stamp "$id"
-    publish_parent_hold "$id" "$occurrence" resolved reconciled
+    publish_hold_resolution "$id" "$occurrence" reconciled
     [ "$PARENT_HOLD_PUBLISHED" = 1 ] \
       || fail "could not publish the reconciled captain-held task $id to its parent"
     reconcile_request_retire "$id"
@@ -2150,7 +2156,7 @@ reconcile_close() {
   task_show_or_fail "$id" "task $id disappeared after closing"
   body_has_resolution_record "$(show_field "$show" body)" \
     || fail "captain-held task $id did not retain its durable resolution record"
-  publish_parent_hold "$id" "$occurrence" resolved reconciled
+  publish_hold_resolution "$id" "$occurrence" reconciled
   [ "$PARENT_HOLD_PUBLISHED" = 1 ] \
     || fail "could not publish the reconciled captain-held task $id to its parent"
   reconcile_request_retire "$id"
