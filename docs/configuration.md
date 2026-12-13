@@ -3606,7 +3606,8 @@ That entry is an addition and never invalidates the lines above it: if it cannot
 
 The enabled bridge maintains a **Bearings** canvas tab in the paired direct message under the Firstmate bot identity.
 **Running Workers** at the top counts this home's running ships and scouts by tier, busiest tier first, and lists each task under that same tier order with its recorded model and effort.
-Positive stop evidence leaves a lane out of both the counts and the rows: a classified stopped state - a ship parked on review, paused, blocked, done or failed - or an unknown state whose recorded reason names the agent or the worktree as gone.
+A structured captain hold or positive stop evidence leaves a lane out of both the counts and the rows.
+Positive stop evidence is a classified stopped state - a ship parked on review, paused, blocked, done or failed - or an unknown state whose recorded reason names the agent or the worktree as gone.
 A Codex lane, whose pane Firstmate never classifies, has no live state either way, so there the last status declaration decides instead: `done:`, `failed:`, `paused:`, `blocked:` or `needs-decision:` leaves the section.
 That historical verb is only ever subtractive here - it never becomes the lane's reported state, so Underway still shows such a lane with whatever its canonical current state says.
 Each recorded tier label appears behind a `Tier ` prefix, normalized for display: whitespace collapsed, surrounding `/:-` trimmed, markdown escaped, and bounded at 40 characters so one long label cannot garble the counts line.

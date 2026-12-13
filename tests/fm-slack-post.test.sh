@@ -1602,7 +1602,9 @@ class PostingTest(unittest.TestCase):
 - [ ] parked-b - Hold for review B (repo: sample) (kind: ship)
 - [ ] gone-item - Torn down lane (repo: sample) (kind: ship)
 - [ ] codex-done - Finished codex lane (repo: sample) (kind: ship)
+- [ ] codex-paused - Wait on the release decision (repo: sample) (kind: ship)
 - [ ] codex-live - Busy codex lane (repo: sample) (kind: ship)
+- [ ] captain-held - Approve the release window (repo: sample) (kind: ship) (hold: owner decision pending) (hold-kind: captain)
 """)
         for ident in ("runner", "parked-a", "parked-b"):
             (state / f"{ident}.meta").write_text(
@@ -1615,6 +1617,8 @@ class PostingTest(unittest.TestCase):
             f"window=firstmate:fm-gone-item\nworktree={self.home / 'vanished'}\nproject=sample\n"
             "harness=claude\nkind=ship\nmode=local-only\ntier=3a\nmodel=opus\neffort=high\n")
         for ident, last in (("codex-done", "done: shipped PR 42"),
+                            ("codex-paused", "paused: awaiting captain"),
+                            ("captain-held", "working: staging the release"),
                             ("codex-live", "working: still editing")):
             (state / f"{ident}.meta").write_text(
                 f"window=firstmate:fm-{ident}\nworktree={work}\nproject=sample\n"
@@ -1626,7 +1630,7 @@ class PostingTest(unittest.TestCase):
         for name, script in (
             ("tmux", 'case "$1" in display-message) echo %1;; list-windows) '
                      "printf '%s\\n' fm-runner fm-parked-a fm-parked-b fm-gone-item"
-                     " fm-codex-done fm-codex-live;; "
+                     " fm-codex-done fm-codex-paused fm-codex-live fm-captain-held;; "
                      'capture-pane) echo "esc to interrupt";; esac'),
             ("no-mistakes", "exit 0"),
         ):
@@ -1644,6 +1648,9 @@ class PostingTest(unittest.TestCase):
 
         self.command("bearings")
         markdown = self.canvas_body()
+        self.assertEqual([line for line in markdown.splitlines() if line.startswith("## ")],
+                         ["## Running Workers", "## Captain's Call", "## Recently Landed",
+                          "## Underway", "## Charted Next", "## Firstmate commands"])
         workers, rest = markdown.split("## Captain's Call", 1)
         self.assertEqual(workers.splitlines(), [
             "## Running Workers", "",
@@ -1652,6 +1659,8 @@ class PostingTest(unittest.TestCase):
             "- Keep the lane moving \u00b7 Tier 3a \u00b7 opus \u00b7 high effort",
             "",
         ])
+        calls = rest.split("## Recently Landed", 1)[0]
+        self.assertEqual(calls.count("- Approve the release window\n"), 1)
         underway = rest.split("## Underway", 1)[1]
         self.assertIn("- Hold for review A \u00b7 Waiting", underway)
         self.assertIn("- Hold for review B \u00b7 Waiting", underway)
