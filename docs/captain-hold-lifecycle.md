@@ -443,7 +443,8 @@ It preserves every captain hold in the bounded queued inventory of the owning ho
 
 `--all-decisions` reveals every captain hold available within the remote-summary bound and drops its gate.
 An available hold is therefore never in both Captain's Call and Charted Next.
-An actively worked held task may also appear in Underway, which reports running work independently of those decision buckets.
+An actively worked held task may also appear in Underway, which reports running work independently of those decision buckets,
+while the snapshot's `workers` surface - and the Slack canvas Running Workers section built from it - excludes every lane carrying a `hold_bucket`.
 
 Decision presentation uses the full-text field documented in [`bin/fm-bearings-snapshot.sh`](../bin/fm-bearings-snapshot.sh), preserving the recorded question and options while compact summaries remain overview-only.
 Older secondmate summaries without that field fall back to the title and reason text they retained.
