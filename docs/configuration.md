@@ -3606,7 +3606,8 @@ That entry is an addition and never invalidates the lines above it: if it cannot
 
 The enabled bridge maintains a **Bearings** canvas tab in the paired direct message under the Firstmate bot identity.
 **Running Workers** at the top counts this home's active ships and scouts by tier, busiest tier first, and lists each task under that same tier order with its recorded model and effort.
-The recorded tier label is rendered verbatim behind a `Tier ` prefix, bounded at 40 characters so one long label cannot garble the counts line; a worker with no recorded tier appears as **untiered**.
+Each recorded tier label appears behind a `Tier ` prefix, normalized for display: whitespace collapsed, surrounding `/:-` trimmed, markdown escaped, and bounded at 40 characters so one long label cannot garble the counts line.
+Recorded tiers that differ only in those characters therefore count as one tier, and a worker whose tier is unrecorded or normalizes away appears as **untiered**.
 The row list shares the in-flight bound (`FM_BEARINGS_IN_FLIGHT`), while the tier counts cover every live worker whether or not its row fits that bound.
 Canvas rows carry each task's whole title, unlike the chat digest, whose compact projection bounds it; a registered secondmate home whose published summary ledger predates that durable title still supplies only the bounded labels it recorded, until that home republishes.
 The **Firstmate commands** section at the bottom lists the bundled skills marked `user-invocable: true` and then the commands the listener answers itself.
