@@ -1593,6 +1593,51 @@ test_worker_rows_share_the_in_flight_bound_with_full_tier_totals() {
   pass "worker rows share the in-flight bound and disclosure while tier totals count every live worker"
 }
 
+test_a_bounded_current_state_read_keeps_a_declared_stop_out_of_workers() {
+  local home fakebin json id tier
+  home=$(make_home worker-bounded-read)
+  printf '## In flight\n' > "$home/data/backlog.md"
+  for id in busy-lane stopped-lane; do
+    mkdir -p "$home/projects/$id"
+    printf -- '- [ ] %s - Lane %s (repo: repo-%s) (kind: ship)\n' "$id" "$id" "$id" \
+      >> "$home/data/backlog.md"
+    fm_write_meta "$home/state/$id.meta" \
+      "window=firstmate:fm-$id" \
+      "worktree=$home/projects/$id" \
+      "project=repo-$id" \
+      "harness=codex" \
+      "kind=ship" \
+      "mode=local-only" \
+      "tier=3a"
+  done
+  printf 'working: still editing\n' > "$home/state/busy-lane.status"
+  printf 'paused: awaiting captain\n' > "$home/state/stopped-lane.status"
+  printf '\n## Queued\n\n## Done\n' >> "$home/data/backlog.md"
+  fakebin=$(make_fakebin "$home")
+  # A pane probe that outlives the per-lane bound folds current state to unknown
+  # with no recorded reason.
+  cat > "$fakebin/tmux" <<'SH'
+#!/usr/bin/env bash
+case "${1:-}" in
+  display-message) printf '%%1\n' ;;
+  list-windows) sed -n 's/^window=[^:]*://p' "${FM_HOME:?}"/state/*.meta 2>/dev/null || true ;;
+  capture-pane) sleep 30 ;;
+esac
+exit 0
+SH
+  chmod +x "$fakebin/tmux"
+  json=$(FM_SNAPSHOT_CREW_STATE_TIMEOUT=1 run "$home" "$fakebin" --json --fields workers)
+  printf '%s' "$json" | jq -e '
+    (.workers | map(.id) | sort) == ["busy-lane"]
+    and ([.worker_tiers[] | select(.tier == "3a") | .count] == [1])
+  ' >/dev/null \
+    || fail "a lane whose status declared a stop was counted as running once its state read was bounded: $json"
+  printf '%s' "$json" | jq -e '
+    [.in_flight[] | select(.id == "stopped-lane")] | length == 1
+  ' >/dev/null || fail "the stopped lane left Underway instead of only the worker section: $json"
+  pass "a bounded current-state read keeps a declared stop out of the running worker counts and rows"
+}
+
 test_section_caps_and_expansion_flags() {
   local home fakebin json expanded
   home=$(make_home caps); write_large_fixture "$home" 5
@@ -4040,6 +4085,7 @@ fm_test_run \
   test_perl_fallback_bounds_github_call \
   test_section_caps_and_expansion_flags \
   test_worker_rows_share_the_in_flight_bound_with_full_tier_totals \
+  test_a_bounded_current_state_read_keeps_a_declared_stop_out_of_workers \
   test_collapsed_captain_call_deferral_and_landed \
   test_undated_hold_phrasing_and_aging_projection \
   test_blocked_deferred_hold_has_concrete_disclosure \

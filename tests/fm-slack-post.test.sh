@@ -1373,7 +1373,9 @@ class PostingTest(unittest.TestCase):
         self.assertNotIn(merge, create[1]["document_content"]["markdown"])
         self.assertEqual(edit[0], "/api/canvases.edit")
         self.assertEqual(edit[1]["canvas_id"], "FBEARINGS")
+        self.assertEqual(len(edit[1]["changes"]), 1)
         self.assertEqual(edit[1]["changes"][0]["operation"], "replace")
+        self.assertEqual(set(edit[1]["changes"][0]), {"operation", "document_content"})
         self.assertTrue(all(call[2] == "Bearer xoxb-fixture" for call in self.calls))
         markdown = self.canvas_body()
         self.assertEqual([line for line in markdown.splitlines() if line.startswith("## ")],
