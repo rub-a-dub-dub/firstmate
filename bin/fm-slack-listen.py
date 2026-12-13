@@ -451,15 +451,23 @@ class Inbox:
         asks = self.root / "asks"
         if asks.is_symlink():
             return bound
+        active, closed = {}, {}
         for path in asks.glob("*.json"):
             if path.is_symlink():
                 continue
             with suppress(OSError, ValueError, TypeError):
                 ask = read_json(path, {})
                 if (isinstance(ask, dict) and ask.get("generation") == enabled[0]
+                        and ask.get("state") in {"sent", "closed"}
                         and ask.get("expires", 0) > time.time() and isinstance(ask.get("ask"), str)
                         and isinstance(ask.get("thread_ts"), str)):
-                    bound[f"ask:{ask['ask']}"] = ask["thread_ts"]
+                    target = active if ask["state"] == "sent" else closed
+                    target[f"ask:{ask['ask']}"] = ask["thread_ts"]
+        # A follow-up in a closed standalone ask's thread keeps its context
+        # unless a new open ask is now waiting for an answer there.
+        active_threads = set(active.values())
+        bound.update({key: thread for key, thread in closed.items() if thread not in active_threads})
+        bound.update(active)
         return bound
 
     def records(self):
@@ -637,6 +645,8 @@ class Inbox:
                 "bound_kind": kind,
                 "bound_id": bound_id,
             }
+            if len(matches) > 1 and matches[0][0] == "ask":
+                record["ask_ids"] = sorted(match[1] for match in matches)
             if queued and not reason:
                 record["wake_due"] = 0
             self.put(record)

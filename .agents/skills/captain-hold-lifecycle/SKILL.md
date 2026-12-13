@@ -42,7 +42,7 @@ When recording a captain answer, preserve what he actually said: `bin/fm-captain
 A merge approval uses that existing release path because approval permits the merge to proceed; cleanup closes the work only after it lands and records what shipped.
 Closing a held row at merge approval instead records completion before landing, so the backlog claims completion before the work actually ships.
 When the answer changes what a task must build, follow `AGENTS.md` section 7's mid-task ask rule to preserve the captain's words in the brief and steer the worker.
-When the captain says "later", that is an answer too: re-hold with `bin/fm-captain-hold.sh hold <id> --reason "<reason>" --until <date>` so the item leaves the live Captain's Call and resurfaces on its date, instead of leaving a live-looking card or fabricating a closure.
+When the captain says "later", that is an answer too: re-hold with `bin/fm-captain-hold.sh hold <id> --reason "<reason>" --until <date>` and the ask placement below so the item leaves the live Captain's Call and resurfaces on its date, instead of leaving a live-looking card or fabricating a closure.
 "A keyed answer resolves its matching captain-held task" is one capability with one owner, `bin/fm-captain-hold.sh answers`, and every channel that carries a captain answer feeds it the same task id and answer; a channel never maps keys to tasks, records a decision, or resolves anything itself.
 Chat already feeds it through `bin/fm-send.sh --resolve-key`, and a captured-answer source feeds it once bound with `bin/fm-captain-hold.sh bind <source-id>`; bind before arming the source, and key each structured question by the held task's id.
 An unbound source and a key that names no captain-held task both simply feed nothing: the answer is still captured and firstmate is still woken, and closing falls back to the direct command above.
@@ -70,6 +70,7 @@ The absence of a routed work item is not a divergence and the guard never requir
 1. Read the complete investigation result and complete the visual review before declaring either complete.
 2. Inventory only genuine unresolved choices that require the captain, and find the task each one gates.
 3. Firstmate holds that task - or creates one captain-held task for the review's open questions - with a concise reason carrying the question and options.
+   Where owner asks reach Slack, the [hold command](../../../docs/captain-hold-lifecycle.md#creating-a-hold-hold) requires the ask's placement: carry the originating DM thread's root into `--slack-thread`, add `--already-posted` when that thread already carries the question and the ask is immediate, so the hold binds the owner's reply instead of restating it, pass `--slack-thread` alone when re-deferring to a future `--until` because that ask is published on the date, and use `--top-level` only for a decision no thread carries.
 4. Attest the full inventory for that review pass under the caller authority in Policy above.
 5. When the home enables [answer words](../../../docs/configuration.md#answer-words-confighold-answer-words), use this interview sequence.
    Register one keyed task before presenting the questions, feed each answer with that task id and its displayed option words, then verify that the task closed and retains its selected answer.
@@ -77,7 +78,7 @@ The absence of a routed work item is not a divergence and the guard never requir
 
    ```sh
    bin/fm-captain-hold.sh hold sample-start-state --title "Choose the start state" \
-     --reason "Should the feature start enabled? A: Off until checks pass. B: On now."
+     --reason "Should the feature start enabled? A: Off until checks pass. B: On now." --top-level
    printf 'sample-start-state\tA\tOff until checks pass.\n' \
      | bin/fm-captain-hold.sh answers --source "captain interview"
    tasks-axi show sample-start-state --full

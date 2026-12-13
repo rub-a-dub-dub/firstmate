@@ -3628,20 +3628,29 @@ Deleting the canvas is a reset: a check with nothing new to write confirms the s
 
 Firstmate mirrors an actionable owner request into one direct-message thread, independent of the optional terminal transcript mirror.
 For review or merge approval, an escalated keyed decision, a login, or a blocker requiring the owner, queue the same owner-facing request with `bin/fm-slack.sh ask open <kind>:<occurrence>` and the text on stdin, including the full PR URL when applicable.
+Every `ask open` states where the DM belongs, and the bridge refuses one that does not: there is no inferred placement.
+When the request comes from an existing Slack DM thread, pass that thread's root `thread_ts` from `bin/fm-slack.sh read <n>` to `--slack-thread` so the ask appears in the same conversation; pass `--top-level` only to start a new message for a request that thread does not already carry.
+If your reply in that thread will carry the question, send the contextual reply with `bin/fm-slack.sh post reply <n>` before opening the ask.
+When the question is already visible in the thread, add `--already-posted` to bind the occurrence without posting another copy.
+That flag trusts the caller rather than verifying delivery: it records the occurrence as sent without asking Slack, so check `bin/fm-slack.sh status` for a `posting failing:` line when the message carrying the question was queued in the same turn.
 Use the task and PR identity for review, or the task and existing decision key for a decision, so repeated wakes for the same open request reuse its occurrence.
 Queue only asks that still need the owner's action after checking the current state and merge authority, and for credentials ask the owner to sign in or provision access through the usual secure surface.
 See [the captain hold lifecycle](captain-hold-lifecycle.md#creating-a-hold-hold) for when holds queue, replace, and close their Slack asks.
 Routine progress and raw worker reports stay out of this feed.
 After recording the decision or confirming the requested action through the normal lifecycle, close the occurrence with `bin/fm-slack.sh ask close <kind>:<occurrence>` regardless of whether the owner answered in Slack or at the terminal.
-A request that will be asked again on the same occurrence is postponed instead with `bin/fm-slack.sh ask retire <kind>:<occurrence> <YYYY-MM-DD>`: a DM already sent for it gets one short reply in its thread naming that date, a DM still pending is cancelled unsent, and the record is dropped either way, so the occurrence is open to post afresh.
+A request that will be asked again on the same occurrence is postponed instead with `bin/fm-slack.sh ask retire <kind>:<occurrence> <YYYY-MM-DD>`: a DM already sent for it gets one short reply in its thread naming that date, prefixed with the decision's owner-facing title when `--title <text>` supplies it so a thread carrying several asks stays unambiguous, a DM still pending is cancelled unsent, and the record is dropped either way, so the occurrence is open to post afresh.
 Nothing further is posted to the retired thread, and a later reply in it arrives as an ordinary unbound DM rather than under that ask, so the fresh DM at the new date carries the decision.
 Use a new occurrence when a genuinely new request opens, and close the former occurrence of a request that a distinct new occurrence supersedes.
 On `check: slack-message <n>`, collect it with `bin/fm-slack.sh read <n>` and treat its text as ordinary owner input.
-In an ask thread the collected `bound_kind` is `ask` and `bound_id` names the occurrence, so a short reply can be interpreted in context using the same approval rules as at the terminal.
-The ask wins its own thread: once `post update task:<id>` or `decision:<id> --from <n>` has also bound its key to that thread, a later reply there still arrives as `ask` with the occurrence rather than under the task or decision key.
+In a thread with one matching ask, the collected `bound_kind` is `ask` and `bound_id` names the occurrence, so a short reply can be interpreted in context using the same approval rules as at the terminal.
+With several open asks in one thread, the collected `ask_ids` lists their occurrences and `bound_id` is `null`.
+Use the owner's words and the thread context to identify what was answered and clarify an ambiguous reply before resolving anything.
+Ask bindings take precedence over a task or decision key bound to the same thread through `post update`.
+Closing an ask in an existing thread removes it from that thread's reply binding.
 Respond in that thread with `bin/fm-slack.sh post reply <n>`.
 Ask records expire locally 30 days after the occurrence is opened.
-A delivered ask stays deduplicated for that window only while its enable generation is current: because a reply binds to the ask thread only for the enable that posted it, re-enabling the bridge lets the next `ask open` for that occurrence post it again, so the owner may see one repeat DM after a re-enable rather than a thread whose replies no longer carry the ask's context.
+A delivered ask stays deduplicated for that window while its enable generation is current.
+Re-enabling the bridge retires the previous generation's bindings, so the next `ask open` for an unresolved occurrence can post again or rebind quietly with `--already-posted`.
 That repost needs a caller to open the occurrence again, which only the session's own asks do on a repeated wake.
 A later wake leaves an already published hold occurrence alone, so a reply in that thread after a re-enable arrives as an ordinary unbound DM.
 A closed occurrence stays quiet across a re-enable.

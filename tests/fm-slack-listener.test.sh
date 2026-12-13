@@ -1629,13 +1629,14 @@ async def lane_c_closes_the_turn():
                     "SLACK_OWNER_USER_ID": pairing.owner, "SLACK_DM_CHANNEL_ID": pairing.dm},
         "next_check": time.time() + 3600, "next_event_check": time.time() + 3600,
     }))
-    await dispatch("fm-slack.sh", "ask", "open", key, body="Review https://example.test/pull/42")
+    await dispatch("fm-slack.sh", "ask", "open", key, "--top-level",
+                   body="Review https://example.test/pull/42")
     await dispatch("fm-slack-post.py", "drain")
     assert api_calls[-1] == ("/api/chat.postMessage", {
         "channel": pairing.dm, "text": "Review https://example.test/pull/42", "mrkdwn": True,
         "link_names": False, "unfurl_links": False, "unfurl_media": False,
     })
-    thread = inbox.bindings()["ask:" + key]
+    thread = api_posts[-1][1]
     socket = SimulatedSocket()
     ask_bridge = api["Bridge"](inbox, pairing, inbox.enabled(), SimulatedSlack(), call)
     task = asyncio.create_task(ask_bridge.run_socket(socket))
@@ -1656,9 +1657,46 @@ async def lane_c_closes_the_turn():
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
     await dispatch("fm-slack.sh", "ask", "close", key)
-    await dispatch("fm-slack.sh", "post", "reply", str(answer["n"]), body="Approval recorded")
-    reply = next(payload for path, payload in api_calls if payload.get("text") == "Approval recorded")
+    contextual_reply = "Approval recorded. Which route and date should we use?"
+    await dispatch("fm-slack.sh", "post", "reply", str(answer["n"]), body=contextual_reply)
+    reply = next(payload for path, payload in api_calls if payload.get("text") == contextual_reply)
     assert reply["thread_ts"] == thread
+
+    # The prior standalone ask is closed. A conversation can then carry
+    # several new holds without posting copies of what Firstmate already asked.
+    first, second = "hold:route/1", "hold:date/1"
+    mark = len(api_calls)
+    for hold in (first, second):
+        await dispatch("fm-slack.sh", "ask", "open", hold, "--slack-thread", thread, "--already-posted")
+    await dispatch("fm-slack-post.py", "drain")
+    assert len(api_calls) == mark
+
+    async def collect_thread_reply(bridge, name, text):
+        socket = SimulatedSocket()
+        task = asyncio.create_task(bridge.run_socket(socket))
+        try:
+            await asyncio.wait_for(socket.received.wait(), 3)
+            replied = await send(socket, event(name, message(text, thread_ts=thread)))
+            record = next(item for item in replied if item["slack_event_id"] == "Ev" + name)
+            await until(lambda: inbox.marked(record["n"], "waked"))
+            return json.loads(run(listener, "read", record["n"]).stdout)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    shared = await collect_thread_reply(ask_bridge, "sharedAsks", "Use the north route")
+    assert shared["ask_ids"] == [second, first] and shared["bound_id"] is None, shared
+    await dispatch("fm-slack.sh", "ask", "close", first)
+    remaining = await collect_thread_reply(ask_bridge, "remainingAsk", "Friday works")
+    assert (remaining["bound_kind"], remaining["bound_id"]) == ("ask", second), remaining
+    generation = inbox.generation.read_text()
+    inbox.generation.write_text(f"{int(generation) + 1}\n")
+    try:
+        new_bridge = api["Bridge"](inbox, pairing, inbox.enabled(), SimulatedSlack(), call)
+        unbound = await collect_thread_reply(new_bridge, "oldAsk", "Changing the date")
+        assert unbound["bound_kind"] != "ask" and "ask_ids" not in unbound, unbound
+    finally:
+        inbox.generation.write_text(generation)
 
     await dispatch("fm-slack.sh", "post", "update", "decision:buttons",
                    "--suggest-reply", "merge 66", "--suggest-reply", "say <word> & check",
