@@ -986,6 +986,21 @@ class PostingTest(unittest.TestCase):
         self.assertEqual(self.posts(), [],
                          "a threaded ask the owner never saw is cancelled unsent")
 
+    def test_retiring_an_undelivered_threaded_ask_posts_no_postponement(self):
+        self.enable()
+        key = "hold:task/7"
+        self.behaviors[1] = (200, {"ok": False, "error": "channel_not_found"})
+        self.command("ask", "open", key, "--slack-thread", "1000.000001",
+                     body="Choose a route")
+        self.command("drain", success=False)
+        record, = (self.state / "asks").glob("*.json")
+        self.assertEqual(json.loads(record.read_text())["state"], "failed")
+        self.command("ask", "retire", key, "2099-03-01")
+        self.assertEqual(list((self.state / "asks").glob("*.json")), [])
+        self.command("drain")
+        self.assertEqual(len(self.posts()), 1,
+                         "an undelivered question is never postponed to the owner")
+
     def test_ask_sweep_retires_a_corrupt_record_without_stalling(self):
         self.enable()
         self.command("ask", "open", "decision:task/expired", "--top-level", body="Which option?")

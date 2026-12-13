@@ -586,7 +586,7 @@ class Slack:
             raise Refusal("Slack ask record is redirected")
         if args.action == "retire":
             prior = read_json(path, {})
-            if prior.get("thread_ts") and prior.get("state") != "pending":
+            if prior.get("thread_ts") and prior.get("state") == "sent":
                 replace_json(self.pending / f"postponed-{digest}-{args.date}.json", {
                     "generation": generation, "channel": pairing["SLACK_DM_CHANNEL_ID"],
                     "target": f"ask:{digest}:postponed", "standalone": True,
