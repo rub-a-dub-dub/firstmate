@@ -1480,6 +1480,8 @@ class PostingTest(unittest.TestCase):
 - [ ] parked-a - Hold for review A (repo: sample) (kind: ship)
 - [ ] parked-b - Hold for review B (repo: sample) (kind: ship)
 - [ ] gone-item - Torn down lane (repo: sample) (kind: ship)
+- [ ] codex-done - Finished codex lane (repo: sample) (kind: ship)
+- [ ] codex-live - Busy codex lane (repo: sample) (kind: ship)
 """)
         for ident in ("runner", "parked-a", "parked-b"):
             (state / f"{ident}.meta").write_text(
@@ -1491,12 +1493,19 @@ class PostingTest(unittest.TestCase):
         (state / "gone-item.meta").write_text(
             f"window=firstmate:fm-gone-item\nworktree={self.home / 'vanished'}\nproject=sample\n"
             "harness=claude\nkind=ship\nmode=local-only\ntier=3a\nmodel=opus\neffort=high\n")
+        for ident, last in (("codex-done", "done: shipped PR 42"),
+                            ("codex-live", "working: still editing")):
+            (state / f"{ident}.meta").write_text(
+                f"window=firstmate:fm-{ident}\nworktree={work}\nproject=sample\n"
+                "harness=codex\nkind=ship\nmode=local-only\ntier=3a\nmodel=gpt-6\neffort=high\n")
+            (state / f"{ident}.status").write_text(f"{last}\n")
         (state / "runner.status").write_text("working: step one\n")
         fakebin = self.home / "fakebin"
         fakebin.mkdir()
         for name, script in (
             ("tmux", 'case "$1" in display-message) echo %1;; list-windows) '
-                     "printf '%s\\n' fm-runner fm-parked-a fm-parked-b fm-gone-item;; "
+                     "printf '%s\\n' fm-runner fm-parked-a fm-parked-b fm-gone-item"
+                     " fm-codex-done fm-codex-live;; "
                      'capture-pane) echo "esc to interrupt";; esac'),
             ("no-mistakes", "exit 0"),
         ):
@@ -1517,7 +1526,8 @@ class PostingTest(unittest.TestCase):
         workers, rest = markdown.split("## Captain's Call", 1)
         self.assertEqual(workers.splitlines(), [
             "## Running Workers", "",
-            "Tier 3a: 1", "",
+            "Tier 3a: 2", "",
+            "- Busy codex lane \u00b7 Tier 3a \u00b7 gpt-6 \u00b7 high effort",
             "- Keep the lane moving \u00b7 Tier 3a \u00b7 opus \u00b7 high effort",
             "",
         ])
@@ -1525,6 +1535,7 @@ class PostingTest(unittest.TestCase):
         self.assertIn("- Hold for review A \u00b7 Waiting", underway)
         self.assertIn("- Hold for review B \u00b7 Waiting", underway)
         self.assertIn("- Torn down lane \u00b7 Status unavailable", underway)
+        self.assertIn("- Finished codex lane \u00b7 Status unavailable", underway)
 
     def test_a_label_keeps_words_that_only_match_another_rows_id(self):
         self.enable(canvas=True)

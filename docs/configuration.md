@@ -3607,7 +3607,8 @@ That entry is an addition and never invalidates the lines above it: if it cannot
 The enabled bridge maintains a **Bearings** canvas tab in the paired direct message under the Firstmate bot identity.
 **Running Workers** at the top counts this home's running ships and scouts by tier, busiest tier first, and lists each task under that same tier order with its recorded model and effort.
 Positive stop evidence leaves a lane out of both the counts and the rows: a classified stopped state - a ship parked on review, paused, blocked, done or failed - or an unknown state whose recorded reason names the agent or the worktree as gone.
-A harness whose pane Firstmate cannot classify at all (Codex always, per `config/done-head-latch`) reports no state either way, so its lanes keep counting as running until one of those records says otherwise.
+A harness whose pane Firstmate cannot classify at all - Codex always - has no live state either way, so for those lanes the last status declaration decides: `done:`, `failed:`, `paused:`, `blocked:` or `needs-decision:` leaves the section.
+That historical verb is only ever subtractive here - it never becomes the lane's reported state, so Underway still shows such a lane with whatever its canonical current state says.
 Each recorded tier label appears behind a `Tier ` prefix, normalized for display: whitespace collapsed, surrounding `/:-` trimmed, markdown escaped, and bounded at 40 characters so one long label cannot garble the counts line.
 Recorded tiers that differ only in those characters therefore count as one tier, and a worker whose tier is unrecorded or normalizes away appears as **untiered**.
 The row list shares the in-flight bound (`FM_BEARINGS_IN_FLIGHT`), while the tier counts cover every running worker whether or not its row fits that bound.

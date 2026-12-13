@@ -202,9 +202,11 @@ Workers lists this home's running ships and scouts with their recorded dispatch
   settings, sharing the in-flight bound and its omitted[] disclosure, while
   worker_tiers counts every running worker regardless of that bound. A lane
   leaves both on positive stop evidence: a classified stopped state (parked,
-  paused, blocked, done or failed), or an unknown state whose reason names the
-  agent or the worktree as gone. A lane whose harness state cannot be
-  classified at all stays listed, since that is not evidence either way.
+  paused, blocked, done or failed), an unknown state whose reason names the
+  agent or the worktree as gone, or - for a harness whose pane state cannot be
+  classified at all, which is Codex always - a last status declaration of done,
+  failed, paused, blocked or needs-decision. That historical verb only subtracts
+  from this section; it never becomes the lane's reported state.
 Raise FM_BEARINGS_PR_LIMIT to expand per-repository open-PR results.
 EOF
 }
@@ -422,6 +424,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   --argjson pr_rows_capped "$PR_ROWS_CAPPED" \
   --argjson pr_rows_min_total "$PR_ROWS_MIN_TOTAL" \
   --argjson return_catchup "$RETURN_CATCHUP" \
+  --arg paused_verb "${FM_CLASSIFY_PAUSED_VERB:-paused}" \
   --argjson candidate_prs "$CANDIDATE_PRS" "$FM_LANDED_JQ_DEFS"'
   def oneline: if . == null then null else (tostring | gsub("\\s+"; " ")) end;
   def trunc($n): if . == null then null else
@@ -429,6 +432,13 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   def durable_title(fallback):
     if $full_titles == 1 then (.full_title // fallback) else fallback end;
   def limit_title($n): if $full_titles == 1 then . else trunc($n) end;
+  def unknown_lane_running:
+    (.current_state.detail // "") as $why
+    | ($why | test("agent gone|worktree gone")) as $gone
+    | ($why | test("codex-unverified")) as $unclassified
+    | ((.paths.status_log.last_event.state // "")
+       | IN("done", "failed", "blocked", "needs-decision", $paused_verb)) as $declared_stop
+    | ($gone | not) and (($unclassified and $declared_stop) | not);
   def fit($n):
     tostring | gsub("\\s+"; " ")
     | if $n <= 0 then ""
@@ -792,8 +802,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   | ([ $snap.tasks[]
        | select((.kind == "ship" or .kind == "scout") and .endpoint.exists == true)
        | select(.current_state.state == "working"
-                or (.current_state.state == "unknown"
-                    and ((.current_state.detail // "") | test("agent gone|worktree gone") | not)))
+                or (.current_state.state == "unknown" and unknown_lane_running))
        | {id, title:(.backlog.title | limit_title(70)), tier:((.tier // "") | trunc(40)), harness, model, effort} ]) as $workers_all
   | . + (if $f_workers then
            {workers:(if $all_in_flight == 1 then $workers_all else $workers_all[:$in_flight_n] end),
