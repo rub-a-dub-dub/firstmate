@@ -118,7 +118,7 @@ sys.dont_write_bytecode = True
 from fm_slack_bearings import render as render_bearings
 from fm_slack_commands import command_files as bundled_command_files
 from fm_slack_commands import render as render_commands
-from fm_slack_format import render
+from fm_slack_format import escape, render
 
 
 TIMESTAMP = re.compile(r"[0-9]+\.[0-9]+")
@@ -590,7 +590,7 @@ class Slack:
         if args.action == "retire":
             prior = read_json(path, {})
             if prior.get("thread_ts") and prior.get("state") == "sent":
-                subject = f"{args.title}: postponed" if args.title else "Postponed"
+                subject = f"{escape(args.title)}: postponed" if args.title else "Postponed"
                 replace_json(self.pending / f"postponed-{digest}-{args.date}.json", {
                     "generation": generation, "channel": pairing["SLACK_DM_CHANNEL_ID"],
                     "target": f"ask:{digest}:postponed", "standalone": True,

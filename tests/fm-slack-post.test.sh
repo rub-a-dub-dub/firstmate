@@ -966,10 +966,11 @@ class PostingTest(unittest.TestCase):
         for key, text in (("hold:task/1", "Choose a route"), ("hold:other/1", "Pick a vendor")):
             self.command("ask", "open", key, "--slack-thread", root, body=text)
         self.command("drain")
-        self.command("ask", "retire", "hold:task/1", "2099-03-01", "--title", "Choose a route")
+        self.command("ask", "retire", "hold:task/1", "2099-03-01",
+                     "--title=Choose <north> & <south>")
         self.command("drain")
         self.assertEqual(self.posts()[-1]["text"],
-                         "Choose a route: postponed to 2099-03-01."
+                         "Choose &lt;north&gt; &amp; &lt;south&gt;: postponed to 2099-03-01."
                          " I'll ask again then; nothing needed now.")
         self.assertEqual(self.posts()[-1]["thread_ts"], root,
                          "the named postponement stays in the shared thread")

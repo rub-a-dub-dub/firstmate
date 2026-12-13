@@ -327,7 +327,7 @@ publish_slack_hold() {  # <task-id> <occurrence> <verb> <note> [title] [thread] 
     resolved) FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-slack.sh" ask close "$key"; return ;;
     deferred)
       set -- ask retire "$key" "$note"
-      [ -z "$title" ] || set -- "$@" --title "$title"
+      [ -z "$title" ] || set -- "$@" "--title=$title"
       FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-slack.sh" "$@"
       return ;;
   esac
