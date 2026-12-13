@@ -82,7 +82,7 @@ Repeat and edge cases:
   If restoration also fails, the new stamp can remain, but the previous origin is unchanged.
   If the subsequent origin write fails, the command returns nonzero, but the successful captain hold and its stamp remain with the previous association (or with no recorded origin for a new task).
   Publication is attempted before that write, so an origin-write failure cannot skip delivery; a parent channel or Slack failure retains the existing `actionable:` diagnostic.
-  Re-running `hold` retries origin publication without duplicating the parent decision or its open Slack ask.
+  Re-running `hold` retries origin publication without duplicating the parent decision; step 5 above owns what that re-run does to an open Slack ask.
 - If an incomplete hold leaves a stamp above an earlier answer, the [completion durability boundary](#recording-a-reviewed-inventory-complete) applies.
   When the task already records its previous origin, replaying the earlier `answer --release` can remove that stamp, and normal work completion can retain the answer, but neither transition changes the stored origin: neither can certify the failed move's new origin.
   Re-running `hold` completes the move, and re-running the same `answer --release` also normalizes a release interrupted before its stamp was removed.
