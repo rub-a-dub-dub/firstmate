@@ -1466,6 +1466,61 @@ class PostingTest(unittest.TestCase):
         self.assertNotIn("private progress context", markdown)
         self.assertNotIn("private routing note", markdown)
 
+    def test_parked_lanes_leave_the_running_worker_counts_and_rows(self):
+        self.enable(canvas=True)
+        self.env.pop("FM_SLACK_TEST_BEARINGS_SNAPSHOT")
+        self.env["FM_BEARINGS_NOW"] = "2026-07-11T18:00:00Z"
+        data = self.home / "data"
+        data.mkdir()
+        work = self.home / "projects" / "work"
+        work.mkdir(parents=True)
+        state = self.state.parent
+        (data / "backlog.md").write_text("""## In flight
+- [ ] runner - Keep the lane moving (repo: sample) (kind: ship)
+- [ ] parked-a - Hold for review A (repo: sample) (kind: ship)
+- [ ] parked-b - Hold for review B (repo: sample) (kind: ship)
+""")
+        for ident in ("runner", "parked-a", "parked-b"):
+            (state / f"{ident}.meta").write_text(
+                f"window=firstmate:fm-{ident}\nworktree={work}\nproject=sample\n"
+                "harness=claude\nkind=ship\nmode=local-only\ntier=3a\nmodel=opus\neffort=high\n")
+        for ident in ("parked-a", "parked-b"):
+            (state / f"{ident}.review-park").write_text(
+                f"pr=42\nhead=deadbeef\nparked_at={int(time.time())}\n")
+        (state / "runner.status").write_text("working: step one\n")
+        fakebin = self.home / "fakebin"
+        fakebin.mkdir()
+        for name, script in (
+            ("tmux", 'case "$1" in display-message) echo %1;; list-windows) '
+                     "printf '%s\\n' fm-runner fm-parked-a fm-parked-b;; "
+                     'capture-pane) echo "esc to interrupt";; esac'),
+            ("no-mistakes", "exit 0"),
+        ):
+            stub = fakebin / name
+            stub.write_text(f"#!/bin/sh\n{script}\n")
+            stub.chmod(0o755)
+        self.env["PATH"] = f"{fakebin}:{self.env['PATH']}"
+        busy_event = str(Path(HELPER).with_name("fm-busy-event.sh"))
+        generation = subprocess.check_output(
+            [busy_event, "arm", state, "runner"], env=self.env, text=True).strip()
+        subprocess.run(
+            [busy_event, "apply", state, "runner", "busy", "--gen", generation,
+             "--source", "claude-hook", "--event", "user-prompt-submit"],
+            env=self.env, check=True, capture_output=True)
+
+        self.command("bearings")
+        markdown = self.canvas_body()
+        workers, rest = markdown.split("## Captain's Call", 1)
+        self.assertEqual(workers.splitlines(), [
+            "## Running Workers", "",
+            "Tier 3a: 1", "",
+            "- Keep the lane moving \u00b7 Tier 3a \u00b7 opus \u00b7 high effort",
+            "",
+        ])
+        underway = rest.split("## Underway", 1)[1]
+        self.assertIn("- Hold for review A \u00b7 Waiting", underway)
+        self.assertIn("- Hold for review B \u00b7 Waiting", underway)
+
     def test_a_label_keeps_words_that_only_match_another_rows_id(self):
         self.enable(canvas=True)
         self.set_snapshot(
