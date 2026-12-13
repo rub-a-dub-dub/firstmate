@@ -60,8 +60,10 @@ def render(snapshot):
         label = title(value, "", "")
         return f"Tier {label}" if label else "untiered"
 
-    tier_counts = {tier_label(row["tier"]): row["count"]
-                   for row in snapshot.get("worker_tiers", [])}
+    tier_counts = {}
+    for row in snapshot.get("worker_tiers", []):
+        label = tier_label(row["tier"])
+        tier_counts[label] = tier_counts.get(label, 0) + row["count"]
     order = sorted(tier_counts, key=lambda tier: (-tier_counts[tier], tier))
     worker_rows = []
     for row in snapshot.get("workers", []):
