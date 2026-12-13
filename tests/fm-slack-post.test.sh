@@ -898,6 +898,21 @@ class PostingTest(unittest.TestCase):
         self.command("sweep-asks")
         self.assertEqual(list((self.state / "asks").glob("*.json")), [])
 
+    def test_conditional_close_leaves_missing_asks_available_and_closes_delivered_asks(self):
+        self.enable()
+        key = "hold:task/1"
+        self.assertEqual(self.command("ask", "close", key, "--if-present").stdout, "")
+        self.assertEqual(list((self.state / "asks").glob("*.json")), [])
+        self.command("ask", "open", key, body="Choose a route")
+        self.command("drain")
+        receipt, = (self.state / "asks").glob("*.json")
+        self.assertEqual(self.command("ask", "close", key, "--if-present").stdout, "closed\n")
+        self.assertEqual(json.loads(receipt.read_text())["state"], "closed")
+        self.assertEqual(self.command("ask", "close", key, "--if-present").stdout, "closed\n")
+        self.command("ask", "open", key, body="Already superseded")
+        self.command("drain")
+        self.assertEqual([item["text"] for item in self.posts()], ["Choose a route"])
+
     def test_ask_sweep_retires_a_corrupt_record_without_stalling(self):
         self.enable()
         self.command("ask", "open", "decision:task/expired", body="Which option?")

@@ -24,7 +24,7 @@ slash-root <generation> <dm>
     listener's notice about one whose receipt it lost, from stdin to the
     paired DM, and print its confirmed root timestamp. Do not retry an
     unconfirmed post: the listener requires a receipt to admit the turn.
-ask open|close <hold|review|decision|credential|blocker>:<occurrence>
+ask open|close <hold|review|decision|credential|blocker>:<occurrence> [--if-present]
     Private Firstmate ask record. Open reads owner-facing Markdown on stdin
     and schedules one top-level DM per occurrence. Close cancels a pending
     ask or marks the sent ask answered without sending another DM. A closed
@@ -572,10 +572,14 @@ class Slack:
         prior = read_json(path, {})
         if args.action == "close":
             if not prior:
+                if args.if_present:
+                    return
                 prior = {"ask": args.key, "generation": generation, "channel": pairing["SLACK_DM_CHANNEL_ID"],
                          "expires": time.time() + ASK_RETENTION, "thread_ts": None}
             if prior.get("state") != "closed":
                 self.finish_ask(path, prior, "closed")
+            if args.if_present:
+                print("closed")
             return
         if (prior and prior["expires"] > time.time()
                 and (prior["state"] == "closed"
@@ -1140,6 +1144,8 @@ def parse_args():
     ask = commands.add_parser("ask")
     ask.add_argument("action", choices=("open", "close"))
     ask.add_argument("key")
+    ask.add_argument("--if-present", action="store_true",
+                     help="close only an existing record and print 'closed' if found, including on retry")
     commands.add_parser("sweep-asks")
     commands.add_parser("drain")
     commands.add_parser("bearings")
@@ -1155,8 +1161,11 @@ def parse_args():
     elif args.command == "post":
         if not re.fullmatch(r"(task|decision):[A-Za-z0-9][A-Za-z0-9._:/-]*", args.target):
             parser.error("expected task:<id> or decision:<id>")
-    elif args.command == "ask" and not ASK_KEY.fullmatch(args.key):
-        parser.error("expected hold|review|decision|credential|blocker:<occurrence>")
+    elif args.command == "ask":
+        if not ASK_KEY.fullmatch(args.key):
+            parser.error("expected hold|review|decision|credential|blocker:<occurrence>")
+        if args.if_present and args.action != "close":
+            parser.error("--if-present requires ask close")
     return args
 
 
