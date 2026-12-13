@@ -60,6 +60,10 @@ bearings
     as a 30-minute backstop. Create the paired DM's Bearings canvas once
     and replace its body only when its rendered content (including the
     Firstmate command reference) differs from the last confirmed write.
+    Replacing an existing body first publishes one placeholder paragraph, so
+    no section of the previous revision survives the new Markdown; when only
+    that placeholder lands, the next check republishes without waiting out
+    the cadence.
     The home-local receipt keeps only the pairing IDs, canvas ID, digest,
     cadence, create generation and diagnostic in state/slack/bearings.json.
     The canvas Slack created is kept and reused wherever Slack attached it, and
@@ -157,6 +161,7 @@ BEARINGS_ENABLE_ERRORS = {"missing_scope", "not_attached", "not_ours"}
 # A canvas that no longer resolves is dropped so the next check makes a new one.
 CANVAS_GONE_ERRORS = {"canvas_not_found", "file_not_found"}
 CANVAS_TITLE = "Bearings"
+CANVAS_PENDING = "Bearings will appear here."
 CANVAS_ID = re.compile(r"F[A-Z0-9]+")
 # Slack refuses a second channel canvas while the DM already carries one.
 CANVAS_EXISTS_ERRORS = {"channel_canvas_already_exists", "free_team_canvas_tab_already_exists"}
@@ -988,7 +993,7 @@ class Slack:
         try:
             result = self.api("conversations.canvases.create", {
                 "channel_id": pairing["SLACK_DM_CHANNEL_ID"], "title": CANVAS_TITLE,
-                "document_content": {"type": "markdown", "markdown": "Bearings will appear here."},
+                "document_content": {"type": "markdown", "markdown": CANVAS_PENDING},
             }, receipt)
         except DeliveryError as error:
             if str(error) not in CANVAS_EXISTS_ERRORS:
@@ -1032,9 +1037,12 @@ class Slack:
         return found.get("id") == canvas_id
 
     def write_bearings(self, receipt, markdown):
-        digest = sha256(markdown.encode()).hexdigest()
+        # Refresh pre-reset receipts once, even when they recorded identical Markdown.
+        digest = sha256(b"reset-body\0" + markdown.encode()).hexdigest()
         pairing = receipt["pairing"]
         canvas_id = receipt.get("canvas_id")
+        blanked = False
+        retry_after = 0
         try:
             if self.pairing() != pairing:
                 raise Refusal("Slack pairing changed")
@@ -1047,6 +1055,7 @@ class Slack:
                 for key in ("canvas_id", "created", "created_generation", "digest"):
                     receipt.pop(key, None)
                 canvas_id = None
+            previous_canvas = canvas_id or receipt.get("created")
             if not canvas_id:
                 receipt.pop("error", None)
                 canvas_id = self.open_canvas(receipt, pairing)
@@ -1066,9 +1075,15 @@ class Slack:
             self.bearings_cooldown(receipt)
             replace_json(self.bearings_record, receipt)
             try:
-                self.api("canvases.edit", {"canvas_id": canvas_id, "changes": [{
-                    "operation": "replace", "document_content": {"type": "markdown", "markdown": markdown},
-                }]}, receipt)
+                # Reset existing bodies to one paragraph before publishing to avoid
+                # carrying stale headings across structured revisions.
+                bodies = (CANVAS_PENDING, markdown) if canvas_id == previous_canvas else (markdown,)
+                for body in bodies:
+                    self.api("canvases.edit", {"canvas_id": canvas_id, "changes": [{
+                        "operation": "replace",
+                        "document_content": {"type": "markdown", "markdown": body},
+                    }]}, receipt)
+                    blanked = body is not markdown
             except DeliveryError as error:
                 if str(error) in CANVAS_GONE_ERRORS:
                     for key in ("canvas_id", "created", "created_generation"):
@@ -1077,12 +1092,16 @@ class Slack:
         except DeliveryError as error:
             self.bearings_cooldown(receipt, error.retry_after)
             receipt["error"] = "missing_scope" if str(error) == "missing_scope" else "update_failed"
+            retry_after = error.retry_after
         except Refusal:
             receipt["error"] = "update_failed"
         else:
             self.bearings_cooldown(receipt)
             receipt["digest"] = digest
             receipt.pop("error", None)
+            return
+        if blanked:
+            receipt["next_check"] = receipt["next_event_check"] = time.time() + retry_after
 
     def bearings_status(self):
         if not self.enabled() or not self.bearings_record.is_file():

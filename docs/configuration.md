@@ -3606,7 +3606,8 @@ That entry is an addition and never invalidates the lines above it: if it cannot
 
 The enabled bridge maintains a **Bearings** canvas tab in the paired direct message under the Firstmate bot identity.
 **Running Workers** at the top counts this home's running ships and scouts by tier, busiest tier first, and lists each task under that same tier order with its recorded model and effort.
-Positive stop evidence leaves a lane out of both the counts and the rows: a classified stopped state - a ship parked on review, paused, blocked, done or failed - or an unknown state whose recorded reason names the agent or the worktree as gone.
+A structured captain hold or positive stop evidence leaves a lane out of both the counts and the rows.
+Positive stop evidence is a classified stopped state - a ship parked on review, paused, blocked, done or failed - or an unknown state whose recorded reason names the agent or the worktree as gone.
 A Codex lane, whose pane Firstmate never classifies, has no live state either way, so there the last status declaration decides instead: `done:`, `failed:`, `paused:`, `blocked:` or `needs-decision:` leaves the section.
 That historical verb is only ever subtractive here - it never becomes the lane's reported state, so Underway still shows such a lane with whatever its canonical current state says.
 Each recorded tier label appears behind a `Tier ` prefix, normalized for display: whitespace collapsed, surrounding `/:-` trimmed, markdown escaped, and bounded at 40 characters so one long label cannot garble the counts line.
@@ -3616,7 +3617,9 @@ Canvas rows carry each task's whole title, unlike the chat digest, whose compact
 The **Firstmate commands** section at the bottom lists the bundled skills marked `user-invocable: true` and then the commands the listener answers itself.
 Its owner-facing wording lives in `bin/fm_slack_commands.py`, so skill descriptions stay the harness's trigger index; a bundled skill with no wording there is listed by name alone, and one the bridge cannot read, or whose frontmatter carries no name, is left out without affecting the rest of the canvas.
 Task status, backlog and bundled skill changes prompt a fresh Bearings check, with a 30-minute check as a backstop.
-The bridge replaces the canvas only when the rendered content changes, at most once every five minutes.
+The bridge refreshes the canvas at most once every five minutes when the rendered content changes.
+Refreshing an existing canvas briefly replaces its body with a single paragraph to clear the previous sections before publishing the full Markdown.
+When that paragraph lands but the Markdown behind it does not, the next Bearings check republishes immediately rather than waiting out the cadence, so the tab is never left holding only the placeholder.
 If Slack reports a missing scope, refreshes pause and `bin/fm-slack.sh status` reports which scopes to add.
 After adding them and reinstalling the app, run `bin/fm-slack.sh enable` again to resume checks.
 When Slack creates the canvas without attaching it to the direct message, Firstmate keeps that canvas and reuses it as soon as Slack names it on the direct message, and creates another only on the next `bin/fm-slack.sh enable` that still finds none there.

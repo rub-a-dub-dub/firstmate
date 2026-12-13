@@ -201,12 +201,12 @@ Opt-in surfaces: --fields bodies|paths|actions|endpoints|gate-text|workers
 Workers lists this home's running ships and scouts with their recorded dispatch
   settings, sharing the in-flight bound and its omitted[] disclosure, while
   worker_tiers counts every running worker regardless of that bound. A lane
-  leaves both on positive stop evidence: a classified stopped state (parked,
-  paused, blocked, done or failed), an unknown state whose reason names the
-  agent or the worktree as gone, or - for a Codex lane, whose pane state is
-  never classified - a last status declaration of done, failed, paused,
-  blocked or needs-decision. That historical verb only subtracts
-  from this section; it never becomes the lane's reported state.
+  leaves both on a structured captain hold or positive stop evidence: a
+  classified stopped state (parked, paused, blocked, done or failed), an unknown
+  state whose reason names the agent or the worktree as gone, or - for a Codex
+  lane, whose pane state is never classified - a last status declaration of
+  done, failed, paused, blocked or needs-decision. That historical verb only
+  subtracts from this section; it never becomes the lane's reported state.
 Raise FM_BEARINGS_PR_LIMIT to expand per-repository open-PR results.
 EOF
 }
@@ -801,6 +801,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   | . + (if $f_endpoints then {endpoints:[ $snap.tasks[] | {id, backend, target:(.endpoint.target // "-"), exists:.endpoint.exists, agent:.endpoint.agent_alive} ]} else {} end)
   | ([ $snap.tasks[]
        | select((.kind == "ship" or .kind == "scout") and .endpoint.exists == true)
+       | select(.backlog.hold_bucket == null)
        | select(.current_state.state == "working"
                 or (.current_state.state == "unknown" and unknown_lane_running))
        | {id, title:(.backlog.title | limit_title(70)), tier:((.tier // "") | trunc(40)), harness, model, effort} ]) as $workers_all

@@ -7,6 +7,7 @@ set -eu
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 python3 - "$ROOT/bin/fm-slack-post.py" <<'PY'
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -53,6 +54,8 @@ class PostingTest(unittest.TestCase):
         self.snapshot = self.home / "bearings-fixture.json"
         self.calls = []
         self.behaviors = {}
+        self.canvas_sections = {}
+        self.partial_canvas_replace = False
         fixture = self
 
         class FakeSlack(BaseHTTPRequestHandler):
@@ -80,6 +83,21 @@ class PostingTest(unittest.TestCase):
                         result = {"ok": True, "file": {"id": payload.get("file")}}
                     else:
                         result = {"ok": True, "ts": f"2000.{index:06d}", "channel": "DTEST"}
+                if code == 200 and isinstance(result, dict) and result.get("ok"):
+                    if self.path == "/api/conversations.canvases.create":
+                        canvas_id = result["canvas_id"]
+                        fixture.canvas_sections[canvas_id] = [payload["document_content"]["markdown"]]
+                    elif self.path == "/api/canvases.edit":
+                        canvas_id = payload["canvas_id"]
+                        markdown = payload["changes"][0]["document_content"]["markdown"]
+                        sections = [block for block in re.split(r"(?m)(?=^## )", markdown) if block]
+                        previous = fixture.canvas_sections.get(canvas_id, [])
+                        if fixture.partial_canvas_replace and len(previous) > 1 and len(sections) > 1:
+                            # Model Slack accepting a structured replacement but retaining a stale
+                            # section and moving the new first section's body into it.
+                            heading, _, body = sections[0].partition("\n\n")
+                            sections[:1] = [heading + "\n\n", previous[1] + body]
+                        fixture.canvas_sections[canvas_id] = sections
                 raw = json.dumps(result).encode()
                 self.send_response(code)
                 if code == 429:
@@ -1323,6 +1341,49 @@ class PostingTest(unittest.TestCase):
     def canvas_body(self):
         return self.calls[-1][1]["changes"][0]["document_content"]["markdown"]
 
+    def test_canvas_refresh_clears_sections_retained_by_partial_replace(self):
+        self.enable(canvas=True)
+        self.partial_canvas_replace = True
+        self.set_snapshot(decisions_open=[{"id": "old-item", "owner": "(main)",
+                                           "title": "Choose the old release window"}])
+        self.command("bearings")
+        initial = "".join(self.canvas_sections["FBEARINGS"])
+        self.assertIn("Choose the old release window", initial)
+
+        self.set_snapshot(
+            workers=[{"id": "active-item", "title": "Check the release", "tier": "2",
+                      "model": "example-model", "effort": "high"}],
+            worker_tiers=[{"tier": "2", "count": 1}],
+            decisions_open=[{"id": "new-item", "owner": "(main)", "title": "Confirm the new release window"}],
+        )
+        self.elapse_canvas_check(periodic=True)
+        self.command("bearings")
+        markdown = "".join(self.canvas_sections["FBEARINGS"])
+        self.assertEqual(markdown, self.canvas_body())
+        self.assertEqual([line for line in markdown.splitlines() if line.startswith("## ")],
+                         ["## Running Workers", "## Captain's Call", "## Recently Landed",
+                          "## Underway", "## Charted Next", "## Firstmate commands"])
+        workers, calls = markdown.split("## Captain's Call", 1)
+        self.assertEqual(workers, "## Running Workers\n\nTier 2: 1\n\n"
+                                  "- Check the release · Tier 2 · example-model · high effort\n\n")
+        self.assertIn("- Confirm the new release window\n", calls)
+        self.assertNotIn("Choose the old release window", markdown)
+
+        # An old receipt can match the input Markdown even though Slack kept extra sections.
+        receipt = json.loads(self.canvas.read_text())
+        receipt["digest"] = sha256(markdown.encode()).hexdigest()
+        self.canvas.write_text(json.dumps(receipt))
+        sections = self.canvas_sections["FBEARINGS"]
+        sections.insert(1, sections[1])
+        self.elapse_canvas_check(periodic=True)
+        self.command("bearings")
+        self.assertEqual("".join(self.canvas_sections["FBEARINGS"]), markdown)
+
+        self.elapse_canvas_check(periodic=True)
+        self.command("bearings")
+        self.assertEqual(self.calls[-1][0], "/api/files.info")
+        self.assertEqual("".join(self.canvas_sections["FBEARINGS"]), markdown)
+
     def wait_for_canvas_receipt(self):
         for _ in range(150):
             if self.canvas.exists() and json.loads(self.canvas.read_text()).get("digest"):
@@ -1373,7 +1434,9 @@ class PostingTest(unittest.TestCase):
         self.assertNotIn(merge, create[1]["document_content"]["markdown"])
         self.assertEqual(edit[0], "/api/canvases.edit")
         self.assertEqual(edit[1]["canvas_id"], "FBEARINGS")
+        self.assertEqual(len(edit[1]["changes"]), 1)
         self.assertEqual(edit[1]["changes"][0]["operation"], "replace")
+        self.assertEqual(set(edit[1]["changes"][0]), {"operation", "document_content"})
         self.assertTrue(all(call[2] == "Bearer xoxb-fixture" for call in self.calls))
         markdown = self.canvas_body()
         self.assertEqual([line for line in markdown.splitlines() if line.startswith("## ")],
@@ -1462,7 +1525,7 @@ class PostingTest(unittest.TestCase):
         self.assertNotIn("broken", self.canvas_body())
         self.assertNotIn("error", json.loads(self.canvas.read_text()))
         self.assertEqual([call[0] for call in self.calls],
-                         ["/api/conversations.canvases.create"] + ["/api/canvases.edit"] * 3)
+                         ["/api/conversations.canvases.create"] + ["/api/canvases.edit"] * 5)
 
     def test_the_snapshot_verdict_decides_review_versus_a_neutral_pr_row(self):
         self.enable(canvas=True)
@@ -1602,7 +1665,9 @@ class PostingTest(unittest.TestCase):
 - [ ] parked-b - Hold for review B (repo: sample) (kind: ship)
 - [ ] gone-item - Torn down lane (repo: sample) (kind: ship)
 - [ ] codex-done - Finished codex lane (repo: sample) (kind: ship)
+- [ ] codex-paused - Wait on the release decision (repo: sample) (kind: ship)
 - [ ] codex-live - Busy codex lane (repo: sample) (kind: ship)
+- [ ] captain-held - Approve the release window (repo: sample) (kind: ship) (hold: owner decision pending) (hold-kind: captain)
 """)
         for ident in ("runner", "parked-a", "parked-b"):
             (state / f"{ident}.meta").write_text(
@@ -1615,6 +1680,8 @@ class PostingTest(unittest.TestCase):
             f"window=firstmate:fm-gone-item\nworktree={self.home / 'vanished'}\nproject=sample\n"
             "harness=claude\nkind=ship\nmode=local-only\ntier=3a\nmodel=opus\neffort=high\n")
         for ident, last in (("codex-done", "done: shipped PR 42"),
+                            ("codex-paused", "paused: awaiting captain"),
+                            ("captain-held", "working: staging the release"),
                             ("codex-live", "working: still editing")):
             (state / f"{ident}.meta").write_text(
                 f"window=firstmate:fm-{ident}\nworktree={work}\nproject=sample\n"
@@ -1626,7 +1693,7 @@ class PostingTest(unittest.TestCase):
         for name, script in (
             ("tmux", 'case "$1" in display-message) echo %1;; list-windows) '
                      "printf '%s\\n' fm-runner fm-parked-a fm-parked-b fm-gone-item"
-                     " fm-codex-done fm-codex-live;; "
+                     " fm-codex-done fm-codex-paused fm-codex-live fm-captain-held;; "
                      'capture-pane) echo "esc to interrupt";; esac'),
             ("no-mistakes", "exit 0"),
         ):
@@ -1644,6 +1711,9 @@ class PostingTest(unittest.TestCase):
 
         self.command("bearings")
         markdown = self.canvas_body()
+        self.assertEqual([line for line in markdown.splitlines() if line.startswith("## ")],
+                         ["## Running Workers", "## Captain's Call", "## Recently Landed",
+                          "## Underway", "## Charted Next", "## Firstmate commands"])
         workers, rest = markdown.split("## Captain's Call", 1)
         self.assertEqual(workers.splitlines(), [
             "## Running Workers", "",
@@ -1652,6 +1722,8 @@ class PostingTest(unittest.TestCase):
             "- Keep the lane moving \u00b7 Tier 3a \u00b7 opus \u00b7 high effort",
             "",
         ])
+        calls = rest.split("## Recently Landed", 1)[0]
+        self.assertEqual(calls.count("- Approve the release window\n"), 1)
         underway = rest.split("## Underway", 1)[1]
         self.assertIn("- Hold for review A \u00b7 Waiting", underway)
         self.assertIn("- Hold for review B \u00b7 Waiting", underway)
@@ -1712,7 +1784,7 @@ class PostingTest(unittest.TestCase):
         self.elapse_canvas_check()
         with ThreadPoolExecutor(2) as workers:
             list(workers.map(lambda _: self.command("bearings"), range(2)))
-        self.assertEqual(len(self.calls), 4)
+        self.assertEqual(len(self.calls), 5)
         self.assertEqual(self.calls[-1][1]["canvas_id"], "FBEARINGS")
         self.assertIn("Add an import", self.canvas_body())
         self.assertNotIn("new-id", self.canvas_body())
@@ -1720,17 +1792,17 @@ class PostingTest(unittest.TestCase):
         self.set_snapshot(generated="even later", gates=[{"id": "other-id", "title": "Build the reader"}])
         self.elapse_canvas_check(periodic=True)
         self.command("bearings")
-        self.assertEqual(len(self.calls), 5)
+        self.assertEqual(len(self.calls), 7)
         self.assertIn("Build the reader", self.canvas_body())
 
         self.set_snapshot(landed=[{"id": "other-id", "what": "Built the reader"}])
         self.elapse_canvas_check()
         self.command("bearings")
-        self.assertEqual(len(self.calls), 5)
+        self.assertEqual(len(self.calls), 7)
         (self.home / "data").mkdir()
         (self.home / "data" / "backlog.md").touch()
         self.command("bearings")
-        self.assertEqual(len(self.calls), 6)
+        self.assertEqual(len(self.calls), 9)
         self.assertIn("Built the reader", self.canvas_body())
 
     def test_missing_scope_is_reported_once_and_suspends_checks_until_reenable(self):
@@ -1845,7 +1917,7 @@ class PostingTest(unittest.TestCase):
         self.elapse_canvas_check(periodic=True)
         self.command("bearings")
         self.assertEqual([call[0] for call in self.calls[2:]],
-                         ["/api/conversations.info", "/api/canvases.edit"])
+                         ["/api/conversations.info", "/api/canvases.edit", "/api/canvases.edit"])
         self.assertEqual(self.calls[-1][1]["canvas_id"], "FSTRAY")
         self.assertEqual(self.command("status").stdout, "")
 
@@ -1899,10 +1971,33 @@ class PostingTest(unittest.TestCase):
         self.elapse_canvas_check(periodic=True)
         self.command("bearings")
         self.assertEqual([call[0] for call in self.calls],
-                         ["/api/conversations.canvases.create", "/api/canvases.edit"])
+                         ["/api/conversations.canvases.create", "/api/canvases.edit", "/api/canvases.edit"])
         self.assertEqual(self.calls[1][1]["canvas_id"], "FBEARINGS")
 
     def test_ambiguous_edit_rechecks_the_same_canvas_even_when_the_digest_reverts(self):
+        self.enable(canvas=True)
+        self.set_snapshot()
+        self.command("bearings")
+        initial = self.canvas_body()
+        self.set_snapshot(gates=[{"id": "new-id", "title": "Add an import"}])
+        self.behaviors[4] = (503, {})
+        self.elapse_canvas_check(periodic=True)
+        self.command("bearings")
+        self.assertIn("did not confirm", self.command("status").stdout)
+        self.assertEqual(len(self.canvas_sections["FBEARINGS"]), 1)
+        receipt = json.loads(self.canvas.read_text())
+        self.assertNotIn("digest", receipt)
+        self.assertLessEqual(receipt["next_check"], time.time())
+        self.assertLessEqual(receipt["next_event_check"], time.time())
+        self.set_snapshot()
+        self.command("bearings")
+        self.assertEqual([call[0] for call in self.calls],
+                         ["/api/conversations.canvases.create"] + ["/api/canvases.edit"] * 5)
+        self.assertEqual(self.canvas_body(), initial)
+        self.assertEqual("".join(self.canvas_sections["FBEARINGS"]), initial)
+        self.assertEqual(self.command("status").stdout, "")
+
+    def test_a_failed_reset_leaves_the_published_body_on_the_normal_cadence(self):
         self.enable(canvas=True)
         self.set_snapshot()
         self.command("bearings")
@@ -1912,13 +2007,11 @@ class PostingTest(unittest.TestCase):
         self.elapse_canvas_check(periodic=True)
         self.command("bearings")
         self.assertIn("did not confirm", self.command("status").stdout)
-        self.set_snapshot()
-        self.elapse_canvas_check(periodic=True)
+        self.assertEqual("".join(self.canvas_sections["FBEARINGS"]), initial)
+        self.assertGreater(json.loads(self.canvas.read_text())["next_check"], time.time() + 60)
         self.command("bearings")
         self.assertEqual([call[0] for call in self.calls],
-                         ["/api/conversations.canvases.create"] + ["/api/canvases.edit"] * 3)
-        self.assertEqual(self.canvas_body(), initial)
-        self.assertEqual(self.command("status").stdout, "")
+                         ["/api/conversations.canvases.create"] + ["/api/canvases.edit"] * 2)
 
 
 unittest.main(verbosity=2)
