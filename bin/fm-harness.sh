@@ -83,6 +83,8 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 . "${SCRIPT_DIR:-/}/fm-hermes-process-lib.sh"
 # shellcheck source=bin/fm-omp-process-lib.sh
 . "${SCRIPT_DIR:-/}/fm-omp-process-lib.sh"
+# shellcheck source=bin/fm-agy-process-lib.sh
+. "${SCRIPT_DIR:-/}/fm-agy-process-lib.sh"
 
 # Keep the parent walks in sync with fm_harness_ancestry_pids in
 # bin/fm-session-lock-lib.sh. Otherwise the deeply nested Codex SessionStart
@@ -133,8 +135,9 @@ harness_marker() {
   # default profile sets neither PI_CODING_AGENT_DIR nor OMP_PROFILE in the
   # process environment. FM_OMP_HARNESS=omp is therefore a Firstmate-OWNED
   # launch marker, established by bin/fm-spawn.sh at the omp launch boundary
-  # (which also clears every foreign marker) and by the README's primary launch
-  # command. It is a PRECEDENCE override, never evidence on its own: it wins
+  # (which also clears every foreign marker) and by the omp primary command in
+  # docs/configuration.md under Install and launch. It is a PRECEDENCE override,
+  # never evidence on its own: it wins
   # over an inherited CLAUDECODE only when an omp process is genuinely in the
   # ancestry, so `FM_OMP_HARNESS=omp omp` started from a Claude pane identifies
   # as omp, while the same variable leaking from an omp secondmate into that
@@ -256,12 +259,21 @@ harness_process_verdict() {  # <pid>
     # agy (Antigravity CLI) has used the exact process names `agy` and
     # `antigravity` (verified, agy 1.5.20: the Homebrew wrapper launches a
     # process named antigravity). Anchored, never *agy* or *antigravity*, so
-    # unrelated commands cannot be misread as this harness. agy
+    # unrelated commands cannot be misread as this harness. Its Linux sandbox
+    # init runs as `exe`, which counts only with agy CLI evidence in argv[0];
+    # bin/fm-agy-process-lib.sh owns that rule. agy
     # publishes no harness-identity marker of its own (a live TUI
     # carries no AGY_* or ANTIGRAVITY_* variable; AGENT=1 seen there is an
     # inherited launcher value, not an agy identity), so like muse it is
     # detected by ancestry alone.
-    agy|antigravity) echo "comm agy"; return ;;
+    agy|antigravity|exe)
+      # argv0 is the unflattened argv[0] read above, so an install path with
+      # spaces keeps the antigravity-cli or agy evidence `exe` needs.
+      if fm_agy_process_matches "$comm" "$argv0"; then
+        echo "comm agy"
+        return
+      fi
+      ;;
     # polytoken (Polytoken CLI) is a daemon-plus-TUI whose per-session daemon
     # process name is exactly `polytoken` (verified live on 0.8.19: a TUI
     # session's daemon runs as comm `polytoken` at ppid 1, and a shell tool
