@@ -145,6 +145,7 @@ A successor that printed a wake reason of its own and no failure is not that cas
 A successor whose watcher delivered a wake and then died reports that wake ahead of its own `watcher: FAILED` line, which is a lost cycle the hand-back still names to main.
 That is what the downtime recovery order produces when the successor surfaces the handed-back row and exits, whether it does so before the host could verify it or before the host could record it.
 Captain outcomes remain in the store until the return drain presents them (see [Captain outcomes](#captain-outcomes)).
+`bin/fm-branch-prompt.sh` "Postures" owns what the away words authorize, including the one standing-order dispatch that exists only under `config/away-standing-dispatch` and that only an explicit refusal cancels.
 Every turn that starts attended meets the attended rule again at its start, and the offer's scan is the scope the turn claims: a close accepted away whose turn starts attended, because the captain returned in between, or an attended close whose task turned main-only (a decision appeared) while the successor started, reaches main unchanged and leaves that successor cycle running, with the handoff that turn had confirmed handed back to downtime as already announced, so that successor does not announce the same close again.
 An attended close whose turn starts away, because the captain left in between, takes the away hand-back at its turn instead, contract included: a successor it cannot leave for main is named to main there too.
 A captain who leaves while an attended turn runs turns its captain outcomes into away outcomes: they wait for the return too.
@@ -361,7 +362,8 @@ Acknowledged hand-back protects the boundary when the continuation is lost.
 
 On the opted-in native Codex Stop-hook path, `FM_CODEX_MODEL_FREE_PARK=1` keeps the same watcher alive across quiet boundaries.
 The host records `quiet-boundary` in its log and resets the boundary clock without creating a downtime generation or waking the model.
-Native thread-queue delivery wakes the model only for an actionable close; user input remains immediately available.
+An actionable close follows the [native Stop park delivery rules](configuration.md#codex-native-stop-park-configcodex-stop-park).
+User input remains immediately available.
 Engine turns retain their own timeout, and the park's next-turn failure guard remains active.
 
 On the foreground checkpoint, the checkpoint's own bound is the park.
