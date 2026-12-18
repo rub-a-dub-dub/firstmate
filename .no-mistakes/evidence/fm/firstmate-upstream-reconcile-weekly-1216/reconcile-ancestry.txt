@@ -1,0 +1,9 @@
+# Reconcile completeness: is upstream's reconciled tip an ancestor of the branch head?
+$ git merge-base --is-ancestor ed7ea46a HEAD; echo $?
+exit=0 (0 = upstream tip fully contained)
+
+$ git rev-list --count ed7ea46a..HEAD   # fork commits on top of upstream tip
+156
+
+$ git log --oneline -1 ed7ea46a   # upstream tip reconciled
+ed7ea46a fix: prevent tmux text sends from targeting prefix-matching siblings (#7913)

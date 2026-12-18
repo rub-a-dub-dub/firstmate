@@ -1,0 +1,24 @@
+$ git show 2debe4fe:tests/fm-test-ci-timings.tsv > tests/fm-test-ci-timings.tsv   # pre-fix table
+$ bin/fm-test-run.sh --check-coverage
+fm-test-run: coverage guard: a portable serial shard packs above the 900000ms target with more than one script
+fm-test-run: refresh CI hints and rebalance or add shards; do not raise the job timeout: docs/fm-test-portable-shards.md
+shard 2: 903626ms n=6
+shard 3: 903641ms n=16
+shard 4: 903639ms n=16
+shard 5: 903626ms n=16
+shard 6: 903626ms n=16
+shard 7: 903625ms n=16
+shard 8: 903626ms n=17
+shard 9: 903639ms n=17
+shard 10: 903639ms n=17
+shard 11: 903630ms n=18
+shard 12: 903632ms n=18
+shard 13: 903626ms n=18
+shard 14: 903639ms n=19
+shard 15: 903638ms n=18
+shard 16: 903637ms n=19
+shard 17: 903650ms n=18
+shard 18: 903625ms n=19
+shard 19: 903623ms n=19
+shard 20: 903640ms n=19
+exit=1
