@@ -553,9 +553,10 @@ test_herdr_ring_submits_its_own_truncated_doorbell() {
       inbox_lib "$state" fm_task_inbox_ring herdr default:w1:p2 "$rec" fm-t1
   }
 
-  # shellcheck disable=SC2016
+  # The longest clip is cut from the doorbell itself, so this fixture cannot
+  # drift from the wording fm_task_inbox_doorbell_line actually emits.
   for sample in "$doorbell" ': Firstmate instruction waiting:' "$prefix" \
-    ': Firstmate instruction waiting: list "$FM_TASK_INBOX"/*.msg in your'; do
+    "${doorbell%%\'*}"; do
     : > "$log"; printf '%s' "$sample" > "$composer"
     ring_herdr || fail "a narrow Herdr Claude pane should submit its own doorbell: $sample"
     [ "$(sed '/^READ$/d' "$log")" = "ENTER"$'\n'"SUBMIT: $sample" ] && [ ! -s "$composer" ] \
