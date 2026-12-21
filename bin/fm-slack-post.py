@@ -254,8 +254,6 @@ def offer_update(offer_id, offer):
     text = offer["text"]
     if offer.get("copy_note"):
         text += "\n\n" + offer["copy_note"]
-    if offer["used"] is not None:
-        text += "\n\n" + escape(offer_ack(offer))
     return {"text": text, "blocks": suggestion_blocks(offer_id, offer)}
 
 
@@ -365,6 +363,8 @@ class Slack:
                     groups.setdefault(covered_parent, {}).setdefault(covered_ts, number)
                 job["covered_ts"] = list(groups[parent])[1:]
                 if len(groups) > 1:
+                    if not args.suggestions:
+                        job["parts"] = render(body, limit=3000)
                     copies = []
                     for thread, timestamps in groups.items():
                         first, *covered = timestamps
@@ -565,10 +565,18 @@ class Slack:
             replace_json(path, job)
 
         copies = job["copies"]
+        failure = None
         for copy in copies:
-            self.post_parts(copy, save)
-            if copy["reaction"]:
-                self.react_to_messages(copy, save, save)
+            try:
+                self.post_parts(copy, save)
+                if copy["reaction"]:
+                    self.react_to_messages(copy, save, save)
+            except DeliveryError as error:
+                if str(error) == "http_429" or str(error) in TERMINAL_ERRORS:
+                    raise
+                failure = failure or error
+        if failure:
+            raise failure
         for copy in copies:
             if "permalink" not in copy:
                 result = self.api("chat.getPermalink", {"channel": job["channel"],

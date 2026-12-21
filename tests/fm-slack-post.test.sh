@@ -795,22 +795,24 @@ class PostingTest(unittest.TestCase):
         self.message(4, thread_ts="999.000003")
         self.behaviors[8] = (503, {})
         self.command("post", "reply", "1", "--covers", "2,3,4,2", body="Shared answer", success=False)
-        self.assertEqual([p["thread_ts"] for p in self.posts()], ["999.000001", "999.000002"])
-        # The confirmed thread's own reaction swap must not wait on the other copies.
-        self.assertEqual({p["timestamp"] for p in self.reactions()}, {"1000.000001", "1000.000003"})
+        # An unconfirmed copy stops neither the later threads nor the reaction
+        # swap of every thread whose own reply is already confirmed.
+        self.assertEqual([p["thread_ts"] for p in self.posts()],
+                         ["999.000001", "999.000002", "999.000003"])
+        self.assertEqual({p["timestamp"] for p in self.reactions()},
+                         {"1000.000001", "1000.000003", "1000.000004"})
         unanswered = self.shell("fm-slack.sh", "unanswered").stdout
-        for number in (1, 3):
+        for number in (1, 3, 4):
             self.assertNotIn(f"Slack DM {number} ", unanswered)
-        for number in (2, 4):
-            self.assertIn(f"Slack DM {number} (read, reply queued,", unanswered)
+        self.assertIn("Slack DM 2 (read, reply queued,", unanswered)
         self.elapse_backoff()
         # Fail the second link update after every copy has posted and reacted.
         # The retry must preserve the first update and avoid reposting any copy,
         # and the reaction swap must already stand on every covered message.
-        self.behaviors[len(self.calls) + 13] = (503, {})
+        self.behaviors[len(self.calls) + 9] = (503, {})
         self.command("drain", success=False)
         self.assertEqual([p["thread_ts"] for p in self.posts()],
-                         ["999.000001", "999.000002", "999.000002", "999.000003"])
+                         ["999.000001", "999.000002", "999.000003", "999.000002"])
         self.assertEqual({p["timestamp"] for p in self.reactions()},
                          {f"1000.{number:06d}" for number in range(1, 5)})
         self.assertEqual(self.shell("fm-slack.sh", "unanswered").stdout, "")
@@ -819,15 +821,34 @@ class PostingTest(unittest.TestCase):
         self.assertEqual(len(self.posts()), 4)
         updates = [payload for path, payload, _ in self.calls if path == "/api/chat.update"]
         self.assertEqual([p["ts"] for p in updates],
-                         ["2000.000001", "2000.000009", "2000.000009", "2000.000013"])
+                         ["2000.000001", "2000.000013", "2000.000013", "2000.000009"])
         for update in updates:
             self.assertTrue(update["text"].startswith("Shared answer\n\nAlso posted in "))
-            for timestamp in ("2000.000001", "2000.000009", "2000.000013"):
+            for timestamp in ("2000.000001", "2000.000013", "2000.000009"):
                 link = f"https://test.slack.com/archives/DTEST/p{timestamp.replace('.', '')}"
                 self.assertEqual(link in update["text"], timestamp != update["ts"])
         self.assertEqual({p["timestamp"] for p in self.reactions()},
                          {f"1000.{number:06d}" for number in range(1, 5)})
         self.assertEqual(len(self.reactions()), 4)
+        self.assertEqual(list(self.spool.iterdir()), [])
+
+    def test_cross_thread_reply_posts_every_thread_when_a_reaction_fails(self):
+        self.enable()
+        self.drain_home()
+        self.message(1, thread_ts="999.000001")
+        self.message(2, thread_ts="999.000002")
+        self.behaviors[2] = (503, {})
+        self.command("post", "reply", "1", "--covers", "2", body="Shared answer", success=False)
+        self.assertEqual([p["thread_ts"] for p in self.posts()], ["999.000001", "999.000002"])
+        self.assertEqual([p["timestamp"] for p in self.reactions()], ["1000.000001", "1000.000002"])
+        self.assertEqual(self.shell("fm-slack.sh", "unanswered").stdout, "")
+        self.elapse_backoff()
+        self.command("drain")
+        self.assertEqual(len(self.posts()), 2)
+        self.assertEqual([p["timestamp"] for p in self.reactions()],
+                         ["1000.000001", "1000.000002", "1000.000001"])
+        self.assertEqual(len([payload for path, payload, _ in self.calls
+                              if path == "/api/chat.update"]), 2)
         self.assertEqual(list(self.spool.iterdir()), [])
 
     def test_cross_thread_reply_offers_one_actionable_button_group(self):
@@ -860,7 +881,7 @@ class PostingTest(unittest.TestCase):
         self.assertEqual([block["type"] for block in updated["blocks"]], ["section", "context", "context"])
         self.assertEqual(updated["blocks"][1], updates[0]["blocks"][1])
         self.assertEqual(updated["blocks"][-1]["elements"][0]["text"], "✅ pay invoice 7 — sent by you")
-        self.assertIn("✅ pay invoice 7 — sent by you", updated["text"])
+        self.assertEqual(updated["text"], updates[0]["text"])
         self.assertEqual(len(self.posts()), 2)
         self.assertEqual(list(self.spool.iterdir()), [])
 

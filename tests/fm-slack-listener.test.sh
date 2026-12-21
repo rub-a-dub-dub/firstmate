@@ -1818,7 +1818,7 @@ async def lane_c_closes_the_turn():
     assert failed.returncode == 1 and "queued for retry" in failed.stderr, failed.stderr
     updates = [payload for path, payload in api_calls[spent:] if path == "/api/chat.update"]
     assert len(updates) == 1 and updates[0]["ts"] == thread
-    assert updates[0]["text"] == post["text"] + "\n\n✅ merge 66 — sent by you"
+    assert updates[0]["text"] == post["text"]
     assert [block["type"] for block in updates[0]["blocks"]] == ["section", "context"], \
         "the accepted click removes every button on the offer"
     assert updates[0]["blocks"][1]["elements"][0]["text"] == "✅ merge 66 — sent by you"
