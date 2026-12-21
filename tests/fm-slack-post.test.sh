@@ -72,7 +72,8 @@ class PostingTest(unittest.TestCase):
                 if request.path != "/api/chat.getPermalink":
                     self.send_error(404)
                     return
-                url = f"https://test.slack.com/archives/{channel}/p{timestamp.replace('.', '')}"
+                url = (f"https://test.slack.com/archives/{channel}/p{timestamp.replace('.', '')}"
+                       f"?thread_ts={timestamp}&cid={channel}")
                 raw = json.dumps({"ok": True, "channel": channel, "permalink": url}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
@@ -849,6 +850,51 @@ class PostingTest(unittest.TestCase):
                          ["1000.000001", "1000.000002", "1000.000001"])
         self.assertEqual(len([payload for path, payload, _ in self.calls
                               if path == "/api/chat.update"]), 2)
+        self.assertEqual(list(self.spool.iterdir()), [])
+
+    def test_cross_thread_links_land_while_a_reaction_keeps_failing(self):
+        self.enable()
+        self.drain_home()
+        self.message(1, thread_ts="999.000001")
+        self.message(2, thread_ts="999.000002")
+        self.behaviors.update({number: (200, {"ok": False, "error": "message_not_found"})
+                               for number in (2, 11)})
+        self.command("post", "reply", "1", "--covers", "2", body="Shared answer", success=False)
+        # A reaction nothing can confirm must not withhold the cross-thread links.
+        updates = [payload for path, payload, _ in self.calls if path == "/api/chat.update"]
+        self.assertEqual([p["ts"] for p in updates], ["2000.000001", "2000.000003"])
+        for update in updates:
+            self.assertTrue(update["text"].startswith("Shared answer\n\nAlso posted in "))
+        self.assertEqual(self.shell("fm-slack.sh", "unanswered").stdout, "")
+        self.elapse_backoff()
+        self.command("drain", success=False)
+        self.assertEqual(len([p for path, p, _ in self.calls if path == "/api/chat.update"]), 2)
+        self.assertEqual(len(self.posts()), 2)
+        self.assertTrue(list(self.spool.iterdir()))
+
+    def test_cross_thread_note_keeps_every_link_within_the_message_budget(self):
+        self.enable()
+        self.drain_home()
+        for number in range(1, 13):
+            self.message(number)
+        self.command("post", "reply", "1", "--covers", ",".join(str(n) for n in range(2, 13)),
+                     body="lorem ipsum dolor " * 194)
+        threads = {}
+        for index, (path, payload, _) in enumerate(self.calls, 1):
+            self.assertLessEqual(len(payload.get("text", "")), 3900)
+            if path == "/api/chat.postMessage":
+                threads.setdefault(payload["thread_ts"], []).append((f"2000.{index:06d}",
+                                                                     payload["text"]))
+        self.assertEqual(len(threads), 12)
+        permalinks = {thread: f"https://test.slack.com/archives/DTEST/p{sent[0][0].replace('.', '')}"
+                      for thread, sent in threads.items()}
+        for thread, sent in threads.items():
+            # The reply itself has no room for the note, so it continues in the thread.
+            self.assertEqual(len(sent), 2)
+            for other, link in permalinks.items():
+                self.assertEqual(link in sent[1][1], other != thread)
+        self.assertFalse([path for path, _, _ in self.calls if path == "/api/chat.update"])
+        self.assertEqual(self.shell("fm-slack.sh", "unanswered").stdout, "")
         self.assertEqual(list(self.spool.iterdir()), [])
 
     def test_cross_thread_reply_offers_one_actionable_button_group(self):

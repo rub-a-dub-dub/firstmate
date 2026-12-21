@@ -125,7 +125,7 @@ sys.dont_write_bytecode = True
 from fm_slack_bearings import render as render_bearings
 from fm_slack_commands import command_files as bundled_command_files
 from fm_slack_commands import render as render_commands
-from fm_slack_format import escape, render
+from fm_slack_format import LIMIT, escape, render
 
 
 TIMESTAMP = re.compile(r"[0-9]+\.[0-9]+")
@@ -147,6 +147,7 @@ TERMINAL_ERRORS = {"invalid_auth", "token_revoked", "account_inactive",
 RETRY_LIMIT = 10
 RETRY_FLOOR = 30
 SUGGESTION_LIMIT = 25
+BLOCK_LIMIT = 3000
 BEARINGS_INTERVAL = 30 * 60
 CONTEXT_WATERMARKS = [90, 95, 98, 99]
 BEARINGS_DEBOUNCE = 5 * 60
@@ -340,7 +341,7 @@ class Slack:
         if args.command == "post":
             body = sys.stdin.read()
             # An offer carries its part as a section block, which Slack caps at 3,000.
-            job["parts"] = render(body, limit=3000) if args.suggestions else render(body)
+            job["parts"] = render(body, limit=BLOCK_LIMIT) if args.suggestions else render(body)
             if not job["parts"]:
                 raise Refusal("Slack post text is empty")
             if args.suggestions:
@@ -363,8 +364,6 @@ class Slack:
                     groups.setdefault(covered_parent, {}).setdefault(covered_ts, number)
                 job["covered_ts"] = list(groups[parent])[1:]
                 if len(groups) > 1:
-                    if not args.suggestions:
-                        job["parts"] = render(body, limit=3000)
                     copies = []
                     for thread, timestamps in groups.items():
                         first, *covered = timestamps
@@ -575,7 +574,7 @@ class Slack:
                 if str(error) == "http_429" or str(error) in TERMINAL_ERRORS:
                     raise
                 failure = failure or error
-        if failure:
+        if any("last_ts" not in copy for copy in copies):
             raise failure
         for copy in copies:
             if "permalink" not in copy:
@@ -594,19 +593,29 @@ class Slack:
                 links = [f"<{escape(other['permalink'])}|thread {index}>"
                          for index, other in enumerate(copies, 1) if other is not copy]
                 note = "Also posted in " + ", ".join(links) + "."
-                payload = {"channel": job["channel"], "ts": copy["last_ts"],
-                           "text": copy["parts"][-1] + "\n\n" + note}
-                if copy.get("offer_id"):
-                    offer_id = copy["offer_id"]
-                    receipt = self.offers / f"{offer_id}.json"
-                    offer = read_json(receipt, {})
-                    if offer:
-                        offer["copy_note"] = note
-                        replace_json(receipt, offer)
-                        payload.update(offer_update(offer_id, offer))
-                self.api("chat.update", payload, job)
+                tail = copy["parts"][-1]
+                budget = BLOCK_LIMIT if copy.get("offer_id") else LIMIT
+                if len(tail) + len(note) + 2 > budget:
+                    self.attempt("post", {"channel": job["channel"], "text": note, "mrkdwn": True,
+                                          "unfurl_links": False, "unfurl_media": False,
+                                          "link_names": False, "thread_ts": copy["thread_ts"]},
+                                 copy, copy["thread_ts"])
+                else:
+                    payload = {"channel": job["channel"], "ts": copy["last_ts"],
+                               "text": tail + "\n\n" + note}
+                    if copy.get("offer_id"):
+                        offer_id = copy["offer_id"]
+                        receipt = self.offers / f"{offer_id}.json"
+                        offer = read_json(receipt, {})
+                        if offer:
+                            offer["copy_note"] = note
+                            replace_json(receipt, offer)
+                            payload.update(offer_update(offer_id, offer))
+                    self.api("chat.update", payload, job)
                 copy["linked"] = True
                 save()
+        if failure:
+            raise failure
         path.unlink()
 
     def post_offer(self, payload, job, parent):
