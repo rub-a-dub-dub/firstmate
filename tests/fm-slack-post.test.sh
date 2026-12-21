@@ -802,12 +802,15 @@ class PostingTest(unittest.TestCase):
         for number in (2, 4):
             self.assertIn(f"Slack DM {number} (read, reply queued,", unanswered)
         self.elapse_backoff()
-        # Fail the second link update after every copy has posted. The retry
-        # must preserve the first update and avoid reposting any copy.
-        self.behaviors[9] = (503, {})
+        # Fail the second link update after every copy has posted and reacted.
+        # The retry must preserve the first update and avoid reposting any copy,
+        # and the reaction swap must already stand on every covered message.
+        self.behaviors[len(self.calls) + 19] = (503, {})
         self.command("drain", success=False)
         self.assertEqual([p["thread_ts"] for p in self.posts()],
                          ["999.000001", "999.000002", "999.000002", "999.000003"])
+        self.assertEqual({p["timestamp"] for p in self.reactions()},
+                         {f"1000.{number:06d}" for number in range(1, 5)})
         self.assertEqual(self.shell("fm-slack.sh", "unanswered").stdout, "")
         self.elapse_backoff()
         self.command("drain")

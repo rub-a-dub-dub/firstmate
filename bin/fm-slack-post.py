@@ -568,6 +568,9 @@ class Slack:
         for copy in copies:
             self.post_parts(copy, save)
         for copy in copies:
+            if copy["reaction"]:
+                self.react_to_messages(copy, save, save)
+        for copy in copies:
             if "permalink" not in copy:
                 result = self.api("chat.getPermalink", {"channel": job["channel"],
                                   "message_ts": copy["last_ts"]}, job, get=True)
@@ -584,21 +587,19 @@ class Slack:
                 links = [f"<{escape(other['permalink'])}|thread {index}>"
                          for index, other in enumerate(copies, 1) if other is not copy]
                 note = "Also posted in " + ", ".join(links) + "."
-                payload = {"channel": job["channel"], "ts": copy["last_ts"], "as_user": True,
+                payload = {"channel": job["channel"], "ts": copy["last_ts"],
                            "text": copy["parts"][-1] + "\n\n" + note}
                 if copy.get("offer_id"):
                     offer_id = copy["offer_id"]
                     receipt = self.offers / f"{offer_id}.json"
-                    offer = read_json(receipt)
-                    offer["copy_note"] = note
-                    replace_json(receipt, offer)
-                    payload.update(offer_update(offer_id, offer))
+                    offer = read_json(receipt, {})
+                    if offer:
+                        offer["copy_note"] = note
+                        replace_json(receipt, offer)
+                        payload.update(offer_update(offer_id, offer))
                 self.api("chat.update", payload, job)
                 copy["linked"] = True
                 save()
-        for copy in copies:
-            if copy["reaction"]:
-                self.react_to_messages(copy, save, save)
         path.unlink()
 
     def post_offer(self, payload, job, parent):
@@ -638,7 +639,7 @@ class Slack:
         log = {"kind": "button", "target": job["target"], "time": int(time.time())}
         try:
             self.api("chat.update", {"channel": job["channel"], "ts": offer["ts"],
-                                     "as_user": True, **offer_update(offer_id, offer)}, job)
+                                     **offer_update(offer_id, offer)}, job)
         except DeliveryError as error:
             self.record({**log, "error": str(error)})
             raise
