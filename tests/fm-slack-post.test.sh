@@ -21,6 +21,7 @@ import tempfile
 from threading import Thread
 import time
 import unittest
+from urllib.parse import parse_qs, urlsplit
 
 
 HELPER = sys.argv.pop()
@@ -61,6 +62,24 @@ class PostingTest(unittest.TestCase):
         class FakeSlack(BaseHTTPRequestHandler):
             def log_message(self, *args):
                 pass
+
+            def do_GET(self):
+                request = urlsplit(self.path)
+                parameters = parse_qs(request.query)
+                fixture.calls.append((request.path, parameters, self.headers["Authorization"]))
+                channel, = parameters["channel"]
+                timestamp, = parameters["message_ts"]
+                if request.path != "/api/chat.getPermalink":
+                    self.send_error(404)
+                    return
+                url = (f"https://test.slack.com/archives/{channel}/p{timestamp.replace('.', '')}"
+                       f"?thread_ts={timestamp}&cid={channel}")
+                raw = json.dumps({"ok": True, "channel": channel, "permalink": url}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
 
             def do_POST(self):
                 payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -280,7 +299,7 @@ class PostingTest(unittest.TestCase):
         self.enable()
         self.drain_home()
         for number in range(1, 6):
-            self.message(number)
+            self.message(number, thread_ts="999.000001")
         self.command("post", "reply", "1", "--covers", "2,3", body="Answered three")
         self.command("react", "4", "eyes")
         # Before answer attribution, the receipt retained its primary target
@@ -733,8 +752,8 @@ class PostingTest(unittest.TestCase):
         self.enable()
         self.drain_home()
         self.message(thread_ts="999.000001")
-        self.message(2, thread_ts="999.000002")
-        self.message(3)
+        self.message(2, thread_ts="999.000001")
+        self.message(3, thread_ts="999.000001")
         self.behaviors.update({1: (503, {}), 7: (429, {}), 9: (503, {})})
         self.command("react", "2", "eyes", success=False)
         result = self.command("post", "reply", "1", "--covers", "2,3,2,1",
@@ -746,6 +765,8 @@ class PostingTest(unittest.TestCase):
         post, = self.posts()
         self.assertEqual(post["thread_ts"], "999.000001")
         self.assertEqual(post["text"], "Answered all three")
+        self.assertFalse(any(path in {"/api/chat.getPermalink", "/api/chat.update"}
+                             for path, _, _ in self.calls))
         self.assertEqual(
             [(path.rsplit(".", 1)[-1], payload["name"], payload["timestamp"])
              for path, payload, _ in self.calls if path.startswith("/api/reactions.")],
@@ -765,6 +786,232 @@ class PostingTest(unittest.TestCase):
         )
         self.assertEqual(list(self.spool.iterdir()), [])
         self.assertNotIn("UNANSWERED SLACK DMS", self.shell("fm-wake-drain.sh").stdout)
+
+    def test_cross_thread_reply_links_confirmed_copies_and_retries_unconfirmed_thread(self):
+        self.enable()
+        self.drain_home()
+        self.message(1, thread_ts="999.000001")
+        self.message(2, thread_ts="999.000002")
+        self.message(3, thread_ts="999.000001")
+        self.message(4, thread_ts="999.000003")
+        self.behaviors[8] = (503, {})
+        self.command("post", "reply", "1", "--covers", "2,3,4,2", body="Shared answer", success=False)
+        # An unconfirmed copy stops neither the later threads nor the reaction
+        # swap of every thread whose own reply is already confirmed.
+        self.assertEqual([p["thread_ts"] for p in self.posts()],
+                         ["999.000001", "999.000002", "999.000003"])
+        self.assertEqual({p["timestamp"] for p in self.reactions()},
+                         {"1000.000001", "1000.000003", "1000.000004"})
+        unanswered = self.shell("fm-slack.sh", "unanswered").stdout
+        for number in (1, 3, 4):
+            self.assertNotIn(f"Slack DM {number} ", unanswered)
+        self.assertIn("Slack DM 2 (read, reply queued,", unanswered)
+        self.elapse_backoff()
+        # Fail the second link update after every copy has posted and reacted.
+        # The retry must preserve the first update and avoid reposting any copy,
+        # and the reaction swap must already stand on every covered message.
+        self.behaviors[len(self.calls) + 9] = (503, {})
+        self.command("drain", success=False)
+        self.assertEqual([p["thread_ts"] for p in self.posts()],
+                         ["999.000001", "999.000002", "999.000003", "999.000002"])
+        self.assertEqual({p["timestamp"] for p in self.reactions()},
+                         {f"1000.{number:06d}" for number in range(1, 5)})
+        self.assertEqual(self.shell("fm-slack.sh", "unanswered").stdout, "")
+        self.elapse_backoff()
+        self.command("drain")
+        self.assertEqual(len(self.posts()), 4)
+        updates = [payload for path, payload, _ in self.calls if path == "/api/chat.update"]
+        self.assertEqual([p["ts"] for p in updates],
+                         ["2000.000001", "2000.000013", "2000.000009", "2000.000013"])
+        for update in updates:
+            self.assertTrue(update["text"].startswith("Shared answer\n\nAlso posted in "))
+            for timestamp in ("2000.000001", "2000.000013", "2000.000009"):
+                link = f"https://test.slack.com/archives/DTEST/p{timestamp.replace('.', '')}"
+                self.assertEqual(link in update["text"], timestamp != update["ts"])
+        self.assertEqual({p["timestamp"] for p in self.reactions()},
+                         {f"1000.{number:06d}" for number in range(1, 5)})
+        self.assertEqual(len(self.reactions()), 4)
+        self.assertEqual(list(self.spool.iterdir()), [])
+
+    def test_cross_thread_reply_posts_every_thread_when_a_reaction_fails(self):
+        self.enable()
+        self.drain_home()
+        self.message(1, thread_ts="999.000001")
+        self.message(2, thread_ts="999.000002")
+        self.behaviors[2] = (503, {})
+        self.command("post", "reply", "1", "--covers", "2", body="Shared answer", success=False)
+        self.assertEqual([p["thread_ts"] for p in self.posts()], ["999.000001", "999.000002"])
+        self.assertEqual([p["timestamp"] for p in self.reactions()], ["1000.000001", "1000.000002"])
+        self.assertEqual(self.shell("fm-slack.sh", "unanswered").stdout, "")
+        self.elapse_backoff()
+        self.command("drain")
+        self.assertEqual(len(self.posts()), 2)
+        self.assertEqual([p["timestamp"] for p in self.reactions()],
+                         ["1000.000001", "1000.000002", "1000.000001"])
+        self.assertEqual(len([payload for path, payload, _ in self.calls
+                              if path == "/api/chat.update"]), 2)
+        self.assertEqual(list(self.spool.iterdir()), [])
+
+    def test_cross_thread_links_land_while_a_reaction_keeps_failing(self):
+        self.enable()
+        self.drain_home()
+        self.message(1, thread_ts="999.000001")
+        self.message(2, thread_ts="999.000002")
+        self.behaviors.update({number: (200, {"ok": False, "error": "message_not_found"})
+                               for number in (2, 11)})
+        self.command("post", "reply", "1", "--covers", "2", body="Shared answer", success=False)
+        # A reaction nothing can confirm must not withhold the cross-thread links.
+        updates = [payload for path, payload, _ in self.calls if path == "/api/chat.update"]
+        self.assertEqual([p["ts"] for p in updates], ["2000.000001", "2000.000003"])
+        for update in updates:
+            self.assertTrue(update["text"].startswith("Shared answer\n\nAlso posted in "))
+        self.assertEqual(self.shell("fm-slack.sh", "unanswered").stdout, "")
+        self.elapse_backoff()
+        self.command("drain", success=False)
+        self.assertEqual(len([p for path, p, _ in self.calls if path == "/api/chat.update"]), 2)
+        self.assertEqual(len(self.posts()), 2)
+        self.assertTrue(list(self.spool.iterdir()))
+
+    def test_cross_thread_note_keeps_every_link_within_the_message_budget(self):
+        self.enable()
+        self.drain_home()
+        for number in range(1, 13):
+            self.message(number)
+        self.command("post", "reply", "1", "--covers", ",".join(str(n) for n in range(2, 13)),
+                     body="lorem ipsum dolor " * 194)
+        threads = {}
+        for index, (path, payload, _) in enumerate(self.calls, 1):
+            self.assertLessEqual(len(payload.get("text", "")), 3900)
+            if path == "/api/chat.postMessage":
+                threads.setdefault(payload["thread_ts"], []).append((f"2000.{index:06d}",
+                                                                     payload["text"]))
+        self.assertEqual(len(threads), 12)
+        permalinks = {thread: f"https://test.slack.com/archives/DTEST/p{sent[0][0].replace('.', '')}"
+                      for thread, sent in threads.items()}
+        for thread, sent in threads.items():
+            # The reply itself has no room for the note, so it continues in the thread.
+            self.assertEqual(len(sent), 2)
+            for other, link in permalinks.items():
+                self.assertEqual(link in sent[1][1], other != thread)
+        self.assertFalse([path for path, _, _ in self.calls if path == "/api/chat.update"])
+        self.assertEqual(self.shell("fm-slack.sh", "unanswered").stdout, "")
+        self.assertEqual(list(self.spool.iterdir()), [])
+
+    def test_cross_thread_reply_links_the_confirmed_final_part_of_a_multipart_copy(self):
+        self.enable()
+        self.drain_home()
+        self.message(1, thread_ts="999.000001")
+        self.message(2, thread_ts="999.000002")
+        self.behaviors[2] = (503, {})
+        self.command("post", "reply", "1", "--covers", "2",
+                     body="lorem ipsum dolor " * 300, success=False)
+        # Nothing may be linked while a copy still owes a part of its reply.
+        self.assertFalse([path for path, _, _ in self.calls
+                          if path in {"/api/chat.getPermalink", "/api/chat.update"}])
+        self.elapse_backoff()
+        self.command("drain")
+        posted = {}
+        for index, (path, payload, _) in enumerate(self.calls, 1):
+            if path == "/api/chat.postMessage":
+                posted.setdefault(payload["thread_ts"], []).append((f"2000.{index:06d}",
+                                                                    payload["text"]))
+        finals = {thread: sent[-1] for thread, sent in posted.items()}
+        self.assertEqual([parameters["message_ts"][0] for path, parameters, _ in self.calls
+                          if path == "/api/chat.getPermalink"],
+                         [finals["999.000001"][0], finals["999.000002"][0]])
+        updates = [payload for path, payload, _ in self.calls if path == "/api/chat.update"]
+        self.assertEqual([p["ts"] for p in updates],
+                         [finals["999.000001"][0], finals["999.000002"][0]])
+        for update, thread in zip(updates, ("999.000001", "999.000002")):
+            self.assertTrue(update["text"].startswith(finals[thread][1] + "\n\nAlso posted in "))
+        self.assertEqual(list(self.spool.iterdir()), [])
+
+    def test_cross_thread_links_reach_later_copies_when_a_middle_update_fails(self):
+        self.enable()
+        self.drain_home()
+        for number in range(1, 4):
+            self.message(number)
+        self.behaviors.update({number: (200, {"ok": False, "error": "message_not_found"})
+                               for number in (17, 19)})
+        self.command("post", "reply", "1", "--covers", "2,3", body="Shared answer", success=False)
+        # The copy that cannot be updated must not cost the later copies their note.
+        updates = [payload for path, payload, _ in self.calls if path == "/api/chat.update"]
+        self.assertEqual([p["ts"] for p in updates],
+                         ["2000.000001", "2000.000005", "2000.000009"])
+        for update in (updates[0], updates[2]):
+            self.assertTrue(update["text"].startswith("Shared answer\n\nAlso posted in "))
+            self.assertEqual(update["text"].count("https://test.slack.com/archives/DTEST/p"), 2)
+        self.elapse_backoff()
+        self.command("drain", success=False)
+        self.assertEqual([p["ts"] for path, p, _ in self.calls if path == "/api/chat.update"][-1],
+                         "2000.000005")
+        self.assertEqual(len([p for path, p, _ in self.calls if path == "/api/chat.update"]), 4)
+        self.assertTrue(list(self.spool.iterdir()))
+
+    def test_cross_thread_note_splits_into_parts_and_resumes_without_duplicates(self):
+        self.enable()
+        self.drain_home()
+        for number in range(1, 46):
+            self.message(number)
+        self.behaviors[227] = (503, {})
+        self.command("post", "reply", "1", "--covers", ",".join(str(n) for n in range(2, 46)),
+                     body="Shared answer", success=False)
+        self.elapse_backoff()
+        self.command("drain")
+        posted = []
+        for index, (path, payload, _) in enumerate(self.calls, 1):
+            self.assertLessEqual(len(payload.get("text", "")), 3900)
+            if path == "/api/chat.postMessage":
+                posted.append((f"2000.{index:06d}", payload))
+        replies = {}
+        for ts, payload in posted:
+            replies.setdefault(payload["thread_ts"], ts)
+        self.assertEqual(len(replies), 45)
+        thread = posted[0][1]["thread_ts"]
+        carried = [payload["text"] for ts, payload in posted
+                   if payload["thread_ts"] == thread and ts != replies[thread]]
+        # One note too long for a single message, resumed at the part that failed.
+        self.assertEqual(len(carried), 3)
+        self.assertEqual(carried.count(carried[0]), 1)
+        self.assertEqual(carried.count(carried[1]), 2)
+        for other, ts in replies.items():
+            link = f"https://test.slack.com/archives/DTEST/p{ts.replace('.', '')}"
+            self.assertEqual(link in "".join(carried), other != thread)
+        self.assertEqual(list(self.spool.iterdir()), [])
+
+    def test_cross_thread_reply_offers_one_actionable_button_group(self):
+        self.enable()
+        self.drain_home()
+        self.message(1)
+        self.message(2)
+        self.command("post", "reply", "1", "--covers", "2", "--confirm-reply", "pay invoice 7",
+                     body="Reply pay invoice 7 to send")
+        primary, secondary = self.posts()
+        self.assertEqual(primary["blocks"][-1]["elements"][0]["confirm"]["title"]["text"], "Are you sure?")
+        self.assertNotIn("blocks", secondary)
+        updates = [payload for path, payload, _ in self.calls if path == "/api/chat.update"]
+        self.assertEqual(len(updates), 2)
+        self.assertEqual(updates[0]["blocks"][-1]["type"], "actions")
+        self.assertEqual(updates[0]["blocks"][-2]["type"], "context")
+        self.assertNotIn("blocks", updates[1])
+        # Simulate the accepted owner's click record produced by Socket Mode.
+        # Collection must update the original message even before any answer
+        # is posted to that click, retaining the cross-thread links.
+        button = primary["blocks"][-1]["elements"][0]
+        offer_id, index = button["value"].split(":")
+        self.message(3, source="button", button=[offer_id, int(index)],
+                     text="pay invoice 7", reaction_ts=updates[0]["ts"],
+                     thread_ts=primary["thread_ts"], state="saved", slack_ts=f"{time.time():.6f}")
+        self.shell("fm-slack.sh", "read", "3")
+        self.command("drain")
+        updated = [payload for path, payload, _ in self.calls if path == "/api/chat.update"][-1]
+        self.assertEqual(updated["ts"], updates[0]["ts"])
+        self.assertEqual([block["type"] for block in updated["blocks"]], ["section", "context", "context"])
+        self.assertEqual(updated["blocks"][1], updates[0]["blocks"][1])
+        self.assertEqual(updated["blocks"][-1]["elements"][0]["text"], "✅ pay invoice 7 — sent by you")
+        self.assertEqual(updated["text"], updates[0]["text"])
+        self.assertEqual(len(self.posts()), 2)
+        self.assertEqual(list(self.spool.iterdir()), [])
 
     def test_invalid_covered_messages_are_refused_before_posting(self):
         self.enable()

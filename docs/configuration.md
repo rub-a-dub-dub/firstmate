@@ -3721,7 +3721,10 @@ A confirmed ⚠️ removes the bot's own 👀 the same way, so a turn the bridge
 A substantive answer can also check a previously refused message, while an automated refusal notice leaves it unanswered.
 To repair the reactions on an already answered message, run `bin/fm-slack.sh react <n> check` with its local Slack message number.
 When one answer covers several owner messages, use `bin/fm-slack.sh post reply <n> --covers <m>[,<k>...]` with their message numbers.
-The reply stays in the thread of `<n>` and the same reaction swap applies to each listed message once all reply text has posted.
+The bridge posts once per distinct parent thread, starting with the thread of `<n>`, and adds a line linking the other confirmed copies when more than one thread is covered.
+That line joins the copy itself, and is posted instead as one or more further messages in the same thread only when the reply or the links leave no room for it, so covering messages from one thread stays a single post.
+Each listed message counts as answered only after its own thread confirms the full reply, and receives the same reaction swap.
+When a cross-thread reply includes suggested replies, its primary copy carries the actionable buttons and the other copies link to it.
 Each listed message, `<n>` included, must belong to the active pairing and enable generation, and must already be collected with `read`, so an uncollected message is refused instead of marked answered.
 
 Every drain the main session runs, including one with an empty wake queue, prints an `UNANSWERED SLACK DMS` section listing each retained owner DM of the active enable that has no recorded answer, so none can be cleared unseen.
@@ -3736,7 +3739,8 @@ An entry marked `reply queued` already has a reply waiting on a Slack retry, so 
 When a reply or task/decision update of Firstmate's proposes an exact wording for you to send back in that thread, it attaches that wording to the message with `--suggest-reply "merge 66"` and keeps the same wording typed in the text for an owner who would rather type it.
 Each click submits the suggested text as the paired owner's reply in the same thread, and the collected record carries `"source": "button"` so a click is auditable as one.
 The normal turn and reaction rules apply, with reactions placed on the Slack message that carried the button.
-The first click a session collects spends the whole offer: its buttons are replaced by `✅ merge 66 — sent by you`, and a later click on it is ignored with a private note.
+The first click a session collects spends the whole offer: the original message is updated to replace all its buttons with `✅ merge 66 — sent by you`, and a later click on it is ignored with a private note.
+An unconfirmed message update is retried by the outbox while the offer stays spent.
 A click made while an earlier one is still being handled is held off with its own note, and stays available if that earlier click is not accepted.
 A click no session collects, because none is running or because the listener restarted before the turn was read, leaves the buttons clickable, so the same suggestion can be sent again once a session is ready.
 An offer expires with that same 30-day cleanup, or when the bridge switches enable generations; a click on an expired or unknown offer gets a private explanation in the DM, while a click from any other identity or channel is dropped without one.

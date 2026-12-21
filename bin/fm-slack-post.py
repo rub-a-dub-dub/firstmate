@@ -3,13 +3,16 @@
 
 post reply <n> [--covers <m>[,<k>...]] [--notice] | post update task:<id>|decision:<id> [--from <n>]
     Read Markdown on stdin and persist a job before contacting the paired DM.
-    Replies stay in the saved message's parent thread. A task or decision
+    Replies stay in the saved message's parent thread. --covers posts one
+    copy per distinct parent thread and links the confirmed copies. A task or decision
     starts a thread if unbound and remembers its root. --from <n> binds an
     unbound key to collected message <n>'s thread, never refuses a bound one,
     and counts an update posted into that thread as answering <n>.
     --suggest-reply TEXT and --confirm-reply TEXT add suggested replies to
     the last part. Use the latter for wording that moves money: it asks the
-    owner to confirm. The first click a session collects spends the offer.
+    owner to confirm. Cross-thread copies carry buttons only in the primary
+    thread. The first click a session collects replaces all options with a
+    checked acknowledgement of the selected reply.
     --notice leaves reactions to the listener for an unhandled message.
 react <n> eyes|check|warning
     React to the original message, not its parent. A successful reply adds
@@ -113,6 +116,7 @@ import sys
 import tempfile
 import time
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 from uuid import uuid4
 
@@ -121,7 +125,7 @@ sys.dont_write_bytecode = True
 from fm_slack_bearings import render as render_bearings
 from fm_slack_commands import command_files as bundled_command_files
 from fm_slack_commands import render as render_commands
-from fm_slack_format import escape, render
+from fm_slack_format import LIMIT, escape, render, split_at_breaks
 
 
 TIMESTAMP = re.compile(r"[0-9]+\.[0-9]+")
@@ -143,6 +147,7 @@ TERMINAL_ERRORS = {"invalid_auth", "token_revoked", "account_inactive",
 RETRY_LIMIT = 10
 RETRY_FLOOR = 30
 SUGGESTION_LIMIT = 25
+BLOCK_LIMIT = 3000
 BEARINGS_INTERVAL = 30 * 60
 CONTEXT_WATERMARKS = [90, 95, 98, 99]
 BEARINGS_DEBOUNCE = 5 * 60
@@ -220,13 +225,18 @@ def plain_text(text):
     return {"type": "plain_text", "text": text}
 
 
+def offer_ack(offer):
+    return f"✅ {offer['suggestions'][offer['used']][0]} — sent by you"
+
+
 def suggestion_blocks(offer_id, offer):
     blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": offer["text"], "verbatim": True}}]
+    if offer.get("copy_note"):
+        blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": offer["copy_note"]}]})
     used = offer["used"]
     if used is not None:
         # One click spends the whole offer, so no button survives it.
-        sent = offer["suggestions"][used][0]
-        return [*blocks, {"type": "context", "elements": [plain_text(f"✅ {sent} — sent by you")]}]
+        return [*blocks, {"type": "context", "elements": [plain_text(offer_ack(offer))]}]
     buttons = []
     for index, (text, confirmed) in enumerate(offer["suggestions"]):
         button = {"type": "button", "text": plain_text(text), "action_id": f"fm_suggest_reply_{index}",
@@ -239,6 +249,13 @@ def suggestion_blocks(offer_id, offer):
         buttons.append(button)
     blocks.append({"type": "actions", "block_id": uuid4().hex, "elements": buttons})
     return blocks
+
+
+def offer_update(offer_id, offer):
+    text = offer["text"]
+    if offer.get("copy_note"):
+        text += "\n\n" + offer["copy_note"]
+    return {"text": text, "blocks": suggestion_blocks(offer_id, offer)}
 
 
 class Slack:
@@ -324,7 +341,7 @@ class Slack:
         if args.command == "post":
             body = sys.stdin.read()
             # An offer carries its part as a section block, which Slack caps at 3,000.
-            job["parts"] = render(body, limit=3000) if args.suggestions else render(body)
+            job["parts"] = render(body, limit=BLOCK_LIMIT) if args.suggestions else render(body)
             if not job["parts"]:
                 raise Refusal("Slack post text is empty")
             if args.suggestions:
@@ -339,13 +356,28 @@ class Slack:
             elif not args.notice:
                 job["reaction"] = "check"
             if args.covers:
-                timestamps = {ts: None}
+                groups = {}
                 for number in dict.fromkeys([args.message, *args.covers]):
-                    covered_state, covered_ts, _ = self.message(number, generation, pairing)
+                    covered_state, covered_ts, covered_parent = self.message(number, generation, pairing)
                     if covered_state != "read":
                         raise Refusal("a covered Slack message must be collected with read first")
-                    timestamps[covered_ts] = None
-                job["covered_ts"] = list(timestamps)[1:]
+                    groups.setdefault(covered_parent, {}).setdefault(covered_ts, number)
+                job["covered_ts"] = list(groups[parent])[1:]
+                if len(groups) > 1:
+                    copies = []
+                    for thread, timestamps in groups.items():
+                        first, *covered = timestamps
+                        copy = dict(job, thread_ts=thread, target=f"msg:{timestamps[first]}",
+                                    reaction_ts=first, covered_ts=covered, answers=list(timestamps),
+                                    pairing=pairing)
+                        if thread != parent:
+                            # A single actionable offer prevents duplicate approvals across copies.
+                            copy.pop("offer_id", None)
+                            copy.pop("suggestions", None)
+                        copies.append(copy)
+                    job["copies"] = copies
+                    job["pairing"] = pairing
+                    job["covered_ts"] = [stamp for copy in copies for stamp in copy["answers"] if stamp != ts]
             if state != "refused":
                 job["answers"] = [ts, *job.get("covered_ts", [])]
         if args.origin is not None:
@@ -371,7 +403,7 @@ class Slack:
             self.defer(path, job, error)
             raise
 
-    def api(self, method, payload, job):
+    def api(self, method, payload, job, *, get=False):
         if self.generation() != job["generation"]:
             raise Refusal("Slack enable generation changed")
         if "pairing" in job and self.pairing() != job["pairing"]:
@@ -397,8 +429,10 @@ class Slack:
             if secret.returncode or not re.fullmatch(r"xoxb-[A-Za-z0-9-]+", secret.stdout.strip()):
                 raise Refusal("Slack bot credential unavailable in Keychain")
             self.token = secret.stdout.strip()
+        url = f"{origin}/api/{method}"
         request = Request(
-            f"{origin}/api/{method}", json.dumps(payload).encode("utf-8"),
+            f"{url}?{urlencode(payload)}" if get else url,
+            None if get else json.dumps(payload).encode("utf-8"),
             {"Content-Type": "application/json; charset=utf-8",
              "Authorization": f"Bearer {self.token}"},
         )
@@ -464,6 +498,19 @@ class Slack:
         if "note_text" in job:
             self.post_note(path, job)
             return
+        if "copies" in job:
+            self.deliver_copies(path, job)
+            return
+        self.post_parts(job, lambda: replace_json(path, job))
+        if not job["reaction"]:
+            if job.get("ask"):
+                self.finish_ask(path, job, "sent")
+            else:
+                path.unlink()
+            return
+        self.react_to_messages(job, lambda: replace_json(path, job), path.unlink)
+
+    def post_parts(self, job, save):
         parent = job["thread_ts"]
         target = job["target"]
         standalone = job.get("mirror") or job.get("standalone") or job.get("ask")
@@ -485,34 +532,101 @@ class Slack:
                 if not standalone:
                     self.bind(target, parent)
             job["thread_ts"] = parent
+            job["last_ts"] = ts
             job["sent"] += 1
             job["attempts"] = 0
-            replace_json(path, job)
+            save()
+
+    def react_to_messages(self, job, save, finish):
         reaction = job["reaction"]
-        if not reaction:
-            if job.get("ask"):
-                self.finish_ask(path, job, "sent")
-            else:
-                path.unlink()
-            return
         timestamps = [job["reaction_ts"], *job.get("covered_ts", [])]
         reacted = job.get("reacted", 0)
         superseded = SUPERSEDED.get(reaction, ())
         for index, timestamp in enumerate(timestamps[reacted:], start=reacted + 1):
             payload = {"channel": job["channel"], "timestamp": timestamp, "name": REACTIONS[reaction]}
-            self.attempt("reaction", payload, job, parent)
+            self.attempt("reaction", payload, job, job["thread_ts"])
             if superseded:
                 self.cancel_pending_reactions(job, timestamp, superseded)
+            job["reacted"] = index
+            job["attempts"] = 0
             if index == len(timestamps):
-                path.unlink()
+                finish()
             else:
-                job["reacted"] = index
-                job["attempts"] = 0
-                replace_json(path, job)
+                save()
             # Advance the job before best-effort cleanup so only unconfirmed adds are retried.
             for stale in superseded:
                 with suppress(DeliveryError, Refusal, OSError, ValueError):
                     self.api("reactions.remove", {**payload, "name": REACTIONS[stale]}, job)
+
+    def deliver_copies(self, path, job):
+        def save():
+            job["attempts"] = 0
+            replace_json(path, job)
+
+        copies = job["copies"]
+        failure = None
+        for copy in copies:
+            try:
+                self.post_parts(copy, save)
+                if copy["reaction"]:
+                    self.react_to_messages(copy, save, save)
+            except DeliveryError as error:
+                if str(error) == "http_429" or str(error) in TERMINAL_ERRORS:
+                    raise
+                failure = failure or error
+        if any(copy["sent"] < len(copy["parts"]) for copy in copies):
+            raise failure
+        for copy in copies:
+            if "permalink" not in copy:
+                result = self.api("chat.getPermalink", {"channel": job["channel"],
+                                  "message_ts": copy["last_ts"]}, job, get=True)
+                url = result.get("permalink")
+                if (result.get("channel") != job["channel"] or not isinstance(url, str)
+                        or not re.fullmatch(r"https://[A-Za-z0-9.-]+\.slack\.com/archives/"
+                                            rf"{job['channel']}/p{copy['last_ts'].replace('.', '')}"
+                                            r"(?:\?[A-Za-z0-9._=&%+-]+)?", url)):
+                    raise DeliveryError("invalid_permalink")
+                copy["permalink"] = url
+                save()
+        for copy in copies:
+            if copy.get("linked"):
+                continue
+            links = [f"<{escape(other['permalink'])}|thread {index}>"
+                     for index, other in enumerate(copies, 1) if other is not copy]
+            note = "Also posted in " + ", ".join(links) + "."
+            tail = copy["parts"][-1]
+            budget = BLOCK_LIMIT if copy.get("offer_id") else LIMIT
+            try:
+                if len(tail) + len(note) + 2 > budget:
+                    for chunk in list(split_at_breaks(note, LIMIT))[copy.get("noted", 0):]:
+                        self.attempt("post", {"channel": job["channel"], "text": chunk,
+                                              "mrkdwn": True, "unfurl_links": False,
+                                              "unfurl_media": False, "link_names": False,
+                                              "thread_ts": copy["thread_ts"]},
+                                     copy, copy["thread_ts"])
+                        copy["noted"] = copy.get("noted", 0) + 1
+                        save()
+                else:
+                    payload = {"channel": job["channel"], "ts": copy["last_ts"],
+                               "text": tail + "\n\n" + note}
+                    if copy.get("offer_id"):
+                        offer_id = copy["offer_id"]
+                        receipt = self.offers / f"{offer_id}.json"
+                        offer = read_json(receipt, {})
+                        if offer:
+                            offer["copy_note"] = note
+                            replace_json(receipt, offer)
+                            payload.update(offer_update(offer_id, offer))
+                    self.api("chat.update", payload, job)
+                copy["linked"] = True
+                save()
+            except DeliveryError as error:
+                if str(error) == "http_429" or str(error) in TERMINAL_ERRORS:
+                    raise
+                failure = failure or error
+        if failure:
+            raise failure
+        path.unlink()
 
     def post_offer(self, payload, job, parent):
         self.offers.mkdir(exist_ok=True)
@@ -551,7 +665,7 @@ class Slack:
         log = {"kind": "button", "target": job["target"], "time": int(time.time())}
         try:
             self.api("chat.update", {"channel": job["channel"], "ts": offer["ts"],
-                                     "text": offer["text"], "blocks": suggestion_blocks(offer_id, offer)}, job)
+                                     **offer_update(offer_id, offer)}, job)
         except DeliveryError as error:
             self.record({**log, "error": str(error)})
             raise
