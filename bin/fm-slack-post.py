@@ -567,7 +567,6 @@ class Slack:
         copies = job["copies"]
         for copy in copies:
             self.post_parts(copy, save)
-        for copy in copies:
             if copy["reaction"]:
                 self.react_to_messages(copy, save, save)
         for copy in copies:

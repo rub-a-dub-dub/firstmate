@@ -793,9 +793,11 @@ class PostingTest(unittest.TestCase):
         self.message(2, thread_ts="999.000002")
         self.message(3, thread_ts="999.000001")
         self.message(4, thread_ts="999.000003")
-        self.behaviors[2] = (503, {})
+        self.behaviors[8] = (503, {})
         self.command("post", "reply", "1", "--covers", "2,3,4,2", body="Shared answer", success=False)
         self.assertEqual([p["thread_ts"] for p in self.posts()], ["999.000001", "999.000002"])
+        # The confirmed thread's own reaction swap must not wait on the other copies.
+        self.assertEqual({p["timestamp"] for p in self.reactions()}, {"1000.000001", "1000.000003"})
         unanswered = self.shell("fm-slack.sh", "unanswered").stdout
         for number in (1, 3):
             self.assertNotIn(f"Slack DM {number} ", unanswered)
@@ -805,7 +807,7 @@ class PostingTest(unittest.TestCase):
         # Fail the second link update after every copy has posted and reacted.
         # The retry must preserve the first update and avoid reposting any copy,
         # and the reaction swap must already stand on every covered message.
-        self.behaviors[len(self.calls) + 19] = (503, {})
+        self.behaviors[len(self.calls) + 13] = (503, {})
         self.command("drain", success=False)
         self.assertEqual([p["thread_ts"] for p in self.posts()],
                          ["999.000001", "999.000002", "999.000002", "999.000003"])
@@ -817,10 +819,10 @@ class PostingTest(unittest.TestCase):
         self.assertEqual(len(self.posts()), 4)
         updates = [payload for path, payload, _ in self.calls if path == "/api/chat.update"]
         self.assertEqual([p["ts"] for p in updates],
-                         ["2000.000001", "2000.000003", "2000.000003", "2000.000004"])
+                         ["2000.000001", "2000.000009", "2000.000009", "2000.000013"])
         for update in updates:
             self.assertTrue(update["text"].startswith("Shared answer\n\nAlso posted in "))
-            for timestamp in ("2000.000001", "2000.000003", "2000.000004"):
+            for timestamp in ("2000.000001", "2000.000009", "2000.000013"):
                 link = f"https://test.slack.com/archives/DTEST/p{timestamp.replace('.', '')}"
                 self.assertEqual(link in update["text"], timestamp != update["ts"])
         self.assertEqual({p["timestamp"] for p in self.reactions()},
