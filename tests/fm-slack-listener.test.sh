@@ -1817,7 +1817,8 @@ async def lane_c_closes_the_turn():
     failed = post_command("drain")
     assert failed.returncode == 1 and "queued for retry" in failed.stderr, failed.stderr
     updates = [payload for path, payload in api_calls[spent:] if path == "/api/chat.update"]
-    assert len(updates) == 1 and updates[0]["ts"] == thread and updates[0]["text"] == post["text"]
+    assert len(updates) == 1 and updates[0]["ts"] == thread and updates[0]["as_user"] is True
+    assert updates[0]["text"] == post["text"] + "\n\n✅ merge 66 — sent by you"
     assert [block["type"] for block in updates[0]["blocks"]] == ["section", "context"], \
         "the accepted click removes every button on the offer"
     assert updates[0]["blocks"][1]["elements"][0]["text"] == "✅ merge 66 — sent by you"
@@ -1834,6 +1835,16 @@ async def lane_c_closes_the_turn():
     assert queue.empty()
     staged = list(staging.glob("note-*.json"))
     assert len(staged) == 1 and "already used" in json.loads(staged[0].read_text())["note_text"]
+
+    pending_update, = staging.glob("button-*.json")
+    retry_job = json.loads(pending_update.read_text())
+    retry_job["not_before"] = 0
+    pending_update.write_text(json.dumps(retry_job))
+    start_retry = len(api_calls)
+    assert post_command("drain").returncode == 0
+    retried = [payload for path, payload in api_calls[start_retry:] if path == "/api/chat.update"]
+    assert retried == updates, "successful retry must retain the checked reply without any buttons"
+    assert not list(staging.glob("button-*.json")), "confirmed update retires the job"
 
     # The click that ran counts exactly as typing that text in the thread.
     typed = event("sameText", message("merge 66", thread_ts=thread))

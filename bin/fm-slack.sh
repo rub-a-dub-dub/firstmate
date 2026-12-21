@@ -34,9 +34,11 @@ Usage: fm-slack.sh enable|disable|pair|status
 Unanswered lists retained owner DMs with no confirmed reply or check.
 Show reprints a collected DM's record and changes no bridge state.
 Post and ask-open text is read from standard input.
+--covers groups collected messages by thread and posts one linked copy per thread.
 When a post proposes an exact reply, attach that wording with --suggest-reply
 <text> (one line, up to 75 characters, at most 25 buttons per post) and keep it
-typed in the message too. The first click a session collects spends the offer.
+typed in the message too. Cross-thread copies offer buttons in the primary thread.
+The first click a session collects replaces all options with a checked acknowledgement.
 Use --confirm-reply <text> instead when sending that wording would move money,
 including a review approval that releases a payment; merges and ordinary review
 approvals stay one click.

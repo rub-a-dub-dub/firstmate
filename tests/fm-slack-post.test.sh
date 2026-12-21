@@ -21,6 +21,7 @@ import tempfile
 from threading import Thread
 import time
 import unittest
+from urllib.parse import parse_qs, urlsplit
 
 
 HELPER = sys.argv.pop()
@@ -61,6 +62,23 @@ class PostingTest(unittest.TestCase):
         class FakeSlack(BaseHTTPRequestHandler):
             def log_message(self, *args):
                 pass
+
+            def do_GET(self):
+                request = urlsplit(self.path)
+                parameters = parse_qs(request.query)
+                fixture.calls.append((request.path, parameters, self.headers["Authorization"]))
+                channel, = parameters["channel"]
+                timestamp, = parameters["message_ts"]
+                if request.path != "/api/chat.getPermalink":
+                    self.send_error(404)
+                    return
+                url = f"https://test.slack.com/archives/{channel}/p{timestamp.replace('.', '')}"
+                raw = json.dumps({"ok": True, "channel": channel, "permalink": url}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
 
             def do_POST(self):
                 payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -280,7 +298,7 @@ class PostingTest(unittest.TestCase):
         self.enable()
         self.drain_home()
         for number in range(1, 6):
-            self.message(number)
+            self.message(number, thread_ts="999.000001")
         self.command("post", "reply", "1", "--covers", "2,3", body="Answered three")
         self.command("react", "4", "eyes")
         # Before answer attribution, the receipt retained its primary target
@@ -733,8 +751,8 @@ class PostingTest(unittest.TestCase):
         self.enable()
         self.drain_home()
         self.message(thread_ts="999.000001")
-        self.message(2, thread_ts="999.000002")
-        self.message(3)
+        self.message(2, thread_ts="999.000001")
+        self.message(3, thread_ts="999.000001")
         self.behaviors.update({1: (503, {}), 7: (429, {}), 9: (503, {})})
         self.command("react", "2", "eyes", success=False)
         result = self.command("post", "reply", "1", "--covers", "2,3,2,1",
@@ -746,6 +764,8 @@ class PostingTest(unittest.TestCase):
         post, = self.posts()
         self.assertEqual(post["thread_ts"], "999.000001")
         self.assertEqual(post["text"], "Answered all three")
+        self.assertFalse(any(path in {"/api/chat.getPermalink", "/api/chat.update"}
+                             for path, _, _ in self.calls))
         self.assertEqual(
             [(path.rsplit(".", 1)[-1], payload["name"], payload["timestamp"])
              for path, payload, _ in self.calls if path.startswith("/api/reactions.")],
@@ -765,6 +785,79 @@ class PostingTest(unittest.TestCase):
         )
         self.assertEqual(list(self.spool.iterdir()), [])
         self.assertNotIn("UNANSWERED SLACK DMS", self.shell("fm-wake-drain.sh").stdout)
+
+    def test_cross_thread_reply_links_confirmed_copies_and_retries_unconfirmed_thread(self):
+        self.enable()
+        self.drain_home()
+        self.message(1, thread_ts="999.000001")
+        self.message(2, thread_ts="999.000002")
+        self.message(3, thread_ts="999.000001")
+        self.message(4, thread_ts="999.000003")
+        self.behaviors[2] = (503, {})
+        self.command("post", "reply", "1", "--covers", "2,3,4,2", body="Shared answer", success=False)
+        self.assertEqual([p["thread_ts"] for p in self.posts()], ["999.000001", "999.000002"])
+        unanswered = self.shell("fm-slack.sh", "unanswered").stdout
+        for number in (1, 3):
+            self.assertNotIn(f"Slack DM {number} ", unanswered)
+        for number in (2, 4):
+            self.assertIn(f"Slack DM {number} (read, reply queued,", unanswered)
+        self.elapse_backoff()
+        # Fail the second link update after every copy has posted. The retry
+        # must preserve the first update and avoid reposting any copy.
+        self.behaviors[9] = (503, {})
+        self.command("drain", success=False)
+        self.assertEqual([p["thread_ts"] for p in self.posts()],
+                         ["999.000001", "999.000002", "999.000002", "999.000003"])
+        self.assertEqual(self.shell("fm-slack.sh", "unanswered").stdout, "")
+        self.elapse_backoff()
+        self.command("drain")
+        self.assertEqual(len(self.posts()), 4)
+        updates = [payload for path, payload, _ in self.calls if path == "/api/chat.update"]
+        self.assertEqual([p["ts"] for p in updates],
+                         ["2000.000001", "2000.000003", "2000.000003", "2000.000004"])
+        for update in updates:
+            self.assertTrue(update["text"].startswith("Shared answer\n\nAlso posted in "))
+            for timestamp in ("2000.000001", "2000.000003", "2000.000004"):
+                link = f"https://test.slack.com/archives/DTEST/p{timestamp.replace('.', '')}"
+                self.assertEqual(link in update["text"], timestamp != update["ts"])
+        self.assertEqual({p["timestamp"] for p in self.reactions()},
+                         {f"1000.{number:06d}" for number in range(1, 5)})
+        self.assertEqual(len(self.reactions()), 4)
+        self.assertEqual(list(self.spool.iterdir()), [])
+
+    def test_cross_thread_reply_offers_one_actionable_button_group(self):
+        self.enable()
+        self.drain_home()
+        self.message(1)
+        self.message(2)
+        self.command("post", "reply", "1", "--covers", "2", "--confirm-reply", "pay invoice 7",
+                     body="Reply pay invoice 7 to send")
+        primary, secondary = self.posts()
+        self.assertEqual(primary["blocks"][-1]["elements"][0]["confirm"]["title"]["text"], "Are you sure?")
+        self.assertNotIn("blocks", secondary)
+        updates = [payload for path, payload, _ in self.calls if path == "/api/chat.update"]
+        self.assertEqual(len(updates), 2)
+        self.assertEqual(updates[0]["blocks"][-1]["type"], "actions")
+        self.assertEqual(updates[0]["blocks"][-2]["type"], "context")
+        self.assertNotIn("blocks", updates[1])
+        # Simulate the accepted owner's click record produced by Socket Mode.
+        # Collection must update the original message even before any answer
+        # is posted to that click, retaining the cross-thread links.
+        button = primary["blocks"][-1]["elements"][0]
+        offer_id, index = button["value"].split(":")
+        self.message(3, source="button", button=[offer_id, int(index)],
+                     text="pay invoice 7", reaction_ts=updates[0]["ts"],
+                     thread_ts=primary["thread_ts"], state="saved", slack_ts=f"{time.time():.6f}")
+        self.shell("fm-slack.sh", "read", "3")
+        self.command("drain")
+        updated = [payload for path, payload, _ in self.calls if path == "/api/chat.update"][-1]
+        self.assertEqual(updated["ts"], updates[0]["ts"])
+        self.assertEqual([block["type"] for block in updated["blocks"]], ["section", "context", "context"])
+        self.assertEqual(updated["blocks"][1], updates[0]["blocks"][1])
+        self.assertEqual(updated["blocks"][-1]["elements"][0]["text"], "✅ pay invoice 7 — sent by you")
+        self.assertIn("✅ pay invoice 7 — sent by you", updated["text"])
+        self.assertEqual(len(self.posts()), 2)
+        self.assertEqual(list(self.spool.iterdir()), [])
 
     def test_invalid_covered_messages_are_refused_before_posting(self):
         self.enable()
