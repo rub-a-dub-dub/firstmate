@@ -125,7 +125,7 @@ sys.dont_write_bytecode = True
 from fm_slack_bearings import render as render_bearings
 from fm_slack_commands import command_files as bundled_command_files
 from fm_slack_commands import render as render_commands
-from fm_slack_format import LIMIT, escape, render
+from fm_slack_format import LIMIT, escape, render, split_at_breaks
 
 
 TIMESTAMP = re.compile(r"[0-9]+\.[0-9]+")
@@ -574,7 +574,7 @@ class Slack:
                 if str(error) == "http_429" or str(error) in TERMINAL_ERRORS:
                     raise
                 failure = failure or error
-        if any("last_ts" not in copy for copy in copies):
+        if any(copy["sent"] < len(copy["parts"]) for copy in copies):
             raise failure
         for copy in copies:
             if "permalink" not in copy:
@@ -589,17 +589,23 @@ class Slack:
                 copy["permalink"] = url
                 save()
         for copy in copies:
-            if not copy.get("linked"):
-                links = [f"<{escape(other['permalink'])}|thread {index}>"
-                         for index, other in enumerate(copies, 1) if other is not copy]
-                note = "Also posted in " + ", ".join(links) + "."
-                tail = copy["parts"][-1]
-                budget = BLOCK_LIMIT if copy.get("offer_id") else LIMIT
+            if copy.get("linked"):
+                continue
+            links = [f"<{escape(other['permalink'])}|thread {index}>"
+                     for index, other in enumerate(copies, 1) if other is not copy]
+            note = "Also posted in " + ", ".join(links) + "."
+            tail = copy["parts"][-1]
+            budget = BLOCK_LIMIT if copy.get("offer_id") else LIMIT
+            try:
                 if len(tail) + len(note) + 2 > budget:
-                    self.attempt("post", {"channel": job["channel"], "text": note, "mrkdwn": True,
-                                          "unfurl_links": False, "unfurl_media": False,
-                                          "link_names": False, "thread_ts": copy["thread_ts"]},
-                                 copy, copy["thread_ts"])
+                    for chunk in list(split_at_breaks(note, LIMIT))[copy.get("noted", 0):]:
+                        self.attempt("post", {"channel": job["channel"], "text": chunk,
+                                              "mrkdwn": True, "unfurl_links": False,
+                                              "unfurl_media": False, "link_names": False,
+                                              "thread_ts": copy["thread_ts"]},
+                                     copy, copy["thread_ts"])
+                        copy["noted"] = copy.get("noted", 0) + 1
+                        save()
                 else:
                     payload = {"channel": job["channel"], "ts": copy["last_ts"],
                                "text": tail + "\n\n" + note}
@@ -614,6 +620,10 @@ class Slack:
                     self.api("chat.update", payload, job)
                 copy["linked"] = True
                 save()
+            except DeliveryError as error:
+                if str(error) == "http_429" or str(error) in TERMINAL_ERRORS:
+                    raise
+                failure = failure or error
         if failure:
             raise failure
         path.unlink()
