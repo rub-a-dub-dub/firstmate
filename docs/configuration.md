@@ -3722,7 +3722,7 @@ A substantive answer can also check a previously refused message, while an autom
 To repair the reactions on an already answered message, run `bin/fm-slack.sh react <n> check` with its local Slack message number.
 When one answer covers several owner messages, use `bin/fm-slack.sh post reply <n> --covers <m>[,<k>...]` with their message numbers.
 The bridge posts once per distinct parent thread, starting with the thread of `<n>`, and adds a line linking the other confirmed copies when more than one thread is covered.
-That line joins the copy itself, and only continues as further messages in the same thread when the reply or the links leave no room for it, so covering messages from one thread stays a single post.
+That line joins the copy itself, and is posted instead as one or more further messages in the same thread only when the reply or the links leave no room for it, so covering messages from one thread stays a single post.
 Each listed message counts as answered only after its own thread confirms the full reply, and receives the same reaction swap.
 When a cross-thread reply includes suggested replies, its primary copy carries the actionable buttons and the other copies link to it.
 Each listed message, `<n>` included, must belong to the active pairing and enable generation, and must already be collected with `read`, so an uncollected message is refused instead of marked answered.
