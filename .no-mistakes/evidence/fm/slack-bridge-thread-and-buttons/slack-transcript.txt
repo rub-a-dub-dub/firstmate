@@ -1,0 +1,85 @@
+Firstmate Slack bridge — cross-thread routing and spent button offers
+Driver: the real bin/fm-slack-post.py against a loopback Slack API; every line below is
+rendered from the chat.postMessage / chat.update / chat.getPermalink payloads Slack received.
+
+=== BASELINE (commit 0a4e1b5e, before the fix): same command, same two threads ===
+
+--- thread 1  (parent 999.000217) ---
+  owner  @217: what is the status of the release?
+  bot    [2000.000001]:
+           Both DMs ask the same question, so one reply answers them. Posting it in each thread keeps each owner message answered in place.
+
+posts: 1   threads: ['999.000217']
+unanswered after the reply: ''
+
+=== A. One reply covering DMs from two different Slack threads ===
+
+--- thread 1  (parent 999.000217) ---
+  owner  @217: what is the status of the release?
+  bot    [2000.000001]:
+           Both DMs ask the same question, so one reply answers them. Posting it in each thread keeps each owner message answered in place.
+           
+           Also posted in <https://test.slack.com/archives/DTEST/p2000000005?thread_ts=2000.000005&amp;cid=DTEST|thread 2>.
+
+--- thread 2  (parent 999.000218) ---
+  owner  @218: and did the release go out?
+  bot    [2000.000005]:
+           Both DMs ask the same question, so one reply answers them. Posting it in each thread keeps each owner message answered in place.
+           
+           Also posted in <https://test.slack.com/archives/DTEST/p2000000001?thread_ts=2000.000001&amp;cid=DTEST|thread 1>.
+
+posts: 2   threads: ['999.000217', '999.000218']
+unanswered after the reply: ''
+
+=== B. Covering DMs from the same thread stays one post ===
+
+--- thread 1  (parent 999.000010) ---
+  owner  @10: can you look at the deploy?
+  owner  @11: bumping this - the deploy
+  bot    [2000.000001]:
+           Deploy is green; nothing to do.
+
+posts: 1   chat.update calls: 0
+unanswered after the reply: ''
+
+=== C1. Cross-thread reply offers buttons in the primary thread only ===
+
+--- thread 1  (parent 999.000030) ---
+  owner  @30: should I merge 66?
+  bot    [2000.000001]:
+           66 is ready. Reply `merge 66` to send it.
+           
+           Also posted in <https://test.slack.com/archives/DTEST/p2000000005?thread_ts=2000.000005&amp;cid=DTEST|thread 2>.
+           context: Also posted in <https://test.slack.com/archives/DTEST/p2000000005?thread_ts=2000.000005&amp;cid=DTEST|thread 2>.
+           buttons: [ merge 66 ]
+
+--- thread 2  (parent 999.000031) ---
+  owner  @31: is 66 ready?
+  bot    [2000.000005]:
+           66 is ready. Reply `merge 66` to send it.
+           
+           Also posted in <https://test.slack.com/archives/DTEST/p2000000001?thread_ts=2000.000001&amp;cid=DTEST|thread 1>.
+
+=== C2. After the owner clicks, the offer is spent in place ===
+
+--- thread 1  (parent 999.000030) ---
+  owner  @30: should I merge 66?
+  bot    [2000.000001]:
+           66 is ready. Reply `merge 66` to send it.
+           
+           Also posted in <https://test.slack.com/archives/DTEST/p2000000005?thread_ts=2000.000005&amp;cid=DTEST|thread 2>.
+           context: Also posted in <https://test.slack.com/archives/DTEST/p2000000005?thread_ts=2000.000005&amp;cid=DTEST|thread 2>.
+           context: ✅ merge 66 — sent by you
+
+--- thread 2  (parent 999.000031) ---
+  owner  @31: is 66 ready?
+  bot    [2000.000005]:
+           66 is ready. Reply `merge 66` to send it.
+           
+           Also posted in <https://test.slack.com/archives/DTEST/p2000000001?thread_ts=2000.000001&amp;cid=DTEST|thread 1>.
+
+block types after the click: ['section', 'context', 'context']
+acknowledgement: '✅ merge 66 — sent by you'
+buttons remaining: 0
+cross-thread link retained: True
+

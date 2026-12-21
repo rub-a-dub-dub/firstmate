@@ -1,0 +1,33 @@
+{
+  "channel": "DTEST",
+  "ts": "2000.000001",
+  "text": "66 is green. Reply `merge 66` to ship it, or `hold 66` to wait.\n\nAlso posted in <https://test.slack.com/archives/DTEST/p2000000005?thread_ts=2000.000005&amp;cid=DTEST|thread 2>.",
+  "blocks": [
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "66 is green. Reply `merge 66` to ship it, or `hold 66` to wait.",
+        "verbatim": true
+      }
+    },
+    {
+      "type": "context",
+      "elements": [
+        {
+          "type": "mrkdwn",
+          "text": "Also posted in <https://test.slack.com/archives/DTEST/p2000000005?thread_ts=2000.000005&amp;cid=DTEST|thread 2>."
+        }
+      ]
+    },
+    {
+      "type": "context",
+      "elements": [
+        {
+          "type": "plain_text",
+          "text": "\u2705 merge 66 \u2014 sent by you"
+        }
+      ]
+    }
+  ]
+}
