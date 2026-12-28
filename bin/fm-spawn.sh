@@ -77,7 +77,8 @@
 #   rules, so a default-only file never warns. A relaunch keeps the recorded
 #   values and refuses the flags; a secondmate refuses them.
 #   Exception: an opted-in no-mistakes ship can replace --tier at relaunch
-#   when config/review-round-limit and config/fleet-ledger are both present.
+#   when config/review-round-limit and config/fleet-ledger are both present,
+#   with a label that starts with a digit (1 < 2 < 3a < 3b < 4).
 #   --closes is the optional issue number a no-mistakes ship fixes, stated by the
 #   caller and never inferred. It must agree with the brief's `closes=` token on
 #   the Delivery contract line (bin/fm-brief.sh --closes writes one), is recorded
@@ -1430,6 +1431,11 @@ if [ "$RELAUNCH" -eq 1 ]; then
     echo "error: --relaunch keeps the task's recorded dispatch annotations; --tier, --quota-substitution, and --escalated-from cannot change them" >&2
     exit 1
   }
+  case "$TIER_SET:$TIER" in 0:* | 1:[0-9]*) ;; *)
+    echo "error: --relaunch --tier '$TIER' must start with a digit: the review round limit orders tiers by number (1 < 2 < 3a < 3b < 4)" >&2
+    exit 1
+    ;;
+  esac
 else
   # Delivery contract (AGENTS.md section 7). A ship task's mode and yolo are
   # firstmate's per-task decision, so they are required and closed-set validated

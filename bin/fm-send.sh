@@ -718,22 +718,28 @@ fm_send_open_review_keys() {  # <open-set>
 
 # Each review key transferred to captain-held tasks, one per line as
 # "<line-number>\t<review-key>\t<waiting>": the line of its last transfer, and 1
-# while no later line closes or reopens it.
+# while no later line closes, reopens or clears it under the shared fold rule.
 fm_send_review_transfers() { # <status-file>
   local held=${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}
-  local resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT} row line key verb waiting
-  grep -n -- '-review' "$1" 2>/dev/null | while IFS= read -r row; do
-    line=${row#*:}
-    verb=$(status_line_verb "$line")
-    case "$verb" in
-    "$held") waiting=1 ;;
-    "$resolve" | needs-decision | blocked) waiting=0 ;;
+  local resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT} kind line n=0 waiting
+  local _FM_FOLD_ACTION _FM_FOLD_KEY _FM_FOLD_VERB _FM_FOLD_NOTE
+  [ -f "$1" ] && [ -r "$1" ] && [ ! -L "$1" ] || return 0
+  kind=$(_fm_status_kind "$1")
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    _fm_decision_fold_action "$line" "$resolve" "$held" "$kind"
+    waiting=0
+    case "$_FM_FOLD_ACTION" in
+    clear) ;;
+    open | close)
+      fm_nm_decision_key_matches "$_FM_FOLD_KEY" "" review || continue
+      [ "$_FM_FOLD_VERB" != "$held" ] || waiting=1
+      ;;
     *) continue ;;
     esac
-    key=$(_fm_decision_key "$line") || continue
-    fm_nm_decision_key_matches "$key" "" review || continue
-    printf '%s\t%s\t%s\n' "${row%%:*}" "$key" "$waiting"
-  done | awk -F '\t' '
+    printf '%s\t%s\t%s\n' "$n" "$_FM_FOLD_KEY" "$waiting"
+  done < "$1" | awk -F '\t' '
+    $2 == "" { for (key in waiting) waiting[key] = 0; next }
     $3 { if (!($2 in at)) order[++n] = $2; at[$2] = $1 }
     { waiting[$2] = $3 }
     END { for (i = 1; i <= n; i++) print at[order[i]] "\t" order[i] "\t" waiting[order[i]] }'
@@ -892,7 +898,7 @@ fm_send_review_check() { # <answer>
   fi
   [ -z "${REVIEW_STAY//[[:space:]]/}" ] || return 0
   [ "$REVIEW_AT_LIMIT" = 1 ] || [ -n "$REVIEW_STAY" ] || return 0
-  echo "error: a real review at the limit requires a relaunch at a higher tier first (fm-control.sh $RESOLVE_TASK_ID relaunch --tier <label> --note <text>) or --review-stay with a reason; nothing was sent" >&2
+  echo "error: a real review at the limit requires a relaunch at a higher tier first (fm-control.sh $RESOLVE_TASK_ID relaunch --tier <label> --note <text>; only labels that start with a digit are ordered, 1 < 2 < 3a < 3b < 4) or --review-stay with a reason; nothing was sent" >&2
   fm_send_review_resend real "$1"
   return 1
 }
@@ -1010,7 +1016,10 @@ if [ -n "$RESOLVE_KEYS" ]; then
       for k in $resolve_refused_keys; do
         echo "error: --resolve-key '$k': no open decision or blocker with that key in $RESOLVE_STATUS_FILE, and no captain-held task '$k' or '$RESOLVE_TASK_ID-decision-$k' still open (already closed or mistyped); nothing was sent."
       done
-      resolve_open_keys=$(fm_send_open_set_keys "$resolve_open_set")
+      resolve_open_keys=$(
+        fm_send_open_set_keys "$resolve_open_set"
+        awk -F '\t' '$3 {print $2}' <<< "$REVIEW_TRANSFERS"
+      )
       if [ -n "$resolve_open_keys" ]; then
         printf '  open on %s: %s\n' "$RESOLVE_TASK_ID" "$(printf '%s' "$resolve_open_keys" | tr '\n' ' ')"
       else

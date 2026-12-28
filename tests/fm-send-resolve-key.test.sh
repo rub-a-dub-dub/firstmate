@@ -1292,6 +1292,10 @@ test_review_count_resets_only_on_a_higher_tier() {
 3b 3a 1
 4 3b 1
 10 9 1
+fast deep 1
+deep fast 1
+fast 3a 1
+3a fast 1
 EOF
   pass "a review count starts over only after a relaunch at a higher tier"
 }
@@ -1423,6 +1427,30 @@ test_transferred_review_is_answered_by_its_key() {
   pass "a transferred review is answered by its own key"
 }
 
+test_finished_task_stops_waiting_for_a_transferred_review() {
+  local home fb log output end
+  command -v tasks-axi >/dev/null 2>&1 || { echo "skip: tasks-axi not found (finished transferred reviews)"; return 0; }
+  for end in 'done: PR ready' 'failed: gave up'; do
+    review_hold "review-finished-${end%%:*}" call-a call-b
+    printf 'needs-decision [key=nm-1-review]: one\n' > "$home/state/t1.status"
+    review_transfer call-a
+    output=$(review_refused nm-1-reveiw --review-real --review-reason defect proceed) || fail "$end: mistyped key: $output"
+    assert_contains "$output" "open on t1: nm-1-review" "$end: the refusal must list the transferred review"
+    printf '%s\n' "$end" >> "$home/state/t1.status"
+    output=$(plain_send 'keep going') || fail "$end: a plain send was refused: $output"
+    assert_not_contains "$output" "counts nothing" "$end: a finished task's review still warned"
+    review_send call-b proceed || fail "$end: a held id was checked against a finished task's review"
+    output=$(review_refused nm-1-review --review-real --review-reason defect proceed) || fail "$end: a cleared review was accepted: $output"
+    assert_contains "$output" "no decision or blocker is open" "$end: a cleared review was listed as open"
+    printf 'needs-decision [key=nm-2-review]: two\n' >> "$home/state/t1.status"
+    review_transfer call-a
+    output=$(plain_send 'keep going') || fail "$end: a plain send was refused: $output"
+    assert_contains "$output" "nm-2-review" "$end: a later transferred review must wait"
+    assert_not_contains "$output" "nm-1-review" "$end: a later transfer revived the cleared review"
+  done
+  pass "a finished task stops waiting for its transferred review"
+}
+
 test_review_flags_survive_a_mistyped_key() {
   local home fb log output
   review_home review-mistyped
@@ -1442,6 +1470,7 @@ test_review_flags_never_reach_the_worker
 test_plain_send_warns_about_an_open_review
 test_held_answer_must_name_the_waiting_review
 test_transferred_review_is_answered_by_its_key
+test_finished_task_stops_waiting_for_a_transferred_review
 test_review_flags_survive_a_mistyped_key
 
 test_answer_send_closes_open_decision

@@ -10,6 +10,7 @@
 #                                         (--note <text> | --note-file <path>)
 #        --tier changes the recorded tier only for a no-mistakes ship with
 #               config/review-round-limit and config/fleet-ledger enabled.
+#               The label must start with a digit (1 < 2 < 3a < 3b < 4).
 #        --discard-composer (exit and relaunch) deletes text proven pending
 #                           in the agent's composer before the exit command
 #
@@ -428,7 +429,11 @@ if [ "$TIER_SET" = 1 ]; then
   [ "$KIND" = ship ] && [ "$(fm_meta_get "$META" mode)" = no-mistakes ] &&
     [ -e "$config_dir/review-round-limit" ] && [ -e "$config_dir/fleet-ledger" ] ||
     die "--tier requires a no-mistakes ship with config/review-round-limit and config/fleet-ledger"
-  case "$NEW_TIER" in ''|*[[:cntrl:]]*) die "--tier requires nonempty single-line text" ;; esac
+  case "$NEW_TIER" in
+    ''|*[[:cntrl:]]*) die "--tier requires nonempty single-line text" ;;
+    [0-9]*) ;;
+    *) die "--tier '$NEW_TIER' must start with a digit: the review round limit orders tiers by number (1 < 2 < 3a < 3b < 4)" ;;
+  esac
 fi
 # OpenCode's composer exit key changed between its 1.x and 2.x lines; the major
 # spawn detected is recorded here so the exit command below matches the running

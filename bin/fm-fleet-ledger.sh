@@ -243,14 +243,17 @@ case "$cmd" in
   review-count)
     # Send holds the task's review lock across this read, delivery and append.
     # A decision's opening line survives relaunch, unlike its attempt id.
-    # Tier labels compare in version order: digit runs as numbers, the rest as
-    # text, and an unlabelled tier first (1 < 2 < 3a < 3b < 4).
+    # Tier labels that start with a digit compare in version order: digit runs
+    # as numbers, the rest as text (1 < 2 < 3a < 3b < 4). Any other label, or
+    # none, has no order, so a move from or to it never resets the count.
     [ ! -L "$LEDGER" ] && : >> "$LEDGER" || exit 1
     jq -nr --arg task "$2" --arg key "$3" --arg origin "$4" --arg tier "$5" '
       def n: if . == "" then null else . end;
       def order: [(. // "") | scan("[0-9]+|[^0-9]+") | tonumber? // .];
+      def ordered: (. // "") | test("\\A[0-9]");
       def tier($new):
-        if ($new | order) > (.tier | order) then .count = 0 else . end | .tier = $new;
+        if ($new | ordered) and (.tier | ordered) and ($new | order) > (.tier | order)
+        then .count = 0 else . end | .tier = $new;
       reduce inputs as $row ({count:0, tier:null, seen:false};
         if $row.task != $task then .
         elif $row.event == "task.dispatched" then {count:0, tier:$row.tier, seen:false}

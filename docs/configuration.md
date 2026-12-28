@@ -856,10 +856,11 @@ The check requires a reason and leaves its judgment to firstmate.
 
 At the limit and on every later real round, the answer is blocked until firstmate relaunches the task at a higher tier or passes `--review-stay` with a nonblank reason.
 The count spans validation runs and starts over only when a relaunch's tier label sorts after the previous one in version order, such as `1`, `2`, `3a`, `3b`, `4`.
-A task without a tier label sorts first, and a relaunch at the same or a lower tier keeps the count.
+Only labels that start with a digit have an order, so a move from or to any other label, or from a task without one, keeps the count, as does a relaunch at the same or a lower tier.
 A round answered after a relaunch counts toward the new tier, even when the old tier's work produced it.
 With a limit of `1`, that round is already at the limit, so every real round needs a reason to stay.
 With both settings enabled, a no-mistakes ship can explicitly change its tier on relaunch with `fm-control.sh <task> relaunch --tier <label> --note <text>`.
+That relaunch refuses a label that does not start with a digit before it stops anything.
 Omitting the tier preserves it even when the model or effort changes.
 
 See `bin/fm-send.sh --help` for the answer flags and [the ledger contract](fleet-ledger.md) for the records.

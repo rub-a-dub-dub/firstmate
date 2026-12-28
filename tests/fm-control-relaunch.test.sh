@@ -2061,7 +2061,7 @@ test_ship_relaunch_ignores_the_crew_harness_config() {
 }
 
 test_relaunch_ledger_attempt() {
-  local dir out
+  local dir out before
   dir=$(new_case ledger-attempt rl21)
   add_ship_task "$dir" rl21 claude
   mkdir -p "$dir/home/config"
@@ -2076,11 +2076,18 @@ test_relaunch_ledger_attempt() {
     and .[0].quota_substitution == "codex tight" and .[0].escalated_from == "old-task"' \
     "$dir/home/state/fleet-ledger.jsonl" >/dev/null || fail "missing relaunch attempt"
   printf '2\n' > "$dir/home/config/review-round-limit"
-  out=$(run_control "$dir" rl21 relaunch --tier deep --note 'move to deep') || fail "tier relaunch failed: $out"
-  assert_equals deep "$(meta_field "$dir" rl21 tier)" "tier was not replaced"
+  before=$(cat "$dir/home/state/rl21.meta" "$dir/home/state/fleet-ledger.jsonl" "$dir/fake/command")
+  out=$(run_control "$dir" rl21 relaunch --tier deep --note 'move to deep') && fail "relaunch accepted a word tier"
+  assert_contains "$out" "must start with a digit" "the relaunch refusal must say why"
+  out=$(run_spawn "$dir" rl21 --relaunch --tier deep) && fail "direct relaunch accepted a word tier"
+  assert_contains "$out" "must start with a digit" "the direct relaunch refusal must say why"
+  assert_equals "$before" "$(cat "$dir/home/state/rl21.meta" "$dir/home/state/fleet-ledger.jsonl" "$dir/fake/command")" \
+    "a refused tier changed the task or stopped its agent"
+  out=$(run_control "$dir" rl21 relaunch --tier 3a --note 'move to 3a') || fail "tier relaunch failed: $out"
+  assert_equals 3a "$(meta_field "$dir" rl21 tier)" "tier was not replaced"
   jq -es --arg gen "$(meta_field "$dir" rl21 spawn_gen)" '
     map(select(.event == "task.relaunched")) |
-    length == 2 and .[0].spawn_gen != $gen and .[1].spawn_gen == $gen and .[1].tier == "deep"' \
+    length == 2 and .[0].spawn_gen != $gen and .[1].spawn_gen == $gen and .[1].tier == "3a"' \
     "$dir/home/state/fleet-ledger.jsonl" >/dev/null || fail "missing tier change"
   pass "relaunch records its own attempt without dispatching a second task"
 }
