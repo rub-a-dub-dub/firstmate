@@ -1,0 +1,17 @@
+either-or-double-click: PASS
+[  0.888s] listener connected
+[  1.003s] BOT POST 'Deploy now, or wait until Monday?' -> [Deploy now] [Wait until Monday]
+[  1.012s] OWNER CLICKS [Deploy now]
+[  1.013s] OWNER CLICKS [Wait until Monday]
+[  1.013s] socket ack click-1798490689.469573
+[  1.015s] socket ack click-1798490689.469661
+[  1.079s] BOT UPDATE -> line: Deploy now — clicked
+[  1.084s] PRIVATE NOTE "A click on this suggestion is already being handled. If it isn't accepted, you can try again."
+[  1.104s] RESULT click-to-replacement 0.091s, session has not read
+[  1.204s] SESSION READS #1: text='Deploy now' source=button
+[  1.372s] reactions.add eyes
+[  6.137s] BOT UPDATE -> line: ✅ Deploy now — sent by you
+[  6.200s] OWNER CLICKS [Wait until Monday]
+[  6.201s] socket ack click-1798490694.657339
+[ 11.189s] PRIVATE NOTE 'That suggestion was already used. Send the text as a message if you need it again.'
+[ 11.292s] listener stopped (SIGTERM)

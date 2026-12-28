@@ -1,0 +1,14 @@
+slack-outage: PASS
+[  0.886s] listener connected
+[  1.006s] BOT POST 'Deploy now, or wait until Monday?' -> [Deploy now] [Wait until Monday]
+[  1.015s] OWNER CLICKS [Deploy now]
+[  1.015s] socket ack click-1798490689.472501
+[  1.074s] chat.update -> HTTP 500 (injected)
+[  1.080s] OWNER CLICKS [Wait until Monday]
+[  1.080s] socket ack click-1798490689.537306
+[  1.380s] reactions.add eyes
+[  6.130s] PRIVATE NOTE "A click on this suggestion is already being handled. If it isn't accepted, you can try again."
+[ 31.414s] BOT UPDATE -> line: Deploy now — clicked
+[ 31.487s] RESULT second click refused during outage; replacement retried after 30.5s
+[ 31.558s] SESSION READS #1: text='Deploy now' source=button
+[ 31.577s] listener stopped (SIGTERM)

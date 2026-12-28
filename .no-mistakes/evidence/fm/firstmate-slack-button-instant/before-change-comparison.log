@@ -1,0 +1,13 @@
+before-change-comparison: PASS
+[  0.820s] listener connected
+[  1.005s] BOT POST 'Deploy now, or wait until Monday?' -> [Deploy now] [Wait until Monday]
+[  1.013s] OWNER CLICKS [Deploy now]
+[  1.014s] OWNER CLICKS [Wait until Monday]
+[  1.014s] socket ack click-1798490689.470815
+[  1.015s] socket ack click-1798490689.470965
+[  1.381s] reactions.add eyes
+[  5.280s] PRIVATE NOTE "A click on this suggestion is already being handled. If it isn't accepted, you can try again."
+[ 13.163s] 12s later, buttons are STILL shown (session has not read)
+[ 13.234s] SESSION READS #1: text='Deploy now' source=button
+[ 15.418s] BOT UPDATE -> line: ✅ Deploy now — sent by you
+[ 15.482s] listener stopped (SIGTERM)

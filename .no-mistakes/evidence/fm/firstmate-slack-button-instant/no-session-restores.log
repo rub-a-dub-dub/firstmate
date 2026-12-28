@@ -1,0 +1,18 @@
+no-session-restores: PASS
+[  0.886s] listener connected
+[  0.999s] BOT POST 'Deploy now, or wait until Monday?' -> [Deploy now] [Wait until Monday]
+[  1.008s] OWNER CLICKS [Deploy now]
+[  1.009s] socket ack click-1798490689.465377
+[  1.073s] BOT UPDATE -> line: Deploy now — clicked
+[  1.209s] BOT UPDATE -> [Deploy now] [Wait until Monday]
+[  1.229s] BOT POST 'No Firstmate session is running. Start Firstmate and send this again.' -> text
+[  1.253s] RESULT buttons restored; owner starts a session and picks the other option
+[  1.256s] OWNER CLICKS [Wait until Monday]
+[  1.257s] socket ack click-1798490689.713486
+[  1.326s] BOT UPDATE -> line: Wait until Monday — clicked
+[  1.334s] reactions.add warning
+[  1.339s] reactions.remove eyes
+[  1.446s] SESSION READS #2: text='Wait until Monday' source=button
+[  1.509s] reactions.add eyes
+[  6.396s] BOT UPDATE -> line: ✅ Wait until Monday — sent by you
+[  6.409s] listener stopped (SIGTERM)

@@ -1,0 +1,20 @@
+expiry-restores: PASS
+[  0.886s] listener connected
+[  1.005s] BOT POST 'Deploy now, or wait until Monday?' -> [Deploy now] [Wait until Monday]
+[  1.013s] OWNER CLICKS [Deploy now]
+[  1.014s] socket ack click-1798490689.470912
+[  1.073s] BOT UPDATE -> line: Deploy now — clicked
+[  1.122s] listener stopped (SIGTERM)
+[  2.232s] listener connected
+[  3.369s] listener stopped (SIGTERM)
+[  3.370s] click aged past the 4h collection window
+[  4.200s] listener connected
+[ 13.518s] BOT POST 'I did not run these messages sent from 2026-12-28T12:44:49-08:00 to 2026-12-28T12:44:49-08:00. Resend any you still need.\n• `Deploy now`' -> text
+[ 13.580s] reactions.add warning
+[ 13.583s] reactions.remove eyes
+[ 13.614s] BOT UPDATE -> [Deploy now] [Wait until Monday]
+[ 13.663s] RESULT buttons restored on expiry
+[ 13.663s] OWNER CLICKS [Wait until Monday]
+[ 13.663s] socket ack click-1798490702.120602
+[ 13.711s] BOT UPDATE -> line: Wait until Monday — clicked
+[ 13.732s] listener stopped (SIGTERM)

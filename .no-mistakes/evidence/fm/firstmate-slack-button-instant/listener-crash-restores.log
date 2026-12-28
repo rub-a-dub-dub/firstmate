@@ -1,0 +1,19 @@
+listener-crash-restores: PASS
+[  0.895s] listener connected
+[  0.999s] BOT POST 'Deploy now, or wait until Monday?' -> [Deploy now] [Wait until Monday]
+[  1.009s] OWNER CLICKS [Deploy now]
+[  1.009s] socket ack click-1798490689.466068
+[  1.078s] BOT UPDATE -> line: Deploy now — clicked
+[  1.102s] listener stopped (SIGKILL)
+[  1.264s] BOT UPDATE -> [Deploy now] [Wait until Monday]
+[  1.299s] BOT POST 'I did not run these messages sent from 2026-12-28T12:44:49-08:00 to 2026-12-28T12:44:49-08:00. Resend any you still need.\n• `Deploy now`' -> text
+[  1.402s] reactions.add warning
+[  1.407s] reactions.remove eyes
+[  2.020s] listener connected
+[  2.021s] RESULT buttons restored after crash+restart
+[  2.021s] OWNER CLICKS [Wait until Monday]
+[  2.022s] socket ack click-1798490690.478062
+[  2.096s] BOT UPDATE -> line: Wait until Monday — clicked
+[  2.183s] SESSION READS #2: text='Wait until Monday' source=button
+[  2.184s] reactions.add eyes
+[  2.211s] listener stopped (SIGTERM)
