@@ -830,6 +830,28 @@ See [`trace-context.md`](trace-context.md) for carrier semantics, supported rout
 
 See [`fleet-ledger.md`](fleet-ledger.md) for the opt-in setup, record contract, and limits.
 
+## Review round limit (config/review-round-limit)
+
+Set the optional, home-local `config/review-round-limit` to one positive decimal integer, such as `2`, and enable `config/fleet-ledger`.
+Without the limit file, review answers use ordinary decision closure.
+A malformed limit or disabled ledger blocks the affected send before delivery.
+Only `fm-send.sh --resolve-key` answers to `nm-<run>-review` on a task with recorded mode `no-mistakes` use this check.
+Answer one review round per send.
+
+Firstmate classifies each round and gives a short, nonblank reason naming the problem or explaining why it does not count.
+A round with a missed requirement or defect counts once regardless of how many findings it contains.
+Signing failures, test-system outages and false positives do not count.
+The check requires a reason and leaves its judgment to firstmate.
+
+At the limit and on every later real round, firstmate must also record a move to a different tier or a nonblank reason to stay.
+Recording a move leaves the worker running until an explicit relaunch.
+The count spans validation runs, survives a same-tier relaunch and starts over when the recorded tier changes.
+With both settings enabled, a no-mistakes ship can explicitly change its tier on relaunch with `fm-control.sh <task> relaunch --tier <label> --note <text>`.
+Omitting the tier preserves it even when the model or effort changes.
+
+See `bin/fm-send.sh --help` for the answer flags and [the ledger contract](fleet-ledger.md) for the records.
+Keep the ledger intact while the limit is active because truncation loses the count.
+
 ## Firstmate role (config/firstmate-role)
 
 The optional local, gitignored `config/firstmate-role` declares this home's relationship to the firstmate repository itself.
@@ -2489,7 +2511,7 @@ The optional `--tier`, `--quota-substitution`, and `--escalated-from` annotation
 **Dispatch annotations**
 
 A ship or scout spawn also accepts the optional `--tier <label>`, `--quota-substitution <text>`, and `--escalated-from <task-or-profile>` annotations, single-line text; an over-long value is truncated to 2000 characters rather than refused.
-Each given value is recorded in `state/<id>.meta` as `tier=`, `quota_substitution=`, and `escalated_from=` and in the task's `task.dispatched` ledger event (see [`fleet-ledger.md`](fleet-ledger.md)), and a relaunch keeps it.
+Each given value is recorded in `state/<id>.meta` as `tier=`, `quota_substitution=`, and `escalated_from=` and in the task's `task.dispatched` ledger event (see [`fleet-ledger.md`](fleet-ledger.md)), and a relaunch keeps it except for an explicit tier change under the [review round limit](#review-round-limit-configreview-round-limit).
 They change no harness, model, effort, or profile resolution and do not count as launch flags for `--dispatch-override`.
 When `config/crew-dispatch.json` carries a non-empty `rules` array and a fresh ship or scout spawn passes no `--tier`, `fm-spawn.sh` prints one warning line to stderr and continues; tier routing lives only in those rules, so a `default`-only file never warns.
 

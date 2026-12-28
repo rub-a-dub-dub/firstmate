@@ -7,7 +7,7 @@ It is the stable, documented hook for firstmate status; this page is its contrac
 
 Create the presence flag `config/fleet-ledger` in a firstmate home to turn the ledger on, and delete it to turn the ledger off.
 The flag is local, gitignored, per home, and not inherited by second mate homes, so each home that should publish a ledger needs its own flag.
-While the flag is absent, each producer performs one file-existence test and nothing else: no process starts and nothing is written.
+While the flag is absent, ordinary producers skip the writer and the review round limit refuses affected answers.
 
 ## The file
 
@@ -20,7 +20,7 @@ Every record carries these members:
 | ------- | --------------------------------------------------------- |
 | `v`     | Record format version, currently `1`                      |
 | `ts`    | Unix time in seconds when the record was written          |
-| `event` | One of the five event names below                         |
+| `event` | One of the event names below                         |
 | `task`  | The firstmate task id the record is about                 |
 
 Readers must ignore members and events they do not recognize, so later versions can add them without breaking existing readers.
@@ -29,15 +29,28 @@ Readers must ignore members and events they do not recognize, so later versions 
 
 | Event              | Extra members                                  | Written when |
 | ------------------ | ---------------------------------------------- | ------------ |
-| `task.dispatched`  | `kind`, `project`, `harness`, `model`, optional `tier`, `quota_substitution`, `escalated_from` | A new worker or second mate is launched. A relaunch of an existing task is not recorded. |
+| `task.dispatched`  | `kind`, `project`, `harness`, `model`, `effort`, local `spawn_gen`, optional `tier`, `quota_substitution`, `escalated_from` | A new worker or second mate is launched. |
+| `task.relaunched` | Same launch fields as `task.dispatched` | A replacement worker starts on the existing task. |
+| `task.review` | `key`, `origin`, `spawn_gen`, `tier`, `real`, `count`, `reason`, `move`, `stay` | A [review round](configuration.md#review-round-limit-configreview-round-limit) answer is delivered. |
 | `task.status`      | `state`, `key`, `text`                         | A complete, nonblank line in the task's status log is captured. |
 | `task.pr_ready`    | `pr`                                           | Firstmate records the task's PR as ready for review. |
 | `task.merged`      | `via` (`"pr"` or `"local"`), plus `pr` when `via` is `"pr"` | The task's PR merge is recorded, or its local-only branch landed. |
 | `task.cleaned_up`  | none                                           | The task's worker and local copy were removed. |
 
 `task.dispatched` members: `kind` is `ship`, `scout`, or `secondmate`; `project` is the project directory name, or `null` for a remote second mate; `harness` names the agent tool; `model` is the requested model, or `null` for the tool's default.
+For both launch events, `effort` is the launch effort or `"default"`.
+The local attempt ID `spawn_gen` matches the task metadata and changes on each relaunch.
+Remote second mates have no local attempt ID, and older records can omit both fields.
+Count only `task.dispatched` for new tasks.
 The optional `tier`, `quota_substitution`, and `escalated_from` members carry the dispatch annotations a ship or scout spawn was given and are absent when it was given none.
 Each is capped at 2000 characters, the same bound `text` carries; a longer value is truncated, never refused.
+
+`task.review` members: `key` is the decision key and `origin` is its opening status line number as a string or its transferred decision ID.
+The combination identifies an occurrence within one task, including a later reopening of the same key.
+`spawn_gen` and `tier` identify the answering attempt, with `null` for an unlabelled tier.
+`real` is a boolean and `count` is the number of real rounds through this answer at the current tier.
+`reason` is firstmate's classification rationale.
+`move` records the chosen destination tier and `stay` records the reason to continue at the current tier, each `null` when absent.
 
 `task.pr_ready` members: `pr` is the PR's full URL.
 It is written each time firstmate records a PR for the task, so registering a replacement PR, or the same PR again, writes another record; recording the PR again as part of merging it writes none.
@@ -81,7 +94,6 @@ Example:
 These are possible follow-ups, deliberately left out of this version:
 
 - session start, away-mode, and quiet-mode events;
-- relaunch events;
 - whether a worker is currently working or idle, and when a turn ends; see the [runtime backend event sources](architecture.md#runtime-session-backends) for native activity observations;
 - sequence numbers and gap detection;
 - rotation and continuity across rotated files;

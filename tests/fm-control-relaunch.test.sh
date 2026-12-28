@@ -2060,6 +2060,30 @@ test_ship_relaunch_ignores_the_crew_harness_config() {
   pass "fm-control relaunch: a ship task keeps its recorded harness instead of re-reading crew config"
 }
 
+test_relaunch_ledger_attempt() {
+  local dir out
+  dir=$(new_case ledger-attempt rl21)
+  add_ship_task "$dir" rl21 claude
+  mkdir -p "$dir/home/config"
+  : > "$dir/home/config/fleet-ledger"
+  printf 'tier=fast\n' >> "$dir/home/state/rl21.meta"
+  printf 'zsh' > "$dir/fake/command"
+  out=$(run_spawn "$dir" rl21 --relaunch --effort high) || fail "relaunch failed: $out"
+  jq -es --arg gen "$(meta_field "$dir" rl21 spawn_gen)" '
+    map(select(.event == "task.dispatched" or .event == "task.relaunched")) |
+    length == 1 and .[0].event == "task.relaunched" and .[0].spawn_gen == $gen
+    and .[0].tier == "fast" and .[0].effort == "high" and .[0].model == null' \
+    "$dir/home/state/fleet-ledger.jsonl" >/dev/null || fail "missing relaunch attempt"
+  printf '2\n' > "$dir/home/config/review-round-limit"
+  out=$(run_control "$dir" rl21 relaunch --tier deep --note 'move to deep') || fail "tier relaunch failed: $out"
+  assert_equals deep "$(meta_field "$dir" rl21 tier)" "tier was not replaced"
+  jq -es --arg gen "$(meta_field "$dir" rl21 spawn_gen)" '
+    map(select(.event == "task.relaunched")) |
+    length == 2 and .[0].spawn_gen != $gen and .[1].spawn_gen == $gen and .[1].tier == "deep"' \
+    "$dir/home/state/fleet-ledger.jsonl" >/dev/null || fail "missing tier change"
+  pass "relaunch records its own attempt without dispatching a second task"
+}
+
 test_spawn_relaunch_without_a_harness_reuses_the_recorded_one() {
   local dir out
   dir=$(new_case spawnharness rl21)
@@ -3795,6 +3819,8 @@ test_secondmate_relaunch_ignores_invalid_configured_effort_before_stop
 test_secondmate_relaunch_onto_a_crewmate_only_adapter_refuses_before_stop
 test_explicit_secondmate_harness_ignores_configured_profile_axes
 test_ship_relaunch_ignores_the_crew_harness_config
+
+test_relaunch_ledger_attempt
 test_spawn_relaunch_without_a_harness_reuses_the_recorded_one
 test_spawn_relaunch_of_promoted_scout_uses_the_recorded_branch
 test_promoted_scout_relaunch_receives_the_current_delivery_contract

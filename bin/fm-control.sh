@@ -6,7 +6,10 @@
 #        fm-control.sh <task-id> exit
 #        fm-control.sh <task-id> relaunch [--harness <name>] [--model <name>]
 #                                         [--effort <level>] [--account <entry>]
+#                                         [--tier <label>]
 #                                         (--note <text> | --note-file <path>)
+#        --tier changes the recorded tier only for a no-mistakes ship with
+#               config/review-round-limit and config/fleet-ledger enabled.
 #        --discard-composer (exit and relaunch) deletes text proven pending
 #                           in the agent's composer before the exit command
 #
@@ -286,6 +289,8 @@ fi
 NEW_HARNESS=
 NEW_MODEL=
 NEW_EFFORT=
+NEW_TIER=
+TIER_SET=0
 NEW_ACCOUNT=
 HARNESS_SET=0
 MODEL_SET=0
@@ -303,6 +308,7 @@ for control_arg in "$@"; do
     case "$control_want_value" in
       harness) NEW_HARNESS=$control_arg; HARNESS_SET=1 ;;
       model) NEW_MODEL=$control_arg; MODEL_SET=1 ;;
+      tier) NEW_TIER=$control_arg; TIER_SET=1 ;;
       effort) NEW_EFFORT=$control_arg; EFFORT_SET=1 ;;
       account) NEW_ACCOUNT=$control_arg; ACCOUNT_SET=1 ;;
       note) NOTE=$control_arg; NOTE_SET=1 ;;
@@ -320,6 +326,8 @@ for control_arg in "$@"; do
     --harness=*) NEW_HARNESS=${control_arg#--harness=}; HARNESS_SET=1 ;;
     --model) control_want_value=model ;;
     --model=*) NEW_MODEL=${control_arg#--model=}; MODEL_SET=1 ;;
+    --tier) control_want_value=tier ;;
+    --tier=*) NEW_TIER=${control_arg#--tier=}; TIER_SET=1 ;;
     --effort) control_want_value=effort ;;
     --effort=*) NEW_EFFORT=${control_arg#--effort=}; EFFORT_SET=1 ;;
     --account) control_want_value=account ;;
@@ -342,6 +350,7 @@ if [ -n "$control_want_value" ]; then
 fi
 
 if [ "$VERB" != relaunch ]; then
+  [ "$TIER_SET" = 0 ] || die "--tier applies to 'relaunch' only"
   [ "$HARNESS_SET" = 0 ] && [ "$MODEL_SET" = 0 ] && [ "$EFFORT_SET" = 0 ] && [ "$ACCOUNT_SET" = 0 ] && [ "$NOTE_SET" = 0 ] \
     || die "--harness, --model, --effort, --account, and --note apply to 'relaunch' only"
 fi
@@ -414,6 +423,13 @@ RECORDED_HARNESS=$(fm_meta_get "$META" harness)
 KIND=$(fm_meta_get "$META" kind)
 WT=$(fm_meta_get "$META" worktree)
 [ -n "$KIND" ] || KIND=ship
+if [ "$TIER_SET" = 1 ]; then
+  config_dir=${FM_CONFIG_OVERRIDE:-$FM_HOME/config}
+  [ "$KIND" = ship ] && [ "$(fm_meta_get "$META" mode)" = no-mistakes ] &&
+    [ -e "$config_dir/review-round-limit" ] && [ -e "$config_dir/fleet-ledger" ] ||
+    die "--tier requires a no-mistakes ship with config/review-round-limit and config/fleet-ledger"
+  case "$NEW_TIER" in ''|*[[:cntrl:]]*) die "--tier requires nonempty single-line text" ;; esac
+fi
 # OpenCode's composer exit key changed between its 1.x and 2.x lines; the major
 # spawn detected is recorded here so the exit command below matches the running
 # agent. Absent (a legacy record or a non-opencode task) it stays empty.
@@ -1426,6 +1442,7 @@ do_relaunch() {
   RELAUNCH_TX="${BASHPID:-$$}.$(date -u +%Y%m%dT%H%M%SZ).$RANDOM"
   journal_write launching "${CHECKPOINT_LINES[@]}" "$note_line" "relaunch_tx=$RELAUNCH_TX"
   spawn_args=("$ID" --relaunch --harness "$TARGET_HARNESS")
+  [ "$TIER_SET" = 0 ] || spawn_args+=(--tier "$NEW_TIER")
   [ "$TARGET_MODEL" = default ] || spawn_args+=(--model "$TARGET_MODEL")
   [ "$TARGET_EFFORT" = default ] || spawn_args+=(--effort "$TARGET_EFFORT")
   [ -z "$TARGET_ACCOUNT" ] || spawn_args+=(--account "$TARGET_ACCOUNT")

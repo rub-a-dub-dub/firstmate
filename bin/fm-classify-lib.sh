@@ -1186,6 +1186,17 @@ status_own_open_decisions() {  # <status-file>
 # a non-empty step counts - the key shape the brief mandates for a gate
 # escalation - so an unrelated question left open earlier in the same task is
 # never read as firstmate being told about THIS run's gate.
+# Match the gate key from either known component. Run ids can contain dashes.
+fm_nm_decision_key_matches() { # <key> <run or empty> <step or empty>
+  local key=$1 run=$2 step=$3
+  if [ -n "$run" ]; then
+    case "$key" in "nm-$run-"?*) return 0 ;; esac
+  elif [ -n "$step" ]; then
+    case "$key" in nm-?*-"$step") return 0 ;; esac
+  fi
+  return 1
+}
+
 status_has_open_needs_decision() {  # <status-file> [<run-id>]
   local run=${2-} open line key verb
   open=$(status_open_decisions "$1")
@@ -1196,7 +1207,7 @@ status_has_open_needs_decision() {  # <status-file> [<run-id>]
     verb=${line#*$'\t'}; verb=${verb%%$'\t'*}
     [ "$verb" = needs-decision ] || continue
     [ $# -ge 2 ] || return 0
-    case "$key" in "nm-$run-"?*) return 0 ;; esac
+    fm_nm_decision_key_matches "$key" "$run" "" && return 0
   done <<EOF
 $open
 EOF
