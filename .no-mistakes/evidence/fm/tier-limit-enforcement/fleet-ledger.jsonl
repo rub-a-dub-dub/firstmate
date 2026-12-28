@@ -1,0 +1,13 @@
+{"v":1,"ts":1798436901,"event":"task.dispatched","task":"t3","kind":"ship","project":"demo","harness":"codex","model":null,"spawn_gen":"s1798436900.72003.28856","effort":"low","tier":"2"}
+{"v":1,"ts":1798436925,"event":"task.dispatched","task":"t1","kind":"ship","project":"demo","harness":"codex","model":null,"spawn_gen":"s1798436924.76878.17165","effort":"low","tier":"2"}
+{"v":1,"ts":1798436930,"event":"task.dispatched","task":"t2","kind":"ship","project":"demo","harness":"codex","model":null,"spawn_gen":"s1798436929.81049.3333","effort":"low","tier":"fast"}
+{"v":1,"ts":1798436956,"event":"task.review","task":"t2","key":"nm-1-review","origin":"1","spawn_gen":"s1798436929.81049.3333","tier":"fast","real":true,"count":1,"reason":"defect one","stay":null}
+{"v":1,"ts":1798436959,"event":"task.review","task":"t1","key":"nm-1-review","origin":"1","spawn_gen":"s1798436924.76878.17165","tier":"2","real":true,"count":1,"reason":"missed requirement","stay":null}
+{"v":1,"ts":1798436961,"event":"task.review","task":"t2","key":"nm-2-review","origin":"3","spawn_gen":"s1798436929.81049.3333","tier":"fast","real":true,"count":2,"reason":"defect two","stay":"small fix"}
+{"v":1,"ts":1798436963,"event":"task.review","task":"t1","key":"nm-2-review","origin":"3","spawn_gen":"s1798436924.76878.17165","tier":"2","real":false,"count":1,"reason":"signing failure","stay":null}
+{"v":1,"ts":1798436965,"event":"task.review_unrelated","task":"t2","spawn_gen":"s1798436929.81049.3333","held":["held-scope"],"waiting":["nm-9-review"]}
+{"v":1,"ts":1798436975,"event":"task.review","task":"t2","key":"nm-9-review","origin":"5","spawn_gen":"s1798436929.81049.3333","tier":"fast","real":false,"count":2,"reason":"false positive","stay":null}
+{"v":1,"ts":1798436978,"event":"task.review","task":"t1","key":"nm-4-review","origin":"6","spawn_gen":"s1798436924.76878.17165","tier":"2","real":true,"count":2,"reason":"third defect","stay":"one-line fix, tier fits"}
+{"v":1,"ts":1798437001,"event":"task.relaunched","task":"t1","kind":"ship","project":"demo","harness":"codex","model":null,"spawn_gen":"s1798436999.12281.30334","effort":"low","tier":"3a"}
+{"v":1,"ts":1798437002,"event":"task.review","task":"t1","key":"nm-3-review","origin":"5","spawn_gen":"s1798436999.12281.30334","tier":"3a","real":true,"count":1,"reason":"second defect","stay":null}
+{"v":1,"ts":1798437010,"event":"task.relaunched","task":"t1","kind":"ship","project":"demo","harness":"codex","model":null,"spawn_gen":"s1798437009.34692.2455","effort":"low","tier":"2"}

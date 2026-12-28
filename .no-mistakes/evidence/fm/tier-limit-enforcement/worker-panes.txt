@@ -1,0 +1,156 @@
+== worker pane t1
+                                                                                                                                                                                    
+  second real review round; moving up                                                                                                                                               
+                                                                                                                                                                                    
+  ## Progress note (2026-12-28T05:49:58Z)                                                                                                                                           
+                                                                                                                                                                                    
+  This task was relaunched. Continue from here; the local copy and every                                                                                                            
+  uncommitted change are exactly as the previous worker left them.                                                                                                                  
+                                                                                                                                                                                    
+  First, check your instruction inbox: list it with                                                                                                                                 
+  find '<lab>/state/t1.inbox' -maxdepth 1 -name '*.msg' 2>/dev/null | sort -V, read each                           
+  message in numeric order, and mv it into '<lab>/state/t1.inbox/handled/' on read as                              
+  receipt only, then act on it. A steer sent before the relaunch survives there.                                                                                                    
+                                                                                                                                                                                    
+  second real review round; moving up. Delivery drill continues: reply READY and wait.                                                                                              
+                                                                                                                                                                                    
+  ## Progress note (2026-12-28T05:50:05Z)                                                                                                                                           
+                                                                                                                                                                                    
+  This task was relaunched. Continue from here; the local copy and every                                                                                                            
+  uncommitted change are exactly as the previous worker left them.                                                                                                                  
+                                                                                                                                                                                    
+  First, check your instruction inbox: list it with                                                                                                                                 
+  find '<lab>/state/t1.inbox' -maxdepth 1 -name '*.msg' 2>/dev/null | sort -V, read each                           
+  message in numeric order, and mv it into '<lab>/state/t1.inbox/handled/' on read as                              
+  receipt only, then act on it. A steer sent before the relaunch survives there.                                                                                                    
+                                                                                                                                                                                    
+  moving down. Delivery drill continues: reply READY and wait.                                                                                                                      
+                                                                                                                                                                                    
+  # Current no-mistakes intent contract                                                                                                                                             
+                                                                                                                                                                                    
+  This section supersedes every earlier brief instruction about constructing --intent, but not later clarifications actually supplied by the captain.                               
+  Use everything under ## Captain intent authorized for --intent through the end of this brief, including any nested subheadings but excluding that heading, plus any later words   
+  the captain actually supplied as --intent; never include Firstmate specification or other mixed Task content.                                                                     
+  Preserve those words without adding speaker labels or direct address.                                                                                                             
+  Firstmate-authored constraints, acceptance criteria, implementation details, decisions, and tradeoffs are specification, not captain intent.                                      
+  The Definition of done's rule that --intent must be self-sufficient still governs the string you pass: resolve any report, decision, or PR the intent below refers to into its    
+  substance rather than passing the pointer.                                                                                                                                        
+                                                                                                                                                                                    
+  ## Captain intent authorized for --intent                                                                                                                                         
+                                                                                                                                                                                    
+  Take part in a message delivery drill in a throwaway repository. No code change is wanted.                                                                                        
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+▸ Worked for 13s • 9:50 PM                                                                                                                                                          
+                                                                                                                                                                                    
+• READY                                                                                                                                                                             
+                                                                                                                                                                                    
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything                                                                                                                                                          
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  GPT-6.3 Astra low · <lab>/th/.treehouse/demo-cc46e3/2/demo · Follow crewmate role contract                       
+  ← for agents · ? for shortcuts                                                                                                                          ⚠ 2 warnings · f2 to view
+== worker pane t2
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+• I’ll check the worktree and read the inbox in order.                                                                                                                              
+    ▸ Ran pwd -P; git rev-parse --show-toplevel; find '<lab>/state/t2.inbox' -maxdepth 1 -name '*.msg' 2>/dev/null 
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+› : Firstmate instruction waiting: list "$FM_TASK_INBOX"/*.msg in 't2.inbox' steering inbox: read each in order, mv to handled/ on read, leaving none behind, act.                  
+                                                                                                                                                                                    
+    ▸ Ran i='<lab>/state/t2.inbox'; mv "$i/001.msg" "$i/handled/" && echo 'GOT: fix one'; mv "$i/002.msg" "$i/handl
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+› : Firstmate instruction waiting: list "$FM_TASK_INBOX"/*.msg in 't2.inbox' steering inbox: read each in order, mv to handled/ on read, leaving none behind, act.                  
+                                                                                                                                                                                    
+    ▸ Ran 2 commands                                                                                                                                                                
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+› : Firstmate instruction waiting: list "$FM_TASK_INBOX"/*.msg in 't2.inbox' steering inbox: read each in order, mv to handled/ on read, leaving none behind, act.                  
+                                                                                                                                                                                    
+    ▸ Ran i='<lab>/state/t2.inbox'; find "$i" -maxdepth 1 -name '*.msg' | sort -V | while read -r f; do cat "$f"; e
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+› : Firstmate instruction waiting: list "$FM_TASK_INBOX"/*.msg in 't2.inbox' steering inbox: read each in order, mv to handled/ on read, leaving none behind, act.                  
+                                                                                                                                                                                    
+› : Firstmate instruction waiting: list "$FM_TASK_INBOX"/*.msg in 't2.inbox' steering inbox: read each in order, mv to handled/ on read, leaving none behind, act.                  
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+▸ Worked for 31s • 9:49 PM                                                                                                                                                          
+                                                                                                                                                                                    
+• GOT: fix one                                                                                                                                                                      
+  GOT: fix two                                                                                                                                                                      
+  GOT: keep scope small                                                                                                                                                             
+  GOT: plain nudge                                                                                                                                                                  
+  GOT: owner says skip nine                                                                                                                                                         
+  GOT: plain nudge two                                                                                                                                                              
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+› : Firstmate instruction waiting: list "$FM_TASK_INBOX"/*.msg in 't2.inbox' steering inbox: read each in order, mv to handled/ on read, leaving none behind, act.                  
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+▸ Worked for 7s • 9:50 PM                                                                                                                                                           
+                                                                                                                                                                                    
+• GOT: fix twenty                                                                                                                                                                   
+  └ Tip: Paste an image with ctrl+v to attach it to your message.                                                                                                                   
+                                                                                                                                                                                    
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything                                                                                                                                                          
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  GPT-6.3 Astra low · <lab>/th/.treehouse/demo-cc46e3/3/demo · FIRSTMATE_OP: v1 launch-brief: # Current worker role
+  contr…                                                                                                                                                                            
+  ← for agents · ? for shortcuts                                                                                                                          ⚠ 2 warnings · f2 to view
+== worker pane t3
+                                                                                                                                                                                    
+  p8qzyhfj06b4kdd0kj2nshb80000gn/T/fm-lab.wutREI/state/t3.inbox' -maxdepth 1 -name '*.msg' 2>/dev/null | sort -V, read the complete contents of each record (including its final    
+  line even when it is not newline-terminated) in numeric order, and acknowledge it as soon as you have read and understood it by moving it: mv '/private/var/folders/cb/           
+  p8qzyhfj06b4kdd0kj2nshb80000gn/T/fm-lab.wutREI/state/t3.inbox'/NNN.msg '<lab>/state/t3.inbox'/handled/, then act 
+  on it.                                                                                                                                                                            
+  Prefer the format-aware fm_task_inbox_body reader from bin/fm-task-inbox-lib.sh when it is available. If you read manually, a header line body-terminator=1 means the writer      
+  added exactly one synthetic final newline to terminate the record file; that marked newline is not part of the logical message body, so remove only it and preserve any           
+  intentional trailing newlines. Legacy records without that marker may end without a newline; read them through the file end.                                                      
+  The move IS the acknowledgement and confirms receipt, not that the work the message asks for is done: without it firstmate rings again and eventually treats you as stuck. An     
+  empty or absent inbox needs no action.                                                                                                                                            
+                                                                                                                                                                                    
+  # Project memory                                                                                                                                                                  
+                                                                                                                                                                                    
+  A project's AGENTS.md or CLAUDE.md is loaded into every agent session in that project, so edit it only to correct information that is factually wrong - including information     
+  your own change made wrong - and never to add knowledge because it is missing.                                                                                                    
+  A correction edits only the wrong text: do not run <worktree>/bin/fm-ensure-agents-md.sh, create either file, 
+  or add sections, headings, or pointers alongside it.                                                                                                                              
+                                                                                                                                                                                    
+  # Definition of done                                                                                                                                                              
+                                                                                                                                                                                    
+  Delivery contract: mode=direct-PR                                                                                                                                                 
+  Ship branch: fm/t3                                                                                                                                                                
+  This task ships direct-PR: you raise the PR yourself, without the no-mistakes pipeline.                                                                                           
+  The task is complete only when committed on your branch.                                                                                                                          
+  When it is implemented and committed, push your branch and open a PR with gh-axi that is ready for review, not a draft.                                                           
+  Before you report done, read the PR back from the forge and confirm it is not a draft (gh-axi pr view <number> must print draft: no, where <number> is the PR number from your PR 
+  URL); if it is a draft, mark it ready with gh-axi pr ready <number>.                                                                                                              
+  A draft cannot be merged, so a done report on one leaves the merge unasked.                                                                                                       
+  Then append done [at=<epoch>]: PR {url} to the status file and stop.                                                                                                              
+  That done: is accepted only when this copy's HEAD - your latest commit - is pushed to your PR branch; the check tests that commit, not merely that a branch moved.                
+  If you deliberately keep the PR a draft, append paused [at=<epoch>]: {why the draft is held} instead of done.                                                                     
+  Do NOT run /no-mistakes. The configured merge authority decides whether to merge the PR; firstmate relays the outcome.                                                            
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+• READY                                                                                                                                                                             
+                                                                                                                                                                                    
+  Worked for 3s • 9:48 PM                                                                                                                                                           
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+› : Firstmate instruction waiting: list "$FM_TASK_INBOX"/*.msg in 't3.inbox' steering inbox: read each in order, mv to handled/ on read, leaving none behind, act.                  
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+▸ Worked for 8s • 9:49 PM                                                                                                                                                           
+                                                                                                                                                                                    
+• GOT: direct answer                                                                                                                                                                
+                                                                                                                                                                                    
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything                                                                                                                                                          
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  GPT-6.3 Astra low · <lab>/th/.treehouse/demo-cc46e3/1/demo · Draft v1 launch brief                               
+  ← for agents · ? for shortcuts                                                                                                                          ⚠ 2 warnings · f2 to view

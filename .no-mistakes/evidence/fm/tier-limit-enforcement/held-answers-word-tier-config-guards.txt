@@ -1,0 +1,85 @@
+
+### 10. Word tier: relaunch is not offered at the limit
+(worker t2 opens nm-1-review)
+$ bin/fm-send.sh t2 --resolve-key nm-1-review --review-real --review-reason defect\ one fix\ one
+[exit 0]
+(worker t2 opens nm-2-review)
+$ bin/fm-send.sh t2 --resolve-key nm-2-review --review-real --review-reason defect\ two fix\ two
+error: a real review at the limit requires --review-stay with a reason; the task's current tier (fast) does not start with a digit, so a relaunch will not clear the count; nothing was sent
+  FM_HOME=<lab> <worktree>/bin/fm-send.sh t2 --resolve-key nm-2-review --review-real --review-reason defect\ two --review-stay \<stay\> -- fix\ two
+[exit 1]
+$ bin/fm-control.sh t2 relaunch --tier deep --note move\ up
+error: --tier 'deep' must start with a digit: the review round limit orders tiers by number (1 < 2 < 3a < 3b < 4)
+[exit 1]
+$ bin/fm-send.sh t2 --resolve-key nm-2-review --review-real --review-reason defect\ two --review-stay small\ fix fix\ two
+[exit 0]
+ledger:
+{"event":"task.review","key":"nm-2-review","origin":"3","spawn_gen":"s1798436929.81049.3333","tier":"fast","real":true,"count":2,"reason":"defect two","stay":"small fix"}
+
+### 11. A review passed to the owner: held answer must name the review or say unrelated
+(worker t2 opens nm-9-review)
+$ bin/fm-captain-hold.sh complete t2 held-review
+complete: t2 captain-call inventory reviewed (held-review)
+[exit 0]
+status tail:
+captain-held [key=nm-9-review] [at=1798436963]: tracked by held-review
+$ bin/fm-send.sh t2 --resolve-key held-scope keep\ scope\ small
+error: held-scope may answer a waiting review (nm-9-review); name the review this answers or say it answers none; nothing was sent
+  FM_HOME=<lab> <worktree>/bin/fm-send.sh t2 --resolve-key held-scope --resolve-key nm-9-review -- keep\ scope\ small
+  FM_HOME=<lab> <worktree>/bin/fm-send.sh t2 --resolve-key held-scope --review-unrelated -- keep\ scope\ small
+[exit 1]
+held-scope state:
+  state: queued
+
+### 12. Not about a review: delivered, logged, review keeps waiting
+$ bin/fm-send.sh t2 --resolve-key held-scope --review-unrelated keep\ scope\ small
+[exit 0]
+ledger:
+{"event":"task.review_unrelated","spawn_gen":"s1798436929.81049.3333","held":["held-scope"],"waiting":["nm-9-review"]}
+  state: done
+$ bin/fm-send.sh t2 plain\ nudge
+warning: review decision(s) still waiting: nm-9-review; this send answers and counts nothing (use --resolve-key <key> to answer)
+[exit 0]
+
+### 13. Naming the review: checked, counted, both closed
+$ bin/fm-send.sh t2 --resolve-key held-review owner\ says\ fix\ nine
+error: held-review may answer a waiting review (nm-9-review); name the review this answers or say it answers none; nothing was sent
+  FM_HOME=<lab> <worktree>/bin/fm-send.sh t2 --resolve-key held-review --resolve-key nm-9-review -- owner\ says\ fix\ nine
+  FM_HOME=<lab> <worktree>/bin/fm-send.sh t2 --resolve-key held-review --review-unrelated -- owner\ says\ fix\ nine
+[exit 1]
+$ bin/fm-send.sh t2 --resolve-key held-review --resolve-key nm-9-review --review-not-real --review-reason false\ positive owner\ says\ skip\ nine
+[exit 0]
+ledger:
+{"event":"task.review","key":"nm-9-review","origin":"5","spawn_gen":"s1798436929.81049.3333","tier":"fast","real":false,"count":2,"reason":"false positive","stay":null}
+status tail:
+resolved [key=nm-9-review] [at=1798436975]: answered: owner says skip nine
+  state: done
+$ bin/fm-send.sh t2 plain\ nudge\ two
+[exit 0]
+
+### 14. Direct-PR task: review check does not apply
+(worker t3 opens nm-1-review)
+$ bin/fm-send.sh t3 --resolve-key nm-1-review direct\ answer
+[exit 0]
+status tail:
+resolved [key=nm-1-review] [at=1798436980]: answered: direct answer
+review records for t3:        0
+(worker t2 opens nm-20-review)
+
+### 15. Malformed limit blocks before delivery
+$ bin/fm-send.sh t2 --resolve-key nm-20-review --review-real --review-reason r fix
+error: <lab>/config/review-round-limit must contain one positive integer; nothing was sent
+[exit 1]
+
+### 16. Ledger switched off while limit is on blocks before delivery
+$ bin/fm-send.sh t2 --resolve-key nm-20-review --review-real --review-reason r --review-stay s fix
+review-round-limit requires config/fleet-ledger
+error: cannot read review ledger; nothing was sent
+[exit 1]
+deliveries so far: 0
+
+### 17. No limit file: ordinary answer
+$ bin/fm-send.sh t2 --resolve-key nm-20-review fix\ twenty
+[exit 0]
+status tail:
+resolved [key=nm-20-review] [at=1798437013]: answered: fix twenty

@@ -1,0 +1,104 @@
+
+### 1. Unclassified review answer is refused
+(worker t1 opens nm-1-review)
+$ bin/fm-send.sh t1 --resolve-key nm-1-review fix\ the\ missing\ check
+error: this answers review decision nm-1-review; mark it --review-real or --review-not-real and supply --review-reason; nothing was sent
+  FM_HOME=<lab> <worktree>/bin/fm-send.sh t1 --resolve-key nm-1-review --review-real --review-reason \<round\ reason\> -- fix\ the\ missing\ check
+  FM_HOME=<lab> <worktree>/bin/fm-send.sh t1 --resolve-key nm-1-review --review-not-real --review-reason \<round\ reason\> -- fix\ the\ missing\ check
+[exit 1]
+
+### 2. Classification with a blank reason is refused
+$ bin/fm-send.sh t1 --resolve-key nm-1-review --review-real --review-reason \ \  fix\ the\ missing\ check
+error: this answers review decision nm-1-review; mark it --review-real or --review-not-real and supply --review-reason; nothing was sent
+  FM_HOME=<lab> <worktree>/bin/fm-send.sh t1 --resolve-key nm-1-review --review-real --review-reason \<round\ reason\> -- fix\ the\ missing\ check
+[exit 1]
+
+### 3. First real round is delivered, closed, logged (count 1)
+$ bin/fm-send.sh t1 --resolve-key nm-1-review --review-real --review-reason missed\ requirement fix\ the\ missing\ check
+[exit 0]
+ledger:
+{"event":"task.review","key":"nm-1-review","origin":"1","spawn_gen":"s1798436924.76878.17165","tier":"2","real":true,"count":1,"reason":"missed requirement","stay":null}
+status tail:
+resolved [key=nm-1-review] [at=1798436959]: answered: fix the missing check
+
+### 4. Signing failure does not count
+(worker t1 opens nm-2-review)
+$ bin/fm-send.sh t1 --resolve-key nm-2-review --review-not-real --review-reason signing\ failure retry\ signing
+[exit 0]
+ledger:
+{"event":"task.review","key":"nm-2-review","origin":"3","spawn_gen":"s1798436924.76878.17165","tier":"2","real":false,"count":1,"reason":"signing failure","stay":null}
+
+### 5. Second real round is blocked at limit 2
+(worker t1 opens nm-3-review)
+$ bin/fm-send.sh t1 --resolve-key nm-3-review --review-real --review-reason second\ defect fix\ defect\ two
+error: a real review at the limit requires a relaunch at a higher tier first (fm-control.sh t1 relaunch --tier <label> --note <text>; tiers are ordered 1 < 2 < 3a < 3b < 4) or --review-stay with a reason; nothing was sent
+  FM_HOME=<lab> <worktree>/bin/fm-send.sh t1 --resolve-key nm-3-review --review-real --review-reason second\ defect --review-stay \<stay\> -- fix\ defect\ two
+[exit 1]
+
+### 5b. Printed resend pasted unedited is still blocked
+$ (pasted unedited)  FM_HOME=<lab> <worktree>/bin/fm-send.sh t1 --resolve-key nm-3-review --review-real --review-reason second\ defect --review-stay \<stay\> -- fix\ defect\ two
+error: a real review at the limit requires a relaunch at a higher tier first (fm-control.sh t1 relaunch --tier <label> --note <text>; tiers are ordered 1 < 2 < 3a < 3b < 4) or --review-stay with a reason; nothing was sent
+  FM_HOME=<lab> <worktree>/bin/fm-send.sh t1 --resolve-key nm-3-review --review-real --review-reason second\ defect --review-stay \<stay\> -- fix\ defect\ two
+[exit 1]
+still open:
+0
+
+
+### 6 (re-driven after adding t1 to the lab backlog). Moving up a tier unblocks it
+effort=low
+tier=2
+spawn_gen=s1798436924.76878.17165
+$ bin/fm-control.sh t1 relaunch --tier 3a --note second\ real\ review\ round\;\ moving\ up.\ Delivery\ drill\ continues:\ reply\ READY\ and\ wait.
+relaunched t1 harness=codex from=codex model=default effort=low backend=tmux endpoint=firstmate:fm-t1 worktree=<lab>/th/.treehouse/demo-cc46e3/2/demo
+[exit 0]
+effort=low
+tier=3a
+spawn_gen=s1798436999.12281.30334
+ledger:
+{"v":1,"ts":1798436925,"event":"task.dispatched","task":"t1","kind":"ship","project":"demo","harness":"codex","model":null,"spawn_gen":"s1798436924.76878.17165","effort":"low","tier":"2"}
+{"v":1,"ts":1798437001,"event":"task.relaunched","task":"t1","kind":"ship","project":"demo","harness":"codex","model":null,"spawn_gen":"s1798436999.12281.30334","effort":"low","tier":"3a"}
+$ bin/fm-send.sh t1 --resolve-key nm-3-review --review-real --review-reason second\ defect fix\ defect\ two
+[exit 0]
+ledger:
+{"event":"task.review","key":"nm-3-review","origin":"5","spawn_gen":"s1798436999.12281.30334","tier":"3a","real":true,"count":1,"reason":"second defect","stay":null}
+$ bin/fm-send.sh t1 --resolve-key nm-5-review --review-real --review-reason fourth\ defect fix\ defect\ four
+error: a real review at the limit requires a relaunch at a higher tier first (fm-control.sh t1 relaunch --tier <label> --note <text>; tiers are ordered 1 < 2 < 3a < 3b < 4) or --review-stay with a reason; nothing was sent
+  FM_HOME=<lab> <worktree>/bin/fm-send.sh t1 --resolve-key nm-5-review --review-real --review-reason fourth\ defect --review-stay \<stay\> -- fix\ defect\ four
+[exit 1]
+
+### 6b. Moving DOWN a tier does not clear the count
+$ bin/fm-control.sh t1 relaunch --tier 2 --note moving\ down.\ Delivery\ drill\ continues:\ reply\ READY\ and\ wait.
+relaunched t1 harness=codex from=codex model=default effort=low backend=tmux endpoint=firstmate:fm-t1 worktree=<lab>/th/.treehouse/demo-cc46e3/2/demo
+[exit 0]
+tier=2
+spawn_gen=s1798437009.34692.2455
+$ bin/fm-send.sh t1 --resolve-key nm-5-review --review-real --review-reason fourth\ defect fix\ defect\ four
+error: a real review at the limit requires a relaunch at a higher tier first (fm-control.sh t1 relaunch --tier <label> --note <text>; tiers are ordered 1 < 2 < 3a < 3b < 4) or --review-stay with a reason; nothing was sent
+  FM_HOME=<lab> <worktree>/bin/fm-send.sh t1 --resolve-key nm-5-review --review-real --review-reason fourth\ defect --review-stay \<stay\> -- fix\ defect\ four
+[exit 1]
+### 7. Next real round blocked again; a written reason unblocks and is logged
+(worker t1 opens nm-4-review)
+$ bin/fm-send.sh t1 --resolve-key nm-4-review --review-real --review-reason third\ defect fix\ defect\ three
+error: a real review at the limit requires a relaunch at a higher tier first (fm-control.sh t1 relaunch --tier <label> --note <text>; tiers are ordered 1 < 2 < 3a < 3b < 4) or --review-stay with a reason; nothing was sent
+  FM_HOME=<lab> <worktree>/bin/fm-send.sh t1 --resolve-key nm-4-review --review-real --review-reason third\ defect --review-stay \<stay\> -- fix\ defect\ three
+[exit 1]
+$ bin/fm-send.sh t1 --resolve-key nm-4-review --review-real --review-reason third\ defect --review-stay one-line\ fix\,\ tier\ fits fix\ defect\ three
+fm-send: doorbell not typed because the agent in firstmate:fm-t1 has exited; the steer is durably recorded at <lab>/state/t1.inbox/003.msg for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane
+[exit 0]
+ledger:
+{"event":"task.review","key":"nm-4-review","origin":"6","spawn_gen":"s1798436924.76878.17165","tier":"2","real":true,"count":2,"reason":"third defect","stay":"one-line fix, tier fits"}
+
+### 8. Round past the limit is blocked too
+(worker t1 opens nm-5-review)
+$ bin/fm-send.sh t1 --resolve-key nm-5-review --review-real --review-reason fourth\ defect fix\ defect\ four
+error: a real review at the limit requires a relaunch at a higher tier first (fm-control.sh t1 relaunch --tier <label> --note <text>; tiers are ordered 1 < 2 < 3a < 3b < 4) or --review-stay with a reason; nothing was sent
+  FM_HOME=<lab> <worktree>/bin/fm-send.sh t1 --resolve-key nm-5-review --review-real --review-reason fourth\ defect --review-stay \<stay\> -- fix\ defect\ four
+[exit 1]
+
+### 9. Other decision keys are unaffected
+(worker t1 opens nm-5-test)
+$ bin/fm-send.sh t1 --resolve-key nm-5-test rerun\ the\ test
+fm-send: doorbell not typed because the agent in firstmate:fm-t1 has exited; the steer is durably recorded at <lab>/state/t1.inbox/004.msg for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane
+[exit 0]
+status tail:
+resolved [key=nm-5-test] [at=1798436982]: answered: rerun the test
