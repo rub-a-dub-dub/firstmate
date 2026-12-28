@@ -8,11 +8,16 @@
 #   fm-disk-sweep.sh --cleanup-task <id> <worktree>
 #                                             Remove one landed task's caches.
 #   fm-disk-sweep.sh --task-output            List closed tasks' output in this home.
+#   fm-disk-sweep.sh --clean-task-output <id>
+#                                             List or remove one merged task's output.
 #
 # config/task-output-cleanup opts in to merged ship output listing or cleanup
 # (docs/configuration.md). Teardown passes its merge proof to --cleanup-task in
-# FM_DISK_TASK_OUTPUT: "merged", or the reason the output is kept. Only "delete"
-# in the config lets teardown remove task output, and
+# FM_DISK_TASK_OUTPUT: "merged", or the reason to record for keeping the output.
+# --clean-task-output takes that proof as given, so only teardown calls it, for
+# merged work, detached and after its last lock is released. It refuses a task
+# with a live record, removes output only when the config says "delete", and
+# stops after one total budget of 15 minutes, recording what is left as skipped.
 # --task-output never removes anything. The daily watcher sweep always measures
 # the home and its tasks for size warnings and never removes task data. Output
 # cleanup requires python3 and git; size warnings require python3.
@@ -75,6 +80,7 @@
 #                              the watcher's detached daily sweep raises it).
 #                              Task output size and file probes use a fixed
 #                              120 second bound instead.
+#   FM_DISK_OUTPUT_BUDGET      Total --clean-task-output bound (default 900 seconds).
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -91,6 +97,7 @@ DERIVED_ROOT=${FM_DISK_DERIVED_DATA_ROOT:-$HOME/Library/Developer/Xcode/DerivedD
 IN_USE_TIMEOUT=${FM_DISK_IN_USE_TIMEOUT:-10}
 SCAN_TIMEOUT=${FM_DISK_SCAN_TIMEOUT:-3}
 OUTPUT_TIMEOUT=120
+OUTPUT_BUDGET=${FM_DISK_OUTPUT_BUDGET:-900}
 WARN_GB=20
 WAKE_GB=10
 APPLY=0
@@ -137,6 +144,12 @@ case "${1:-}" in
   --apply) APPLY=1; shift ;;
   --check) MODE=check; shift ;;
   --task-output) MODE=task-output; shift ;;
+  --clean-task-output)
+    MODE=clean-task-output
+    shift
+    TASK_ID=${1:-}
+    shift "$(( $# < 1 ? $# : 1 ))"
+    ;;
   --cleanup-task)
     MODE=cleanup-task
     shift
@@ -150,7 +163,13 @@ esac
 if [ "${1:-}" = --watcher ]; then WATCHER=1; shift; fi
 [ "$#" -eq 0 ] || { echo "fm-disk-sweep: unexpected argument: $1" >&2; exit 2; }
 
-if { [ "$MODE" = cleanup-task ] || [ "$MODE" = task-output ]; } && { [ -e "$OUTPUT_CONFIG" ] || [ -L "$OUTPUT_CONFIG" ]; }; then
+case "$MODE" in
+  cleanup-task|clean-task-output)
+    case "$TASK_ID" in ''|*[!A-Za-z0-9._-]*) echo "fm-disk-sweep: invalid task id" >&2; exit 2 ;; esac
+    ;;
+esac
+case "$MODE" in cleanup-task|task-output|clean-task-output) READ_OUTPUT_CONFIG=1 ;; *) READ_OUTPUT_CONFIG=0 ;; esac
+if [ "$READ_OUTPUT_CONFIG" = 1 ] && { [ -e "$OUTPUT_CONFIG" ] || [ -L "$OUTPUT_CONFIG" ]; }; then
   if [ -f "$OUTPUT_CONFIG" ] && [ ! -L "$OUTPUT_CONFIG" ]; then
     for value in list delete; do
       if printf '%s\n' "$value" | cmp -s - "$OUTPUT_CONFIG" || printf '%s' "$value" | cmp -s - "$OUTPUT_CONFIG"; then
@@ -163,13 +182,14 @@ if { [ "$MODE" = cleanup-task ] || [ "$MODE" = task-output ]; } && { [ -e "$OUTP
     echo "fm-disk-sweep: task output cleanup is off: set $OUTPUT_CONFIG to list or delete, or remove it to opt out" >&2
   fi
 fi
-if [ "$MODE" = task-output ] && [ -z "$OUTPUT_MODE" ]; then
+if [ "$READ_OUTPUT_CONFIG" = 1 ] && [ "$MODE" != cleanup-task ] && [ -z "$OUTPUT_MODE" ]; then
   echo "fm-disk-sweep: enable $OUTPUT_CONFIG with list or delete" >&2
   exit 2
 fi
 
 case "$IN_USE_TIMEOUT" in ''|*[!0-9]*|0) IN_USE_TIMEOUT=10 ;; esac
 case "$SCAN_TIMEOUT" in ''|*[!0-9]*|0) SCAN_TIMEOUT=3 ;; esac
+case "$OUTPUT_BUDGET" in ''|*[!0-9]*|0) OUTPUT_BUDGET=900 ;; esac
 
 epoch_now() { date +%s; }
 
@@ -667,27 +687,33 @@ log_totals() {  # <mode>
     >> "$STATE/disk-sweep.log" 2>/dev/null || true
 }
 
+task_totals() {
+  log_totals "$MODE"
+  printf 'disk cleanup %s: freed %s from %s cache path(s)%s; skipped %s\n' \
+    "$TASK_ID" "$(human_bytes "$SAFE_FREED")" "$SAFE_REMOVED" "$(unsized_note)" "$SAFE_SKIPPED"
+}
+
+clean_task_output() {
+  local rc=0
+  if [ "$OUTPUT_MODE" = delete ]; then APPLY=1; fi
+  task_output "$TASK_ID" || rc=1
+  task_totals
+  return "$rc"
+}
+
 cleanup_task() {
-  local worktree_real reason rc=0
-  case "$TASK_ID" in ''|*[!A-Za-z0-9._-]*) echo "fm-disk-sweep: invalid task id" >&2; exit 2 ;; esac
+  local worktree_real reason
   APPLY=1
   worktree_real=$(real_dir "$TASK_WORKTREE" 2>/dev/null || true)
   cleanup_temp_for_task "$TASK_ID" "$worktree_real"
   cleanup_derived_for_task "$worktree_real"
-  if [ -n "$OUTPUT_MODE" ]; then
-    if [ "${FM_DISK_TASK_OUTPUT:-}" = merged ]; then
-      task_output "$TASK_ID" || rc=1
-    else
-      reason=${FM_DISK_TASK_OUTPUT:-no merge proof from teardown}
-      printf '%s\tmode=task-output\tkept=%s\treason=%s\n' "$(epoch_now)" "$TASK_ID" "$reason" \
-        2>/dev/null >> "$STATE/disk-sweep.log" || true
-      printf 'task output kept for %s: %s\n' "$TASK_ID" "$reason"
-    fi
+  if [ -n "$OUTPUT_MODE" ] && [ "${FM_DISK_TASK_OUTPUT:-}" != merged ]; then
+    reason=${FM_DISK_TASK_OUTPUT:-no merge proof from teardown}
+    printf '%s\tmode=task-output\tkept=%s\treason=%s\n' "$(epoch_now)" "$TASK_ID" "$reason" \
+      2>/dev/null >> "$STATE/disk-sweep.log" || true
+    printf 'task output kept for %s: %s\n' "$TASK_ID" "$reason"
   fi
-  log_totals cleanup-task
-  printf 'disk cleanup %s: freed %s from %s cache path(s)%s; skipped %s\n' \
-    "$TASK_ID" "$(human_bytes "$SAFE_FREED")" "$SAFE_REMOVED" "$(unsized_note)" "$SAFE_SKIPPED"
-  return "$rc"
+  task_totals
 }
 
 collect_task_ids() {
@@ -922,7 +948,7 @@ def entries(path):
     except FileNotFoundError:
         return []
 
-def closed_tasks():
+def recorded_tasks():
     done, active = set(), set()
     for file in (data / "backlog.md", data / "done-archive.md"):
         section = ""
@@ -937,7 +963,7 @@ def closed_tasks():
     for record in state.iterdir():
         if record.suffix in (".meta", ".status", ".inbox"):
             active.add(record.stem)
-    return done - active
+    return done, active
 
 def protected(path):
     name = path.name.lower()
@@ -1108,8 +1134,12 @@ def check_records(path, owner):
                         sys.exit("referenced by " + repr(str(item)))
                     previous = block[-tail:]
 
+done, active = recorded_tasks()
+if landed in active:
+    print("task has a live record", file=sys.stderr)
+    sys.exit(3)
 if action == "discover":
-    for name in ([landed] if landed else sorted(closed_tasks())):
+    for name in ([landed] if landed else sorted(done - active)):
         if valid_id(name):
             candidates(data / name)
 else:
@@ -1118,7 +1148,7 @@ else:
     name = relative.parts[0]
     task = data / name
     if (not valid_id(name) or path == task or path.resolve(strict=True) != path
-            or not path.is_dir() or (name != landed and (landed or name not in closed_tasks()))):
+            or not path.is_dir() or name not in ({landed} if landed else done - active)):
         sys.exit("unsafe or live task path")
     if any(protected(p) for p in (path, *path.parents) if task in p.parents):
         sys.exit("protected path")
@@ -1133,32 +1163,53 @@ else:
 PY
 }
 
-task_output() {  # <merged task id, or empty for closed tasks>
+output_time_left() {  # caps task_output's next probe; fails once its budget is spent
+  [ -n "$id" ] || return 0
+  left=$((deadline - SECONDS))
+  [ "$left" -gt 0 ] || return 1
+  SCAN_TIMEOUT=$((left < OUTPUT_TIMEOUT ? left : OUTPUT_TIMEOUT))
+  IN_USE_TIMEOUT=$((left < listing_timeout ? left : listing_timeout))
+}
+
+task_output() {  # <merged task id, or empty to list closed tasks without a budget>
   local id=$1 candidates label owner path bytes size result reason log="$STATE/disk-sweep.log"
-  local SCAN_TIMEOUT=$OUTPUT_TIMEOUT
+  local rc=0 left=0 deadline=$((SECONDS + OUTPUT_BUDGET)) spent="time budget spent"
+  local listing_timeout=$IN_USE_TIMEOUT SCAN_TIMEOUT=$OUTPUT_TIMEOUT
+  local IN_USE_TIMEOUT=$listing_timeout
   [ -d "$DATA" ] && [ -d "$STATE" ] || return 0
   [ ! -L "$log" ] || return 1
-  candidates=$(output_probe discover "$id") || {
-    printf '%s\tmode=task-output\tskipped=discovery\treason=proof unavailable or timed out\n' "$(epoch_now)" >> "$log"
-    echo "disk sweep: skipped task output discovery, proof unavailable or timed out" >&2
+  output_time_left || true
+  candidates=$(output_probe discover "$id") || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    reason="proof unavailable or timed out"
+    [ "$rc" -ne 3 ] || reason="task has a live record"
+    printf '%s\tmode=task-output\tskipped=discovery\ttask=%s\treason=%s\n' "$(epoch_now)" "$id" "$reason" >> "$log"
+    echo "disk sweep: skipped task output discovery, $reason" >&2
     return 1
-  }
+  fi
   [ -n "$candidates" ] || return 0
   while IFS=$'\t' read -r label owner path; do
     [ -n "$path" ] || continue
     result=skipped
     reason=
-    if bytes=$(size_bytes "$path"); then size=$(human_bytes "$bytes"); else size=unknown; fi
+    size=unknown
+    if output_time_left && bytes=$(size_bytes "$path"); then size=$(human_bytes "$bytes"); fi
     # Take the listing here: a substitution would lose its scratch file.
-    if ! open_files_snapshot; then
+    if ! output_time_left; then
+      reason=$spent
+    elif ! open_files_snapshot; then
       reason="process state unavailable"
     elif ! reason=$(unused_candidate "$owner" "$label" 2>&1); then
       reason="in use or process state unavailable: $reason"
+    elif ! output_time_left; then
+      reason=$spent
     elif ! reason=$(output_probe prove "$id" "$path" "$label" 2>&1); then
       reason="proof unavailable or timed out: $reason"
     elif [ "$MODE" = task-output ] || [ "$OUTPUT_MODE" = list ]; then
       result="would remove"
-    elif rm -rf -- "$path"; then
+    elif ! output_time_left; then
+      reason=$spent
+    elif fm_run_timed "$left" rm -rf -- "$path"; then
       result=removed
       SAFE_REMOVED=$((SAFE_REMOVED + 1))
       if [ "$size" = unknown ]; then
@@ -1167,7 +1218,7 @@ task_output() {  # <merged task id, or empty for closed tasks>
         SAFE_FREED=$((SAFE_FREED + bytes))
       fi
     else
-      reason="removal failed"
+      reason="removal failed or ran out of time"
     fi
     if [ "$result" = skipped ]; then
       SAFE_SKIPPED=$((SAFE_SKIPPED + 1))
@@ -1275,6 +1326,7 @@ orphan_sweep() {
 case "$MODE" in
   check) check_space ;;
   cleanup-task) cleanup_task ;;
+  clean-task-output) clean_task_output ;;
   task-output) task_output "" ;;
   sweep) orphan_sweep ;;
 esac

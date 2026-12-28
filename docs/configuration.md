@@ -1172,13 +1172,19 @@ An unchanged alert stays quiet until a folder crosses its threshold again or gro
 Size alerts and task output cleanup both require Python 3.
 
 Listing and removing task output is opt-in.
-Create the local, gitignored `config/task-output-cleanup` with the single line `list` to record each task output candidate, size and disposition in `state/disk-sweep.log` at teardown.
+Create the local, gitignored `config/task-output-cleanup` with the single line `list` to record each task output candidate, size and disposition in `state/disk-sweep.log` after teardown.
 After checking the list, replace `list` with `delete` to enable removal.
 With the file absent, or holding any other value, task output is left alone; an invalid value also prints a warning.
 The file never affects the existing cache cleanup, which runs the same way in every mode.
-Teardown considers output in the task's own `data/<id>/` only when it closes the backlog item of a ship task whose work it proves merged, after the landed-work checks and process reap.
+Teardown selects output in the task's own `data/<id>/` only when it closes the backlog item of a ship task whose work it proves merged, after the landed-work checks and process reap.
 The proof is teardown's own: the recorded PR reads as merged with the task's work in its head, or a local-only task's work is on its local base branch.
 Work that is only pushed, a PR that is open, closed unmerged or unreadable, an item retained for the captain or left to the operator, forced teardown, scouts and secondmates all keep their output, and `state/disk-sweep.log` records why.
+Teardown makes that decision while it still has the task's worktree, but lists or removes nothing itself.
+Once the task is closed and every teardown lock is released, it starts the task output step as a detached background process, says so, and returns; the step's outcome never changes teardown's result.
+The step leaves everything alone when the task has a live record again, such as a relaunch under the same id, and checks that again before each removal.
+It has one total budget of 15 minutes, and appends each result and its totals to `state/disk-sweep.log`.
+Candidates left when the budget ends are recorded there as skipped, and a removal the budget cuts short can leave part of its candidate behind.
+Nothing retries them automatically; `--task-output` still lists what it recognizes.
 Use `bin/fm-disk-sweep.sh --task-output` to list the output of closed tasks in the default Markdown backlog and archive.
 That command needs the file to hold `list` or `delete`, never removes anything, and skips tasks with active backlog entries or remaining runtime records.
 
@@ -1198,7 +1204,6 @@ Everything outside these parts stays, including top-level files, briefs, reports
 Each file check has a 120 second bound, and each `lsof` or `ps` listing a 10 second bound.
 The checks repeat immediately before removal and keep the candidate when proof fails.
 An unfinished size measurement is reported as unknown and does not prevent removal.
-Cleanup failures leave teardown free to finish.
 
 ## No-mistakes home resolver (config/nm-home-resolver)
 

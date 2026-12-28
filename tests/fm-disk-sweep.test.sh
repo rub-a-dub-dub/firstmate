@@ -659,7 +659,6 @@ test_output_modes() {
   touch "$task/device.logarchive/Info.plist" "$task/device.logarchive/Persist/0001.tracev3" \
     "$task/pyvenv.cfg" "$task/mixed/pytest-of-me/saved.db"
   printf 'built in data/closed/build, ran data/closed/env/bin/python\n' > "$task/report.md"
-  printf 'data/closed/env\n' > "$home/state/closed.meta"
   venv "$home/data/live/env"
   venv "$home/data/archived/env"
   venv "$home/data/unknown/env"
@@ -671,6 +670,7 @@ test_output_modes() {
   plist "$cache" "$dir/wt/App.xcodeproj"
   printf 'delete\ninvalid\n' > "$home/config/task-output-cleanup"
   run_sweep "$dir" --task-output >/dev/null 2>&1 && fail "malformed config enabled the listing"
+  run_sweep "$dir" --clean-task-output closed >/dev/null 2>&1 && fail "malformed config enabled output cleanup"
   FM_DISK_TASK_OUTPUT=merged run_sweep "$dir" --cleanup-task closed "$dir/wt" >/dev/null 2>&1 || fail "malformed config stopped cache cleanup"
   [ ! -e "$cache" ] || fail "malformed config kept a task cache"
   [ -d "$task/env" ] || fail "malformed config deleted output"
@@ -678,8 +678,9 @@ test_output_modes() {
   mkdir -p "$cache/Build"
   plist "$cache" "$dir/wt/App.xcodeproj"
   printf 'list\n' > "$home/config/task-output-cleanup"
-  out=$(TMPDIR="$scratch" FM_DISK_TASK_OUTPUT=merged run_sweep "$dir" --cleanup-task closed "$dir/wt") || fail "list failed"
+  FM_DISK_TASK_OUTPUT=merged run_sweep "$dir" --cleanup-task closed "$dir/wt" >/dev/null || fail "cache cleanup failed in list mode"
   [ ! -e "$cache" ] || fail "list mode kept a task cache"
+  out=$(TMPDIR="$scratch" run_sweep "$dir" --clean-task-output closed) || fail "list failed"
   for path in build/Build build/SourcePackages build/Index.noindex build/ModuleCache.noindex \
     env app/node_modules device.logarchive pytest-of-me; do
     assert_contains "$out" "$task/$path (" "list missed $path"
@@ -704,7 +705,16 @@ test_output_modes() {
   FM_DISK_TASK_OUTPUT="secondmate task" run_sweep "$dir" --cleanup-task closed "" >/dev/null || fail "secondmate cleanup failed"
   [ -d "$task/env" ] || fail "secondmate cleanup removed output"
   assert_grep 'kept=closed	reason=secondmate task' "$home/state/disk-sweep.log" "kept output has no recorded reason"
-  out=$(FM_DISK_TASK_OUTPUT=merged run_sweep "$dir" --cleanup-task closed "$dir/wt") || fail "teardown cleanup failed"
+  FM_DISK_TASK_OUTPUT=merged run_sweep "$dir" --cleanup-task closed "$dir/wt" >/dev/null || fail "merged cache cleanup failed"
+  [ -d "$task/env" ] || fail "cache cleanup removed task output while teardown waits for it"
+
+  touch "$home/state/closed.meta"
+  run_sweep "$dir" --clean-task-output closed >/dev/null 2>&1 && fail "a relaunched task was cleaned"
+  [ -d "$task/env" ] && [ -d "$task/build/Build" ] || fail "a relaunched task lost output"
+  assert_grep 'task=closed	reason=task has a live record' "$home/state/disk-sweep.log" "relaunch refusal has no recorded reason"
+  rm "$home/state/closed.meta"
+
+  out=$(run_sweep "$dir" --clean-task-output closed) || fail "output cleanup failed"
   for path in build/Build build/SourcePackages build/Index.noindex build/ModuleCache.noindex \
     env app/node_modules device.logarchive pytest-of-me; do
     [ ! -e "$task/$path" ] || fail "did not remove $path: $out"
@@ -743,8 +753,8 @@ test_output_protection() {
   printf 'compare data/closed/cited-build\n' > "$home/data/other/brief.md"
   printf 'path=%s/live-ref\n' "$task" > "$home/state/other.meta"
   fm_git_init_commit "$task/repo" || fail "repo fixture"
-  out=$(FM_FAKE_PS_PATH="$task/command/pyvenv.cfg -derivedDataPath $task/used-build" FM_DISK_TASK_OUTPUT=merged \
-    run_sweep "$dir" --cleanup-task closed "") || fail "cleanup failed"
+  out=$(FM_FAKE_PS_PATH="$task/command/pyvenv.cfg -derivedDataPath $task/used-build" \
+    run_sweep "$dir" --clean-task-output closed) || fail "cleanup failed"
   [ ! -e "$task/clean" ] || fail "control was not removed: $out"
   for name in tracked target referenced live-ref in-use command repo/env review-notes/env; do
     [ -f "$task/$name/pyvenv.cfg" ] || fail "removed protected path $name"
@@ -759,14 +769,47 @@ test_output_protection() {
   assert_not_contains "$out" "; skipped 0" "totals omitted refusals"
 
   venv "$task/untested"
-  FM_FAKE_LSOF_FAIL=1 FM_DISK_TASK_OUTPUT=merged run_sweep "$dir" --cleanup-task closed "" >/dev/null || fail "unavailable lsof"
+  FM_FAKE_LSOF_FAIL=1 run_sweep "$dir" --clean-task-output closed >/dev/null || fail "unavailable lsof"
   [ -f "$task/untested/pyvenv.cfg" ] || fail "missing process proof allowed deletion"
   printf '#!/usr/bin/env bash\nexit 124\n' > "$dir/fakebin/du"
   chmod +x "$dir/fakebin/du"
-  out=$(FM_DISK_TASK_OUTPUT=merged run_sweep "$dir" --cleanup-task closed "") || fail "unavailable sizing"
+  out=$(run_sweep "$dir" --clean-task-output closed) || fail "unavailable sizing"
   [ ! -e "$task/untested" ] || fail "an unfinished size measurement blocked deletion"
   assert_contains "$out" "removed path(s) of unmeasured size" "unmeasured removal was not reported"
   pass "tool-owned output survives Git tracking, links, other tasks' references and process use"
+}
+
+test_output_budget_records_leftovers() {
+  local dir home task out name kept=0 started
+  dir=$(make_case budget)
+  home="$dir/home"
+  task="$home/data/closed"
+  printf '## Done\n- [x] closed\n' > "$home/data/backlog.md"
+  printf 'delete\n' > "$home/config/task-output-cleanup"
+  for name in one two three; do venv "$task/$name"; done
+  cat > "$dir/fakebin/du" <<SH
+#!/usr/bin/env bash
+if [ -e "$dir/sized" ]; then sleep 60; fi
+touch "$dir/sized"
+printf '4\t%s\n' "\$2"
+SH
+  chmod +x "$dir/fakebin/du"
+  started=$SECONDS
+  out=$(FM_DISK_OUTPUT_BUDGET=8 run_sweep "$dir" --clean-task-output closed) || fail "an expired budget failed the step"
+  [ $((SECONDS - started)) -lt 30 ] || fail "the step outlived its budget"
+  for name in one two three; do [ ! -f "$task/$name/pyvenv.cfg" ] || kept=$((kept + 1)); done
+  [ "$kept" = 2 ] || fail "expected one removal before the budget ended, kept $kept: $out"
+  [ "$(grep -c 'skipped=Python virtual environment.*reason=time budget spent' "$home/state/disk-sweep.log")" = 2 ] \
+    || fail "leftovers were not recorded: $(cat "$home/state/disk-sweep.log")"
+  assert_grep 'removed=1	skipped=2' "$home/state/disk-sweep.log" "totals were not recorded"
+  rm "$dir/sized"
+  cat > "$dir/fakebin/du" <<'SH'
+#!/usr/bin/env bash
+printf '4\t%s\n' "$2"
+SH
+  out=$(run_sweep "$dir" --task-output) || fail "listing failed"
+  [ "$(printf '%s\n' "$out" | grep -c '^would remove Python')" = 2 ] || fail "listing lost the leftovers: $out"
+  pass "one total budget bounds a task's output step and records what it left"
 }
 
 test_output_alerts() {
@@ -844,6 +887,7 @@ SH
 
 test_output_modes
 test_output_protection
+test_output_budget_records_leftovers
 test_output_alerts
 test_task_cleanup_rules
 test_secondmate_cleanup_without_a_worktree
