@@ -836,16 +836,24 @@ Set the optional, home-local `config/review-round-limit` to one positive decimal
 Without the limit file, review answers use ordinary decision closure.
 A malformed limit or disabled ledger blocks the affected send before delivery.
 Only `fm-send.sh --resolve-key` answers to `nm-<run>-review` on a task with recorded mode `no-mistakes` use this check.
+An answer keyed by a captain-held task id or a legacy decision id also answers the task's one open review decision: it takes the same check and closes that decision too.
+With more than one review open, the send is refused until you add the review key.
+To answer an unrelated held task while a review is open, record it with `fm-captain-hold.sh answer` instead.
+Answers to the task's other decision keys are unaffected.
 Answer one review round per send.
+A send without `--resolve-key` while a review decision is open is delivered with a warning that it answers and counts nothing.
+Review flags on a send that answers no checked review decision are refused before delivery.
 
 Firstmate classifies each round and gives a short, nonblank reason naming the problem or explaining why it does not count.
 A round with a missed requirement or defect counts once regardless of how many findings it contains.
 Signing failures, test-system outages and false positives do not count.
 The check requires a reason and leaves its judgment to firstmate.
 
-At the limit and on every later real round, firstmate must also record a move to a different tier or a nonblank reason to stay.
-Recording a move leaves the worker running until an explicit relaunch.
-The count spans validation runs, survives a same-tier relaunch and starts over when the recorded tier changes.
+At the limit and on every later real round, the answer is blocked until firstmate relaunches the task at a higher tier or passes `--review-stay` with a nonblank reason.
+The count spans validation runs and starts over only when a relaunch's tier label sorts after the previous one in version order, such as `1`, `2`, `3a`, `3b`, `4`.
+A task without a tier label sorts first, and a relaunch at the same or a lower tier keeps the count.
+A round answered after a relaunch counts toward the new tier, even when the old tier's work produced it.
+With a limit of `1`, that round is already at the limit, so every real round needs a reason to stay.
 With both settings enabled, a no-mistakes ship can explicitly change its tier on relaunch with `fm-control.sh <task> relaunch --tier <label> --note <text>`.
 Omitting the tier preserves it even when the model or effort changes.
 

@@ -24,7 +24,7 @@
 #   fm-fleet-ledger.sh dispatched <task> <kind> <project> <harness> <model> [<tier> [<quota-substitution> [<escalated-from>]]]
 #   fm-fleet-ledger.sh dispatched|relaunched <task> <kind> <project> <harness> <model> <tier> <quota> <from> <spawn-gen> <effort>
 #   fm-fleet-ledger.sh review-count <task> <key> <origin> <tier>
-#   fm-fleet-ledger.sh review <task> <key> <origin> <spawn-gen> <tier> <real> <count> <reason> <move> <stay>
+#   fm-fleet-ledger.sh review <task> <key> <origin> <spawn-gen> <tier> <real> <count> <reason> <stay>
 #   fm-fleet-ledger.sh pr_ready <task> <url>
 #   fm-fleet-ledger.sh merged <task> pr <url>
 #   fm-fleet-ledger.sh merged <task> local
@@ -88,7 +88,7 @@ case "$cmd" in
     fi
     ;;
   review-count) { [ "$#" -eq 5 ] && task_ok "$2"; } || usage ;;
-  review) { [ "$#" -eq 11 ] && task_ok "$2"; } || usage ;;
+  review) { [ "$#" -eq 10 ] && task_ok "$2"; } || usage ;;
   pr_ready) { [ "$#" -eq 3 ] && task_ok "$2" && [ -n "$3" ]; } || usage ;;
   merged)
     task_ok "${2:-}" || usage
@@ -241,30 +241,34 @@ case "$cmd" in
   review-count)
     # Send holds the task's review lock across this read, delivery and append.
     # A decision's opening line survives relaunch, unlike its attempt id.
+    # Tier labels compare in version order: digit runs as numbers, the rest as
+    # text, and an unlabelled tier first (1 < 2 < 3a < 3b < 4).
     [ ! -L "$LEDGER" ] && : >> "$LEDGER" || exit 1
     jq -nr --arg task "$2" --arg key "$3" --arg origin "$4" --arg tier "$5" '
       def n: if . == "" then null else . end;
+      def order: [(. // "") | scan("[0-9]+|[^0-9]+") | tonumber? // .];
+      def tier($new):
+        if ($new | order) > (.tier | order) then .count = 0 else . end | .tier = $new;
       reduce inputs as $row ({count:0, tier:null, seen:false};
         if $row.task != $task then .
         elif $row.event == "task.dispatched" then {count:0, tier:$row.tier, seen:false}
-        elif $row.event == "task.relaunched" then
-          if .tier == $row.tier then . else .tier = $row.tier | .count = 0 end
+        elif $row.event == "task.relaunched" then tier($row.tier)
         elif $row.event == "task.review" then
           .seen = (.seen or ($row.key == $key and $row.origin == $origin))
-          | .tier = $row.tier
+          | tier($row.tier)
           | if $row.real == true then .count += 1
             elif $row.real == false then . else error("invalid review record") end
         else . end)
-      | if .seen then "answered" elif .tier == ($tier | n) then .count else 0 end
+      | if .seen then "answered" else tier($tier | n) | .count end
     ' "$LEDGER" || rc=1
     ;;
   review)
     append task.review "$2" \
       '{key:$key, origin:$origin, spawn_gen:$gen, tier:($tier | n), real:$real,
-        count:$count, reason:$reason, move:($move | n), stay:($stay | n)}' \
+        count:$count, reason:$reason, stay:($stay | n)}' \
       --arg key "$3" --arg origin "$4" --arg gen "$5" --arg tier "$6" \
       --argjson real "$7" --argjson count "$8" --arg reason "$9" \
-      --arg move "${10}" --arg stay "${11}" || rc=1
+      --arg stay "${10}" || rc=1
     ;;
   pr_ready)
     capture_task "$2" || rc=1

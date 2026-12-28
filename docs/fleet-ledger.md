@@ -20,7 +20,7 @@ Every record carries these members:
 | ------- | --------------------------------------------------------- |
 | `v`     | Record format version, currently `1`                      |
 | `ts`    | Unix time in seconds when the record was written          |
-| `event` | One of the event names below                         |
+| `event` | One of the event names below                              |
 | `task`  | The firstmate task id the record is about                 |
 
 Readers must ignore members and events they do not recognize, so later versions can add them without breaking existing readers.
@@ -31,7 +31,7 @@ Readers must ignore members and events they do not recognize, so later versions 
 | ------------------ | ---------------------------------------------- | ------------ |
 | `task.dispatched`  | `kind`, `project`, `harness`, `model`, `effort`, local `spawn_gen`, optional `tier`, `quota_substitution`, `escalated_from` | A new worker or second mate is launched. |
 | `task.relaunched` | Same launch fields as `task.dispatched` | A replacement worker starts on the existing task. |
-| `task.review` | `key`, `origin`, `spawn_gen`, `tier`, `real`, `count`, `reason`, `move`, `stay` | A [review round](configuration.md#review-round-limit-configreview-round-limit) answer is delivered. |
+| `task.review` | `key`, `origin`, `spawn_gen`, `tier`, `real`, `count`, `reason`, `stay` | A [review round](configuration.md#review-round-limit-configreview-round-limit) answer is delivered. |
 | `task.status`      | `state`, `key`, `text`                         | A complete, nonblank line in the task's status log is captured. |
 | `task.pr_ready`    | `pr`                                           | Firstmate records the task's PR as ready for review. |
 | `task.merged`      | `via` (`"pr"` or `"local"`), plus `pr` when `via` is `"pr"` | The task's PR merge is recorded, or its local-only branch landed. |
@@ -48,9 +48,9 @@ Each is capped at 2000 characters, the same bound `text` carries; a longer value
 `task.review` members: `key` is the decision key and `origin` is its opening status line number as a string or its transferred decision ID.
 The combination identifies an occurrence within one task, including a later reopening of the same key.
 `spawn_gen` and `tier` identify the answering attempt, with `null` for an unlabelled tier.
-`real` is a boolean and `count` is the number of real rounds through this answer at the current tier.
+`real` is a boolean and `count` is the number of real rounds through this answer since the last relaunch at a higher tier.
 `reason` is firstmate's classification rationale.
-`move` records the chosen destination tier and `stay` records the reason to continue at the current tier, each `null` when absent.
+`stay` records the reason to continue at the current tier, or `null` when none was given.
 
 `task.pr_ready` members: `pr` is the PR's full URL.
 It is written each time firstmate records a PR for the task, so registering a replacement PR, or the same PR again, writes another record; recording the PR again as part of merging it writes none.

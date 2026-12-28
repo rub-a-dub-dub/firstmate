@@ -155,10 +155,16 @@
 # change ordinary sends.
 #
 # For an opted-in no-mistakes review key, use --review-real or --review-not-real
-# and --review-reason <text>. At the limit a real round also requires either
-# --review-move <new-tier> or --review-stay <reason>. A move records the choice;
-# an explicit relaunch changes the tier. Use -- before an answer starting with
-# a review flag. See docs/configuration.md for config/review-round-limit.
+# and --review-reason <text>. At the limit a real round also requires either an
+# actual relaunch at a higher tier before the answer or --review-stay <reason>.
+# A --resolve-key naming a captain-held task id or legacy decision id answers
+# the task's one open review decision too: it is checked and closed with it, and
+# more than one open review refuses until the review key is named. A send without
+# --resolve-key while a review decision is open is delivered with a warning.
+# Review flags without a checked review decision are refused before sending.
+# After --resolve-key or a review flag, -- ends the options, so an answer may
+# start with a review flag.
+# See docs/configuration.md for config/review-round-limit.
 #
 # Decision closure (answerer-closes): pass --resolve-key <key> (repeatable,
 # before the message) when this send answers an open keyed needs-decision: or
@@ -265,10 +271,11 @@ fi
 
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 REVIEW_CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
+REVIEW_ENFORCED=0
+REVIEW_FLAGS=0
 REVIEW_KEY=
 REVIEW_REAL=
 REVIEW_REASON=
-REVIEW_MOVE=
 REVIEW_STAY=
 
 if [ ! -d "$FM_HOME" ]; then
@@ -530,6 +537,10 @@ fi
 # message exactly as before, so ordinary sends are byte-identical.
 RESOLVE_KEYS=
 FIRE_AND_FORGET_ID=
+if [ -e "$REVIEW_CONFIG/review-round-limit" ] && [ -n "$TARGET_META" ] &&
+  [ "$(fm_meta_get "$TARGET_META" mode)" = no-mistakes ]; then
+  REVIEW_ENFORCED=1
+fi
 fm_send_add_resolve_key() { # <key>
   local k=$1
   case "$k" in
@@ -545,8 +556,7 @@ fm_send_add_resolve_key() { # <key>
     ;;
   esac
   RESOLVE_KEYS="${RESOLVE_KEYS}${RESOLVE_KEYS:+ }$k"
-  if [ -e "$REVIEW_CONFIG/review-round-limit" ] && fm_nm_decision_key_matches "$k" "" review &&
-    [ -n "$TARGET_META" ] && [ "$(fm_meta_get "$TARGET_META" mode)" = no-mistakes ]; then
+  if [ "$REVIEW_ENFORCED" = 1 ] && fm_nm_decision_key_matches "$k" "" review; then
     [ -z "$REVIEW_KEY" ] || { echo "error: answer one review round per send" >&2; return 1; }
     REVIEW_KEY=$k
   fi
@@ -566,24 +576,23 @@ while :; do
     shift
     ;;
   --review-real|--review-not-real)
-    [ -n "$REVIEW_KEY" ] || break
     [ -z "$REVIEW_REAL" ] || { echo "error: choose one review classification" >&2; exit 1; }
+    REVIEW_FLAGS=1
     REVIEW_REAL=true
     [ "$1" != --review-not-real ] || REVIEW_REAL=false
     shift
     ;;
-  --review-reason|--review-move|--review-stay)
-    [ -n "$REVIEW_KEY" ] || break
+  --review-reason|--review-stay)
     [ "$#" -ge 2 ] || { echo "error: $1 requires text" >&2; exit 1; }
+    REVIEW_FLAGS=1
     case "$1" in
     --review-reason) REVIEW_REASON=$2 ;;
-    --review-move) REVIEW_MOVE=$2 ;;
     --review-stay) REVIEW_STAY=$2 ;;
     esac
     shift 2
     ;;
   --)
-    [ -n "$REVIEW_KEY" ] || break
+    [ -n "$RESOLVE_KEYS" ] || [ "$REVIEW_FLAGS" = 1 ] || break
     shift
     break
     ;;
@@ -610,6 +619,13 @@ while :; do
   *) break ;;
   esac
 done
+
+fm_send_require_review_key() {
+  [ "$REVIEW_FLAGS" = 1 ] && [ -z "$REVIEW_KEY" ] || return 0
+  echo "error: review flags need --resolve-key for a review decision checked by config/review-round-limit; nothing was sent" >&2
+  return 1
+}
+[ -n "$RESOLVE_KEYS" ] || fm_send_require_review_key || exit 1
 
 if [ "$TARGET_BACKEND" != remote ]; then
   fm_backend_validate "$TARGET_BACKEND" || exit 1
@@ -681,6 +697,13 @@ fm_send_open_set_keys() {  # <open-set>
   printf '%s\n' "$1" | cut -f1
 }
 
+fm_send_open_review_keys() {  # <open-set>
+  local k
+  for k in $(fm_send_open_set_keys "$1"); do
+    if fm_nm_decision_key_matches "$k" "" review; then printf '%s\n' "$k"; fi
+  done
+}
+
 # The message this send was carrying, quoted for a copy-paste resend, so a
 # refused key never costs the operator the text they typed.
 fm_send_quoted_message() {  # <text...>
@@ -707,7 +730,7 @@ fm_send_resend_env() {  # -> "FM_HOME=<q> [FM_STATE_OVERRIDE=<q> ]"
   local home state
   home=$(cd "$FM_HOME" 2>/dev/null && pwd) || home=$FM_HOME
   printf 'FM_HOME=%q ' "$home"
-  if [ -n "$REVIEW_KEY" ] && [ "${FM_CONFIG_OVERRIDE+x}" = x ]; then
+  if [ "$REVIEW_ENFORCED" = 1 ] && [ "${FM_CONFIG_OVERRIDE+x}" = x ]; then
     printf 'FM_CONFIG_OVERRIDE=%q ' "$REVIEW_CONFIG"
   fi
   if [ "${FM_STATE_OVERRIDE+x}" = x ]; then
@@ -723,19 +746,14 @@ fm_send_resend_exe() {
 }
 
 fm_send_review_resend() { # <classification> <answer>
-  local flags="--review-$1" reason=$REVIEW_REASON choice
+  local flags="--review-$1" reason=$REVIEW_REASON
   [ -n "${reason//[[:space:]]/}" ] || reason='<round reason>'
   printf -v flags '%s --review-reason %q' "$flags" "$reason"
   if [ "$1" = real ] && [ "$REVIEW_AT_LIMIT" = 1 ]; then
-    for choice in move stay; do
-      printf '  %s%s %q%s %s --review-%s %q -- %q\n' \
-        "$(fm_send_resend_env)" "$(fm_send_resend_exe)" "$RESOLVE_TASK_ID" \
-        "$resolve_resend_args" "$flags" "$choice" "<$choice>" "$2" >&2
-    done
-  else
-    printf '  %s%s %q%s %s -- %q\n' "$(fm_send_resend_env)" "$(fm_send_resend_exe)" \
-      "$RESOLVE_TASK_ID" "$resolve_resend_args" "$flags" "$2" >&2
+    printf -v flags '%s --review-stay %q' "$flags" '<stay>'
   fi
+  printf '  %s%s %q%s %s -- %q\n' "$(fm_send_resend_env)" "$(fm_send_resend_exe)" \
+    "$RESOLVE_TASK_ID" "$resolve_resend_args" "$flags" "$2" >&2
 }
 
 fm_send_review_check() { # <answer>
@@ -772,27 +790,28 @@ fm_send_review_check() { # <answer>
     REVIEW_AT_LIMIT=1
   fi
   if [ -z "$REVIEW_REAL" ] || [ -z "${REVIEW_REASON//[[:space:]]/}" ]; then
-    echo "error: mark the review --review-real or --review-not-real and supply --review-reason; nothing was sent" >&2
+    echo "error: this answers review decision $REVIEW_KEY; mark it --review-real or --review-not-real and supply --review-reason; nothing was sent" >&2
     [ "$REVIEW_REAL" = false ] || fm_send_review_resend real "$1"
     [ "$REVIEW_REAL" = true ] || fm_send_review_resend not-real "$1"
     return 1
   fi
-  if [ -n "$REVIEW_MOVE$REVIEW_STAY" ] || { [ "$REVIEW_REAL" = true ] && [ "$REVIEW_AT_LIMIT" = 1 ]; }; then
-    if [ "$REVIEW_REAL" = true ]; then
-      if [ -n "${REVIEW_MOVE//[[:space:]]/}" ] && [ "$REVIEW_MOVE" != "$REVIEW_TIER" ] &&
-        [ -z "$REVIEW_STAY" ]; then return 0; fi
-      if [ -n "${REVIEW_STAY//[[:space:]]/}" ] && [ -z "$REVIEW_MOVE" ]; then return 0; fi
-    fi
-    echo "error: a real review at the limit requires --review-move to another tier or --review-stay with a reason; nothing was sent" >&2
-    if [ "$REVIEW_REAL" = false ]; then fm_send_review_resend not-real "$1"; else fm_send_review_resend real "$1"; fi
+  if [ "$REVIEW_REAL" = false ]; then
+    [ -n "$REVIEW_STAY" ] || return 0
+    echo "error: --review-stay applies only to a real review; nothing was sent" >&2
+    fm_send_review_resend not-real "$1"
     return 1
   fi
+  [ -z "${REVIEW_STAY//[[:space:]]/}" ] || return 0
+  [ "$REVIEW_AT_LIMIT" = 1 ] || [ -n "$REVIEW_STAY" ] || return 0
+  echo "error: a real review at the limit requires a relaunch at a higher tier first (fm-control.sh $RESOLVE_TASK_ID relaunch --tier <label> --note <text>) or --review-stay with a reason; nothing was sent" >&2
+  fm_send_review_resend real "$1"
+  return 1
 }
 
 fm_send_review_record() {
   [ -n "$REVIEW_KEY" ] || return 0
   "$SCRIPT_DIR/fm-fleet-ledger.sh" review "$RESOLVE_TASK_ID" "$REVIEW_KEY" "$REVIEW_ORIGIN" \
-    "$REVIEW_GEN" "$REVIEW_TIER" "$REVIEW_REAL" "$REVIEW_COUNT" "$REVIEW_REASON" "$REVIEW_MOVE" "$REVIEW_STAY" || {
+    "$REVIEW_GEN" "$REVIEW_TIER" "$REVIEW_REAL" "$REVIEW_COUNT" "$REVIEW_REASON" "$REVIEW_STAY" || {
     echo "error: answer delivered but review ledger write failed; repair the ledger before continuing, do not resend" >&2
     return 1
   }
@@ -843,7 +862,7 @@ if [ -n "$RESOLVE_KEYS" ]; then
   fi
   RESOLVE_TASK_ID=$(fm_send_id_from_meta "$TARGET_META")
   RESOLVE_STATUS_FILE="$STATE/$RESOLVE_TASK_ID.status"
-  if [ -n "$REVIEW_KEY" ]; then
+  if [ "$REVIEW_ENFORCED" = 1 ]; then
     REVIEW_LOCK="$STATE/.$RESOLVE_TASK_ID.review.lock"
     fm_lock_acquire_wait_max "$REVIEW_LOCK" 30 || { echo "error: review lock busy; nothing was sent" >&2; exit 1; }
     trap 'fm_lock_release "$REVIEW_LOCK"; fm_lease_guard_release' EXIT
@@ -851,6 +870,7 @@ if [ -n "$RESOLVE_KEYS" ]; then
   resolve_open_set=$(status_open_decisions "$RESOLVE_STATUS_FILE")
   resolve_resend_args=
   resolve_refused_keys=
+  resolve_named_hold=
   for k in $RESOLVE_KEYS; do
     case "$resolve_open_set" in
     "$k"$'\t'* | *$'\n'"$k"$'\t'*)
@@ -864,6 +884,7 @@ if [ -n "$RESOLVE_KEYS" ]; then
     # through the other ledger - so check there before refusing.
     if resolved_hold_id=$(fm_send_hold_resolved_id "$RESOLVE_TASK_ID" "$k"); then
       RESOLVE_HOLD_KEYS="${RESOLVE_HOLD_KEYS}${RESOLVE_HOLD_KEYS:+ }$resolved_hold_id"
+      [ "$resolved_hold_id" != "$k" ] || resolve_named_hold=$k
       resolve_resend_args="$resolve_resend_args --resolve-key $k"
       continue
     fi
@@ -901,6 +922,32 @@ if [ -n "$RESOLVE_KEYS" ]; then
     } >&2
     exit 1
   fi
+  # A key naming the held task itself does not name the review it settles. The
+  # one open review is that decision, so check it and close it with this answer.
+  if [ "$REVIEW_ENFORCED" = 1 ] && [ -z "$REVIEW_KEY" ] && [ -n "$resolve_named_hold" ]; then
+    resolve_open_reviews=$(fm_send_open_review_keys "$resolve_open_set")
+    case "$resolve_open_reviews" in
+    '')
+      # A transferred review is no longer open here, but its legacy id names it.
+      k=${resolve_named_hold#"$RESOLVE_TASK_ID-decision-"}
+      if fm_nm_decision_key_matches "$k" "" review; then REVIEW_KEY=$k; fi
+      ;;
+    *$'\n'*)
+      {
+        echo "error: $RESOLVE_TASK_ID has more than one open review decision ($(printf '%s' "$resolve_open_reviews" | tr '\n' ' ')); add --resolve-key with the review key this answers; nothing was sent"
+        printf '  %s%s %s%s --resolve-key %q -- %s\n' "$(fm_send_resend_env)" "$(fm_send_resend_exe)" \
+          "$RESOLVE_TASK_ID" "$resolve_resend_args" '<key>' "$(fm_send_quoted_message "$@")"
+      } >&2
+      exit 1
+      ;;
+    *)
+      REVIEW_KEY=$resolve_open_reviews
+      RESOLVE_STATUS_KEYS="${RESOLVE_STATUS_KEYS}${RESOLVE_STATUS_KEYS:+ }$REVIEW_KEY"
+      resolve_resend_args="$resolve_resend_args --resolve-key $REVIEW_KEY"
+      ;;
+    esac
+  fi
+  fm_send_require_review_key || exit 1
   if [ -n "$REVIEW_KEY" ]; then
     fm_send_review_check "$*" || exit 1
   fi
@@ -1056,6 +1103,11 @@ else
   if [ -z "${MESSAGE//[[:space:]]/}" ]; then
     echo "error: a text steer requires a nonempty message; nothing was sent (an empty marked request would deliver only marker and correlation bytes and leave the parent waiting on a reply to nothing)" >&2
     exit 1
+  fi
+  if [ "$REVIEW_ENFORCED" = 1 ] && [ -z "$RESOLVE_KEYS" ]; then
+    open_reviews=$(fm_send_open_review_keys "$(status_open_decisions "$STATE/$(fm_send_id_from_meta "$TARGET_META").status")")
+    [ -z "$open_reviews" ] ||
+      echo "warning: review decision(s) still open: $(printf '%s' "$open_reviews" | tr '\n' ' '); this send answers and counts nothing (use --resolve-key <key> to answer)" >&2
   fi
   if [ "$TARGET_BACKEND" = remote ]; then
     FM_SEND_REMOTE_BUDGET=${FM_SEND_REMOTE_BUDGET:-30}

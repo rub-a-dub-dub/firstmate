@@ -2066,13 +2066,14 @@ test_relaunch_ledger_attempt() {
   add_ship_task "$dir" rl21 claude
   mkdir -p "$dir/home/config"
   : > "$dir/home/config/fleet-ledger"
-  printf 'tier=fast\n' >> "$dir/home/state/rl21.meta"
+  printf 'tier=fast\nquota_substitution=codex tight\nescalated_from=old-task\n' >> "$dir/home/state/rl21.meta"
   printf 'zsh' > "$dir/fake/command"
   out=$(run_spawn "$dir" rl21 --relaunch --effort high) || fail "relaunch failed: $out"
   jq -es --arg gen "$(meta_field "$dir" rl21 spawn_gen)" '
     map(select(.event == "task.dispatched" or .event == "task.relaunched")) |
     length == 1 and .[0].event == "task.relaunched" and .[0].spawn_gen == $gen
-    and .[0].tier == "fast" and .[0].effort == "high" and .[0].model == null' \
+    and .[0].tier == "fast" and .[0].effort == "high" and .[0].model == null
+    and .[0].quota_substitution == "codex tight" and .[0].escalated_from == "old-task"' \
     "$dir/home/state/fleet-ledger.jsonl" >/dev/null || fail "missing relaunch attempt"
   printf '2\n' > "$dir/home/config/review-round-limit"
   out=$(run_control "$dir" rl21 relaunch --tier deep --note 'move to deep') || fail "tier relaunch failed: $out"

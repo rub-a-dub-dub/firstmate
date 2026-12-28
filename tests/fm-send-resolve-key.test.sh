@@ -1190,7 +1190,7 @@ test_review_round_limit() {
   ledger="$home/state/fleet-ledger.jsonl"
   mkdir -p "$home/config"
   : > "$home/config/fleet-ledger"
-  fm_write_meta "$home/state/t1.meta" "window=sess:fm-t1" "kind=ship" "mode=no-mistakes" "spawn_gen=a" "tier=fast"
+  fm_write_meta "$home/state/t1.meta" "window=sess:fm-t1" "kind=ship" "mode=no-mistakes" "spawn_gen=a" "tier=2"
   printf 'needs-decision [key=nm-1-review]: first\n' > "$home/state/t1.status"
   review_send nm-1-review proceed || fail "absent setting changed the send"
   [ ! -e "$ledger" ] || fail "absent setting logged a review"
@@ -1224,9 +1224,8 @@ test_review_round_limit() {
   review_send nm-1-review --review-real --review-reason 'missing check' proceed || fail "first real round"
   printf 'needs-decision [key=nm-2-review]: second run\n' >> "$home/state/t1.status"
   output=$(review_refused nm-2-review --review-real --review-reason 'wrong result' "$answer") || fail "guard failed"
-  assert_contains "$output" "--review-move" "move resend"
+  assert_contains "$output" "relaunch --tier" "relaunch guidance"
   assert_contains "$output" "--review-stay" "stay resend"
-  review_refused nm-2-review --review-real --review-reason defect --review-move fast proceed >/dev/null || fail "same tier move"
   review_refused nm-2-review --review-real --review-reason defect --review-stay ' ' proceed >/dev/null || fail "blank stay"
   local command
   command=$(printf '%s\n' "$output" | sed -n '/--review-stay/s/\\<stay\\>/known\\ fix/p')
@@ -1243,16 +1242,16 @@ test_review_round_limit() {
   assert_equals "$before" "$(wc -l < "$ledger")" "resend counted twice"
   printf 'needs-decision [key=nm-2-review]: second run\n' >> "$home/state/t1.status"
   review_refused nm-2-review --review-real --review-reason defect proceed >/dev/null || fail "later round"
-  review_send nm-2-review --review-real --review-reason defect --review-move deep proceed || fail "move"
-  jq -es 'map(select(.event == "task.review")) | map([.spawn_gen,.real,.count,.reason,.stay,.move]) ==
-    [["a",false,0,"signing failure",null,null],["a",true,1,"missing check",null,null],
-     ["a",true,2,"wrong result","known fix",null],["a",true,3,"defect",null,"deep"]]' "$ledger" >/dev/null || fail "review ledger"
+  review_send nm-2-review --review-real --review-reason defect --review-stay 'one line left' proceed || fail "later stay"
+  jq -es 'map(select(.event == "task.review")) | map([.spawn_gen,.real,.count,.reason,.stay]) ==
+    [["a",false,0,"signing failure",null],["a",true,1,"missing check",null],
+     ["a",true,2,"wrong result","known fix"],["a",true,3,"defect","one line left"]]' "$ledger" >/dev/null || fail "review ledger"
   printf 'needs-decision [key=nm-2-review]: next\n' >> "$home/state/t1.status"
   printf 'spawn_gen=b\n' >> "$home/state/t1.meta"
-  FM_HOME="$home" "$ROOT/bin/fm-fleet-ledger.sh" relaunched t1 ship sample claude opus fast '' '' b high || fail "same tier"
+  FM_HOME="$home" "$ROOT/bin/fm-fleet-ledger.sh" relaunched t1 ship sample claude opus 2 '' '' b high || fail "same tier"
   review_refused nm-2-review --review-real --review-reason defect proceed >/dev/null || fail "same tier reset"
-  printf 'spawn_gen=c\ntier=deep\n' >> "$home/state/t1.meta"
-  FM_HOME="$home" "$ROOT/bin/fm-fleet-ledger.sh" relaunched t1 ship sample claude opus deep '' '' c high || fail "different tier"
+  printf 'spawn_gen=c\ntier=3a\n' >> "$home/state/t1.meta"
+  FM_HOME="$home" "$ROOT/bin/fm-fleet-ledger.sh" relaunched t1 ship sample claude opus 3a '' '' c high || fail "higher tier"
   chmod 0400 "$home/state/t1.status"
   output=$(review_send nm-2-review --review-real --review-reason defect proceed) && fail "close should fail"
   chmod 0600 "$home/state/t1.status"
@@ -1269,7 +1268,119 @@ test_review_round_limit() {
   pass "review decisions require classification and reasons, count across runs and distinguish reopenings"
 }
 
+# The oracle is the documented tier order, not the implementation's comparison.
+test_review_count_resets_only_on_a_higher_tier() {
+  local home old new want got
+  home=$(setup_home review-tiers)
+  mkdir -p "$home/config"
+  : > "$home/config/fleet-ledger"
+  while read -r old new want; do
+    rm -f "$home/state/fleet-ledger.jsonl"
+    FM_HOME="$home" "$ROOT/bin/fm-fleet-ledger.sh" dispatched t1 ship sample claude opus "$old" '' '' a high || fail "dispatch"
+    FM_HOME="$home" "$ROOT/bin/fm-fleet-ledger.sh" review t1 nm-1-review 1 a "$old" true 1 defect '' || fail "review"
+    FM_HOME="$home" "$ROOT/bin/fm-fleet-ledger.sh" relaunched t1 ship sample claude opus "$new" '' '' b high || fail "relaunch"
+    got=$(FM_HOME="$home" "$ROOT/bin/fm-fleet-ledger.sh" review-count t1 nm-2-review 2 "$new") || fail "count"
+    assert_equals "$want" "$got" "count after a relaunch from tier $old to $new"
+  done <<'EOF'
+1 2 0
+2 3a 0
+3a 3b 0
+3b 4 0
+9 10 0
+2 2 1
+2 1 1
+3b 3a 1
+4 3b 1
+10 9 1
+EOF
+  pass "a review count starts over only after a relaunch at a higher tier"
+}
+
+review_home() { # <name>; sets the caller's home, fb and log
+  home=$(setup_home "$1")
+  fb=$(make_stubs "$home")
+  log="$home/send.log"
+  mkdir -p "$home/config"
+  : > "$home/config/fleet-ledger"
+  printf '2\n' > "$home/config/review-round-limit"
+  fm_write_meta "$home/state/t1.meta" "window=sess:fm-t1" "kind=ship" "mode=no-mistakes" "spawn_gen=a" "tier=2"
+}
+
+plain_send() {
+  env PATH="$fb:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$home" FM_SEND_LOG="$log" FM_SEND_SETTLE=0 \
+    "$SEND" t1 "$@" 2>&1
+}
+
+test_review_flags_never_reach_the_worker() {
+  local home fb log rc output
+  review_home review-flags
+  printf 'needs-decision [key=nm-1-review]: review\nneeds-decision [key=nm-1-test]: test\n' > "$home/state/t1.status"
+  review_refused nm-1-test --review-real --review-reason defect 'fix it' >/dev/null || fail "flags on an unchecked key"
+  output=$(plain_send --review-reason defect 'fix it'); rc=$?
+  expect_code 1 "$rc" "review flags without a key must refuse: $output"
+  [ ! -e "$home/state/t1.inbox" ] || fail "a refused send reached the worker"
+  plain_send --review-real --review-reason 'missing check' --resolve-key nm-1-review 'fix it' >/dev/null \
+    || fail "review flags before the key were refused"
+  jq -es 'map(select(.event == "task.review")) | length == 1 and .[0].key == "nm-1-review" and .[0].real' \
+    "$home/state/fleet-ledger.jsonl" >/dev/null || fail "the leading flags did not classify the round"
+  assert_no_grep "--review" "$home/state/t1.inbox/001.msg" "review flags were delivered as text"
+  rm "$home/config/review-round-limit"
+  review_refused nm-1-test --review-not-real --review-reason defect 'fix it' >/dev/null || fail "flags without the limit setting"
+  pass "review flags parse in any order and refuse when no review is checked"
+}
+
+test_plain_send_warns_about_an_open_review() {
+  local home fb log output
+  review_home review-plain
+  printf 'needs-decision [key=nm-1-review]: review\n' > "$home/state/t1.status"
+  output=$(plain_send 'keep going') || fail "a plain send was refused: $output"
+  assert_equals 1 "$(printf '%s\n' "$output" | grep -c 'answers and counts nothing')" "the plain send must warn once"
+  assert_grep "keep going" "$home/state/t1.inbox/001.msg" "the plain send was not delivered"
+  [ ! -e "$home/state/fleet-ledger.jsonl" ] || fail "a plain send was counted"
+  printf 'resolved [key=nm-1-review]: closed\n' >> "$home/state/t1.status"
+  output=$(plain_send 'keep going') || fail "a plain send was refused: $output"
+  assert_not_contains "$output" "counts nothing" "a closed review still warned"
+  pass "a plain send with an open review is delivered with a warning"
+}
+
+test_held_task_answer_takes_the_review_check() {
+  local home fb log output id
+  if ! command -v tasks-axi >/dev/null 2>&1; then
+    echo "skip: tasks-axi not found (held review answers)"
+    return 0
+  fi
+  review_home review-held
+  mkdir -p "$home/data"
+  fm_test_tasks_toml "$home/.tasks.toml"
+  printf '## In flight\n\n## Queued\n\n## Done\n' > "$home/data/backlog.md"
+  for id in held-call t1-decision-nm-3-review t1-decision-other; do
+    output=$(FM_HOME="$home" "$ROOT/bin/fm-captain-hold.sh" hold "$id" --title "Call $id" \
+      --reason "captain must decide" --repo sample --top-level 2>&1) || fail "could not hold $id: $output"
+  done
+  printf 'needs-decision [key=nm-1-review]: one\nneeds-decision [key=nm-2-review]: two\n' > "$home/state/t1.status"
+  output=$(review_refused held-call proceed) || fail "two open reviews: $output"
+  assert_contains "$output" "nm-1-review nm-2-review" "the refusal must name the open reviews"
+  printf 'resolved [key=nm-2-review]: closed\n' >> "$home/state/t1.status"
+  output=$(review_refused held-call proceed) || fail "held task id skipped the check: $output"
+  assert_contains "$output" "nm-1-review" "the refusal must name the checked review"
+  # A short key is the task's own transferred decision, so it stays unaffected.
+  review_send other proceed || fail "another own key was checked"
+  review_send held-call --review-real --review-reason 'missing check' proceed || fail "classified held answer"
+  assert_not_contains "$(drain_out "$home")" "[key=nm-1-review]" "the answered review stayed open"
+  output=$(review_refused t1-decision-nm-3-review proceed) || fail "legacy id skipped the check: $output"
+  assert_contains "$output" "nm-3-review" "the legacy id must check its own review"
+  review_send t1-decision-nm-3-review --review-not-real --review-reason 'test outage' proceed || fail "legacy answer"
+  jq -es 'map(select(.event == "task.review")) | map([.key,.real,.count]) ==
+    [["nm-1-review",true,1],["nm-3-review",false,1]]' "$home/state/fleet-ledger.jsonl" >/dev/null \
+    || fail "held answers were not counted: $(cat "$home/state/fleet-ledger.jsonl")"
+  pass "a held task id or legacy id takes the check of the review it answers"
+}
+
 test_review_round_limit
+test_review_count_resets_only_on_a_higher_tier
+test_review_flags_never_reach_the_worker
+test_plain_send_warns_about_an_open_review
+test_held_task_answer_takes_the_review_check
 
 test_answer_send_closes_open_decision
 test_answer_close_is_self_announced

@@ -1837,9 +1837,10 @@ spawn_remote_secondmate() {
     return 1
   fi
   if [ -e "$CONFIG/fleet-ledger" ]; then
+    effort=${effort#-}
     FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG \
       "$SCRIPT_DIR/fm-fleet-ledger.sh" dispatched "$id" secondmate "" "$harness" "${model#-}" \
-      "" "" "" "" "$(fm_meta_get "$STATE/$id.meta" effort)" || true
+      "" "" "" "" "${effort:-default}" || true
   fi
   echo "spawned $id harness=$harness kind=secondmate mode=secondmate yolo=off window=remote:$id worktree=$home remote=$host backend=$remote_backend"
   return 0
@@ -8830,6 +8831,8 @@ if [ -e "$CONFIG/fleet-ledger" ]; then
   if [ "$RELAUNCH" = 1 ]; then
     ledger_event=relaunched
     TIER=$(fm_meta_get "$STATE/$ID.meta" tier)
+    QUOTA_SUBSTITUTION=$(fm_meta_get "$STATE/$ID.meta" quota_substitution)
+    ESCALATED_FROM=$(fm_meta_get "$STATE/$ID.meta" escalated_from)
   fi
   FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG \
     "$SCRIPT_DIR/fm-fleet-ledger.sh" "$ledger_event" "$ID" "$KIND" "${PROJ_ABS##*/}" \
