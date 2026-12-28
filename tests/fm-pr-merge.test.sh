@@ -5199,7 +5199,7 @@ run_required_case() {
 test_local_macos_guard() {
   local case_dir head config record variant
   head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-  for variant in absent other malformed empty missing failed running locked unreadable corrupt pushed passed waived away; do
+  for variant in absent other malformed empty missing failed running locked unreadable corrupt pushed passed auto queue queue-unreadable other-auto other-queue; do
     case_dir=$(make_case "local-macos-$variant")
     add_gh_mocks "$case_dir" "$head"
     config="$case_dir/home/config/pr-macos"
@@ -5209,25 +5209,26 @@ test_local_macos_guard() {
     printf 'passed github.com/example/repo %s\n' "$head" > "$record"
     case "$variant" in
       absent) rm "$config" "$record" ;;
-      other) printf 'github.com/example/other\n' > "$config"; rm "$record" ;;
+      other|other-*) printf 'github.com/example/other\n' > "$config"; rm "$record" ;;
       empty) : > "$config" ;;
       locked) mkdir "$record.running" ;;
       malformed) printf 'bad entry\n' >> "$config" ;;
-      missing|waived|away) rm "$record" ;;
+      missing) rm "$record" ;;
       failed|running) printf '%s github.com/example/repo %s\n' "$variant" "$head" > "$record" ;;
       unreadable) rm "$record"; mkdir "$record" ;;
       corrupt) printf 'extra\n' >> "$record" ;;
       pushed) write_github_live_json "$case_dir" "$MR_STALE_HEAD" ;;
+      queue-unreadable) : > "$case_dir/github-rules-fail" ;;
     esac
     case "$variant" in
-      waived|away)
-        if [ "$variant" = away ]; then write_away_record "$case_dir" --words 'merge task-x1 when green'; fi
-        run_required_case "$case_dir" 123 --allow-missing 'Local macOS Bash'
-        ;;
+      queue|other-queue) printf 'merge_method=SQUASH\n' > "$case_dir/github-rules" ;;
+    esac
+    case "$variant" in
+      auto|other-auto) run_required_case "$case_dir" 123 --attended-override -- --auto ;;
       *) run_required_case "$case_dir" 123 ;;
     esac
     case "$variant" in
-      absent|other|passed|waived)
+      absent|other|other-*|passed)
         expect_code 0 "$RC" "$variant: expected merge: $(cat "$case_dir/stderr")"
         assert_grep 'pr merge' "$case_dir/gh.log" "$variant: forge merge missing"
         ;;
@@ -5236,16 +5237,13 @@ test_local_macos_guard() {
         assert_no_grep 'pr merge' "$case_dir/gh.log" "$variant: forge merge ran"
         case "$variant" in
           malformed|empty) assert_grep 'config/pr-macos' "$case_dir/stderr" "missing config diagnostic" ;;
-          away) assert_grep 'attended-only' "$case_dir/stderr" "missing away refusal" ;;
+          auto|queue|queue-unreadable) assert_grep 'merge directly' "$case_dir/stderr" "$variant: missing direct-merge guidance" ;;
           *) assert_grep 'fm-pr-macos.sh https://github.com/example/repo/pull/123' "$case_dir/stderr" "$variant: missing rerun command" ;;
         esac
         ;;
     esac
-    if [ "$variant" = waived ]; then
-      assert_grep 'attended-ci-waived' "$case_dir/state/task-x1.merge-authority" "local waiver not recorded"
-    fi
   done
-  pass "local macOS evidence binds the repository and live head, with attended waiver only"
+  pass "local macOS evidence binds the repository and live head and refuses later merges"
 }
 
 test_local_macos_guard

@@ -1150,7 +1150,8 @@ The flag is a home-local preference and is not inherited by secondmate homes.
 The optional home-local, gitignored `config/pr-macos` lists GitHub repositories as `host/owner/repo`, one per line, for example `github.com/rub-a-dub-dub/firstmate`.
 Use a nonempty list with no blank lines or comments.
 The merge command validates the whole list and refuses malformed or unreadable configuration.
-Remove the file to disable the guard.
+Remove a repository's line, or the whole file, to disable its guard deliberately; no merge flag waives it.
+The file is not inherited by secondmate homes, and a home without it merges with no local check and no notice.
 
 Run `bin/fm-pr-macos.sh <pr-url>` on a Mac with stock Bash, npm, jq, gh-axi and public HTTPS access to the repository.
 Only run trusted code from a branch in the same repository as the base.
@@ -1161,12 +1162,13 @@ The forge lookup has a one-minute limit and the checkout and test run share a 30
 The result lives in `state/pr-macos/<host>/<owner>/<repo>/<sha>` under this home, with lowercase repository components.
 A new run invalidates the previous pass for that head.
 For a covered repository, `bin/fm-pr-merge.sh` requires an exact pass for the head it sends to GitHub, including after a branch update.
+It also refuses `--auto` and any base branch whose rules do not prove there is no merge queue, because GitHub could then merge a later head without a pass; merge directly after the check passes.
 Run the command again after a push or an interrupted or failed check.
-If a hard kill leaves a `.running` directory, confirm the check has stopped before removing that empty directory and rerunning.
-An attended `--allow-missing 'Local macOS Bash'` waives only this local requirement and records `attended-ci-waived` when GitHub accepts the merge.
-Away mode refuses the waiver.
+An interrupt stops the running job before its checkout and `.running` lock are removed, and never records a pass.
+A rerun reclaims a `.running` lock whose process has died.
 
-After verifying the guard in the home that merges the repository, set the GitHub Actions repository variable `FM_CI_SKIP_MACOS` to `1` to skip the hosted macOS job for that repository.
+`FM_CI_SKIP_MACOS` turns off the hosted job for the whole repository, so every home that merges it, including each secondmate home, needs its own `config/pr-macos` entry first.
+After verifying the guard in each of those homes, set the GitHub Actions repository variable `FM_CI_SKIP_MACOS` to `1` to skip the hosted macOS job for that repository.
 The Linux checks continue to run.
 Remove the variable to restore the hosted check.
 

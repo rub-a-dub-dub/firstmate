@@ -173,6 +173,9 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-review-check.sh`    | Record a forge=external task's validated `review=` and `review_head=` without arming a merge watch ([design](external-review-forge.md)) |
 | `fm-external-review-lib.sh` | Shared readers for the forge=external review tool adapter, ready-URL pattern, backup remote, and remote URLs |
 | `fm-pr-merge.sh`         | Record PR metadata, merge a task's canonical full GitHub, GitLab, or Forgejo URL, refuse a Gerrit change because firstmate never submits one, then refuse an outcome it cannot prove landed or queued |
+| `fm-pr-macos.sh`         | Run the stock macOS Bash job on a trusted same-repository PR's live head in a temporary clone and record the result the merge guard reads (see [configuration.md](configuration.md#local-macos-bash-check-configpr-macos)) |
+| `fm-pr-macos-lib.sh`     | Shared repository identity, result path, and `config/pr-macos` coverage for the local macOS check and the merge guard |
+| `fm-macos-stock-bash.sh` | Stock macOS Bash 3.2 job shared by CI and `fm-pr-macos.sh` |
 | `fm-pr-state.sh`         | Read-only: print one line per GitHub pull-request blocker it can see, reporting on checks that have reported rather than verdicting merge-readiness |
 | `fm-pr-reviewers.sh`     | Read-only: suggest reviewers from GitHub's own author mapping of recent commits on a pull request's changed files, never requesting one |
 | `fm-merge-outcome-lib.sh` | Publish a confirmed merge's durable, role-routed supervision outcome                 |
