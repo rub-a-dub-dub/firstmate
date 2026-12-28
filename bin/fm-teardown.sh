@@ -1850,6 +1850,34 @@ work_is_landed() {
   content_in_default
 }
 
+commits_outside_local_branch() {  # <branch>
+  git -C "$WT" log --oneline HEAD --not "refs/heads/$1" -- 2>/dev/null
+}
+
+task_output_proof() {  # prints "merged", or why this close keeps the task's output
+  local base unmerged
+  if [ "$KIND" != ship ]; then
+    echo "$KIND task"
+  elif [ "$FORCE" = --force ]; then
+    echo "forced teardown"
+  elif [ "$BACKLOG_CLOSED" != 1 ]; then
+    echo "backlog item not closed by teardown"
+  elif [ "$BACKLOG_TRANSITION" != close ]; then
+    echo "backlog item retained for the captain"
+  elif [ -z "$DISK_CLEANUP_WORKTREE" ]; then
+    echo "no worktree to prove the work merged"
+  elif [ -n "$PR_URL" ] && pr_is_merged ""; then
+    echo merged
+  elif [ "$MODE" = local-only ] && base=${BASE_BRANCH:-$(default_branch)} \
+    && unmerged=$(commits_outside_local_branch "$base") && [ -z "$unmerged" ]; then
+    echo merged
+  elif [ -n "$PR_URL" ]; then
+    echo "recorded PR not verified as merged"
+  else
+    echo "no recorded PR or local landing proves the work merged"
+  fi
+}
+
 # The completion links this teardown already holds locally. A retained scout
 # keeps its report as the held deliverable, while a force-closed scout is
 # recorded as discarded with no report. A local-only ship lands on its local
@@ -2290,7 +2318,7 @@ validate_worktree_teardown_safety() {
     else
       DEFAULT=$(default_branch) || { echo "REFUSED: cannot determine default branch for $PROJ; expected origin/HEAD, main, or master." >&2; return 1; }
     fi
-    if ! unmerged_raw=$(git -C "$WT" log --oneline HEAD --not "refs/heads/$DEFAULT" -- 2>/dev/null); then
+    if ! unmerged_raw=$(commits_outside_local_branch "$DEFAULT"); then
       if worktree_safety_blocked_by_lock "commits not on $DEFAULT"; then
         return "$TEARDOWN_WORKTREE_SAFETY_LOCK_BLOCKED"
       fi
@@ -4131,8 +4159,10 @@ if [ "$KIND" != secondmate ]; then
   if teardown_owns_worktree && [ -d "$WT" ]; then
     DISK_CLEANUP_WORKTREE=$WT
   fi
+  TASK_OUTPUT_PROOF=
+  [ ! -e "$CONFIG/task-output-cleanup" ] || TASK_OUTPUT_PROOF=$(task_output_proof)
   FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
-    FM_DISK_LANDED_SHIP="$([ "$KIND" = ship ] && [ "$FORCE" != --force ] && [ -n "$DISK_CLEANUP_WORKTREE" ] && echo 1 || echo 0)" \
+    FM_DISK_TASK_OUTPUT="$TASK_OUTPUT_PROOF" \
     FM_DISK_TASK_TMP="$TASK_TMP" \
     "$SCRIPT_DIR/fm-disk-sweep.sh" --cleanup-task "$ID" "$DISK_CLEANUP_WORKTREE" \
     || echo "warning: task cache cleanup could not complete for $ID; teardown continues conservatively" >&2
@@ -4286,7 +4316,7 @@ fm_backend_clear_transition "$BACKEND" "$STATE" "$T" || true
 # closed and every refusal above has passed, so its cleanup runs only here.
 if [ "$KIND" = secondmate ]; then
   FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
-    FM_DISK_TASK_TMP="$TASK_TMP" \
+    FM_DISK_TASK_OUTPUT="secondmate task" FM_DISK_TASK_TMP="$TASK_TMP" \
     "$SCRIPT_DIR/fm-disk-sweep.sh" --cleanup-task "$ID" "" \
     || echo "warning: task cache cleanup could not complete for $ID; teardown continues conservatively" >&2
 fi

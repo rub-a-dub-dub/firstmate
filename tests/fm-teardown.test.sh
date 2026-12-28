@@ -764,6 +764,63 @@ test_teardown_closes_the_backlog_item_itself() {
   pass "teardown closes its own backlog item before reporting success"
 }
 
+# The expected outcome comes from the owner's rule: disposable output goes only
+# when a closed task's work is merged, and pushed work alone is not merged.
+test_teardown_deletes_task_output_only_for_merged_work() {
+  local name case_dir mode env head reason args rc
+  for name in open closed merged retained forced local-landed local-pushed; do
+    case_dir=$(make_case "output-$name")
+    env="$case_dir/data/task-x1/env"
+    mode=no-mistakes
+    args=()
+    case "$name" in local-*) mode=local-only ;; esac
+    write_meta "$case_dir" "$mode" ship
+    seed_backlog_in_flight "$case_dir"
+    printf 'delete\n' > "$case_dir/config/task-output-cleanup"
+    mkdir -p "$env/bin"
+    touch "$env/pyvenv.cfg"
+    wt_commit_file "$case_dir" feature.txt hello "add feature"
+    head=$(git -C "$case_dir/wt" rev-parse HEAD)
+    if [ "$mode" = no-mistakes ]; then
+      git -C "$case_dir/wt" push -q origin fm/task-x1
+      append_pr_meta_url "$case_dir"
+      add_gh_pr_merged_for_head "$case_dir" "$head"
+    fi
+    reason=
+    case "$name" in
+      open|closed)
+        sed "s/'MERGED'/'$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')'/" "$case_dir/fakebin/gh" > "$case_dir/gh.new"
+        cat "$case_dir/gh.new" > "$case_dir/fakebin/gh"
+        reason='recorded PR not verified as merged' ;;
+      retained)
+        fm_test_tasks_toml "$case_dir/.tasks.toml"
+        PATH="$case_dir/fakebin:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$case_dir" \
+          FM_STATE_OVERRIDE="$case_dir/state" FM_DATA_OVERRIDE="$case_dir/data" \
+          FM_CONFIG_OVERRIDE="$case_dir/config" \
+          "$ROOT/bin/fm-captain-hold.sh" hold task-x1 --reason "captain must choose" >/dev/null \
+          || fail "output-$name: could not hold the task"
+        reason='backlog item retained for the captain' ;;
+      forced) args=(--force); reason='forced teardown' ;;
+      local-landed) git -C "$case_dir/project" update-ref refs/heads/main "$head" ;;
+      local-pushed)
+        add_fork_with_pushed_branch "$case_dir"
+        reason='no recorded PR or local landing' ;;
+    esac
+
+    rc=0
+    FM_HOME="$case_dir" FM_DISK_IN_USE_TIMEOUT=60 run_teardown "$case_dir" ${args[@]+"${args[@]}"} \
+      > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+    expect_code 0 "$rc" "output-$name: teardown failed: $(cat "$case_dir/stderr")"
+    if [ -z "$reason" ]; then
+      [ ! -e "$env" ] || fail "output-$name: merged work kept its output: $(cat "$case_dir/stdout" "$case_dir/stderr")"
+    else
+      [ -f "$env/pyvenv.cfg" ] || fail "output-$name: output was deleted without a merge"
+      assert_grep "reason=$reason" "$case_dir/state/disk-sweep.log" "output-$name: no recorded reason for keeping output"
+    fi
+  done
+  pass "teardown deletes task output only when it closes a task whose work is merged"
+}
+
 test_teardown_closes_a_gerrit_task_with_its_change_url_as_a_note() {
   local case_dir out real_tasks_axi gerrit_url=https://gerrit.example.com/c/project/+/12345
   case_dir=$(make_case tasks-axi-close-gerrit)
@@ -6776,6 +6833,7 @@ test_forced_secondmate_own_missing_adapter_sibling_refuses_before_child_cleanup
 test_retained_sources_still_reach_the_ordinary_refusal
 test_local_only_fork_remote_allows
 test_teardown_closes_the_backlog_item_itself
+test_teardown_deletes_task_output_only_for_merged_work
 test_teardown_closes_a_gerrit_task_with_its_change_url_as_a_note
 test_teardown_closes_a_gitlab_task_with_its_merge_request_url_as_a_note
 test_teardown_manual_backend_leaves_the_backlog_to_the_operator

@@ -9,8 +9,10 @@
 #                                             Remove one landed task's caches.
 #   fm-disk-sweep.sh --task-output            List closed tasks' output in this home.
 #
-# config/task-output-cleanup opts in to landed ship output listing or cleanup
-# (docs/configuration.md). Only "delete" lets teardown remove task output, and
+# config/task-output-cleanup opts in to merged ship output listing or cleanup
+# (docs/configuration.md). Teardown passes its merge proof to --cleanup-task in
+# FM_DISK_TASK_OUTPUT: "merged", or the reason the output is kept. Only "delete"
+# in the config lets teardown remove task output, and
 # --task-output never removes anything. The daily watcher sweep always measures
 # the home and its tasks for size warnings and never removes task data. Output
 # cleanup requires python3 and git; size warnings require python3.
@@ -71,7 +73,8 @@
 #   FM_DISK_IN_USE_TIMEOUT     Bound for each lsof or ps listing (default 10 seconds).
 #   FM_DISK_SCAN_TIMEOUT       Per-size/treehouse probe bound (default 3 seconds;
 #                              the watcher's detached daily sweep raises it).
-#                              Task output probes use a fixed 120 second bound.
+#                              Task output size and file probes use a fixed
+#                              120 second bound instead.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -665,14 +668,21 @@ log_totals() {  # <mode>
 }
 
 cleanup_task() {
-  local worktree_real rc=0
+  local worktree_real reason rc=0
   case "$TASK_ID" in ''|*[!A-Za-z0-9._-]*) echo "fm-disk-sweep: invalid task id" >&2; exit 2 ;; esac
   APPLY=1
   worktree_real=$(real_dir "$TASK_WORKTREE" 2>/dev/null || true)
   cleanup_temp_for_task "$TASK_ID" "$worktree_real"
   cleanup_derived_for_task "$worktree_real"
-  if [ -n "$OUTPUT_MODE" ] && [ "${FM_DISK_LANDED_SHIP:-}" = 1 ]; then
-    task_output "$TASK_ID" || rc=1
+  if [ -n "$OUTPUT_MODE" ]; then
+    if [ "${FM_DISK_TASK_OUTPUT:-}" = merged ]; then
+      task_output "$TASK_ID" || rc=1
+    else
+      reason=${FM_DISK_TASK_OUTPUT:-no merge proof from teardown}
+      printf '%s\tmode=task-output\tkept=%s\treason=%s\n' "$(epoch_now)" "$TASK_ID" "$reason" \
+        2>/dev/null >> "$STATE/disk-sweep.log" || true
+      printf 'task output kept for %s: %s\n' "$TASK_ID" "$reason"
+    fi
   fi
   log_totals cleanup-task
   printf 'disk cleanup %s: freed %s from %s cache path(s)%s; skipped %s\n' \
@@ -1123,7 +1133,7 @@ else:
 PY
 }
 
-task_output() {  # <landed task id, or empty for closed tasks>
+task_output() {  # <merged task id, or empty for closed tasks>
   local id=$1 candidates label owner path bytes size result reason log="$STATE/disk-sweep.log"
   local SCAN_TIMEOUT=$OUTPUT_TIMEOUT
   [ -d "$DATA" ] && [ -d "$STATE" ] || return 0
@@ -1173,16 +1183,16 @@ $candidates
 EOF
 }
 
-# Only the detached daily invocation calls this. Keep a separate high-water
-# mark for each over-limit folder so one growing task cannot mask another.
+# Only the detached daily invocation calls this. Keep a separate
+# baseline, the lowest size since the last alert, for each over-limit folder so
+# one growing task cannot mask another.
 measure_home() {
-  local path bytes rows='' label
-  for path in "$FM_HOME" "$DATA"/* "$DATA"/.[!.]* "$DATA"/..?*; do
+  local path bytes rows label
+  if ! path=$(real_dir "$FM_HOME") || ! bytes=$(size_bytes "$path"); then bytes=unknown; fi
+  rows="home $bytes"$'\n'
+  for path in "$DATA"/* "$DATA"/.[!.]* "$DATA"/..?*; do
     [ -d "$path" ] && [ ! -L "$path" ] || continue
-    label=home
-    if [ "$path" != "$FM_HOME" ]; then
-      label="data/$(printf '%s' "${path##*/}" | LC_ALL=C tr -c 'A-Za-z0-9._-' '?')"
-    fi
+    label="data/$(printf '%s' "${path##*/}" | LC_ALL=C tr -c 'A-Za-z0-9._-' '?')"
     bytes=$(size_bytes "$path") || bytes=unknown
     rows="$rows$label $bytes"$'\n'
   done
@@ -1226,7 +1236,7 @@ for name, size in sizes.items():
         old = previous.get(name, 0)
         if not old or size >= old * 1.2:
             notify = True
-        current[name] = old or size
+        current[name] = min(old, size) if old else size
 if unknown:
     print("disk sweep: unknown size for " + ", ".join(unknown))
 if notify:

@@ -1168,7 +1168,7 @@ Above 25 GB for the home or 5 GB for a task, the watcher queues one `check: disk
 Neither limit is configurable.
 The sweep reports unknown measurements separately and retains the previous alert state for those paths.
 When the home itself cannot be measured, the sum of its measured tasks stands in as a lower bound and the message says `at least`.
-An unchanged alert stays quiet until a folder crosses its threshold again or grows by at least 20 percent since the last alert.
+An unchanged alert stays quiet until a folder crosses its threshold again or grows by at least 20 percent from its lowest size since the last alert.
 Size alerts and task output cleanup both require Python 3.
 
 Listing and removing task output is opt-in.
@@ -1176,8 +1176,9 @@ Create the local, gitignored `config/task-output-cleanup` with the single line `
 After checking the list, replace `list` with `delete` to enable removal.
 With the file absent, or holding any other value, task output is left alone; an invalid value also prints a warning.
 The file never affects the existing cache cleanup, which runs the same way in every mode.
-Only ordinary landed ship teardown considers output in its own `data/<id>/` after the landed-work checks and process reap.
-Forced teardown, scouts and secondmates have no task output removal authority.
+Teardown considers output in the task's own `data/<id>/` only when it closes the backlog item of a ship task whose work it proves merged, after the landed-work checks and process reap.
+The proof is teardown's own: the recorded PR reads as merged with the task's work in its head, or a local-only task's work is on its local base branch.
+Work that is only pushed, a PR that is open, closed unmerged or unreadable, an item retained for the captain or left to the operator, forced teardown, scouts and secondmates all keep their output, and `state/disk-sweep.log` records why.
 Use `bin/fm-disk-sweep.sh --task-output` to list the output of closed tasks in the default Markdown backlog and archive.
 That command needs the file to hold `list` or `delete`, never removes anything, and skips tasks with active backlog entries or remaining runtime records.
 
@@ -1194,7 +1195,8 @@ A candidate is removed whole, including any documents, links and package checkou
 It is kept when Git tracks anything in it, when it lies inside a nested Git checkout, when its own path is a link, when it contains a mount, or when a running process, another task's record under `state/` or `data/`, or a link outside tool-owned output refers to it.
 For an Xcode part, a process or record that names its DerivedData tree also keeps it.
 Everything outside these parts stays, including top-level files, briefs, reports, notes, findings, patches, screenshots, `.xcresult` bundles and nested Git checkouts, and nothing is removed from inside a directory with such a name.
-The checks have a 120 second bound each, repeat immediately before removal, and keep the candidate when proof fails.
+Each file check has a 120 second bound, and each `lsof` or `ps` listing a 10 second bound.
+The checks repeat immediately before removal and keep the candidate when proof fails.
 An unfinished size measurement is reported as unknown and does not prevent removal.
 Cleanup failures leave teardown free to finish.
 

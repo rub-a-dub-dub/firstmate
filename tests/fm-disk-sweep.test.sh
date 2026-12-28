@@ -671,14 +671,14 @@ test_output_modes() {
   plist "$cache" "$dir/wt/App.xcodeproj"
   printf 'delete\ninvalid\n' > "$home/config/task-output-cleanup"
   run_sweep "$dir" --task-output >/dev/null 2>&1 && fail "malformed config enabled the listing"
-  FM_DISK_LANDED_SHIP=1 run_sweep "$dir" --cleanup-task closed "$dir/wt" >/dev/null 2>&1 || fail "malformed config stopped cache cleanup"
+  FM_DISK_TASK_OUTPUT=merged run_sweep "$dir" --cleanup-task closed "$dir/wt" >/dev/null 2>&1 || fail "malformed config stopped cache cleanup"
   [ ! -e "$cache" ] || fail "malformed config kept a task cache"
   [ -d "$task/env" ] || fail "malformed config deleted output"
 
   mkdir -p "$cache/Build"
   plist "$cache" "$dir/wt/App.xcodeproj"
   printf 'list\n' > "$home/config/task-output-cleanup"
-  out=$(TMPDIR="$scratch" FM_DISK_LANDED_SHIP=1 run_sweep "$dir" --cleanup-task closed "$dir/wt") || fail "list failed"
+  out=$(TMPDIR="$scratch" FM_DISK_TASK_OUTPUT=merged run_sweep "$dir" --cleanup-task closed "$dir/wt") || fail "list failed"
   [ ! -e "$cache" ] || fail "list mode kept a task cache"
   for path in build/Build build/SourcePackages build/Index.noindex build/ModuleCache.noindex \
     env app/node_modules device.logarchive pytest-of-me; do
@@ -699,9 +699,12 @@ test_output_modes() {
   run_sweep "$dir" --apply --watcher >/dev/null || fail "daily sweep failed"
   [ -d "$task/env" ] && [ -d "$home/data/archived/env" ] || fail "listing or daily sweep removed task output"
 
-  out=$(FM_DISK_LANDED_SHIP=0 run_sweep "$dir" --cleanup-task closed "$dir/wt") || fail "unlanded cleanup failed"
-  [ -d "$task/env" ] || fail "unlanded teardown removed output"
-  out=$(FM_DISK_LANDED_SHIP=1 run_sweep "$dir" --cleanup-task closed "$dir/wt") || fail "teardown cleanup failed"
+  run_sweep "$dir" --cleanup-task closed "$dir/wt" >/dev/null || fail "unproven cleanup failed"
+  [ -d "$task/env" ] || fail "cleanup without a merge proof removed output"
+  FM_DISK_TASK_OUTPUT="secondmate task" run_sweep "$dir" --cleanup-task closed "" >/dev/null || fail "secondmate cleanup failed"
+  [ -d "$task/env" ] || fail "secondmate cleanup removed output"
+  assert_grep 'kept=closed	reason=secondmate task' "$home/state/disk-sweep.log" "kept output has no recorded reason"
+  out=$(FM_DISK_TASK_OUTPUT=merged run_sweep "$dir" --cleanup-task closed "$dir/wt") || fail "teardown cleanup failed"
   for path in build/Build build/SourcePackages build/Index.noindex build/ModuleCache.noindex \
     env app/node_modules device.logarchive pytest-of-me; do
     [ ! -e "$task/$path" ] || fail "did not remove $path: $out"
@@ -740,7 +743,7 @@ test_output_protection() {
   printf 'compare data/closed/cited-build\n' > "$home/data/other/brief.md"
   printf 'path=%s/live-ref\n' "$task" > "$home/state/other.meta"
   fm_git_init_commit "$task/repo" || fail "repo fixture"
-  out=$(FM_FAKE_PS_PATH="$task/command/pyvenv.cfg -derivedDataPath $task/used-build" FM_DISK_LANDED_SHIP=1 \
+  out=$(FM_FAKE_PS_PATH="$task/command/pyvenv.cfg -derivedDataPath $task/used-build" FM_DISK_TASK_OUTPUT=merged \
     run_sweep "$dir" --cleanup-task closed "") || fail "cleanup failed"
   [ ! -e "$task/clean" ] || fail "control was not removed: $out"
   for name in tracked target referenced live-ref in-use command repo/env review-notes/env; do
@@ -756,11 +759,11 @@ test_output_protection() {
   assert_not_contains "$out" "; skipped 0" "totals omitted refusals"
 
   venv "$task/untested"
-  FM_FAKE_LSOF_FAIL=1 FM_DISK_LANDED_SHIP=1 run_sweep "$dir" --cleanup-task closed "" >/dev/null || fail "unavailable lsof"
+  FM_FAKE_LSOF_FAIL=1 FM_DISK_TASK_OUTPUT=merged run_sweep "$dir" --cleanup-task closed "" >/dev/null || fail "unavailable lsof"
   [ -f "$task/untested/pyvenv.cfg" ] || fail "missing process proof allowed deletion"
   printf '#!/usr/bin/env bash\nexit 124\n' > "$dir/fakebin/du"
   chmod +x "$dir/fakebin/du"
-  out=$(FM_DISK_LANDED_SHIP=1 run_sweep "$dir" --cleanup-task closed "") || fail "unavailable sizing"
+  out=$(FM_DISK_TASK_OUTPUT=merged run_sweep "$dir" --cleanup-task closed "") || fail "unavailable sizing"
   [ ! -e "$task/untested" ] || fail "an unfinished size measurement blocked deletion"
   assert_contains "$out" "removed path(s) of unmeasured size" "unmeasured removal was not reported"
   pass "tool-owned output survives Git tracking, links, other tasks' references and process use"
@@ -808,6 +811,34 @@ SH
   assert_contains "$out" "wake: disk usage above limit, home at least 28.67 GB" "unmeasured home hid its measured tasks"
   out=$(FM_HOME_KIB=unknown FM_BIG_KIB=100 FM_TASK_KIB=4000000 run_sweep "$dir" --apply --watcher)
   assert_not_contains "$out" "wake:" "unchanged lower bound repeated"
+
+  dir=$(make_case regrow)
+  home="$dir/home"
+  mkdir -p "$home/data/big"
+  cp "$TMP_ROOT/sizes/fakebin/du" "$dir/fakebin/du"
+  out=$(FM_HOME_KIB=234000000 FM_BIG_KIB=20000000 run_sweep "$dir" --apply --watcher)
+  assert_contains "$out" "wake:" "large home did not alert"
+  out=$(FM_HOME_KIB=30000000 FM_BIG_KIB=6000000 run_sweep "$dir" --apply --watcher)
+  assert_not_contains "$out" "wake:" "shrinking alerted"
+  out=$(FM_HOME_KIB=33000000 FM_BIG_KIB=6000000 run_sweep "$dir" --apply --watcher)
+  assert_not_contains "$out" "wake:" "growth below 20 percent alerted"
+  out=$(FM_HOME_KIB=37000000 FM_BIG_KIB=6000000 run_sweep "$dir" --apply --watcher)
+  assert_contains "$out" "wake:" "home regrowth after a partial cleanup went unreported"
+  out=$(FM_HOME_KIB=37000000 FM_BIG_KIB=20000000 run_sweep "$dir" --apply --watcher)
+  assert_contains "$out" "wake:" "task regrowth after a partial cleanup went unreported"
+
+  dir=$(make_case linked-home)
+  mkdir -p "$dir/real"
+  mv "$dir/home" "$dir/real/home"
+  ln -s "$dir/real/home" "$dir/home"
+  cat > "$dir/fakebin/du" <<'SH'
+#!/usr/bin/env bash
+if [ -L "$2" ]; then size=0; else size=40000000; fi
+printf '%s\t%s\n' "$size" "$2"
+SH
+  chmod +x "$dir/fakebin/du"
+  out=$(run_sweep "$dir" --apply --watcher)
+  assert_contains "$out" "wake: disk usage above limit, home 40.96 GB" "a home reached through a link was not measured"
   pass "daily alerts track growth, unknowns and recovery independently"
 }
 
