@@ -764,6 +764,153 @@ test_teardown_closes_the_backlog_item_itself() {
   pass "teardown closes its own backlog item before reporting success"
 }
 
+wait_for_output_step() {  # <case-dir>; waits for the detached step's totals row
+  local i=0
+  while [ "$i" -lt 600 ]; do
+    grep -q 'mode=clean-task-output' "$1/state/disk-sweep.log" 2>/dev/null && return 0
+    sleep 0.1
+    i=$((i + 1))
+  done
+  return 1
+}
+
+seed_merged_task_output() {  # <case-dir>; a merged, closable ship task with one environment
+  local case_dir=$1
+  seed_backlog_in_flight "$case_dir"
+  printf 'delete\n' > "$case_dir/config/task-output-cleanup"
+  mkdir -p "$case_dir/data/task-x1/env"
+  touch "$case_dir/data/task-x1/env/pyvenv.cfg"
+  wt_commit_file "$case_dir" feature.txt hello "add feature"
+  git -C "$case_dir/wt" push -q origin fm/task-x1
+  add_gh_pr_merged_for_head "$case_dir" "$(git -C "$case_dir/wt" rev-parse HEAD)"
+}
+
+test_task_output_step_runs_detached_after_locks_are_released() {
+  local case_dir wt env out
+  case_dir=$(make_case output-slow)
+  env="$case_dir/data/task-x1/env"
+  seed_merged_task_output "$case_dir"
+  wt=$(move_case_to_pool_slot "$case_dir" 1)
+  write_meta "$case_dir" no-mistakes ship "$wt"
+  append_pr_meta_url "$case_dir"
+  cat > "$case_dir/fakebin/du" <<SH
+#!/usr/bin/env bash
+case "\$*" in
+  */data/task-x1/*)
+    touch "$case_dir/du-started"
+    for ((i = 0; i < 600; i++)); do [ ! -e "$case_dir/release" ] || break; sleep 0.1; done ;;
+esac
+exec /usr/bin/du "\$@"
+SH
+  chmod +x "$case_dir/fakebin/du"
+
+  out=$(set -m
+    (set +m; FM_HOME="$case_dir" FM_DISK_IN_USE_TIMEOUT=60 run_teardown "$case_dir" 2>&1 8>&1) &
+    echo "$!" > "$case_dir/pgid"
+    wait "$!") \
+    || fail "output-slow: teardown failed: $out"
+  [ -f "$env/pyvenv.cfg" ] || fail "output-slow: teardown waited for the task output step"
+  assert_contains "$out" "task output step for task-x1 started in the background" "output-slow: the step was not reported"
+  assert_absent "$case_dir/state/task-x1.meta" "output-slow: the step started before the task record was removed"
+  [ "$(backlog_row_state "$case_dir")" = "done" ] || fail "output-slow: the backlog item is still open"
+  local i=0
+  while [ ! -e "$case_dir/du-started" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+  [ -e "$case_dir/du-started" ] || fail "output-slow: the step never started"
+  # A harness can reap the whole process group once its tool call returns.
+  kill -KILL -- "-$(cat "$case_dir/pgid")" 2>/dev/null || true
+  # shellcheck disable=SC2016 # Expanded by the inner shell.
+  FM_HOME="$case_dir" FM_STATE_OVERRIDE="$case_dir/state" bash -c '
+    . "$1/bin/fm-wake-lib.sh"
+    lock=$(fm_treehouse_project_lock_path "$2") && fm_lock_try_acquire "$lock" && fm_lock_release "$lock"
+  ' _ "$ROOT" "$case_dir/project" || fail "output-slow: another task could not take the project lock"
+  [ -f "$env/pyvenv.cfg" ] || fail "output-slow: the step finished before the lock was checked"
+  touch "$case_dir/release"
+  wait_for_output_step "$case_dir" || fail "output-slow: the step did not survive its process group"
+  [ ! -e "$env" ] || fail "output-slow: the step kept merged output: $(cat "$case_dir/state/disk-sweep.log")"
+  pass "teardown returns with its locks released while the task output step runs in its own session"
+}
+
+test_failed_task_output_step_leaves_teardown_result_unchanged() {
+  local case_dir out real_python
+  case_dir=$(make_case output-failed)
+  seed_merged_task_output "$case_dir"
+  write_meta "$case_dir" no-mistakes ship
+  append_pr_meta_url "$case_dir"
+  real_python=$(command -v python3)
+  cat > "$case_dir/fakebin/python3" <<SH
+#!/usr/bin/env bash
+case " \$* " in *" discover "*) exit 1 ;; esac
+exec "$real_python" "\$@"
+SH
+  chmod +x "$case_dir/fakebin/python3"
+  out=$(FM_HOME="$case_dir" run_teardown "$case_dir" 2>&1) || fail "output-failed: teardown failed: $out"
+  wait_for_output_step "$case_dir" || fail "output-failed: the step recorded no totals"
+  assert_grep 'skipped=discovery' "$case_dir/state/disk-sweep.log" "output-failed: the failure was not recorded"
+  assert_absent "$case_dir/state/task-x1.meta" "output-failed: the task record survived"
+  [ "$(backlog_row_state "$case_dir")" = "done" ] || fail "output-failed: the backlog item is still open"
+  [ -f "$case_dir/data/task-x1/env/pyvenv.cfg" ] || fail "output-failed: output was removed without proof"
+  pass "a failed task output step leaves teardown's result unchanged"
+}
+
+# The expected outcome comes from the owner's rule: disposable output goes only
+# when a closed task's work is merged, and pushed work alone is not merged.
+test_teardown_deletes_task_output_only_for_merged_work() {
+  local name case_dir mode env head reason args rc
+  for name in open closed merged retained forced local-landed local-pushed; do
+    case_dir=$(make_case "output-$name")
+    env="$case_dir/data/task-x1/env"
+    mode=no-mistakes
+    args=()
+    case "$name" in local-*) mode=local-only ;; esac
+    write_meta "$case_dir" "$mode" ship
+    seed_backlog_in_flight "$case_dir"
+    printf 'delete\n' > "$case_dir/config/task-output-cleanup"
+    mkdir -p "$env/bin"
+    touch "$env/pyvenv.cfg"
+    wt_commit_file "$case_dir" feature.txt hello "add feature"
+    head=$(git -C "$case_dir/wt" rev-parse HEAD)
+    if [ "$mode" = no-mistakes ]; then
+      git -C "$case_dir/wt" push -q origin fm/task-x1
+      append_pr_meta_url "$case_dir"
+      add_gh_pr_merged_for_head "$case_dir" "$head"
+    fi
+    reason=
+    case "$name" in
+      open|closed)
+        sed "s/'MERGED'/'$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')'/" "$case_dir/fakebin/gh" > "$case_dir/gh.new"
+        cat "$case_dir/gh.new" > "$case_dir/fakebin/gh"
+        reason='recorded PR not verified as merged' ;;
+      retained)
+        fm_test_tasks_toml "$case_dir/.tasks.toml"
+        PATH="$case_dir/fakebin:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$case_dir" \
+          FM_STATE_OVERRIDE="$case_dir/state" FM_DATA_OVERRIDE="$case_dir/data" \
+          FM_CONFIG_OVERRIDE="$case_dir/config" \
+          "$ROOT/bin/fm-captain-hold.sh" hold task-x1 --reason "captain must choose" >/dev/null \
+          || fail "output-$name: could not hold the task"
+        reason='backlog item retained for the captain' ;;
+      forced) args=(--force); reason='forced teardown' ;;
+      local-landed) git -C "$case_dir/project" update-ref refs/heads/main "$head" ;;
+      local-pushed)
+        add_fork_with_pushed_branch "$case_dir"
+        reason='no recorded PR or local landing' ;;
+    esac
+
+    rc=0
+    FM_HOME="$case_dir" FM_DISK_IN_USE_TIMEOUT=60 run_teardown "$case_dir" ${args[@]+"${args[@]}"} \
+      > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+    expect_code 0 "$rc" "output-$name: teardown failed: $(cat "$case_dir/stderr")"
+    if [ -z "$reason" ]; then
+      wait_for_output_step "$case_dir" || fail "output-$name: the task output step never finished"
+      [ ! -e "$env" ] || fail "output-$name: merged work kept its output: $(cat "$case_dir/stdout" "$case_dir/stderr")"
+    else
+      [ -f "$env/pyvenv.cfg" ] || fail "output-$name: output was deleted without a merge"
+      assert_grep "reason=$reason" "$case_dir/state/disk-sweep.log" "output-$name: no recorded reason for keeping output"
+      assert_no_grep 'started in the background' "$case_dir/stdout" "output-$name: teardown started the step for unmerged work"
+    fi
+  done
+  pass "teardown deletes task output only when it closes a task whose work is merged"
+}
+
 test_teardown_closes_a_gerrit_task_with_its_change_url_as_a_note() {
   local case_dir out real_tasks_axi gerrit_url=https://gerrit.example.com/c/project/+/12345
   case_dir=$(make_case tasks-axi-close-gerrit)
@@ -6776,6 +6923,9 @@ test_forced_secondmate_own_missing_adapter_sibling_refuses_before_child_cleanup
 test_retained_sources_still_reach_the_ordinary_refusal
 test_local_only_fork_remote_allows
 test_teardown_closes_the_backlog_item_itself
+test_task_output_step_runs_detached_after_locks_are_released
+test_failed_task_output_step_leaves_teardown_result_unchanged
+test_teardown_deletes_task_output_only_for_merged_work
 test_teardown_closes_a_gerrit_task_with_its_change_url_as_a_note
 test_teardown_closes_a_gitlab_task_with_its_merge_request_url_as_a_note
 test_teardown_manual_backend_leaves_the_backlog_to_the_operator

@@ -30,7 +30,10 @@
 # After those gates pass and task processes are reaped, teardown delegates
 # regenerable build-cache cleanup to bin/fm-disk-sweep.sh --cleanup-task. That
 # script owns the allowed roots, structure and WorkspacePath provenance,
-# in-use refusal, and one-line freed-space report.
+# in-use refusal, and one-line freed-space report. When config/task-output-cleanup
+# exists, teardown also decides whether the closed task's work is proved merged
+# and, only then, starts that script's --clean-task-output step detached after
+# releasing its locks (docs/configuration.md "Disk hygiene").
 # The close - and only the close - is replaced by `tasks-axi reopen` with the
 # deliverable recorded while the backlog item is still an open captain call
 # (bin/fm-captain-hold.sh `open` owns that predicate), because the policy holds
@@ -620,8 +623,8 @@ DESCENDANT_TASK_IDS=()
 DESCENDANT_TASK_KINDS=()
 DESCENDANT_TASK_HOMES=()
 DESCENDANT_TREEHOUSE_LOCK_PATHS=()
-teardown_release_locks() {
-  local status=$? i
+teardown_release_locks() {  # <exit status to preserve>
+  local status=$1 i
   if declare -F teardown_release_herdr_locks >/dev/null 2>&1; then
     teardown_release_herdr_locks || true
   fi
@@ -660,7 +663,7 @@ teardown_release_locks() {
   fm_lease_guard_release || true
   return "$status"
 }
-trap teardown_release_locks EXIT
+trap 'teardown_release_locks "$?"' EXIT
 fm_lock_try_acquire "$CONTROL_LOCK" || {
   echo "error: another lifecycle action is already running for task $ID; nothing was changed" >&2
   exit 1
@@ -1850,6 +1853,34 @@ work_is_landed() {
   content_in_default
 }
 
+commits_outside_local_branch() {  # <branch>
+  git -C "$WT" log --oneline HEAD --not "refs/heads/$1" -- 2>/dev/null
+}
+
+task_output_proof() {  # prints "merged", or why this close keeps the task's output
+  local base unmerged
+  if [ "$KIND" != ship ]; then
+    echo "$KIND task"
+  elif [ "$FORCE" = --force ]; then
+    echo "forced teardown"
+  elif [ "$BACKLOG_CLOSED" != 1 ]; then
+    echo "backlog item not closed by teardown"
+  elif [ "$BACKLOG_TRANSITION" != close ]; then
+    echo "backlog item retained for the captain"
+  elif [ -z "$DISK_CLEANUP_WORKTREE" ]; then
+    echo "no worktree to prove the work merged"
+  elif [ -n "$PR_URL" ] && pr_is_merged ""; then
+    echo merged
+  elif [ "$MODE" = local-only ] && base=${BASE_BRANCH:-$(default_branch)} \
+    && unmerged=$(commits_outside_local_branch "$base") && [ -z "$unmerged" ]; then
+    echo merged
+  elif [ -n "$PR_URL" ]; then
+    echo "recorded PR not verified as merged"
+  else
+    echo "no recorded PR or local landing proves the work merged"
+  fi
+}
+
 # The completion links this teardown already holds locally. A retained scout
 # keeps its report as the held deliverable, while a force-closed scout is
 # recorded as discarded with no report. A local-only ship lands on its local
@@ -2290,7 +2321,7 @@ validate_worktree_teardown_safety() {
     else
       DEFAULT=$(default_branch) || { echo "REFUSED: cannot determine default branch for $PROJ; expected origin/HEAD, main, or master." >&2; return 1; }
     fi
-    if ! unmerged_raw=$(git -C "$WT" log --oneline HEAD --not "refs/heads/$DEFAULT" -- 2>/dev/null); then
+    if ! unmerged_raw=$(commits_outside_local_branch "$DEFAULT"); then
       if worktree_safety_blocked_by_lock "commits not on $DEFAULT"; then
         return "$TEARDOWN_WORKTREE_SAFETY_LOCK_BLOCKED"
       fi
@@ -4131,7 +4162,10 @@ if [ "$KIND" != secondmate ]; then
   if teardown_owns_worktree && [ -d "$WT" ]; then
     DISK_CLEANUP_WORKTREE=$WT
   fi
+  TASK_OUTPUT_PROOF=
+  [ ! -e "$CONFIG/task-output-cleanup" ] || TASK_OUTPUT_PROOF=$(task_output_proof)
   FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
+    FM_DISK_TASK_OUTPUT="$TASK_OUTPUT_PROOF" \
     FM_DISK_TASK_TMP="$TASK_TMP" \
     "$SCRIPT_DIR/fm-disk-sweep.sh" --cleanup-task "$ID" "$DISK_CLEANUP_WORKTREE" \
     || echo "warning: task cache cleanup could not complete for $ID; teardown continues conservatively" >&2
@@ -4285,7 +4319,7 @@ fm_backend_clear_transition "$BACKEND" "$STATE" "$T" || true
 # closed and every refusal above has passed, so its cleanup runs only here.
 if [ "$KIND" = secondmate ]; then
   FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
-    FM_DISK_TASK_TMP="$TASK_TMP" \
+    FM_DISK_TASK_OUTPUT="secondmate task" FM_DISK_TASK_TMP="$TASK_TMP" \
     "$SCRIPT_DIR/fm-disk-sweep.sh" --cleanup-task "$ID" "" \
     || echo "warning: task cache cleanup could not complete for $ID; teardown continues conservatively" >&2
 fi
@@ -4396,4 +4430,19 @@ else
   echo "teardown $ID complete (window ${T:-none}; pool slot $WT left to task $TEARDOWN_SLOT_REASSIGNED_TO${TEARDOWN_SLOT_REASSIGNED_HOME:+ (home $TEARDOWN_SLOT_REASSIGNED_HOME)}, which it was reassigned to)"
 fi
 backlog_refresh_reminder
+if [ "${TASK_OUTPUT_PROOF:-}" = merged ]; then
+  teardown_release_locks 0 || true
+  # Its own session, because a harness can reap teardown's process group as soon
+  # as the tool call returns.
+  if FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
+    FM_CONFIG_OVERRIDE="$CONFIG" python3 -I -c '
+import subprocess, sys
+null = subprocess.DEVNULL
+subprocess.Popen(sys.argv[1:], stdin=null, stdout=null, stderr=null, start_new_session=True)
+' "$SCRIPT_DIR/fm-disk-sweep.sh" --clean-task-output "$ID"; then
+    echo "task output step for $ID started in the background; results go to $STATE/disk-sweep.log"
+  else
+    echo "warning: task output step for $ID could not start; its output stays in $DATA/$ID" >&2
+  fi
+fi
 [ "$TEARDOWN_POOL_SLOT_LOST" = 0 ] || exit "$TEARDOWN_LOST_SLOT_EXIT"

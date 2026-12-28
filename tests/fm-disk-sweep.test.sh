@@ -40,6 +40,8 @@ done
 SH
   cat > "$dir/fakebin/ps" <<'SH'
 #!/usr/bin/env bash
+# The watcher needs real PID identity queries on macOS, which lacks /proc.
+[ "$*" = '-axo pid=,command=' ] || exec /bin/ps "$@"
 if [ -n "${FM_FAKE_PS_PATH:-}" ]; then
   printf '99999 fake-worker %s\n' "$FM_FAKE_PS_PATH"
 fi
@@ -555,7 +557,7 @@ test_watcher_wakes_once_and_collects_detached_sweep() {
   while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
   stop_pid "$pid"
   assert_grep 'check: disk-space: disk space is below the 10 GiB critical threshold' "$dir/watch1.out" \
-    "critical disk space did not wake the watcher"
+    "critical disk space did not wake the watcher: $(cat "$dir/watch1.out")"
   assert_grep 'disk-space' "$state/.wake-queue" "critical disk wake was not queued durably"
 
   wait_for_file "$state/.disk-sweep.report" || fail "detached daily sweep never published its report"
@@ -575,8 +577,419 @@ test_watcher_wakes_once_and_collects_detached_sweep() {
   assert_not_contains "$(cat "$dir/watch2.out")" "check: disk-space" "a quiet sweep report woke the watcher"
   assert_grep 'mode=orphan-sweep' "$state/disk-sweep.log" "detached sweep did not log its totals"
   pass "watcher wakes on critical space and collects the detached daily sweep without waking"
+
+  dir=$(make_case size-watcher)
+  state="$dir/home/state"
+  mkdir -p "$dir/home/data/big"
+  cat > "$dir/fakebin/du" <<'SH'
+#!/usr/bin/env bash
+printf '6000000\t%s\n' "$2"
+SH
+  chmod +x "$dir/fakebin/du"
+  old "$state/.last-disk-sweep"
+  watch_disk "$dir" $((50 * 1024 * 1024)) "$dir/watch3.out" 86400
+  pid=$!
+  i=0
+  while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+  stop_pid "$pid"
+  assert_grep 'check: disk-space: disk usage above limit' "$state/.wake-queue" "size alert was not queued: $(cat "$dir/watch3.out")"
+  assert_grep 'data/big 6.14 GB' "$state/.wake-queue" "size alert omitted largest task"
+  ack_wakes "$state" || fail "could not acknowledge the size alert"
+
+  rm -f "$state/.last-disk-check"
+  watch_disk "$dir" $((50 * 1024 * 1024)) "$dir/watch4.out" 86400
+  pid=$!
+  wait_for_file "$state/.last-disk-check" || fail "second watcher never reached the space check: $(cat "$dir/watch4.out")"
+  stop_pid "$pid"
+  assert_not_contains "$(cat "$dir/watch4.out")" "check: disk-space" "a delivered size alert woke the next watcher"
+  ! grep -q 'disk-space' "$state/.wake-queue" 2>/dev/null || fail "a delivered size alert was queued again"
+  pass "detached daily size alert reaches the durable disk-space queue exactly once"
 }
 
+kill_tree() {  # <pid>; kills a process this test started and everything below it
+  local child
+  for child in $(pgrep -P "$1"); do kill_tree "$child"; done
+  kill -KILL "$1" 2>/dev/null || true
+}
+
+test_size_alert_survives_a_killed_sweep() {
+  local dir state pid i cycle
+  dir=$(make_case killed-sweep)
+  state="$dir/home/state"
+  mkdir -p "$dir/home/data/big"
+  cat > "$dir/fakebin/du" <<'SH'
+#!/usr/bin/env bash
+printf "6000000\t%s\n" "$2"
+SH
+  cp "$dir/fakebin/treehouse" "$dir/treehouse.real"
+  printf '#!/usr/bin/env bash\ntouch "%s/sweeping"\nexec sleep 60\n' "$dir" > "$dir/fakebin/treehouse"
+  chmod +x "$dir/fakebin/du" "$dir/fakebin/treehouse"
+  old "$state/.last-disk-sweep"
+  FM_DISK_SCAN_TIMEOUT=60 watch_disk "$dir" $((50 * 1024 * 1024)) "$dir/watch1.out" 86400
+  pid=$!
+  wait_for_file "$dir/sweeping" 300 || fail "the sweep never got past its size check: $(cat "$dir/watch1.out")"
+  kill_tree "$pid"
+  wait "$pid" 2>/dev/null || true
+  [ -f "$state/.disk-output-alert" ] || fail "the sweep was killed before it saved its baseline"
+  [ -d "$state/.disk-sweep.running" ] || fail "the killed sweep left no claim"
+  ! grep -q 'disk-space' "$state/.wake-queue" 2>/dev/null || fail "the alert was queued before the kill"
+  cp "$dir/treehouse.real" "$dir/fakebin/treehouse"
+
+  # The next daily sweep is already due when the watcher returns.
+  old "$state/.disk-sweep.running"
+  old "$state/.last-disk-sweep"
+  # A watcher returning from a kill first reports its own downtime and exits.
+  for cycle in 1 2; do
+    watch_disk "$dir" $((50 * 1024 * 1024)) "$dir/watch2.out" 86400
+    pid=$!
+    i=0
+    while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+    stop_pid "$pid"
+    [ "$cycle" = 2 ] || ! grep -q 'check: rearm-resurface' "$dir/watch2.out" || { ack_wakes "$state" || true; continue; }
+    break
+  done
+  [ "$(grep -c 'check: disk-space: disk usage above limit.*data/big 6.14 GB' "$state/.wake-queue")" = 1 ] \
+    || fail "the killed sweep's alert was not delivered once: $(cat "$dir/watch2.out")"
+  ack_wakes "$state" || fail "could not acknowledge the size alert"
+
+  rm -f "$state/disk-sweep.log"
+  watch_disk "$dir" $((50 * 1024 * 1024)) "$dir/watch3.out" 86400
+  pid=$!
+  wait_for_file "$state/disk-sweep.log" 300 || fail "the due sweep never ran: $(cat "$dir/watch3.out")"
+  i=0
+  while { [ -d "$state/.disk-sweep.running" ] || [ -e "$state/.disk-sweep.report" ]; } && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+  stop_pid "$pid"
+  [ ! -e "$state/.disk-sweep.report" ] || fail "the due sweep's report was not collected"
+  ! grep -q 'disk-space' "$state/.wake-queue" 2>/dev/null || fail "the alert was delivered twice"
+  pass "a size alert from a killed sweep is delivered exactly once"
+}
+
+# The layouts below follow what each tool writes: Swift package checkouts are Git
+# repositories beside bare clones, npm links .bin, venv links its interpreter,
+# and pytest links its latest run.
+xcode_build() {  # <tree> <workspace>
+  plist "$1" "$2"
+  mkdir -p "$1/Build/Products/Debug" "$1/Build/Intermediates.noindex" \
+    "$1/Index.noindex/DataStore" "$1/ModuleCache.noindex" "$1/SourcePackages/repositories" "$1/Logs/Test" \
+    "$1/SDKExplicitPrecompiledModules/1A2B" "$1/SDKStatCaches.noindex" "$1/CompilationCache.noindex/generic"
+  touch "$1/SDKExplicitPrecompiledModules/1A2B/Foundation-3C4D.pcm" \
+    "$1/SDKStatCaches.noindex/macosx27.3-5E6F.sdkstatcache" "$1/CompilationCache.noindex/generic/lock"
+  fm_git_init_commit "$1/SourcePackages/checkouts/lib"
+  git clone -q --bare "$1/SourcePackages/checkouts/lib" "$1/SourcePackages/repositories/lib-1a2b"
+  printf '%s/SourcePackages/checkouts/lib\n' "$1" > "$1/Build/Intermediates.noindex/build-notes.txt"
+  ln -s ../../SourcePackages/checkouts/lib "$1/Build/Products/lib"
+  xcresult "$1/Logs/Test/Run.xcresult"
+}
+
+node_project() {  # <dir>
+  mkdir -p "$1/node_modules/pkg" "$1/node_modules/.bin"
+  printf '{}\n' > "$1/package.json"
+  printf '# pkg\n' > "$1/node_modules/pkg/README.md"
+  printf 'cli\n' > "$1/node_modules/pkg/cli.js"
+  ln -s ../pkg/cli.js "$1/node_modules/.bin/pkg"
+}
+
+venv() {  # <dir>
+  mkdir -p "$1/bin" "$1/lib/site-packages/dep"
+  touch "$1/pyvenv.cfg" "$1/lib/site-packages/dep/LICENSE.txt"
+  ln -s /bin/sh "$1/bin/python"
+}
+
+pytest_tmp() {  # <parent>
+  mkdir -p "$1/pytest-of-me/pytest-0/test_a0" "$1/pytest-of-me/pytest-1"
+  printf 'x\n' > "$1/pytest-of-me/pytest-0/test_a0/report.md"
+  ln -s "$1/pytest-of-me/pytest-1" "$1/pytest-of-me/pytest-current"
+}
+
+test_output_modes() {
+  local dir home task out path cache scratch
+  dir=$(make_case output)
+  home="$dir/home"
+  task="$home/data/closed"
+  scratch="$dir/scratch"
+  cache="$dir/temp/closed-cache"
+  mkdir -p "$task" "$scratch" "$dir/wt" "$dir/outside"
+  touch "$dir/outside/keep"
+  xcode_build "$task/build" "$dir/App.xcodeproj"
+  node_project "$task/app"
+  venv "$task/env"
+  ln -s "$dir/outside" "$task/env/lib/outside"
+  pytest_tmp "$task"
+  mkdir -p "$task/device.logarchive/Persist" "$task/unrelated/node_modules" "$task/unrelated/CompilationCache.noindex" "$task/fake.logarchive" \
+    "$task/basetemp/test_a0" "$task/mixed/pytest-of-me/pytest-0"
+  touch "$task/device.logarchive/Info.plist" "$task/device.logarchive/Persist/0001.tracev3" \
+    "$task/pyvenv.cfg" "$task/mixed/pytest-of-me/saved.db"
+  printf 'built in data/closed/build, ran data/closed/env/bin/python\n' > "$task/report.md"
+  venv "$home/data/live/env"
+  venv "$home/data/archived/env"
+  venv "$home/data/unknown/env"
+  printf '## In flight\n- [ ] live\n## Done\n- [x] closed\n- [x] live\n' > "$home/data/backlog.md"
+  printf '## Archived 2026-12-27\n- [x] archived - old output\n' > "$home/data/done-archive.md"
+  touch "$home/state/live.meta"
+
+  mkdir -p "$cache/Build"
+  plist "$cache" "$dir/wt/App.xcodeproj"
+  printf 'delete\ninvalid\n' > "$home/config/task-output-cleanup"
+  run_sweep "$dir" --task-output >/dev/null 2>&1 && fail "malformed config enabled the listing"
+  run_sweep "$dir" --clean-task-output closed >/dev/null 2>&1 && fail "malformed config enabled output cleanup"
+  FM_DISK_TASK_OUTPUT=merged run_sweep "$dir" --cleanup-task closed "$dir/wt" >/dev/null 2>&1 || fail "malformed config stopped cache cleanup"
+  [ ! -e "$cache" ] || fail "malformed config kept a task cache"
+  [ -d "$task/env" ] || fail "malformed config deleted output"
+
+  mkdir -p "$cache/Build"
+  plist "$cache" "$dir/wt/App.xcodeproj"
+  printf 'list\n' > "$home/config/task-output-cleanup"
+  FM_DISK_TASK_OUTPUT=merged run_sweep "$dir" --cleanup-task closed "$dir/wt" >/dev/null || fail "cache cleanup failed in list mode"
+  [ ! -e "$cache" ] || fail "list mode kept a task cache"
+  out=$(TMPDIR="$scratch" run_sweep "$dir" --clean-task-output closed) || fail "list failed"
+  for path in build/Build build/SourcePackages build/Index.noindex build/ModuleCache.noindex \
+    build/SDKExplicitPrecompiledModules build/SDKStatCaches.noindex build/CompilationCache.noindex \
+    env app/node_modules device.logarchive pytest-of-me; do
+    assert_contains "$out" "$task/$path (" "list missed $path"
+    [ -d "$task/$path" ] || fail "list deleted $path"
+  done
+  assert_contains "$out" "; skipped 0" "list refused realistic output"
+  grep -Eq 'would remove=Python virtual environment.*bytes=[0-9]' "$home/state/disk-sweep.log" || fail "no durable size or reason"
+  [ -z "$(ls -A "$scratch")" ] || fail "cleanup left scratch files: $(ls -A "$scratch")"
+
+  printf 'delete\n' > "$home/config/task-output-cleanup"
+  run_sweep "$dir" --task-output --apply >/dev/null 2>&1 && fail "listing accepted --apply"
+  out=$(TMPDIR="$scratch" run_sweep "$dir" --task-output) || fail "listing failed"
+  assert_contains "$out" "archived/env" "archive missed"
+  assert_not_contains "$out" "unknown/env" "listing included an unknown task"
+  assert_not_contains "$out" "live/env" "listing included a live task"
+  [ -z "$(ls -A "$scratch")" ] || fail "listing left scratch files: $(ls -A "$scratch")"
+  run_sweep "$dir" --apply --watcher >/dev/null || fail "daily sweep failed"
+  [ -d "$task/env" ] && [ -d "$home/data/archived/env" ] || fail "listing or daily sweep removed task output"
+
+  run_sweep "$dir" --cleanup-task closed "$dir/wt" >/dev/null || fail "unproven cleanup failed"
+  [ -d "$task/env" ] || fail "cleanup without a merge proof removed output"
+  FM_DISK_TASK_OUTPUT="secondmate task" run_sweep "$dir" --cleanup-task closed "" >/dev/null || fail "secondmate cleanup failed"
+  [ -d "$task/env" ] || fail "secondmate cleanup removed output"
+  assert_grep 'kept=closed	reason=secondmate task' "$home/state/disk-sweep.log" "kept output has no recorded reason"
+  FM_DISK_TASK_OUTPUT=merged run_sweep "$dir" --cleanup-task closed "$dir/wt" >/dev/null || fail "merged cache cleanup failed"
+  [ -d "$task/env" ] || fail "cache cleanup removed task output while teardown waits for it"
+
+  touch "$home/state/closed.meta"
+  run_sweep "$dir" --clean-task-output closed >/dev/null 2>&1 && fail "a relaunched task was cleaned"
+  [ -d "$task/env" ] && [ -d "$task/build/Build" ] || fail "a relaunched task lost output"
+  assert_grep 'task=closed	reason=task has a live record' "$home/state/disk-sweep.log" "relaunch refusal has no recorded reason"
+  rm "$home/state/closed.meta"
+
+  out=$(run_sweep "$dir" --clean-task-output closed) || fail "output cleanup failed"
+  for path in build/Build build/SourcePackages build/Index.noindex build/ModuleCache.noindex \
+    build/SDKExplicitPrecompiledModules build/SDKStatCaches.noindex build/CompilationCache.noindex \
+    env app/node_modules device.logarchive pytest-of-me; do
+    [ ! -e "$task/$path" ] || fail "did not remove $path: $out"
+  done
+  assert_contains "$out" "from 11 cache path(s); skipped 0" "totals omitted task output"
+  assert_not_contains "$out" "freed 0 B" "totals omitted freed task output"
+  [ -f "$task/build/Logs/Test/Run.xcresult/Info.plist" ] && [ -f "$task/build/info.plist" ] || fail "removed build evidence"
+  [ -f "$dir/outside/keep" ] || fail "followed a link out of the output"
+  [ -f "$task/report.md" ] && [ -f "$task/app/package.json" ] && [ -f "$task/pyvenv.cfg" ] \
+    && [ -d "$task/unrelated/node_modules" ] && [ -d "$task/unrelated/CompilationCache.noindex" ] && [ -d "$task/fake.logarchive" ] && [ -d "$task/basetemp/test_a0" ] \
+    && [ -f "$task/mixed/pytest-of-me/saved.db" ] || fail "removed evidence or a name-only match"
+  [ -d "$home/data/archived/env" ] && [ -d "$home/data/live/env" ] && [ -d "$home/data/unknown/env" ] \
+    || fail "teardown removed another task's output"
+  pass "landed teardown removes only tool-owned output, and every other mode only lists it"
+}
+
+test_output_protection() {
+  local dir home task name out
+  dir=$(make_case protect)
+  home="$dir/home"
+  task="$home/data/closed"
+  fm_git_init_commit "$home" || fail "home git fixture"
+  printf 'delete\n' > "$home/config/task-output-cleanup"
+  for name in tracked target referenced live-ref in-use command clean repo/env review-notes/env; do
+    venv "$task/$name"
+  done
+  xcode_build "$task/used-build" "$dir/App.xcodeproj"
+  xcode_build "$task/cited-build" "$dir/App.xcodeproj"
+  git -C "$home" add -f data/closed/tracked/pyvenv.cfg || fail "tracked fixture"
+  ln -s "$task/target/pyvenv.cfg" "$task/reference"
+  mkdir -p "$dir/elsewhere"
+  venv "$dir/elsewhere/env"
+  ln -s "$dir/elsewhere/env" "$task/linked"
+  mkdir -p "$home/data/other/sub"
+  printf 'data/closed/referenced/pyvenv.cfg\n' > "$home/data/other/sub/report.md"
+  printf 'compare data/closed/cited-build\n' > "$home/data/other/brief.md"
+  printf 'path=%s/live-ref\n' "$task" > "$home/state/other.meta"
+  fm_git_init_commit "$task/repo" || fail "repo fixture"
+  out=$(FM_FAKE_PS_PATH="$task/command/pyvenv.cfg -derivedDataPath $task/used-build" \
+    run_sweep "$dir" --clean-task-output closed) || fail "cleanup failed"
+  [ ! -e "$task/clean" ] || fail "control was not removed: $out"
+  for name in tracked target referenced live-ref in-use command repo/env review-notes/env; do
+    [ -f "$task/$name/pyvenv.cfg" ] || fail "removed protected path $name"
+  done
+  for name in used-build cited-build; do
+    [ -d "$task/$name/Build" ] && [ -d "$task/$name/SourcePackages" ] || fail "removed part of $name"
+  done
+  [ -L "$task/linked" ] && [ -f "$dir/elsewhere/env/pyvenv.cfg" ] || fail "removed or followed a linked candidate"
+  assert_contains "$out" "tracked by Git" "missing tracked refusal"
+  assert_contains "$out" "symlink target" "missing reference refusal"
+  assert_contains "$out" "in use" "missing in-use refusal"
+  assert_not_contains "$out" "; skipped 0" "totals omitted refusals"
+
+  venv "$task/untested"
+  FM_FAKE_LSOF_FAIL=1 run_sweep "$dir" --clean-task-output closed >/dev/null || fail "unavailable lsof"
+  [ -f "$task/untested/pyvenv.cfg" ] || fail "missing process proof allowed deletion"
+  printf '#!/usr/bin/env bash\nexit 124\n' > "$dir/fakebin/du"
+  chmod +x "$dir/fakebin/du"
+  out=$(run_sweep "$dir" --clean-task-output closed) || fail "unavailable sizing"
+  [ ! -e "$task/untested" ] || fail "an unfinished size measurement blocked deletion"
+  assert_contains "$out" "removed path(s) of unmeasured size" "unmeasured removal was not reported"
+  pass "tool-owned output survives Git tracking, links, other tasks' references and process use"
+}
+
+# The oracle is the owner's rule: reports, notes and screenshots stay.
+test_output_keeps_files_saved_beside_an_environment() {
+  local dir home task out name
+  dir=$(make_case venv-extras)
+  home="$dir/home"
+  task="$home/data/closed"
+  fm_git_init_commit "$home" || fail "home git fixture"
+  printf 'delete\n' > "$home/config/task-output-cleanup"
+  for name in memo shot scripted late clean; do venv "$task/$name"; done
+  mkdir -p "$task/clean/include" "$task/clean/share"
+  ln -s lib "$task/clean/lib64"
+  touch "$task/clean/.gitignore" "$task/clean/CACHEDIR.TAG" "$task/clean/.lock"
+  touch "$task/memo/notes.md" "$task/shot/results.png" "$task/scripted/run.py"
+  node_project "$task/scripted/web"
+  # Git runs inside the final proof, after the first structure check.
+  cat > "$dir/fakebin/git" <<SH
+#!/usr/bin/env bash
+case "\$*" in *ls-files*data/closed/late) touch "$task/late/notes.md" ;; esac
+PATH=\${PATH#"$dir/fakebin:"} exec git "\$@"
+SH
+  chmod +x "$dir/fakebin/git"
+  out=$(run_sweep "$dir" --clean-task-output closed) || fail "cleanup failed"
+  [ ! -e "$task/clean" ] || fail "a clean environment was kept: $out"
+  [ -f "$task/memo/notes.md" ] && [ -f "$task/shot/results.png" ] && [ -f "$task/scripted/run.py" ] \
+    || fail "removed a file saved beside an environment: $out"
+  [ -f "$task/late/notes.md" ] || fail "removed a note added after the listing: $out"
+  for name in memo shot scripted late; do
+    [ -f "$task/$name/pyvenv.cfg" ] && [ -d "$task/$name/lib" ] || fail "removed part of $name: $out"
+  done
+  [ -d "$task/scripted/web/node_modules" ] || fail "removed output inside a kept environment: $out"
+  for name in memo/notes.md shot/results.png scripted/run.py; do
+    grep "path=$task/${name%/*}	" "$home/state/disk-sweep.log" | grep -q "skipped=.*reason=.*'${name#*/}'" \
+      || fail "no recorded reason for keeping $name: $(cat "$home/state/disk-sweep.log")"
+  done
+  pass "an environment holding anything its tool did not create is kept whole"
+}
+
+test_output_budget_records_leftovers() {
+  local dir home task out name kept=0 started
+  dir=$(make_case budget)
+  home="$dir/home"
+  task="$home/data/closed"
+  printf '## Done\n- [x] closed\n' > "$home/data/backlog.md"
+  printf 'delete\n' > "$home/config/task-output-cleanup"
+  for name in one two three; do venv "$task/$name"; done
+  cat > "$dir/fakebin/du" <<SH
+#!/usr/bin/env bash
+if [ -e "$dir/sized" ]; then sleep 60; fi
+touch "$dir/sized"
+printf '4\t%s\n' "\$2"
+SH
+  chmod +x "$dir/fakebin/du"
+  started=$SECONDS
+  out=$(FM_DISK_OUTPUT_BUDGET=8 run_sweep "$dir" --clean-task-output closed) || fail "an expired budget failed the step"
+  [ $((SECONDS - started)) -lt 30 ] || fail "the step outlived its budget"
+  for name in one two three; do [ ! -f "$task/$name/pyvenv.cfg" ] || kept=$((kept + 1)); done
+  [ "$kept" = 2 ] || fail "expected one removal before the budget ended, kept $kept: $out"
+  [ "$(grep -c 'skipped=Python virtual environment.*reason=time budget spent' "$home/state/disk-sweep.log")" = 2 ] \
+    || fail "leftovers were not recorded: $(cat "$home/state/disk-sweep.log")"
+  assert_grep 'removed=1	skipped=2' "$home/state/disk-sweep.log" "totals were not recorded"
+  rm "$dir/sized"
+  cat > "$dir/fakebin/du" <<'SH'
+#!/usr/bin/env bash
+printf '4\t%s\n' "$2"
+SH
+  out=$(run_sweep "$dir" --task-output) || fail "listing failed"
+  [ "$(printf '%s\n' "$out" | grep -c '^would remove Python')" = 2 ] || fail "listing lost the leftovers: $out"
+  pass "one total budget bounds a task's output step and records what it left"
+}
+
+test_output_alerts() {
+  local dir home out
+  dir=$(make_case sizes)
+  home="$dir/home"
+  mkdir -p "$home/data/big" "$home/data/small"
+  cat > "$dir/fakebin/du" <<'SH'
+#!/usr/bin/env bash
+case "$2" in
+  */home) size=${FM_HOME_KIB:-30000000} ;;
+  */big) size=${FM_BIG_KIB:-6000000} ;;
+  */t[1-7]) size=${FM_TASK_KIB:-100} ;;
+  *) size=100 ;;
+esac
+[ "$size" != unknown ] || exit 1
+printf '%s\t%s\n' "$size" "$2"
+SH
+  chmod +x "$dir/fakebin/du"
+  out=$(run_sweep "$dir" --apply --watcher)
+  assert_contains "$out" "wake: disk usage above limit, home 30.72 GB" "missing home size"
+  assert_contains "$out" "data/big 6.14 GB" "missing largest task"
+  out=$(run_sweep "$dir" --apply --watcher)
+  assert_not_contains "$out" "wake:" "unchanged alert repeated"
+  out=$(FM_BIG_KIB=unknown run_sweep "$dir" --apply --watcher)
+  assert_contains "$out" "unknown size for data/big" "missing unknown measurement"
+  out=$(run_sweep "$dir" --apply --watcher)
+  assert_not_contains "$out" "wake:" "unknown cleared the alert"
+  out=$(FM_BIG_KIB=8000000 run_sweep "$dir" --apply --watcher)
+  assert_contains "$out" "wake:" "growth did not alert"
+  out=$(FM_HOME_KIB=100 FM_BIG_KIB=100 run_sweep "$dir" --apply --watcher)
+  assert_not_contains "$out" "wake:" "recovery alerted"
+  out=$(FM_HOME_KIB=100 run_sweep "$dir" --apply --watcher)
+  assert_contains "$out" "wake:" "task-only recurrence did not alert"
+  out=$(FM_BIG_KIB=100 run_sweep "$dir" --apply --watcher)
+  assert_contains "$out" "wake:" "home-only recurrence did not alert"
+
+  out=$(FM_HOME_KIB=100 FM_BIG_KIB=100 run_sweep "$dir" --apply --watcher)
+  assert_not_contains "$out" "wake:" "second recovery alerted"
+  mkdir -p "$home/data/t1" "$home/data/t2" "$home/data/t3" "$home/data/t4" "$home/data/t5" "$home/data/t6" "$home/data/t7"
+  out=$(FM_HOME_KIB=unknown FM_BIG_KIB=100 FM_TASK_KIB=4000000 run_sweep "$dir" --apply --watcher)
+  assert_contains "$out" "wake: disk usage above limit, home at least 28.67 GB" "unmeasured home hid its measured tasks"
+  out=$(FM_HOME_KIB=unknown FM_BIG_KIB=100 FM_TASK_KIB=4000000 run_sweep "$dir" --apply --watcher)
+  assert_not_contains "$out" "wake:" "unchanged lower bound repeated"
+
+  dir=$(make_case regrow)
+  home="$dir/home"
+  mkdir -p "$home/data/big"
+  cp "$TMP_ROOT/sizes/fakebin/du" "$dir/fakebin/du"
+  out=$(FM_HOME_KIB=234000000 FM_BIG_KIB=20000000 run_sweep "$dir" --apply --watcher)
+  assert_contains "$out" "wake:" "large home did not alert"
+  out=$(FM_HOME_KIB=30000000 FM_BIG_KIB=6000000 run_sweep "$dir" --apply --watcher)
+  assert_not_contains "$out" "wake:" "shrinking alerted"
+  out=$(FM_HOME_KIB=33000000 FM_BIG_KIB=6000000 run_sweep "$dir" --apply --watcher)
+  assert_not_contains "$out" "wake:" "growth below 20 percent alerted"
+  out=$(FM_HOME_KIB=37000000 FM_BIG_KIB=6000000 run_sweep "$dir" --apply --watcher)
+  assert_contains "$out" "wake:" "home regrowth after a partial cleanup went unreported"
+  out=$(FM_HOME_KIB=37000000 FM_BIG_KIB=20000000 run_sweep "$dir" --apply --watcher)
+  assert_contains "$out" "wake:" "task regrowth after a partial cleanup went unreported"
+
+  dir=$(make_case linked-home)
+  mkdir -p "$dir/real"
+  mv "$dir/home" "$dir/real/home"
+  ln -s "$dir/real/home" "$dir/home"
+  cat > "$dir/fakebin/du" <<'SH'
+#!/usr/bin/env bash
+if [ -L "$2" ]; then size=0; else size=40000000; fi
+printf '%s\t%s\n' "$size" "$2"
+SH
+  chmod +x "$dir/fakebin/du"
+  out=$(run_sweep "$dir" --apply --watcher)
+  assert_contains "$out" "wake: disk usage above limit, home 40.96 GB" "a home reached through a link was not measured"
+  pass "daily alerts track growth, unknowns and recovery independently"
+}
+
+test_output_modes
+test_output_protection
+test_output_keeps_files_saved_beside_an_environment
+test_output_budget_records_leftovers
+test_output_alerts
 test_task_cleanup_rules
 test_secondmate_cleanup_without_a_worktree
 test_cleanup_after_the_home_is_retired_writes_nothing_back
@@ -586,3 +999,4 @@ test_usage_cache_attributes_each_slot_to_its_own_project
 test_usage_cache_never_publishes_unfinished_probes
 test_low_disk_thresholds
 test_watcher_wakes_once_and_collects_detached_sweep
+test_size_alert_survives_a_killed_sweep

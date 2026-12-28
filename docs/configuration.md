@@ -12,7 +12,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [several Codex accounts](#several-codex-accounts-configcodex-accounts), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
 | Launching a primary session or using a built-in skill | [Requirements](#requirements) and [built-in skills](#built-in-skills) |
 | Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), and [stow guard](#stow-guard-configstow-guard) |
-| Disk warnings and build-cache cleanup | [Disk hygiene](#disk-hygiene) |
+| Disk warnings, size alerts, and cleanup of build caches or merged tasks' output | [Disk hygiene](#disk-hygiene) |
 | Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [away standing-order dispatch](#away-standing-order-dispatch-configaway-standing-dispatch), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), [freshness gate](#freshness-gate-configfm-ask-freshness), and [Calm preference](#calm-preference-configcalm) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
 | Review bots on owned GitHub pull requests | [Contribution review bots](#contribution-review-bots-configcontribution-review-bots) |
@@ -1162,7 +1162,7 @@ An existing ledger is left untouched while recording is disabled.
 
 ## Disk hygiene
 
-`bin/fm-disk-sweep.sh` owns low-space reporting, task-cache cleanup, and the conservative orphan sweep.
+`bin/fm-disk-sweep.sh` owns low-space reporting, home and task size alerts, task-cache and opt-in task output cleanup, and the conservative orphan sweep.
 The session-start digest runs its read-only space check with a two-second bound, and the watcher repeats that check every five minutes by default.
 Healthy checks are silent.
 Below the warning threshold the digest names each affected volume, prints the largest cached consumers attributable to this home, and prints the safe apply command.
@@ -1178,11 +1178,11 @@ The first is structurally recognized temp Xcode caches older than 24 hours whose
 The second is DerivedData entries older than seven days whose recorded WorkspacePath belongs to this home's projects, lies in no live task's worktree, and is missing or belongs to a Treehouse slot that Treehouse reports available.
 A WorkspacePath belongs to this home only when it lies below `projects/<name>`, or at `<pool-root>/<slot>/<name>` for a Treehouse pool root this home's own slot paths prove, so an unrelated path that merely happens to end in a project name is never attributed here.
 It never removes simulator runtimes or Treehouse pool slots.
-Every run appends totals to `state/disk-sweep.log`; warning attribution is cached in `state/disk-usage.cache` so session start never performs an unbounded size walk.
+Every sweep and task cleanup appends totals to `state/disk-sweep.log`; warning attribution is cached in `state/disk-usage.cache` so session start never performs an unbounded size walk.
 Each Treehouse slot is sized and attributed to its own project, so projects sharing one pool root each keep their own row.
 Sizing a candidate is bounded like every other probe here, so a walk that cannot finish reports that path's size as unknown and counts it apart from the freed total rather than as zero bytes.
 For the same reason the attribution record names itself partial when a size probe could not finish, and a refresh that attributed nothing is discarded rather than published over the last good record.
-A sweep never wakes the firstmate; the five-minute space check is the one owner of low-disk warnings and the critical wake.
+The five-minute space check owns low-disk warnings and the critical wake.
 
 Successful task teardown calls the same owner after landed-work checks and process reaping.
 It cleans structurally recognized task-named caches under `/tmp` and `/private/tmp` (a DerivedData layout whose `WorkspacePath` is the task's worktree or lies inside it), the task's recorded temporary root and home-bound launch namespace, and global DerivedData whose `WorkspacePath` is that task's worktree or lies inside it.
@@ -1192,11 +1192,56 @@ It prints one totals line and never changes `--force` authority or landed-work c
 
 A secondmate keeps both its launch namespace and its task temporary root until its endpoint is closed and every teardown refusal has passed, so a retry that preserves the secondmate home and route leaves a still-running agent's temporary root intact.
 
-Immediately before every removal, the command re-proves that the candidate is a strict descendant of one of two allowed roots: a configured system temp root, or the global Xcode DerivedData root.
+For cache removal the command requires a strict descendant of a configured system temp root or the global Xcode DerivedData root.
 It refuses symlinks and skips an inferred candidate unless bounded whole-system `lsof` and `ps` listings both prove that no running process has the path, or anything below it, open or in its command line.
 Missing tools, timeouts, malformed plist provenance, ambiguous task ids, unreadable Treehouse state, and any path outside those roots all fail closed by retaining the candidate.
 The task's recorded temporary root and its home-bound launch namespace are the exception, because this fleet created each of them for that one task and teardown's landed-work gates and process reap are the authority to retire them.
 They carry the allowed-root and symlink re-proof, and teardown removes them whether or not the in-use listings complete, so a loaded machine cannot leak them permanently.
+
+### Size alerts and task output cleanup
+
+The detached daily sweep measures the home and each task directory by default, because measuring deletes nothing.
+Above 25 GB for the home or 5 GB for a task, the watcher queues one `check: disk-space` wake with the home size and the five largest measured tasks.
+Neither limit is configurable.
+The sweep reports unknown measurements separately and retains the previous alert state for those paths.
+When the home itself cannot be measured, the sum of its measured tasks stands in as a lower bound and the message says `at least`.
+An unchanged alert stays quiet until a folder crosses its threshold again or grows by at least 20 percent from its lowest size since the last alert.
+Size alerts and task output cleanup both require Python 3.
+
+Listing and removing task output is opt-in.
+Create the local, gitignored `config/task-output-cleanup` with the single line `list` to record each task output candidate, size and disposition in `state/disk-sweep.log` after teardown.
+After checking the list, replace `list` with `delete` to enable removal.
+With the file absent, or holding any other value, task output is left alone; an invalid value also prints a warning.
+The file never affects the existing cache cleanup, which runs the same way in every mode.
+Teardown selects output in the task's own `data/<id>/` only when it closes the backlog item of a ship task whose work it proves merged, after the landed-work checks and process reap.
+The proof is teardown's own: the recorded PR reads as merged with the task's work in its head, or a local-only task's work is on its local base branch.
+Work that is only pushed, a PR that is open, closed unmerged or unreadable, an item retained for the captain or left to the operator, forced teardown, scouts and secondmates all keep their output, and `state/disk-sweep.log` records why.
+Teardown makes that decision while it still has the task's worktree, but lists or removes nothing itself.
+Once the task is closed and every teardown lock is released, it starts the task output step as a detached background process in its own session, says so, and returns; the step's outcome never changes teardown's result.
+The step leaves everything alone when the task has a live record again, such as a relaunch under the same id, and checks that again before each removal.
+It has one total budget of 15 minutes, and appends each result and its totals to `state/disk-sweep.log`.
+Candidates left when the budget ends are recorded there as skipped, and a removal the budget cuts short can leave part of its candidate behind.
+Nothing retries them automatically; `--task-output` still lists what it recognizes.
+Use `bin/fm-disk-sweep.sh --task-output` to list the output of closed tasks in the default Markdown backlog and archive.
+That command needs the file to hold `list` or `delete`, never removes anything, and skips tasks with active backlog entries or remaining runtime records.
+
+Each candidate is a part that one tool owns and can recreate:
+
+- the `Build`, `SourcePackages`, `Index.noindex`, `ModuleCache.noindex`, `SDKExplicitPrecompiledModules`, `SDKStatCaches.noindex` and `CompilationCache.noindex` directories of an Xcode DerivedData tree, recognized by its `info.plist` metadata or by both Products and Intermediates directories; `Logs`, including its `.xcresult` bundles, and everything else in the tree stay;
+- `node_modules` beside or beneath a package manifest;
+- a Python environment containing `pyvenv.cfg` whose top-level entries are all ones its tool creates: `bin`, `include`, `lib`, `lib64`, `share`, `pyvenv.cfg`, `.gitignore`, `CACHEDIR.TAG` and `.lock`; any other entry, such as a note or script saved beside them, keeps the whole environment and is named in the log;
+- an Apple log archive with metadata and persisted trace files;
+- a `pytest-of-<name>` directory holding only pytest's own `pytest-<number>` directories and bookkeeping entries.
+
+A test run given a custom `--basetemp` folder has no such layout, so those folders are not cleaned.
+A candidate is removed whole, including any documents, links and package checkouts below the entries checked above; links are removed and never followed.
+It is kept when Git tracks anything in it, when it lies inside a nested Git checkout, when its own path is a link, when it contains a mount, or when a running process, another task's record under `state/` or `data/`, or a link outside tool-owned output refers to it.
+For an Xcode part, a process or record that names its DerivedData tree also keeps it.
+Everything outside these parts stays, including top-level files, briefs, reports, notes, findings, patches, screenshots, `.xcresult` bundles and nested Git checkouts, and nothing is removed from inside a directory with such a name.
+Each file check has a 120 second bound, and each `lsof` or `ps` listing a 10 second bound.
+The checks repeat immediately before removal and keep the candidate when proof fails.
+An unfinished size measurement is reported as unknown and does not prevent removal.
+
 ## No-mistakes home resolver (config/nm-home-resolver)
 
 The optional local, gitignored `config/nm-home-resolver` file opts this home into finding each task's no-mistakes home through a site-provided resolver, for sites that run one no-mistakes daemon per isolated workspace, each against its own `NM_HOME`.
@@ -4508,7 +4553,7 @@ FM_INACTIVE_RECONCILE_SECS=900  # 60..1800-second watcher cadence and inactivity
 FM_INACTIVE_RECONCILE_BUDGET_SECS=10  # 1..30-second scan deadline; wedged-scan kill backstop follows one second later
 FM_CHECK_INTERVAL=300   # seconds between slow checks (authenticated merge polls, custom checks, or Relay dispatch)
 FM_DISK_CHECK_INTERVAL=300   # seconds between watcher low-space checks; invalid or zero uses 300
-FM_DISK_SWEEP_INTERVAL=86400 # seconds between watcher orphan sweeps; invalid or zero uses 86400
+FM_DISK_SWEEP_INTERVAL=86400 # seconds between watcher orphan sweeps and size measurements; invalid or zero uses 86400
 FM_DISK_SWEEP_TIMEOUT=1800   # seconds allowed for the watcher's detached daily sweep; invalid or zero uses 1800
 FM_DISK_IN_USE_TIMEOUT=10    # seconds allowed for each lsof or ps listing before a deletion is skipped
 FM_DISK_SCAN_TIMEOUT=3       # seconds allowed for each best-effort size or Treehouse attribution probe; the detached daily sweep defaults to 120

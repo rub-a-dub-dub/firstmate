@@ -4933,7 +4933,7 @@ resurface_after_downtime() {
 # attribution can take minutes on a large pool, so it runs detached under its
 # own bound and a later tick collects the finished report, the same way the
 # other slow watcher work stays off the wake-delivery path. Warning-only output
-# stays in triage; only the script's explicit critical wake line enters the
+# stays in triage; only the script's explicit wake lines enter the
 # durable queue.
 disk_report_lines() {  # <report text>; triage-logs lines, prints a wake reason
   local line reason=
@@ -4952,14 +4952,22 @@ EOF
 disk_hygiene_tick() {
   local out rc reason='' sweep_reason running="$STATE/.disk-sweep.running"
   local report="$STATE/.disk-sweep.report"
-  if [ -f "$report" ] && [ ! -d "$running" ]; then
-    disk_report_lines "$(cat "$report" 2>/dev/null || true)" >/dev/null
-    rm -f "$report"
-  fi
   # A sweep killed with its watcher leaves its claim behind; reclaim it once
-  # the sweep's own bound has certainly passed.
+  # the sweep's own bound has certainly passed. A size alert it already printed
+  # is recorded as sent, so publish that report before a new sweep replaces it.
   if [ -d "$running" ] && [ "$(age_of "$running")" -gt $((DISK_SWEEP_TIMEOUT + 60)) ]; then
+    if grep -q '^wake: ' "$report.partial" 2>/dev/null; then
+      mv -f "$report.partial" "$report"
+    fi
     rmdir "$running" 2>/dev/null || true
+  fi
+  if [ -f "$report" ] && [ ! -d "$running" ]; then
+    sweep_reason=$(disk_report_lines "$(cat "$report" 2>/dev/null || true)")
+    if [ -n "$sweep_reason" ]; then
+      fm_wake_append check disk-space "check: disk-space: $sweep_reason" || exit 1
+    fi
+    rm -f "$report"
+    [ -z "$sweep_reason" ] || wake "check: disk-space: $sweep_reason"
   fi
   if [ ! -e "$STATE/.last-disk-sweep" ]; then
     # A new home or an upgrade establishes the daily cadence first. Starting a
