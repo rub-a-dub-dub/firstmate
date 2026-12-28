@@ -1,0 +1,8 @@
+$ bin/fm-pr-macos.sh https://github.com/rub-a-dub-dub/firstmate/pull/94   # real gh-axi, real GitHub fetch
+From https://github.com/rub-a-dub-dub/firstmate
+ * branch            965824b953c17c8f352d9b8f2deb1c9f233474f8 -> FETCH_HEAD
+/bin/bash: bin/fm-macos-stock-bash.sh: No such file or directory
+error: stock macOS Bash failed for https://github.com/rub-a-dub-dub/firstmate/pull/94 at 965824b953c17c8f352d9b8f2deb1c9f233474f8
+exit=1
+failed github.com/rub-a-dub-dub/firstmate 965824b953c17c8f352d9b8f2deb1c9f233474f8
+leftover locks:

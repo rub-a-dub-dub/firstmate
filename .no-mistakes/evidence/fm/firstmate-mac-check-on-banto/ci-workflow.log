@@ -1,0 +1,25 @@
+$ bash tests/fm-ci-workflow.test.sh
+ok - CI and the local command run the shared stock Bash entrypoint and forks are refused
+ok - an interrupted local check stops its job first and never blocks a rerun
+ok - CI matrices cover every executable serial lane and canonical lint root exactly once
+ok - CI keeps the 15-minute packing layout, timeout tiers, lint cache, and warning-only budget check
+ok - a newer push to one PR supersedes that PR's in-flight CI
+ok - distinct PRs get distinct concurrency groups
+ok - every main push keeps its own group and is never cancelled
+ok - only the full-ci label joins and supersedes the PR's group; other labels cancel nothing
+ok - an unlabelled outside PR runs only the quick checks and a failing Full suite naming full-ci
+ok - the full-ci label and later pushes run every job, and the verdict follows the lanes
+ok - main pushes, own branches and write-access authors still run every job and pass the verdict
+ok - an unrelated label runs no job on a waiting, labelled or owner PR
+ok - a late-finishing unrelated label run leaves a full-ci pass visible
+ok - an unrelated label after a failed or waiting suite leaves every earlier check as it was
+ok - the fork skip variables change nothing unless set, and each skips only its own run or job
+ok - the timing aggregate still runs after a failed lane unless the push run is skipped
+ok - every ci.yml job carries a finite timeout
+ok - every ci.yml job belongs to one of the four timeout tiers
+ok - fast tier jobs share one 5 minute tripwire
+ok - normal tier jobs share one 30 minute budget
+ok - serial shard jobs share one 45 minute tripwire
+ok - the 45 minute serial shard cap covers the runner's 2100000ms packing ceiling and its 1005249ms worst modeled shard
+ok - each heavy lane keeps a 20 minute step tripwire under a 75 minute job backstop
+exit=0

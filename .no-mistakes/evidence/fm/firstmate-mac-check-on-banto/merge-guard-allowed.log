@@ -1,0 +1,25 @@
+passed github.com/rub-a-dub-dub/firstmate 87e3bb949cbbd461aa171ed0ebd971cee4a011e0
+=== real-pass-merges
+setup: echo $H > $FORGE/head; cp /var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T//fm-lab.MAeB1S/home/state/pr-macos/github.com/rub-a-dub-dub/firstmate/$H $REC/; cat $REC/$H
+$ bin/fm-pr-merge.sh task-x1 https://github.com/rub-a-dub-dub/firstmate/pull/94 
+armed: state/task-x1.check.sh
+verified: https://github.com/rub-a-dub-dub/firstmate/pull/94 is open and mergeable, with every unwaived required check reported and every unwaived check green at head 87e3bb949cbbd461aa171ed0ebd971cee4a011e0
+verified: https://github.com/rub-a-dub-dub/firstmate/pull/94 is merged (state=MERGED, merged=true, isInMergeQueue=false)
+exit=0
+forge writes attempted:
+  gh pr merge 94 --repo rub-a-dub-dub/firstmate --match-head-commit 87e3bb949cbbd461aa171ed0ebd971cee4a011e0 --squash
+
+=== update-branch-to-passed-head
+setup: touch $FORGE/behind; echo $H > $FORGE/head-after-update; cp /var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T//fm-lab.MAeB1S/home/state/pr-macos/github.com/rub-a-dub-dub/firstmate/$H $REC/
+$ bin/fm-pr-merge.sh task-x1 https://github.com/rub-a-dub-dub/firstmate/pull/94 --update-branch
+armed: state/task-x1.check.sh
+verified: https://github.com/rub-a-dub-dub/firstmate/pull/94 is open and mergeable, with every unwaived required check reported and every unwaived check green at head 965824b953c17c8f352d9b8f2deb1c9f233474f8
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+armed: state/task-x1.check.sh
+verified: https://github.com/rub-a-dub-dub/firstmate/pull/94 is open and mergeable, with every unwaived required check reported and every unwaived check green at head 87e3bb949cbbd461aa171ed0ebd971cee4a011e0
+verified: https://github.com/rub-a-dub-dub/firstmate/pull/94 is merged (state=MERGED, merged=true, isInMergeQueue=false)
+exit=0
+forge writes attempted:
+  gh api --method PUT repos/rub-a-dub-dub/firstmate/pulls/94/update-branch -f expected_head_sha=965824b953c17c8f352d9b8f2deb1c9f233474f8
+  gh pr merge 94 --repo rub-a-dub-dub/firstmate --match-head-commit 87e3bb949cbbd461aa171ed0ebd971cee4a011e0 --squash
+

@@ -1,0 +1,2 @@
+error: refusing fork or unknown head repository for https://github.com/cli/cli/pull/15471
+exit=1

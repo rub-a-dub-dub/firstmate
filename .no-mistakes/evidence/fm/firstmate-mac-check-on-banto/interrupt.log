@@ -1,0 +1,31 @@
+=== SIGTERM
+job clone: /private/tmp/fm-pr-macos.PbFhennq exists=yes; live descendants:        6
+10808 perl -MPOSIX=WNOHANG,setpgid -MTime::HiRes=time -e \012      my ($bound, $grace, $owner, $shell_parent) = (shift, shift, shi
+10817 /bin/bash bin/fm-macos-stock-bash.sh
+42370 /bin/bash bin/fm-test-tap-verify.sh tests/fm-bearings-snapshot.test.sh
+42375 /bin/bash tests/fm-bearings-snapshot.test.sh
+42465 /bin/bash tests/fm-bearings-snapshot.test.sh
+concurrent run:
+error: local macOS check already running or locked for 87e3bb949cbbd461aa171ed0ebd971cee4a011e0
+exit=1
+after SIGTERM: exit=1
+surviving descendants: 0
+processes with cwd in clone: 0
+clone exists=no
+lock paths:        0
+record: running github.com/rub-a-dub-dub/firstmate 87e3bb949cbbd461aa171ed0ebd971cee4a011e0
+=== SIGINT
+job clone: /private/tmp/fm-pr-macos.wWjK62DN exists=yes; live descendants:        7
+43012 perl -MPOSIX=WNOHANG,setpgid -MTime::HiRes=time -e \012      my ($bound, $grace, $owner, $shell_parent) = (shift, shift, shi
+43013 /bin/bash bin/fm-macos-stock-bash.sh
+73669 /bin/bash bin/fm-test-tap-verify.sh tests/fm-bearings-snapshot.test.sh
+73671 /bin/bash tests/fm-bearings-snapshot.test.sh
+concurrent run:
+error: local macOS check already running or locked for 87e3bb949cbbd461aa171ed0ebd971cee4a011e0
+exit=1
+after SIGINT: exit=1
+surviving descendants: 0
+processes with cwd in clone: 0
+clone exists=no
+lock paths:        0
+record: running github.com/rub-a-dub-dub/firstmate 87e3bb949cbbd461aa171ed0ebd971cee4a011e0
