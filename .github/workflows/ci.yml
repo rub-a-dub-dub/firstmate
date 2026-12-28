@@ -38,6 +38,10 @@ concurrency:
 # at the trigger stays pending and blocks the merge. CONTRIBUTING.md documents
 # the variables.
 #
+# Fork runner choice: FM_CI_MACOS_RUNNER names the runner label the macOS job
+# asks for, so a fork with its own Mac runner is not held up by the shared
+# hosted pool; unset, the job uses macos-latest exactly as before.
+#
 # Outside pull request gate: the full suite (lint, every test lane, macOS and
 # the timing aggregate) runs on main pushes, PRs from this repository's own
 # branches, PRs whose author has write access (OWNER, MEMBER, COLLABORATOR),
@@ -583,7 +587,7 @@ jobs:
 
   macos-stock-bash:
     name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && 'Not run for label - ' || '' }}Stock macOS Bash snapshot compatibility
-    runs-on: macos-latest
+    runs-on: ${{ vars.FM_CI_MACOS_RUNNER || 'macos-latest' }}
     if: ${{ !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && vars.FM_CI_SKIP_MACOS != '1' && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
     # Normal tier (see the timeout policy above).
     timeout-minutes: 30

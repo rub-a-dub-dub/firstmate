@@ -19,6 +19,9 @@
 # FM_CI_SKIP_MACOS let a fork skip the push run and the macOS job through a
 # job-level condition, while with neither set every job runs exactly as before.
 #
+# They also hold the fork runner choice: FM_CI_MACOS_RUNNER moves the macOS job
+# and no other to the named runner label, and unset it stays on macos-latest.
+#
 # The workflow is parsed as YAML and its concurrency and job-level `if`
 # expressions are resolved against simulated pull_request and push contexts,
 # so the assertions describe what GitHub would do, not how the file happens
@@ -171,6 +174,7 @@ end
 # fork variables unset, and needed jobs successful. Short keys: event, action,
 # label (the label an event adds), labels (comma-separated labels on the PR),
 # association, head (head repository), number, run_id, skip_push, skip_macos,
+# macos_runner (the FM_CI_MACOS_RUNNER label),
 # needs (success, failure, or cancelled: the needed jobs' results that job
 # conditions and the Full suite verdict read), outcome (how every job that runs
 # concludes, read only by published_checks). A push event clears the PR fields,
@@ -182,7 +186,7 @@ def simulated_context(workflow_name, overrides)
     "event" => "pull_request", "action" => "synchronize", "label" => "",
     "labels" => "", "association" => "NONE", "head" => "contributor/firstmate",
     "number" => "108", "run_id" => "900001", "skip_push" => "", "skip_macos" => "",
-    "needs" => "success", "outcome" => "success",
+    "macos_runner" => "", "needs" => "success", "outcome" => "success",
   }
   if overrides.any? { |pair| pair == "event=push" }
     o.merge!("action" => "", "association" => "", "head" => "", "number" => "")
@@ -205,6 +209,7 @@ def simulated_context(workflow_name, overrides)
     "github.run_id" => o["run_id"],
     "vars.FM_CI_SKIP_PUSH" => o["skip_push"],
     "vars.FM_CI_SKIP_MACOS" => o["skip_macos"],
+    "vars.FM_CI_MACOS_RUNNER" => o["macos_runner"],
     "needs.status" => o["needs"],
     "needs.*.result" => [o["needs"]],
     "simulated.outcome" => o["outcome"],
@@ -708,6 +713,34 @@ TABLE
   pass "the fork skip variables change nothing unless set, and each skips only its own run or job"
 }
 
+# Print one "<job><TAB><runner>" line per job, with each runs-on resolved under
+# one simulated context.
+job_runners_under() {  # [KEY=VALUE]...
+  ruby -ryaml -e "$EXPRESSION_RUBY" -e "$CONTEXT_RUBY" -e '
+doc = YAML.load_file(ARGV.shift)
+context = simulated_context(doc.fetch("name"), ARGV)
+doc.fetch("jobs").each { |name, job| puts [name, interpolate(job.fetch("runs-on"), context)].join("\t") }
+' "$CI_WORKFLOW" "$@"
+}
+
+# The runner choice is opt-in too: unset, the macOS job stays on macos-latest,
+# and set, it alone moves to the named label.
+test_fork_runner_variable_moves_only_the_macos_job() {
+  local event before after want
+  for event in push pull_request; do
+    before=$(job_runners_under event="$event" association=OWNER) \
+      || fail "could not resolve the runners for $event without FM_CI_MACOS_RUNNER"
+    printf '%s\n' "$before" | grep -qx "macos-stock-bash$(printf '\t')macos-latest" \
+      || fail "$event without FM_CI_MACOS_RUNNER must keep the macOS job on macos-latest"$'\n'"$before"
+    after=$(job_runners_under event="$event" association=OWNER macos_runner=fork-mac) \
+      || fail "could not resolve the runners for $event with FM_CI_MACOS_RUNNER=fork-mac"
+    want=$(printf '%s\n' "$before" | awk -F '\t' -v OFS='\t' '$1 == "macos-stock-bash" { $2 = "fork-mac" } { print }')
+    [ "$after" = "$want" ] \
+      || fail "$event with FM_CI_MACOS_RUNNER=fork-mac must move only the macOS job"$'\n'"got: $after"$'\n'"wanted: $want"
+  done
+  pass "the fork runner variable moves only the macOS job, and unset it stays on macos-latest"
+}
+
 # Print true or false: whether one job's job-level `if` resolves true under
 # one simulated context.
 job_runs_under() {  # <job> [KEY=VALUE]...
@@ -844,6 +877,7 @@ test_unrelated_label_starts_no_job
 test_late_unrelated_label_run_never_masks_a_full_ci_pass
 test_unrelated_label_never_masks_an_earlier_failure
 test_fork_skip_variables_are_opt_in
+test_fork_runner_variable_moves_only_the_macos_job
 test_timing_aggregate_still_runs_after_a_failed_lane
 test_every_job_has_a_finite_timeout
 test_every_job_belongs_to_exactly_one_timeout_tier
