@@ -1,0 +1,42 @@
+### 1. list mode, real merged PR
+$LAB/pool/.treehouse/firstmate-cdae9f/3/firstmate
+$ bin/fm-teardown.sh list-a 
+fm-gate-refuse: gate agent lifecycle permitted only against lab home $LAB
+teardown: reaping leaked worktree process(es) for list-a: 11256
+teardown: force-killing leaked worktree process(es) for list-a: 11256
+disk cleanup list-a: freed 0 B from 0 cache path(s); skipped 0
+🌳 Worktree returned to pool.
+firstmate: STUCK: on detached HEAD with unique commits, 0 commits behind origin/main - needs attention
+teardown list-a complete (window firstmate:fm-list-a, worktree $LAB/pool/.treehouse/firstmate-cdae9f/3/firstmate)
+Backlog: list-a is closed in $LAB/data/backlog.md. Run bin/fm-tasks-axi.sh ready for dependency-cleared candidates, check date gates, and dispatch only work whose blockers are gone and date is due.
+task output step for list-a started in the background; results go to $LAB/state/disk-sweep.log
+[exit 0]
+--- disk-sweep.log
+1798437073	mode=cleanup-task	apply=1	candidates=0	removed=0	skipped=0	freed_bytes=0	unsized=0
+1798437075	mode=task-output	would remove=node_modules	bytes=40.0 KiB	path=$LAB/data/list-a/web/node_modules	reason=
+1798437075	mode=task-output	would remove=Python virtual environment	bytes=7.5 MiB	path=$LAB/data/list-a/env	reason=
+1798437076	mode=task-output	would remove=Apple logarchive	bytes=2.9 MiB	path=$LAB/data/list-a/device.logarchive	reason=
+1798437076	mode=task-output	would remove=Xcode build output	bytes=14.7 MiB	path=$LAB/data/list-a/xcode-build/SDKStatCaches.noindex	reason=
+1798437076	mode=task-output	would remove=Xcode build output	bytes=13.2 MiB	path=$LAB/data/list-a/xcode-build/Index.noindex	reason=
+1798437076	mode=task-output	would remove=Xcode build output	bytes=232.0 KiB	path=$LAB/data/list-a/xcode-build/SourcePackages	reason=
+1798437076	mode=task-output	would remove=Xcode build output	bytes=29.4 MiB	path=$LAB/data/list-a/xcode-build/SDKExplicitPrecompiledModules	reason=
+1798437076	mode=task-output	would remove=Xcode build output	bytes=7.7 MiB	path=$LAB/data/list-a/xcode-build/ModuleCache.noindex	reason=
+1798437076	mode=task-output	would remove=Xcode build output	bytes=28.0 KiB	path=$LAB/data/list-a/xcode-build/CompilationCache.noindex	reason=
+1798437077	mode=task-output	would remove=Xcode build output	bytes=1.5 MiB	path=$LAB/data/list-a/xcode-build/Build	reason=
+1798437077	mode=task-output	would remove=pytest temporary directory	bytes=1.9 MiB	path=$LAB/data/list-a/tmp/pytest-of-user	reason=
+1798437077	mode=clean-task-output	apply=0	candidates=11	removed=0	skipped=0	freed_bytes=0	unsized=0
+TREE UNCHANGED
+--- fm-disk-sweep.sh --task-output
+would remove node_modules: $LAB/data/list-a/web/node_modules (40.0 KiB) 
+would remove Python virtual environment: $LAB/data/list-a/env (7.5 MiB) 
+would remove Apple logarchive: $LAB/data/list-a/device.logarchive (2.9 MiB) 
+would remove Xcode build output: $LAB/data/list-a/xcode-build/SDKStatCaches.noindex (14.7 MiB) 
+would remove Xcode build output: $LAB/data/list-a/xcode-build/Index.noindex (13.2 MiB) 
+would remove Xcode build output: $LAB/data/list-a/xcode-build/SourcePackages (232.0 KiB) 
+would remove Xcode build output: $LAB/data/list-a/xcode-build/SDKExplicitPrecompiledModules (29.4 MiB) 
+would remove Xcode build output: $LAB/data/list-a/xcode-build/ModuleCache.noindex (7.7 MiB) 
+would remove Xcode build output: $LAB/data/list-a/xcode-build/CompilationCache.noindex (28.0 KiB) 
+would remove Xcode build output: $LAB/data/list-a/xcode-build/Build (1.5 MiB) 
+would remove pytest temporary directory: $LAB/data/list-a/tmp/pytest-of-user (1.9 MiB) 
+[exit 0]
+TREE STILL UNCHANGED

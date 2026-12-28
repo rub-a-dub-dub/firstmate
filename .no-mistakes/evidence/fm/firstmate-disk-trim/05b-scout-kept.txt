@@ -1,0 +1,9 @@
+### scout task closed normally, delete mode
+complete: scout captain-call inventory reviewed
+$ bin/fm-teardown.sh scout 
+task output kept for scout: scout task
+disk cleanup scout: freed 0 B from 0 cache path(s); skipped 0
+teardown scout complete (window firstmate:fm-scout, worktree $LAB/pool/.treehouse/local-085825/1/local)
+[exit 0]
+1798437404	mode=task-output	kept=scout	reason=scout task
+KEPT env

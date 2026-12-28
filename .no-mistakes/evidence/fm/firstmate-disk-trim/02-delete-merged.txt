@@ -1,0 +1,72 @@
+### delete mode, ship task with a real merged GitHub PR
+$LAB/pool/.treehouse/firstmate-cdae9f/3/firstmate
+--- before
+.
+./brief.md
+./device.logarchive
+./device.logarchive/Info.plist
+./device.logarchive/Persist
+./env
+./env/.gitignore
+./env/.lock
+./env/CACHEDIR.TAG
+./env/bin
+./env/lib
+./env/pyvenv.cfg
+./notes.txt
+./report.md
+./screenshots
+./screenshots/home.png
+./tmp
+./tmp/pytest-of-user
+./web
+./web/node_modules
+./web/package-lock.json
+./web/package.json
+./xcode-build
+./xcode-build/Build
+./xcode-build/CompilationCache.noindex
+./xcode-build/Index.noindex
+./xcode-build/Logs
+./xcode-build/ModuleCache.noindex
+./xcode-build/SDKExplicitPrecompiledModules
+./xcode-build/SDKStatCaches.noindex
+./xcode-build/SourcePackages
+./xcode-build/info.plist
+ 79M	.
+$ bin/fm-teardown.sh del-b 
+disk cleanup del-b: freed 0 B from 0 cache path(s); skipped 0
+teardown del-b complete (window firstmate:fm-del-b, worktree $LAB/pool/.treehouse/firstmate-cdae9f/3/firstmate)
+task output step for del-b started in the background; results go to $LAB/state/disk-sweep.log
+[exit 0]
+--- disk-sweep.log
+1798437326	mode=cleanup-task	apply=1	candidates=0	removed=0	skipped=0	freed_bytes=0	unsized=0
+1798437329	mode=task-output	removed=node_modules	bytes=40.0 KiB	path=$LAB/data/del-b/web/node_modules	reason=
+1798437330	mode=task-output	removed=Python virtual environment	bytes=7.5 MiB	path=$LAB/data/del-b/env	reason=
+1798437330	mode=task-output	removed=Apple logarchive	bytes=2.9 MiB	path=$LAB/data/del-b/device.logarchive	reason=
+1798437330	mode=task-output	removed=Xcode build output	bytes=14.7 MiB	path=$LAB/data/del-b/xcode-build/SDKStatCaches.noindex	reason=
+1798437330	mode=task-output	removed=Xcode build output	bytes=13.2 MiB	path=$LAB/data/del-b/xcode-build/Index.noindex	reason=
+1798437331	mode=task-output	removed=Xcode build output	bytes=232.0 KiB	path=$LAB/data/del-b/xcode-build/SourcePackages	reason=
+1798437331	mode=task-output	removed=Xcode build output	bytes=29.4 MiB	path=$LAB/data/del-b/xcode-build/SDKExplicitPrecompiledModules	reason=
+1798437331	mode=task-output	removed=Xcode build output	bytes=7.7 MiB	path=$LAB/data/del-b/xcode-build/ModuleCache.noindex	reason=
+1798437331	mode=task-output	removed=Xcode build output	bytes=28.0 KiB	path=$LAB/data/del-b/xcode-build/CompilationCache.noindex	reason=
+1798437331	mode=task-output	removed=Xcode build output	bytes=1.5 MiB	path=$LAB/data/del-b/xcode-build/Build	reason=
+1798437332	mode=task-output	removed=pytest temporary directory	bytes=1.9 MiB	path=$LAB/data/del-b/tmp/pytest-of-user	reason=
+1798437332	mode=clean-task-output	apply=1	candidates=11	removed=11	skipped=0	freed_bytes=82739200	unsized=0
+--- after
+.
+./brief.md
+./notes.txt
+./report.md
+./screenshots
+./screenshots/home.png
+./tmp
+./web
+./web/package-lock.json
+./web/package.json
+./xcode-build
+./xcode-build/Logs
+./xcode-build/info.plist
+ 64K	.
+# report
+- [x] del-b - lab del-b https://github.com/rub-a-dub-dub/firstmate/pull/91 (kind: ship) (merged 2026-12-27)

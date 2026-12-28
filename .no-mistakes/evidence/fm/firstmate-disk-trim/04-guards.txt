@@ -1,0 +1,40 @@
+### guards: merged local-only task, delete mode, hostile layout
+$LAB/pool/.treehouse/local-085825/1/local
+$ bin/fm-teardown.sh guard 
+disk cleanup guard: freed 0 B from 0 cache path(s); skipped 0
+teardown guard complete (window firstmate:fm-guard, worktree $LAB/pool/.treehouse/local-085825/1/local)
+task output step for guard started in the background; results go to $LAB/state/disk-sweep.log
+[exit 0]
+1798437325	mode=cleanup-task	apply=1	candidates=0	removed=0	skipped=0	freed_bytes=0	unsized=0
+1798437327	mode=task-output	skipped=Python virtual environment	bytes=9.7 MiB	path=$LAB/data/guard/env-referenced	reason=proof unavailable or timed out: referenced by '$LAB/data/other/brief.md'
+1798437327	mode=task-output	removed=Python virtual environment	bytes=9.7 MiB	path=$LAB/data/guard/env-plain	reason=
+1798437328	mode=task-output	skipped=Python virtual environment	bytes=9.7 MiB	path=$LAB/data/guard/env-inuse	reason=in use or process state unavailable: skip in-use Python virtual environment: $LAB/data/guard/env-inuse
+1798437328	mode=clean-task-output	apply=1	candidates=1	removed=1	skipped=2	freed_bytes=10190848	unsized=0
+--- after
+env-inuse
+env-link
+env-notes
+env-referenced
+nested
+report.md
+reports
+env-notes:
+CACHEDIR.TAG
+bin
+lib
+notes.md
+pyvenv.cfg
+results.png
+
+nested:
+node_modules
+package-lock.json
+package.json
+
+reports:
+node_modules
+package-lock.json
+package.json
+CACHEDIR.TAG
+bin
+lib

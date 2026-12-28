@@ -1,0 +1,12 @@
+### delete mode, real OPEN GitHub PR (kunchenguid/firstmate#9270)
+{"state":"OPEN"}
+$LAB/pool/.treehouse/firstmate-cdae9f/3/firstmate
+$ bin/fm-teardown.sh open-b 
+task output kept for open-b: recorded PR not verified as merged
+disk cleanup open-b: freed 0 B from 0 cache path(s); skipped 0
+●  This is a supervision warning only; the guarded operation WILL still run.
+teardown open-b complete (window firstmate:fm-open-b, worktree $LAB/pool/.treehouse/firstmate-cdae9f/3/firstmate)
+[exit 0]
+1798437339	mode=task-output	kept=open-b	reason=recorded PR not verified as merged
+1798437339	mode=cleanup-task	apply=1	candidates=0	removed=0	skipped=0	freed_bytes=0	unsized=0
+ALL OUTPUT KEPT

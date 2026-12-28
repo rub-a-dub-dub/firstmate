@@ -1,0 +1,33 @@
+### the step survives a kill of teardown's process group
+$LAB/pool/.treehouse/local-085825/2/local
+task output step for grp started in the background; results go to $LAB/state/disk-sweep.log
+exit 0
+process group already empty: the step is in its own session
+output still present when teardown returned
+1798437384	mode=cleanup-task	apply=1	candidates=0	removed=0	skipped=0	freed_bytes=0	unsized=0
+1798437386	mode=task-output	removed=node_modules	bytes=40.0 KiB	path=$LAB/data/grp/web/node_modules	reason=
+1798437386	mode=task-output	removed=Python virtual environment	bytes=7.5 MiB	path=$LAB/data/grp/env	reason=
+1798437386	mode=task-output	removed=Apple logarchive	bytes=2.9 MiB	path=$LAB/data/grp/device.logarchive	reason=
+1798437386	mode=task-output	removed=Xcode build output	bytes=14.7 MiB	path=$LAB/data/grp/xcode-build/SDKStatCaches.noindex	reason=
+1798437387	mode=task-output	removed=Xcode build output	bytes=13.2 MiB	path=$LAB/data/grp/xcode-build/Index.noindex	reason=
+1798437387	mode=task-output	removed=Xcode build output	bytes=232.0 KiB	path=$LAB/data/grp/xcode-build/SourcePackages	reason=
+1798437387	mode=task-output	removed=Xcode build output	bytes=29.4 MiB	path=$LAB/data/grp/xcode-build/SDKExplicitPrecompiledModules	reason=
+1798437388	mode=task-output	removed=Xcode build output	bytes=7.7 MiB	path=$LAB/data/grp/xcode-build/ModuleCache.noindex	reason=
+1798437388	mode=task-output	removed=Xcode build output	bytes=28.0 KiB	path=$LAB/data/grp/xcode-build/CompilationCache.noindex	reason=
+1798437388	mode=task-output	removed=Xcode build output	bytes=1.5 MiB	path=$LAB/data/grp/xcode-build/Build	reason=
+1798437388	mode=task-output	removed=pytest temporary directory	bytes=1.9 MiB	path=$LAB/data/grp/tmp/pytest-of-user	reason=
+1798437388	mode=clean-task-output	apply=1	candidates=11	removed=11	skipped=0	freed_bytes=82739200	unsized=0
+.
+./brief.md
+./notes.txt
+./report.md
+./screenshots
+./screenshots/home.png
+./tmp
+./web
+./web/package-lock.json
+./web/package.json
+./xcode-build
+./xcode-build/Logs
+./xcode-build/info.plist
+ 64K	.

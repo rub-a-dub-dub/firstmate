@@ -1,0 +1,33 @@
+### real watcher, real du, really allocated files (APFS clones), default config
+ 20G	$LAB
+4.0K	$LAB/data/backlog.md
+4.0G	$LAB/data/big
+4.0G	$LAB/data/small-a
+4.0G	$LAB/data/small-b
+4.0G	$LAB/data/small-c
+4.0G	$LAB/data/small-d
+== day 1: home ~21 GB, tasks ~4.3 GB, all below the limits
+watcher: 
+queue: (no disk-space wake queued)
+baseline: 
+== day 2: big grows to ~6.4 GB (task limit), home ~23.6 GB (below limit)
+watcher: check: disk-space: disk usage above limit, home 23.62 GB, largest tasks data/big 6.44 GB, data/small-d 4.29 GB, data/small-c 4.29 GB, data/small-b 4.29 GB, data/small-a 4.29 GB
+queue: 1798437332	1	check	disk-space	check: disk-space: disk usage above limit, home 23.62 GB, largest tasks data/big 6.44 GB, data/small-d 4.29 GB, data/small-c 4.29 GB, data/small-b 4.29 GB, data/small-a 4.29 GB
+baseline: {"data/big": 6442450944}
+== day 3: nothing changed
+watcher: 
+queue: (no disk-space wake queued)
+baseline: {"data/big": 6442450944}
+== day 4: home crosses 25 GB
+watcher: check: disk-space: disk usage above limit, home 26.84 GB, largest tasks data/big 6.44 GB, data/small-c 5.37 GB, data/small-b 5.37 GB, data/small-a 5.37 GB, data/small-d 4.29 GB
+queue: 1798437342	2	check	disk-space	check: disk-space: disk usage above limit, home 26.84 GB, largest tasks data/big 6.44 GB, data/small-c 5.37 GB, data/small-b 5.37 GB, data/small-a 5.37 GB, data/small-d 4.29 GB
+baseline: {"home": 26843619328, "data/big": 6442450944, "data/small-a": 5368709120, "data/small-b": 5368709120, "data/small-c": 5368709120}
+== day 5: big grows 17 percent
+watcher: 
+queue: (no disk-space wake queued)
+baseline: {"home": 26843619328, "data/big": 6442450944, "data/small-a": 5368709120, "data/small-b": 5368709120, "data/small-c": 5368709120}
+== day 6: big now 33 percent above its alert size
+watcher: check: disk-space: disk usage above limit, home 28.99 GB, largest tasks data/big 8.59 GB, data/small-c 5.37 GB, data/small-b 5.37 GB, data/small-a 5.37 GB, data/small-d 4.29 GB
+queue: 1798437354	3	check	disk-space	check: disk-space: disk usage above limit, home 28.99 GB, largest tasks data/big 8.59 GB, data/small-c 5.37 GB, data/small-b 5.37 GB, data/small-a 5.37 GB, data/small-d 4.29 GB
+baseline: {"home": 28991102976, "data/big": 8589934592, "data/small-a": 5368709120, "data/small-b": 5368709120, "data/small-c": 5368709120}
+--- data untouched:       27 files

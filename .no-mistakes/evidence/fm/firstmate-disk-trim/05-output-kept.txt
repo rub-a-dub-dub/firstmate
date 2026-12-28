@@ -1,0 +1,46 @@
+### tasks whose output must stay (delete mode)
+== pushed
+$ bin/fm-teardown.sh pushed 
+task output kept for pushed: no recorded PR or local landing proves the work merged
+disk cleanup pushed: freed 0 B from 0 cache path(s); skipped 0
+teardown pushed complete (window firstmate:fm-pushed, worktree $LAB/pool/.treehouse/local-085825/1/local)
+[exit 0]
+1798437332	mode=task-output	kept=pushed	reason=no recorded PR or local landing proves the work merged
+KEPT env
+== forced
+$ bin/fm-teardown.sh forced --force
+task output kept for forced: forced teardown
+disk cleanup forced: freed 0 B from 0 cache path(s); skipped 0
+teardown forced complete (window firstmate:fm-forced, worktree $LAB/pool/.treehouse/local-085825/1/local)
+[exit 0]
+1798437341	mode=task-output	kept=forced	reason=forced teardown
+KEPT env
+== scout
+$ bin/fm-teardown.sh scout 
+REFUSED: scout task scout has not passed the captain-call completion gate.
+[exit 1]
+grep: $LAB/state/disk-sweep.log: No such file or directory
+KEPT env
+== held
+held
+$ bin/fm-teardown.sh held 
+task output kept for held: backlog item retained for the captain
+disk cleanup held: freed 0 B from 0 cache path(s); skipped 0
+teardown held complete (window firstmate:fm-held, worktree $LAB/pool/.treehouse/local-085825/2/local)
+[exit 0]
+1798437357	mode=task-output	kept=held	reason=backlog item retained for the captain
+KEPT env
+== badconfig
+$ bin/fm-teardown.sh badconfig 
+fm-disk-sweep: task output cleanup is off: set $LAB/config/task-output-cleanup to list or delete, or remove it to opt out
+disk cleanup badconfig: freed 0 B from 0 cache path(s); skipped 0
+teardown badconfig complete (window firstmate:fm-badconfig, worktree $LAB/pool/.treehouse/local-085825/2/local)
+task output step for badconfig started in the background; results go to $LAB/state/disk-sweep.log
+[exit 0]
+KEPT env
+== noconfig
+$ bin/fm-teardown.sh noconfig 
+disk cleanup noconfig: freed 0 B from 0 cache path(s); skipped 0
+teardown noconfig complete (window firstmate:fm-noconfig, worktree $LAB/pool/.treehouse/local-085825/2/local)
+[exit 0]
+KEPT env
