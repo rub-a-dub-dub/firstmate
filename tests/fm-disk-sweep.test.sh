@@ -612,7 +612,10 @@ SH
 xcode_build() {  # <tree> <workspace>
   plist "$1" "$2"
   mkdir -p "$1/Build/Products/Debug" "$1/Build/Intermediates.noindex" \
-    "$1/Index.noindex/DataStore" "$1/ModuleCache.noindex" "$1/SourcePackages/repositories" "$1/Logs/Test"
+    "$1/Index.noindex/DataStore" "$1/ModuleCache.noindex" "$1/SourcePackages/repositories" "$1/Logs/Test" \
+    "$1/SDKExplicitPrecompiledModules/1A2B" "$1/SDKStatCaches.noindex" "$1/CompilationCache.noindex/generic"
+  touch "$1/SDKExplicitPrecompiledModules/1A2B/Foundation-3C4D.pcm" \
+    "$1/SDKStatCaches.noindex/macosx27.3-5E6F.sdkstatcache" "$1/CompilationCache.noindex/generic/lock"
   fm_git_init_commit "$1/SourcePackages/checkouts/lib"
   git clone -q --bare "$1/SourcePackages/checkouts/lib" "$1/SourcePackages/repositories/lib-1a2b"
   printf '%s/SourcePackages/checkouts/lib\n' "$1" > "$1/Build/Intermediates.noindex/build-notes.txt"
@@ -654,7 +657,7 @@ test_output_modes() {
   venv "$task/env"
   ln -s "$dir/outside" "$task/env/outside"
   pytest_tmp "$task"
-  mkdir -p "$task/device.logarchive/Persist" "$task/unrelated/node_modules" "$task/fake.logarchive" \
+  mkdir -p "$task/device.logarchive/Persist" "$task/unrelated/node_modules" "$task/unrelated/CompilationCache.noindex" "$task/fake.logarchive" \
     "$task/basetemp/test_a0" "$task/mixed/pytest-of-me/pytest-0"
   touch "$task/device.logarchive/Info.plist" "$task/device.logarchive/Persist/0001.tracev3" \
     "$task/pyvenv.cfg" "$task/mixed/pytest-of-me/saved.db"
@@ -682,6 +685,7 @@ test_output_modes() {
   [ ! -e "$cache" ] || fail "list mode kept a task cache"
   out=$(TMPDIR="$scratch" run_sweep "$dir" --clean-task-output closed) || fail "list failed"
   for path in build/Build build/SourcePackages build/Index.noindex build/ModuleCache.noindex \
+    build/SDKExplicitPrecompiledModules build/SDKStatCaches.noindex build/CompilationCache.noindex \
     env app/node_modules device.logarchive pytest-of-me; do
     assert_contains "$out" "$task/$path (" "list missed $path"
     [ -d "$task/$path" ] || fail "list deleted $path"
@@ -716,15 +720,16 @@ test_output_modes() {
 
   out=$(run_sweep "$dir" --clean-task-output closed) || fail "output cleanup failed"
   for path in build/Build build/SourcePackages build/Index.noindex build/ModuleCache.noindex \
+    build/SDKExplicitPrecompiledModules build/SDKStatCaches.noindex build/CompilationCache.noindex \
     env app/node_modules device.logarchive pytest-of-me; do
     [ ! -e "$task/$path" ] || fail "did not remove $path: $out"
   done
-  assert_contains "$out" "from 8 cache path(s); skipped 0" "totals omitted task output"
+  assert_contains "$out" "from 11 cache path(s); skipped 0" "totals omitted task output"
   assert_not_contains "$out" "freed 0 B" "totals omitted freed task output"
   [ -f "$task/build/Logs/Test/Run.xcresult/Info.plist" ] && [ -f "$task/build/info.plist" ] || fail "removed build evidence"
   [ -f "$dir/outside/keep" ] || fail "followed a link out of the output"
   [ -f "$task/report.md" ] && [ -f "$task/app/package.json" ] && [ -f "$task/pyvenv.cfg" ] \
-    && [ -d "$task/unrelated/node_modules" ] && [ -d "$task/fake.logarchive" ] && [ -d "$task/basetemp/test_a0" ] \
+    && [ -d "$task/unrelated/node_modules" ] && [ -d "$task/unrelated/CompilationCache.noindex" ] && [ -d "$task/fake.logarchive" ] && [ -d "$task/basetemp/test_a0" ] \
     && [ -f "$task/mixed/pytest-of-me/saved.db" ] || fail "removed evidence or a name-only match"
   [ -d "$home/data/archived/env" ] && [ -d "$home/data/live/env" ] && [ -d "$home/data/unknown/env" ] \
     || fail "teardown removed another task's output"

@@ -1008,7 +1008,8 @@ def pytest_root(path):
 # A match is wholly owned by its tool, so its contents carry no evidence. The
 # second value is the tree a process or record would name when using it.
 def shape(path, task):
-    if (path.name in ("Build", "SourcePackages", "Index.noindex", "ModuleCache.noindex")
+    if (path.name in ("Build", "SourcePackages", "Index.noindex", "ModuleCache.noindex",
+                      "SDKExplicitPrecompiledModules", "SDKStatCaches.noindex", "CompilationCache.noindex")
             and path.parent != task and derived_data(path.parent)):
         return "Xcode build output", path.parent
     if path.name == "node_modules":

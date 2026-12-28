@@ -1190,7 +1190,7 @@ That command needs the file to hold `list` or `delete`, never removes anything, 
 
 Each candidate is a part that one tool owns and can recreate:
 
-- the `Build`, `SourcePackages`, `Index.noindex` and `ModuleCache.noindex` directories of an Xcode DerivedData tree, recognized by its `info.plist` metadata or by both Products and Intermediates directories; `Logs`, including its `.xcresult` bundles, and everything else in the tree stay;
+- the `Build`, `SourcePackages`, `Index.noindex`, `ModuleCache.noindex`, `SDKExplicitPrecompiledModules`, `SDKStatCaches.noindex` and `CompilationCache.noindex` directories of an Xcode DerivedData tree, recognized by its `info.plist` metadata or by both Products and Intermediates directories; `Logs`, including its `.xcresult` bundles, and everything else in the tree stay;
 - `node_modules` beside or beneath a package manifest;
 - a Python environment containing `pyvenv.cfg`;
 - an Apple log archive with metadata and persisted trace files;
