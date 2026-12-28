@@ -886,6 +886,41 @@ wait "$REPEAT_WORKER_PID" 2>/dev/null || true
 REPEAT_WORKER_PID=
 pass "a repeatedly signalled shutdown still releases ownership for the next worker"
 
+# A TERM that lands just after the heartbeat forks can be swallowed, and the
+# worker then waited forever on a heartbeat that only stops once the worker is
+# gone. Freeze the heartbeat so a TERM to it deterministically has no effect:
+# the worker must still finish its shutdown and release ownership.
+HOME="$REPEAT_HOME" FM_ROOT_OVERRIDE="$REMOTE_ROOT" FM_REMOTE_JOB_STATE_ROOT="$REPEAT_STATE" \
+  FM_REMOTE_JOB_PLATFORM_OVERRIDE=Linux "$REMOTE_ROOT/bin/fm-remote-job-worker.sh" --serve \
+  >> "$TMP_ROOT/repeat-signal.out" 2>> "$TMP_ROOT/repeat-signal.err" &
+REPEAT_WORKER_PID=$!
+# The heartbeat is the worker's child that itself runs "/bin/sleep 1".
+FROZEN_HEARTBEAT_PID=
+for _ in $(seq 1 300); do
+  FROZEN_HEARTBEAT_PID=$(/bin/ps -A -o pid=,ppid=,args= | awk -v worker="$REPEAT_WORKER_PID" '
+    $2 == worker { child[$1] = 1 }
+    $3 == "/bin/sleep" && $4 == "1" { sleeper[$2] = 1 }
+    END { for (pid in child) if (pid in sleeper) { print pid; exit } }')
+  [ -z "$FROZEN_HEARTBEAT_PID" ] || break
+  sleep 0.05
+done
+[ -n "$FROZEN_HEARTBEAT_PID" ] || fail "the frozen-heartbeat worker never started its heartbeat"
+kill -STOP "$FROZEN_HEARTBEAT_PID" || fail "the heartbeat could not be frozen"
+kill -TERM "$REPEAT_WORKER_PID"
+for _ in $(seq 1 200); do
+  kill -0 "$REPEAT_WORKER_PID" 2>/dev/null || break
+  sleep 0.05
+done
+if kill -0 "$REPEAT_WORKER_PID" 2>/dev/null; then
+  kill -KILL "$FROZEN_HEARTBEAT_PID" 2>/dev/null || true
+  fail "the worker hung in shutdown on a heartbeat that did not act on TERM"
+fi
+wait "$REPEAT_WORKER_PID" 2>/dev/null || true
+REPEAT_WORKER_PID=
+assert_absent "$REPEAT_STATE/worker.lock" \
+  "a shutdown with an unresponsive heartbeat left its ownership lock behind"
+pass "shutdown completes when the heartbeat does not act on TERM"
+
 cat > "$REMOTE_ROOT/bin/fm-hold-job.sh" <<'SH'
 #!/bin/bash
 trap '' HUP INT TERM
