@@ -157,6 +157,8 @@
 # For an opted-in no-mistakes review key, use --review-real or --review-not-real
 # and --review-reason <text>. At the limit a real round also requires either an
 # actual relaunch at a higher tier before the answer or --review-stay <reason>.
+# Only --review-stay works when the limit is 1 or when the current tier is
+# missing or does not start with a digit: a relaunch then clears no count.
 # A review waits while its key is open in the status log, or was transferred to a
 # captain-held task and not yet answered; either way --resolve-key takes its key.
 # When a held task id is answered while a review waits, also name the review key
@@ -898,7 +900,17 @@ fm_send_review_check() { # <answer>
   fi
   [ -z "${REVIEW_STAY//[[:space:]]/}" ] || return 0
   [ "$REVIEW_AT_LIMIT" = 1 ] || [ -n "$REVIEW_STAY" ] || return 0
-  echo "error: a real review at the limit requires a relaunch at a higher tier first (fm-control.sh $RESOLVE_TASK_ID relaunch --tier <label> --note <text>; only labels that start with a digit are ordered, 1 < 2 < 3a < 3b < 4) or --review-stay with a reason; nothing was sent" >&2
+  case "$REVIEW_LIMIT:$REVIEW_TIER" in
+  1:*)
+    echo "error: a real review at the limit requires --review-stay with a reason; with a limit of 1 a relaunch will not clear the count; nothing was sent" >&2
+    ;;
+  *:[0-9]*)
+    echo "error: a real review at the limit requires a relaunch at a higher tier first (fm-control.sh $RESOLVE_TASK_ID relaunch --tier <label> --note <text>; tiers are ordered 1 < 2 < 3a < 3b < 4) or --review-stay with a reason; nothing was sent" >&2
+    ;;
+  *)
+    echo "error: a real review at the limit requires --review-stay with a reason; the task's current tier (${REVIEW_TIER:-none}) does not start with a digit, so a relaunch will not clear the count; nothing was sent" >&2
+    ;;
+  esac
   fm_send_review_resend real "$1"
   return 1
 }

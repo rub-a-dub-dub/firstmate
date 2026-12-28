@@ -1275,12 +1275,14 @@ test_review_count_resets_only_on_a_higher_tier() {
   mkdir -p "$home/config"
   : > "$home/config/fleet-ledger"
   while read -r old new want; do
+    [ "$old" != none ] || old=
+    [ "$new" != none ] || new=
     rm -f "$home/state/fleet-ledger.jsonl"
     FM_HOME="$home" "$ROOT/bin/fm-fleet-ledger.sh" dispatched t1 ship sample claude opus "$old" '' '' a high || fail "dispatch"
     FM_HOME="$home" "$ROOT/bin/fm-fleet-ledger.sh" review t1 nm-1-review 1 a "$old" true 1 defect '' || fail "review"
     FM_HOME="$home" "$ROOT/bin/fm-fleet-ledger.sh" relaunched t1 ship sample claude opus "$new" '' '' b high || fail "relaunch"
     got=$(FM_HOME="$home" "$ROOT/bin/fm-fleet-ledger.sh" review-count t1 nm-2-review 2 "$new") || fail "count"
-    assert_equals "$want" "$got" "count after a relaunch from tier $old to $new"
+    assert_equals "$want" "$got" "count after a relaunch from tier ${old:-none} to ${new:-none}"
   done <<'EOF'
 1 2 0
 2 3a 0
@@ -1296,6 +1298,9 @@ fast deep 1
 deep fast 1
 fast 3a 1
 3a fast 1
+none 3a 1
+3a none 1
+none none 1
 EOF
   pass "a review count starts over only after a relaunch at a higher tier"
 }
@@ -1308,6 +1313,39 @@ review_home() { # <name>; sets the caller's home, fb and log
   : > "$home/config/fleet-ledger"
   printf '2\n' > "$home/config/review-round-limit"
   fm_write_meta "$home/state/t1.meta" "window=sess:fm-t1" "kind=ship" "mode=no-mistakes" "spawn_gen=a" "tier=2"
+}
+
+test_limit_offers_a_relaunch_only_when_it_can_clear_the_count() {
+  local home fb log output limit tier
+  while read -r limit tier; do
+    review_home "review-offer-$limit-$tier"
+    printf '%s\n' "$limit" > "$home/config/review-round-limit"
+    set -- "tier=$tier"
+    [ "$tier" != none ] || set --
+    fm_write_meta "$home/state/t1.meta" "window=sess:fm-t1" "kind=ship" "mode=no-mistakes" "spawn_gen=a" "$@"
+    if [ "$limit" = 2 ]; then
+      printf 'needs-decision [key=nm-1-review]: one\n' > "$home/state/t1.status"
+      review_send nm-1-review --review-real --review-reason defect proceed || fail "$limit $tier: first real round"
+    fi
+    printf 'needs-decision [key=nm-2-review]: two\n' >> "$home/state/t1.status"
+    output=$(review_refused nm-2-review --review-real --review-reason defect proceed) || fail "$limit $tier: $output"
+    assert_contains "$output" "--review-stay with a reason" "$limit $tier: the refusal must ask for a reason to stay"
+    if [ "$limit $tier" = "2 3a" ]; then
+      assert_contains "$output" "relaunch --tier" "$limit $tier: an ordered tier must be offered the relaunch"
+      assert_not_contains "$output" "will not clear" "$limit $tier: an ordered tier can clear the count"
+    else
+      assert_not_contains "$output" "relaunch --tier" "$limit $tier: a relaunch that clears nothing was offered"
+      assert_contains "$output" "a relaunch will not clear the count" "$limit $tier: the refusal must say why"
+    fi
+    review_send nm-2-review --review-real --review-reason defect --review-stay 'known fix' proceed \
+      || fail "$limit $tier: --review-stay did not unblock the answer"
+  done <<'EOF'
+2 3a
+2 none
+2 fast
+1 3a
+EOF
+  pass "the limit offers a relaunch only when it can clear the count"
 }
 
 plain_send() {
@@ -1466,6 +1504,7 @@ test_review_flags_survive_a_mistyped_key() {
 
 test_review_round_limit
 test_review_count_resets_only_on_a_higher_tier
+test_limit_offers_a_relaunch_only_when_it_can_clear_the_count
 test_review_flags_never_reach_the_worker
 test_plain_send_warns_about_an_open_review
 test_held_answer_must_name_the_waiting_review
