@@ -282,6 +282,8 @@ REVIEW_TRANSFERS=
 REVIEW_REAL=
 REVIEW_REASON=
 REVIEW_STAY=
+REVIEW_REASON_PLACEHOLDER='<round reason>'
+REVIEW_STAY_PLACEHOLDER='<stay>'
 
 if [ ! -d "$FM_HOME" ]; then
   echo "error: FM_HOME '$FM_HOME' is not a directory; fm-send cannot resolve this home's state" >&2
@@ -633,6 +635,8 @@ if [ "$REVIEW_UNRELATED" = 1 ] && [ -n "$REVIEW_KEY$REVIEW_REAL$REVIEW_REASON$RE
   echo "error: --review-unrelated cannot accompany a review key or another review flag; nothing was sent" >&2
   exit 1
 fi
+[ "$REVIEW_REASON" != "$REVIEW_REASON_PLACEHOLDER" ] || REVIEW_REASON=
+[ "$REVIEW_STAY" != "$REVIEW_STAY_PLACEHOLDER" ] || REVIEW_STAY=
 
 fm_send_require_review_key() {
   [ "$REVIEW_FLAGS" = 1 ] && [ -z "$REVIEW_KEY" ] || return 0
@@ -833,11 +837,11 @@ fm_send_resend_exe() {
 
 fm_send_review_resend() { # <classification> <answer>
   local flags="--review-$1" reason=$REVIEW_REASON stay=$REVIEW_STAY
-  [ -n "${reason//[[:space:]]/}" ] || reason='<round reason>'
+  [ -n "${reason//[[:space:]]/}" ] || reason=$REVIEW_REASON_PLACEHOLDER
   printf -v flags '%s --review-reason %q' "$flags" "$reason"
   if [ "$1" = real ]; then
     [ -n "${stay//[[:space:]]/}" ] || stay=
-    [ -n "$stay" ] || [ "$REVIEW_AT_LIMIT" = 0 ] || stay='<stay>'
+    [ -n "$stay" ] || [ "$REVIEW_AT_LIMIT" = 0 ] || stay=$REVIEW_STAY_PLACEHOLDER
     [ -z "$stay" ] || printf -v flags '%s --review-stay %q' "$flags" "$stay"
   fi
   printf '  %s%s %q%s %s -- %q\n' "$(fm_send_resend_env)" "$(fm_send_resend_exe)" \

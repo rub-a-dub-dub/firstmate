@@ -1416,6 +1416,31 @@ review_resend() { # <refusal output> <fragment>
   (cd / && PATH="$fb:$PATH" FM_SEND_LOG="$log" FM_SEND_SETTLE=0 bash -c "$command" 2>&1)
 }
 
+test_unedited_resend_is_refused() {
+  local home fb log output again flag before
+  review_home review-unedited
+  printf 'needs-decision [key=nm-1-review]: one\n' > "$home/state/t1.status"
+  output=$(review_refused nm-1-review 'fix it') || fail "unclassified answer: $output"
+  for flag in --review-real --review-not-real; do
+    again=$(review_resend "$output" "$flag") && fail "$flag: an unedited reason was accepted"
+    assert_contains "$again" "supply --review-reason" "$flag: the refusal must ask for the reason"
+  done
+  [ ! -e "$home/state/t1.inbox" ] || fail "an unedited resend reached the worker"
+  [ ! -s "$home/state/fleet-ledger.jsonl" ] || fail "an unedited resend was logged"
+  review_send nm-1-review --review-real --review-reason defect 'fix it' || fail "first real round"
+  printf 'needs-decision [key=nm-2-review]: two\n' >> "$home/state/t1.status"
+  before=$(cat "$home/state/fleet-ledger.jsonl" "$home/state/t1.status")
+  output=$(review_refused nm-2-review 'fix it') || fail "unclassified answer at the limit: $output"
+  again=$(review_resend "$output" --review-real) && fail "unedited reasons were accepted at the limit"
+  assert_contains "$again" "supply --review-reason" "the refusal must ask for the reason at the limit"
+  output=$(review_refused nm-2-review --review-real --review-reason defect 'fix it') || fail "no reason to stay: $output"
+  again=$(review_resend "$output" --review-stay) && fail "an unedited reason to stay was accepted"
+  assert_contains "$again" "or --review-stay with a reason" "the refusal must ask for the reason to stay"
+  [ ! -e "$home/state/t1.inbox/002.msg" ] || fail "an unedited resend reached the worker at the limit"
+  assert_equals "$before" "$(cat "$home/state/fleet-ledger.jsonl" "$home/state/t1.status")" "an unedited resend was logged or closed the review"
+  pass "a printed resend is refused until its reasons are filled in"
+}
+
 test_held_answer_must_name_the_waiting_review() {
   local home fb log output how
   command -v tasks-axi >/dev/null 2>&1 || { echo "skip: tasks-axi not found (held review answers)"; return 0; }
@@ -1507,6 +1532,7 @@ test_review_count_resets_only_on_a_higher_tier
 test_limit_offers_a_relaunch_only_when_it_can_clear_the_count
 test_review_flags_never_reach_the_worker
 test_plain_send_warns_about_an_open_review
+test_unedited_resend_is_refused
 test_held_answer_must_name_the_waiting_review
 test_transferred_review_is_answered_by_its_key
 test_finished_task_stops_waiting_for_a_transferred_review
