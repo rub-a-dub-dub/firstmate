@@ -911,26 +911,45 @@ test_teardown_deletes_task_output_only_for_merged_work() {
   pass "teardown deletes task output only when it closes a task whose work is merged"
 }
 
-test_task_output_requires_checkout_merged_after_squash() {
-  local name case_dir head recorded history
-  for name in stale-head returned-copy returned-stale-head redirected-url pushed-followup pushed-pre-rebase unrelated; do
-    case_dir=$(make_case "output-$name")
-    write_meta "$case_dir" no-mistakes ship
-    seed_backlog_in_flight "$case_dir"
-    printf 'list\n' > "$case_dir/config/task-output-cleanup"
-    mkdir -p "$case_dir/data/task-x1/env"
-    touch "$case_dir/data/task-x1/env/pyvenv.cfg"
-    cat > "$case_dir/fakebin/lsof" <<'SH'
+seed_listed_task_output() {  # <case-dir> <mode>; a closable ship task with one environment
+  local case_dir=$1
+  write_meta "$case_dir" "$2" ship
+  seed_backlog_in_flight "$case_dir"
+  printf 'list\n' > "$case_dir/config/task-output-cleanup"
+  mkdir -p "$case_dir/data/task-x1/env"
+  touch "$case_dir/data/task-x1/env/pyvenv.cfg"
+  cat > "$case_dir/fakebin/lsof" <<'SH'
 #!/bin/bash
 if [ "$1" = -nP ]; then printf 'n/dev/null\n'; fi
 SH
-    chmod +x "$case_dir/fakebin/lsof"
+  chmod +x "$case_dir/fakebin/lsof"
+}
+
+assert_task_output_kept() {  # <case-dir> <label> <reason>
+  assert_grep "reason=$3" "$1/state/disk-sweep.log" "$2: no recorded reason for keeping output"
+  assert_no_grep 'started in the background' "$1/stdout" "$2: cleanup started for unproven work"
+  assert_present "$1/data/task-x1/env/pyvenv.cfg" "$2: unproven output was removed"
+}
+
+test_task_output_requires_checkout_merged_after_squash() {
+  local name case_dir head recorded history
+  for name in stale-head redirected-url pushed-landed-cleanly pushed-followup pushed-conflicting; do
+    case_dir=$(make_case "output-$name")
+    seed_listed_task_output "$case_dir" no-mistakes
     case "$name" in
-      stale-head) history=rebased ;;
+      stale-head|redirected-url) history=rebased ;;
       pushed-followup) history=rebased-plus-unlanded ;;
       *) history=stale ;;
     esac
-    head=$(setup_squash_rebased_history "$case_dir" "$history")
+    if [ "$name" = pushed-landed-cleanly ]; then
+      wt_commit_file "$case_dir" feature.txt hello "add feature"
+      land_on_origin_main "$case_dir" other.txt moved
+      land_on_origin_main "$case_dir" feature.txt hello
+      head=$(git -C "$case_dir/origin.git" rev-parse main)
+      git -C "$case_dir/origin.git" update-ref refs/pull/7/head "$head"
+    else
+      head=$(setup_squash_rebased_history "$case_dir" "$history")
+    fi
     add_gh_pr_merged_for_head "$case_dir" "$head"
     append_pr_meta_url "$case_dir"
     recorded=$head
@@ -938,34 +957,65 @@ SH
       stale-head)
         git -C "$case_dir/wt" reset -q --hard "$head~1"
         recorded=$(git -C "$case_dir/wt" rev-parse HEAD) ;;
-      pushed-*)
-        git -C "$case_dir/wt" push -q origin fm/task-x1 ;;
-      *)
-        git -C "$case_dir/wt" checkout -q --detach origin/main ;;
-    esac
-    case "$name" in
-      returned-stale-head) recorded=$(git -C "$case_dir/wt" rev-parse "$head~1") ;;
       redirected-url)
         sed 's|example/repo|example/renamed|' "$case_dir/fakebin/gh" > "$case_dir/gh.new"
         cat "$case_dir/gh.new" > "$case_dir/fakebin/gh" ;;
-      unrelated)
-        wt_commit_file "$case_dir" unrelated.txt other "unrelated work"
-        git -C "$case_dir/wt" push -q origin HEAD:refs/heads/unrelated ;;
+      pushed-*)
+        git -C "$case_dir/wt" push -q origin fm/task-x1 ;;
     esac
     printf 'pr_head=%s\n' "$recorded" >> "$case_dir/state/task-x1.meta"
     FM_HOME="$case_dir" run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" \
       || fail "output-$name: teardown failed: $(cat "$case_dir/stderr")"
     case "$name" in
-      pushed-*|unrelated) assert_grep 'reason=recorded PR not verified as merged' "$case_dir/state/disk-sweep.log" \
-        "output-$name: unmerged checkout authorized cleanup"
-        assert_no_grep 'started in the background' "$case_dir/stdout" "output-$name: cleanup started for unmerged work" ;;
+      pushed-followup|pushed-conflicting)
+        assert_task_output_kept "$case_dir" "output-$name" 'recorded PR not verified as merged' ;;
       *) assert_grep 'started in the background' "$case_dir/stdout" "output-$name: $(cat "$case_dir/state/disk-sweep.log")"
         wait_for_output_step "$case_dir" || fail "output-$name: missing cleanup totals"
-        assert_grep 'would remove=Python virtual environment' "$case_dir/state/disk-sweep.log" "output-$name: $(cat "$case_dir/state/disk-sweep.log")" ;;
+        assert_grep 'would remove=Python virtual environment' "$case_dir/state/disk-sweep.log" "output-$name: $(cat "$case_dir/state/disk-sweep.log")"
+        assert_present "$case_dir/data/task-x1/env/pyvenv.cfg" "output-$name: list removed output" ;;
     esac
-    assert_present "$case_dir/data/task-x1/env/pyvenv.cfg" "output-$name: list removed output"
   done
   pass "task output counts as merged only when the checkout holds nothing unmerged"
+}
+
+test_task_output_is_kept_when_a_close_is_retried_after_return() {
+  local name case_dir head rc
+  for name in followup landed local-pushed; do
+    case_dir=$(make_case "output-retry-$name")
+    if [ "$name" = local-pushed ]; then
+      seed_listed_task_output "$case_dir" local-only
+      wt_commit_file "$case_dir" feature.txt hello "add feature"
+      add_fork_with_pushed_branch "$case_dir"
+    else
+      seed_listed_task_output "$case_dir" no-mistakes
+      if [ "$name" = followup ]; then
+        head=$(setup_squash_rebased_history "$case_dir" rebased-plus-unlanded)
+      else
+        head=$(setup_squash_rebased_history "$case_dir" rebased)
+      fi
+      git -C "$case_dir/wt" push -q origin fm/task-x1
+      add_gh_pr_merged_for_head "$case_dir" "$head"
+      append_pr_meta_url "$case_dir"
+    fi
+    cat > "$case_dir/fakebin/treehouse" <<'SH'
+#!/bin/bash
+[ "$1" = return ] || exit 0
+git -C "$3" checkout -q --detach origin/main
+SH
+    printf 'not-an-absolute-path\n' > "$case_dir/config/record-export-root"
+    rc=0
+    FM_HOME="$case_dir" run_teardown "$case_dir" > "$case_dir/first.stdout" 2> "$case_dir/first.stderr" || rc=$?
+    expect_code 1 "$rc" "output-retry-$name: the first close should fail after the return: $(cat "$case_dir/first.stderr")"
+    [ "$(git -C "$case_dir/wt" rev-parse HEAD)" = "$(git -C "$case_dir/wt" rev-parse origin/main)" ] \
+      || fail "output-retry-$name: the first close did not return the checkout"
+    assert_present "$case_dir/state/task-x1.meta" "output-retry-$name: the first close dropped the task record"
+    rm "$case_dir/config/record-export-root"
+    rm -f "$case_dir/state/disk-sweep.log"
+    FM_HOME="$case_dir" run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" \
+      || fail "output-retry-$name: retry failed: $(cat "$case_dir/stderr")"
+    assert_task_output_kept "$case_dir" "output-retry-$name" 'checkout is no longer on task branch fm/task-x1'
+  done
+  pass "a close retried after the checkout was returned keeps task output"
 }
 
 test_teardown_closes_a_gerrit_task_with_its_change_url_as_a_note() {
@@ -7028,6 +7078,7 @@ test_task_output_step_runs_detached_after_locks_are_released
 test_failed_task_output_step_leaves_teardown_result_unchanged
 test_teardown_deletes_task_output_only_for_merged_work
 test_task_output_requires_checkout_merged_after_squash
+test_task_output_is_kept_when_a_close_is_retried_after_return
 test_teardown_closes_a_gerrit_task_with_its_change_url_as_a_note
 test_teardown_closes_a_gitlab_task_with_its_merge_request_url_as_a_note
 test_teardown_manual_backend_leaves_the_backlog_to_the_operator

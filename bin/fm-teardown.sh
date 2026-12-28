@@ -1870,20 +1870,15 @@ commits_outside_local_branch() {  # <branch>
   git -C "$WT" log --oneline HEAD --not "refs/heads/$1" -- 2>/dev/null
 }
 
-checkout_in_fetched_base() {
-  local base=${BASE_BRANCH:-}
-  [ -n "$base" ] || base=$(default_branch) || return 1
-  git -C "$WT" fetch --quiet origin "+refs/heads/$base:refs/remotes/origin/$base" >/dev/null 2>&1 || return 1
-  git -C "$WT" merge-base --is-ancestor HEAD "refs/remotes/origin/$base" 2>/dev/null
-}
-
 task_output_pr_merged() {
   read_merged_pr "$PR_URL" || return 1
-  worktree_in_merged_pr "$PR_URL" "$MERGED_PR_HEAD" || checkout_in_fetched_base
+  worktree_in_merged_pr "$PR_URL" "$MERGED_PR_HEAD" || content_in_default
 }
 
 task_output_proof() {  # prints "merged", or why this close keeps the task's output
-  local base unmerged
+  local base unmerged branch
+  branch=$(meta_value "$META" branch)
+  branch=${branch:-fm/$ID}
   if [ "$KIND" != ship ]; then
     echo "$KIND task"
   elif [ "$FORCE" = --force ]; then
@@ -1894,6 +1889,8 @@ task_output_proof() {  # prints "merged", or why this close keeps the task's out
     echo "backlog item retained for the captain"
   elif [ -z "$DISK_CLEANUP_WORKTREE" ]; then
     echo "no worktree to prove the work merged"
+  elif [ "$(git -C "$WT" symbolic-ref --quiet HEAD 2>/dev/null)" != "refs/heads/$branch" ]; then
+    echo "checkout is no longer on task branch $branch, so it cannot prove the work merged"
   elif [ -n "$PR_URL" ] && task_output_pr_merged; then
     echo merged
   elif [ "$MODE" = local-only ] && base=${BASE_BRANCH:-$(default_branch)} \
