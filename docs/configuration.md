@@ -1168,7 +1168,8 @@ An interrupt stops the running job before its checkout and `.running` lock are r
 A rerun reclaims a `.running` lock whose process has died.
 
 `FM_CI_SKIP_MACOS` turns off the hosted job for the whole repository, so every home that merges it, including each secondmate home, needs its own `config/pr-macos` entry first.
-After verifying the guard in each of those homes, set the GitHub Actions repository variable `FM_CI_SKIP_MACOS` to `1` to skip the hosted macOS job for that repository.
+`bin/fm-pr-macos.sh` does not read that file, so a passing check does not prove the entry is right; check that each entry names the repository exactly.
+After confirming the entry and a passing check in each of those homes, set the GitHub Actions repository variable `FM_CI_SKIP_MACOS` to `1` to skip the hosted macOS job for that repository.
 The Linux checks continue to run.
 Remove the variable to restore the hosted check.
 
