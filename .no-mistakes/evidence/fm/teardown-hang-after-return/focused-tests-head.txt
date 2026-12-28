@@ -1,0 +1,9 @@
+ok - a close retried after the checkout was returned keeps task output
+ok - retention failures warn without aborting unrelated teardown
+ok - task output counts as merged only when the checkout holds nothing unmerged
+ok - teardown deletes task output only when it closes a task whose work is merged
+ok - teardown finishes pruning a large archive after returning the pool slot
+ok - teardown returns with its locks released while the task output step runs in its own session
+archive test, base run 1: exit 1 after 31s; target run 1: exit 0 after 7s
+archive test, base run 2: exit 1 after 31s; target run 2: exit 0 after 7s
+archive test, base run 3: exit 1 after 31s; target run 3: exit 0 after 7s

@@ -1,0 +1,52 @@
+# scenario=archive version=base PR=https://github.com/rub-a-dub-dub/firstmate/pull/93 recorded head=ea6497b1 PR head=3914f724 checkout=ea6497b1 mode=delete
+
+## $ fm-teardown.sh task-x1   (base)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home LAB/lab-archive-base-big/home
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+teardown: reaping leaked worktree process(es) for task-x1: 12828 24368
+disk cleanup task-x1: freed 0 B from 0 cache path(s); skipped 0
+🌳 Worktree returned to pool.
+[exit 124 after 45s]
+
+## state final
+checkout: detached 8bd3f68e
+base  main  (repository default)
+1     available    LAB/lab-archive-base-big/pool/.treehouse/firstmate-381b6b/1/firstmate  (detached)
+task record: present
+tmux windows: main 
+leftover output env: present
+backlog: 4:- [ ] task-x1 - lab task (kind: ship) (since 2026-12-28) /   state: in_flight
+expired archives left: 2 of 3
+locks/scan files left: .fm-lease-command.lock .meta-task-x1.lock .control-task-x1.lock .treehouse-project-808be4eedf20be040ab74ec74b92dbd13801dbd2.lock 
+disk-sweep.log:
+1798495284	mode=cleanup-task	apply=1	candidates=0	removed=0	skipped=0	freed_bytes=0	unsized=0
+
+######## TARGET COMMIT ########
+# scenario=archive version=head PR=https://github.com/rub-a-dub-dub/firstmate/pull/93 recorded head=ea6497b1 PR head=3914f724 checkout=ea6497b1 mode=delete
+
+## $ fm-teardown.sh task-x1   (head)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home LAB/lab-archive-head-big/home
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+teardown: reaping leaked worktree process(es) for task-x1: 12824 24491
+disk cleanup task-x1: freed 0 B from 0 cache path(s); skipped 0
+🌳 Worktree returned to pool.
+firstmate: already current
+teardown task-x1 complete (window firstmate:fm-task-x1, worktree LAB/lab-archive-head-big/pool/.treehouse/firstmate-16876b/1/firstmate)
+Backlog: task-x1 is closed in LAB/lab-archive-head-big/home/data/backlog.md. Run bin/fm-tasks-axi.sh ready for dependency-cleared candidates, check date gates, and dispatch only work whose blockers are gone and date is due.
+task output step for task-x1 started in the background; results go to LAB/lab-archive-head-big/home/state/disk-sweep.log
+[exit 0 after 15s]
+
+## state final
+checkout: detached 8bd3f68e
+base  main  (repository default)
+1     available    LAB/lab-archive-head-big/pool/.treehouse/firstmate-16876b/1/firstmate  (detached)
+task record: closed
+tmux windows: main 
+leftover output env: removed
+backlog: 6:- [x] task-x1 - lab task https://github.com/rub-a-dub-dub/firstmate/pull/93 (kind: ship) (merged 2026-12-28) /   state: done
+expired archives left: 0 of 3
+locks/scan files left: 
+disk-sweep.log:
+1798495284	mode=cleanup-task	apply=1	candidates=0	removed=0	skipped=0	freed_bytes=0	unsized=0
+1798495295	mode=task-output	removed=Python virtual environment	bytes=28.0 KiB	path=LAB/lab-archive-head-big/home/data/task-x1/env	reason=
+1798495295	mode=clean-task-output	apply=1	candidates=1	removed=1	skipped=0	freed_bytes=28672	unsized=0

@@ -1,0 +1,25 @@
+# scenario=followup version=head PR=https://github.com/rub-a-dub-dub/firstmate/pull/93 recorded head=3914f724 PR head=3914f724 checkout=af6b1553 mode=delete
+
+## $ fm-teardown.sh task-x1   (head)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home LAB/lab-followup-head/home
+teardown: reaping leaked worktree process(es) for task-x1: 59544 67101
+task output kept for task-x1: recorded PR not verified as merged
+disk cleanup task-x1: freed 0 B from 0 cache path(s); skipped 0
+🌳 Worktree returned to pool.
+firstmate: already current
+teardown task-x1 complete (window firstmate:fm-task-x1, worktree LAB/lab-followup-head/pool/.treehouse/firstmate-f4f0fe/1/firstmate)
+Backlog: task-x1 is closed in LAB/lab-followup-head/home/data/backlog.md. Run bin/fm-tasks-axi.sh ready for dependency-cleared candidates, check date gates, and dispatch only work whose blockers are gone and date is due.
+[exit 0 after 7s]
+
+## state final
+checkout: detached 8bd3f68e
+base  main  (repository default)
+1     available    LAB/lab-followup-head/pool/.treehouse/firstmate-f4f0fe/1/firstmate  (detached)
+task record: closed
+tmux windows: main 
+leftover output env: present
+backlog: 6:- [x] task-x1 - lab task https://github.com/rub-a-dub-dub/firstmate/pull/93 (kind: ship) (merged 2026-12-28) /   state: done
+locks/scan files left: 
+disk-sweep.log:
+1798495242	mode=task-output	kept=task-x1	reason=recorded PR not verified as merged
+1798495242	mode=cleanup-task	apply=1	candidates=0	removed=0	skipped=0	freed_bytes=0	unsized=0
