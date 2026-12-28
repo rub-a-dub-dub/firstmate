@@ -831,6 +831,125 @@ RUBY
   pass "CI keeps the 15-minute packing layout, timeout tiers, lint cache, and warning-only budget check"
 }
 
+test_macos_shared_check() {
+  local dir head url script real_git clone
+  dir=$(fm_test_tmproot fm-macos-check)
+  fm_git_identity
+  url=https://github.com/example/repo/pull/123
+  real_git=$(command -v git)
+  mkdir -p "$dir/home/state" "$dir/fakebin"
+  fm_git_init_commit "$dir/source"
+  mkdir -p "$dir/source/bin"
+  cat > "$dir/source/bin/fm-macos-stock-bash.sh" <<'PROBE'
+#!/bin/bash
+set -eu
+echo "shared probe $BASH"
+if [ "$RUNNER_TEMP" = "$TMPDIR" ]; then
+  [ -z "${FM_HOME:-}${GH_TOKEN:-}${GITHUB_TOKEN:-}" ]
+  [ "$HOME" != "$TMPDIR" ] && [ "$npm_config_prefix" = "$HOME/npm" ]
+  [ ! -e "$HOME/.npmrc" ]
+  echo "clean probe $(git rev-parse HEAD) $PWD"
+fi
+PROBE
+  git -C "$dir/source" add bin
+  git -C "$dir/source" commit -qm probe
+  head=$(git -C "$dir/source" rev-parse HEAD)
+  script=$(ruby -ryaml -e 'puts YAML.load_file(ARGV[0]).fetch("jobs").fetch("macos-stock-bash").fetch("steps").last.fetch("run")' "$CI_WORKFLOW")
+  (cd "$dir/source" && RUNNER_TEMP="$dir" TMPDIR="$dir/tmp" /bin/bash -c "$script") > "$dir/ci" 2>&1 \
+    || fail "CI probe failed: $(cat "$dir/ci")"
+  assert_grep 'shared probe /bin/bash' "$dir/ci" "CI skipped the shared script"
+
+  cat > "$dir/fakebin/gh-axi" <<'FAKE'
+#!/bin/bash
+set -eu
+[ "$1 $2" = 'api /repos/example/repo/pulls/123' ]
+jq -r "${!#} | \"head: \\(.head)\"" "$FIXTURE/pr.json"
+FAKE
+  cat > "$dir/fakebin/git" <<FAKE
+#!/bin/bash
+set -eu
+if [ "\$1" = fetch ]; then
+  echo fetched >> "$dir/fetches"
+  if [ -e "$dir/moved" ]; then
+    exec "$real_git" fetch --depth=1 "$dir/source" HEAD
+  fi
+  exec "$real_git" fetch --depth=1 "$dir/source" "\${!#}"
+fi
+exec "$real_git" "\$@"
+FAKE
+  chmod +x "$dir/fakebin/"*
+  printf '{"head":{"repo":{"id":2},"sha":"%s"},"base":{"repo":{"id":1}}}\n' "$head" > "$dir/pr.json"
+  local -x FIXTURE="$dir" FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state"
+  local -x PATH="$dir/fakebin:$PATH" GH_TOKEN=fake GITHUB_TOKEN=fake
+  if "$ROOT/bin/fm-pr-macos.sh" "$url" > "$dir/fork" 2>&1; then fail "fork accepted"; fi
+  assert_grep fork "$dir/fork" "fork refusal missing"
+  [ ! -e "$dir/fetches" ] || fail "fork fetched"
+  sed 's/"id":2/"id":1/' "$dir/pr.json" > "$dir/same"
+  mv "$dir/same" "$dir/pr.json"
+  "$ROOT/bin/fm-pr-macos.sh" "$url" > "$dir/local" 2>&1 || fail "local probe failed: $(cat "$dir/local")"
+  assert_grep 'shared probe /bin/bash' "$dir/local" "local run skipped the shared script"
+  assert_grep "clean probe $head " "$dir/local" "local run inherited credentials or checked the wrong head"
+  [ ! -e "$(awk '/^clean probe / {print $4}' "$dir/local")" ] || fail "clone survived"
+  assert_grep "passed github.com/example/repo $head" "$dir/home/state/pr-macos/github.com/example/repo/$head" "local evidence missing"
+  git -C "$dir/source" commit --allow-empty -qm moved
+  : > "$dir/moved"
+  if "$ROOT/bin/fm-pr-macos.sh" "$url" > "$dir/mismatch" 2>&1; then fail "wrong head accepted"; fi
+  assert_no_grep 'shared probe' "$dir/mismatch" "wrong head executed"
+  assert_grep "failed github.com/example/repo $head" "$dir/home/state/pr-macos/github.com/example/repo/$head" "failed rerun left a pass"
+  pass "CI and the local command run the shared stock Bash entrypoint and forks are refused"
+
+  local signal record child runner rc
+  rm "$dir/moved"
+  cat > "$dir/source/bin/fm-macos-stock-bash.sh" <<PROBE
+#!/bin/bash
+[ -e "$dir/hang" ] || exit 0
+trap 'sleep 1; [ -e bin/fm-macos-stock-bash.sh ] && [ -e "$dir/lock-path/pid" ] && : > "$dir/stopped"; exit 0' TERM INT HUP
+sleep 300 &
+echo "\$! \$PWD" > "$dir/job.new"
+mv "$dir/job.new" "$dir/job"
+wait
+PROBE
+  git -C "$dir/source" commit -qam hang
+  head=$(git -C "$dir/source" rev-parse HEAD)
+  printf '{"head":{"repo":{"id":1},"sha":"%s"},"base":{"repo":{"id":1}}}\n' "$head" > "$dir/pr.json"
+  record="$dir/home/state/pr-macos/github.com/example/repo/$head"
+  ln -s "$record.running" "$dir/lock-path"
+  for signal in HUP INT TERM KILL; do
+    rm -f "$dir/job" "$dir/stopped"
+    : > "$dir/hang"
+    # Perl expands its own arguments.
+    # shellcheck disable=SC2016
+    perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' "$ROOT/bin/fm-pr-macos.sh" "$url" > "$dir/interrupted" 2>&1 &
+    runner=$!
+    for _ in $(seq 200); do [ ! -e "$dir/job" ] || break; sleep 0.1; done
+    [ -e "$dir/job" ] || fail "$signal: job did not start: $(cat "$dir/interrupted")"
+    read -r child clone < "$dir/job"
+    if "$ROOT/bin/fm-pr-macos.sh" "$url" > "$dir/concurrent" 2>&1; then fail "$signal: concurrent run accepted"; fi
+    assert_grep 'already running' "$dir/concurrent" "$signal: live lock not honored"
+    kill -"$signal" "$runner"
+    rc=0
+    wait "$runner" 2>/dev/null || rc=$?
+    [ "$rc" -ne 0 ] || fail "$signal: interrupted check succeeded"
+    if [ "$signal" = KILL ]; then
+      assert_present "$record.running" "KILL: expected a leftover lock"
+      for _ in $(seq 100); do kill -0 "$child" 2>/dev/null || break; sleep 0.1; done
+      rm -rf "${clone%/clone}"
+    else
+      assert_present "$dir/stopped" "$signal: clone or lock went away before the job stopped"
+      assert_absent "$clone" "$signal: clone survived"
+      assert_absent "$record.running" "$signal: lock survived"
+    fi
+    ! kill -0 "$child" 2>/dev/null || fail "$signal: job outlived the check"
+    assert_grep "running github.com/example/repo $head" "$record" "$signal: interrupted check changed its result"
+    rm "$dir/hang"
+    "$ROOT/bin/fm-pr-macos.sh" "$url" > "$dir/rerun" 2>&1 || fail "$signal: rerun blocked: $(cat "$dir/rerun")"
+    assert_grep "passed github.com/example/repo $head" "$record" "$signal: rerun did not record a pass"
+    assert_absent "$record.running" "$signal: rerun left its lock"
+  done
+  pass "an interrupted local check stops its job first and never blocks a rerun"
+}
+
+test_macos_shared_check
 test_ci_matrices_match_executable_partitions
 test_ci_keeps_the_timecap_safeguards
 test_pr_pushes_supersede_within_one_pr
