@@ -623,8 +623,8 @@ DESCENDANT_TASK_IDS=()
 DESCENDANT_TASK_KINDS=()
 DESCENDANT_TASK_HOMES=()
 DESCENDANT_TREEHOUSE_LOCK_PATHS=()
-teardown_release_locks() {
-  local status=$? i
+teardown_release_locks() {  # <exit status to preserve>
+  local status=$1 i
   if declare -F teardown_release_herdr_locks >/dev/null 2>&1; then
     teardown_release_herdr_locks || true
   fi
@@ -663,7 +663,7 @@ teardown_release_locks() {
   fm_lease_guard_release || true
   return "$status"
 }
-trap teardown_release_locks EXIT
+trap 'teardown_release_locks "$?"' EXIT
 fm_lock_try_acquire "$CONTROL_LOCK" || {
   echo "error: another lifecycle action is already running for task $ID; nothing was changed" >&2
   exit 1
@@ -4431,7 +4431,7 @@ else
 fi
 backlog_refresh_reminder
 if [ "${TASK_OUTPUT_PROOF:-}" = merged ]; then
-  teardown_release_locks || true
+  teardown_release_locks 0 || true
   (
     exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-
     exec env FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
