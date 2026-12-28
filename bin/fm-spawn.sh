@@ -68,7 +68,7 @@
 #   refused) recording the routing tier label, any quota-driven substitution,
 #   and the task or profile this dispatch escalated from. Each given value is
 #   written to state/<id>.meta as tier=, quota_substitution=, and
-#   escalated_from=, and to the task.dispatched ledger event as optional
+#   escalated_from=, and to the task's launch ledger events as optional
 #   members; absent when not given. They are annotations only:
 #   they never change the harness, model, effort, profile resolution, or the
 #   --dispatch-override requirement. A fresh ship or scout spawn given no --tier
@@ -76,6 +76,9 @@
 #   warning line to stderr and continues; tier routing lives only in those
 #   rules, so a default-only file never warns. A relaunch keeps the recorded
 #   values and refuses the flags; a secondmate refuses them.
+#   Exception: an opted-in no-mistakes ship can replace --tier at relaunch
+#   when config/review-round-limit and config/fleet-ledger are both present,
+#   with a label that starts with a digit (1 < 2 < 3a < 3b < 4).
 #   --closes is the optional issue number a no-mistakes ship fixes, stated by the
 #   caller and never inferred. It must agree with the brief's `closes=` token on
 #   the Delivery contract line (bin/fm-brief.sh --closes writes one), is recorded
@@ -1423,10 +1426,16 @@ if [ "$RELAUNCH" -eq 1 ]; then
     echo "error: --relaunch reuses the task's recorded linked issue; --closes cannot override it" >&2
     exit 1
   }
-  [ "$TIER_SET$QUOTA_SUBSTITUTION_SET$ESCALATED_FROM_SET" = 000 ] || {
+  { [ "$TIER_SET" = 0 ] || { [ -e "$CONFIG/review-round-limit" ] && [ -e "$CONFIG/fleet-ledger" ]; }; } &&
+    [ "$QUOTA_SUBSTITUTION_SET$ESCALATED_FROM_SET" = 00 ] || {
     echo "error: --relaunch keeps the task's recorded dispatch annotations; --tier, --quota-substitution, and --escalated-from cannot change them" >&2
     exit 1
   }
+  case "$TIER_SET:$TIER" in 0:* | 1:[0-9]*) ;; *)
+    echo "error: --relaunch --tier '$TIER' must start with a digit: the review round limit orders tiers by number (1 < 2 < 3a < 3b < 4)" >&2
+    exit 1
+    ;;
+  esac
 else
   # Delivery contract (AGENTS.md section 7). A ship task's mode and yolo are
   # firstmate's per-task decision, so they are required and closed-set validated
@@ -1833,7 +1842,12 @@ spawn_remote_secondmate() {
     echo "error: remote secondmate $id launched, but its reply source could not be armed; endpoint metadata is preserved" >&2
     return 1
   fi
-  [ ! -e "$CONFIG/fleet-ledger" ] || FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG "$SCRIPT_DIR/fm-fleet-ledger.sh" dispatched "$id" secondmate "" "$harness" "${model#-}" || true
+  if [ -e "$CONFIG/fleet-ledger" ]; then
+    effort=${effort#-}
+    FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG \
+      "$SCRIPT_DIR/fm-fleet-ledger.sh" dispatched "$id" secondmate "" "$harness" "${model#-}" \
+      "" "" "" "" "${effort:-default}" || true
+  fi
   echo "spawned $id harness=$harness kind=secondmate mode=secondmate yolo=off window=remote:$id worktree=$home remote=$host backend=$remote_backend"
   return 0
 }
@@ -2736,6 +2750,10 @@ if [ "$RELAUNCH" -eq 1 ]; then
     exit 1
   fi
   MODE=$(fm_meta_get "$RELAUNCH_META" mode)
+  if [ "$TIER_SET" = 1 ] && { [ "$KIND" != ship ] || [ "$MODE" != no-mistakes ]; }; then
+    echo "error: relaunch --tier requires a no-mistakes ship" >&2
+    exit 1
+  fi
   YOLO=$(fm_meta_get "$RELAUNCH_META" yolo)
   UPSTREAM_CONSENT=$(fm_meta_get "$RELAUNCH_META" upstream_consent)
   CLOSES=$(fm_meta_get "$RELAUNCH_META" closes)
@@ -7767,8 +7785,9 @@ else
 fi
 SPAWN_META_PATH=$SPAWN_META_TMP
 preserve_relaunch_meta() {
-  awk -F= '
+  awk -F= -v replace_tier="$TIER_SET" '
     BEGIN {
+      if (replace_tier) owned["tier"] = 1
       split("window endpoint_task_id worktree project harness hermes_profile hermes_home kind mode yolo branch tasktmp base_branch upstream_consent closes forge backup_remote backup_prefix model effort opencode_version abacusai_version account account_provider omp_profile busy_gen spawn_gen approval_mode traceparent backend herdr_session herdr_workspace_id herdr_tab_id herdr_pane_id zellij_session zellij_tab_id zellij_pane_id orca_worktree_id terminal cmux_workspace_id cmux_surface_id paseo_terminal_id paseo_workspace_id rex_server rex_session_id rex_window_id rex_block_id t3_thread_id t3_project_id tern_session_id tern_tab_id tern_block_id hc_session hc_terminal home projects control_relaunch_tx polytoken_session polytoken_port polytoken_credential claude_session_id", keys, " ")
       for (i in keys) owned[keys[i]] = 1
     }
@@ -7802,8 +7821,7 @@ preserve_relaunch_meta() {
   echo "model=${MODEL:-default}"
   echo "effort=${EFFORT:-default}"
   [ -z "$DISPATCH_OVERRIDE" ] || printf 'dispatch_override=%s\n' "$DISPATCH_OVERRIDE"
-  # Dispatch annotations (header); absent when not given, kept across a relaunch
-  # because preserve_relaunch_meta does not own these keys.
+  # Relaunch preserves annotations except an explicitly replaced tier.
   [ -z "$TIER" ] || printf 'tier=%s\n' "$TIER"
   [ -z "$QUOTA_SUBSTITUTION" ] || printf 'quota_substitution=%s\n' "$QUOTA_SUBSTITUTION"
   [ -z "$ESCALATED_FROM" ] || printf 'escalated_from=%s\n' "$ESCALATED_FROM"
@@ -8814,7 +8832,19 @@ SPAWN_ACCOUNT=
 [ -z "$WORKER_ACCOUNT_PROVIDER" ] || SPAWN_ACCOUNT="$SPAWN_ACCOUNT account_provider=$WORKER_ACCOUNT_PROVIDER"
 [ -z "$OMP_PROFILE_PIN" ] || SPAWN_ACCOUNT="$SPAWN_ACCOUNT omp_profile=$OMP_PROFILE_PIN"
 # Opt-in fleet activity ledger (docs/fleet-ledger.md); off costs one file test.
-[ ! -e "$CONFIG/fleet-ledger" ] || [ "$RELAUNCH" -eq 1 ] || FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG "$SCRIPT_DIR/fm-fleet-ledger.sh" dispatched "$ID" "$KIND" "${PROJ_ABS##*/}" "$HARNESS" "$MODEL" "$TIER" "$QUOTA_SUBSTITUTION" "$ESCALATED_FROM" || true
+if [ -e "$CONFIG/fleet-ledger" ]; then
+  ledger_event=dispatched
+  if [ "$RELAUNCH" = 1 ]; then
+    ledger_event=relaunched
+    TIER=$(fm_meta_get "$STATE/$ID.meta" tier)
+    QUOTA_SUBSTITUTION=$(fm_meta_get "$STATE/$ID.meta" quota_substitution)
+    ESCALATED_FROM=$(fm_meta_get "$STATE/$ID.meta" escalated_from)
+  fi
+  FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG \
+    "$SCRIPT_DIR/fm-fleet-ledger.sh" "$ledger_event" "$ID" "$KIND" "${PROJ_ABS##*/}" \
+    "$HARNESS" "$MODEL" "$TIER" "$QUOTA_SUBSTITUTION" "$ESCALATED_FROM" \
+    "$SPAWN_GEN" "${EFFORT:-default}" || true
+fi
 # Opt-in Herdr project groups (docs/herdr-backend.md "Project groups") tag the
 # new endpoint now rather than at the next watcher poll; off costs one file test.
 [ ! -e "$CONFIG/herdr-project-groups" ] || [ "$BACKEND" != herdr ] || FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG "$SCRIPT_DIR/fm-herdr-groups.sh" sync "$ID" || true

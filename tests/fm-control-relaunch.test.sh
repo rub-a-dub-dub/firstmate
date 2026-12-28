@@ -2060,6 +2060,38 @@ test_ship_relaunch_ignores_the_crew_harness_config() {
   pass "fm-control relaunch: a ship task keeps its recorded harness instead of re-reading crew config"
 }
 
+test_relaunch_ledger_attempt() {
+  local dir out before
+  dir=$(new_case ledger-attempt rl21)
+  add_ship_task "$dir" rl21 claude
+  mkdir -p "$dir/home/config"
+  : > "$dir/home/config/fleet-ledger"
+  printf 'tier=fast\nquota_substitution=codex tight\nescalated_from=old-task\n' >> "$dir/home/state/rl21.meta"
+  printf 'zsh' > "$dir/fake/command"
+  out=$(run_spawn "$dir" rl21 --relaunch --effort high) || fail "relaunch failed: $out"
+  jq -es --arg gen "$(meta_field "$dir" rl21 spawn_gen)" '
+    map(select(.event == "task.dispatched" or .event == "task.relaunched")) |
+    length == 1 and .[0].event == "task.relaunched" and .[0].spawn_gen == $gen
+    and .[0].tier == "fast" and .[0].effort == "high" and .[0].model == null
+    and .[0].quota_substitution == "codex tight" and .[0].escalated_from == "old-task"' \
+    "$dir/home/state/fleet-ledger.jsonl" >/dev/null || fail "missing relaunch attempt"
+  printf '2\n' > "$dir/home/config/review-round-limit"
+  before=$(cat "$dir/home/state/rl21.meta" "$dir/home/state/fleet-ledger.jsonl" "$dir/fake/command")
+  out=$(run_control "$dir" rl21 relaunch --tier deep --note 'move to deep') && fail "relaunch accepted a word tier"
+  assert_contains "$out" "must start with a digit" "the relaunch refusal must say why"
+  out=$(run_spawn "$dir" rl21 --relaunch --tier deep) && fail "direct relaunch accepted a word tier"
+  assert_contains "$out" "must start with a digit" "the direct relaunch refusal must say why"
+  assert_equals "$before" "$(cat "$dir/home/state/rl21.meta" "$dir/home/state/fleet-ledger.jsonl" "$dir/fake/command")" \
+    "a refused tier changed the task or stopped its agent"
+  out=$(run_control "$dir" rl21 relaunch --tier 3a --note 'move to 3a') || fail "tier relaunch failed: $out"
+  assert_equals 3a "$(meta_field "$dir" rl21 tier)" "tier was not replaced"
+  jq -es --arg gen "$(meta_field "$dir" rl21 spawn_gen)" '
+    map(select(.event == "task.relaunched")) |
+    length == 2 and .[0].spawn_gen != $gen and .[1].spawn_gen == $gen and .[1].tier == "3a"' \
+    "$dir/home/state/fleet-ledger.jsonl" >/dev/null || fail "missing tier change"
+  pass "relaunch records its own attempt without dispatching a second task"
+}
+
 test_spawn_relaunch_without_a_harness_reuses_the_recorded_one() {
   local dir out
   dir=$(new_case spawnharness rl21)
@@ -3795,6 +3827,8 @@ test_secondmate_relaunch_ignores_invalid_configured_effort_before_stop
 test_secondmate_relaunch_onto_a_crewmate_only_adapter_refuses_before_stop
 test_explicit_secondmate_harness_ignores_configured_profile_axes
 test_ship_relaunch_ignores_the_crew_harness_config
+
+test_relaunch_ledger_attempt
 test_spawn_relaunch_without_a_harness_reuses_the_recorded_one
 test_spawn_relaunch_of_promoted_scout_uses_the_recorded_branch
 test_promoted_scout_relaunch_receives_the_current_delivery_contract

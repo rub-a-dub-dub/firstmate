@@ -1169,6 +1169,375 @@ test_refusal_keyed_resend_keeps_the_accepted_keys() {
   pass "fm-send --resolve-key: a refused key's keyed resend keeps every accepted key in order"
 }
 
+review_send() {
+  env PATH="$fb:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$home" FM_SEND_LOG="$log" \
+    FM_SEND_SETTLE=0 "$SEND" t1 --resolve-key "$@" 2>&1
+}
+
+review_refused() {
+  local output rc
+  output=$(review_send "$@"); rc=$?
+  expect_code 1 "$rc" "expected review refusal: $output"
+  assert_contains "$output" "nothing was sent" "refusal must precede delivery"
+  printf '%s\n' "$output"
+}
+
+test_review_round_limit() {
+  local home fb log ledger output answer before
+  home=$(setup_home review)
+  fb=$(make_stubs "$home")
+  log="$home/send.log"
+  ledger="$home/state/fleet-ledger.jsonl"
+  mkdir -p "$home/config"
+  : > "$home/config/fleet-ledger"
+  fm_write_meta "$home/state/t1.meta" "window=sess:fm-t1" "kind=ship" "mode=no-mistakes" "spawn_gen=a" "tier=2"
+  printf 'needs-decision [key=nm-1-review]: first\n' > "$home/state/t1.status"
+  review_send nm-1-review proceed || fail "absent setting changed the send"
+  [ ! -e "$ledger" ] || fail "absent setting logged a review"
+  printf 'needs-decision [key=nm-1-review]: next\n' >> "$home/state/t1.status"
+  printf '2\n3\n' > "$home/config/review-round-limit"
+  output=$(review_refused nm-1-review proceed) || fail "guard failed"
+  assert_contains "$output" "positive integer" "malformed limit"
+  printf '2\n' > "$home/config/review-round-limit"
+  rm "$home/config/fleet-ledger"
+  output=$(review_refused nm-1-review proceed) || fail "guard failed"
+  assert_contains "$output" "fleet-ledger" "disabled ledger"
+  : > "$home/config/fleet-ledger"
+  answer=$'fix "this" and $that\nnext line\n'
+  output=$(review_refused nm-1-review "$answer") || fail "guard failed"
+  assert_contains "$output" "--review-real" "real resend"
+  assert_contains "$output" "--review-not-real" "non-real resend"
+  output=$(review_refused nm-1-review --review-reason 'found defect' "$answer") || fail "missing classification"
+  assert_contains "$output" "--review-real" "classification still required with a reason"
+  output=$(review_refused nm-1-review --review-real "$answer") || fail "guard failed"
+  assert_contains "$output" "--review-reason" "missing real reason"
+  output=$(review_refused nm-1-review --review-not-real --review-reason '  ' "$answer") || fail "guard failed"
+  assert_contains "$output" "--review-reason" "missing non-real reason"
+  [ ! -e "$home/state/t1.inbox/002.msg" ] || fail "refused answer reached inbox"
+  review_send nm-1-review --review-not-real --review-reason 'signing failure' proceed || fail "non-real round"
+  printf 'needs-decision [key=nm-1-review]: next\n' >> "$home/state/t1.status"
+  mv "$home/state/t1.inbox" "$home/state/saved"
+  : > "$home/state/t1.inbox"
+  review_send nm-1-review --review-real --review-reason 'missing check' proceed >/dev/null && fail "failed enqueue succeeded"
+  rm "$home/state/t1.inbox"
+  mv "$home/state/saved" "$home/state/t1.inbox"
+  review_send nm-1-review --review-real --review-reason 'missing check' proceed || fail "first real round"
+  printf 'needs-decision [key=nm-2-review]: second run\n' >> "$home/state/t1.status"
+  output=$(review_refused nm-2-review --review-real --review-reason 'wrong result' "$answer") || fail "guard failed"
+  assert_contains "$output" "relaunch --tier" "relaunch guidance"
+  assert_contains "$output" "--review-stay" "stay resend"
+  review_refused nm-2-review --review-real --review-reason defect --review-stay ' ' proceed >/dev/null || fail "blank stay"
+  local command
+  command=$(printf '%s\n' "$output" | sed -n '/--review-stay/s/\\<stay\\>/known\\ fix/p')
+  [ -n "$command" ] || fail "missing stay command"
+  PATH="$fb:$PATH" FM_SEND_LOG="$log" eval "$command" || fail "stay resend"
+  # The quoted resend must preserve the answer including its terminal newline.
+  # shellcheck source=/dev/null
+  . "$ROOT/bin/fm-task-inbox-lib.sh"
+  local delivered
+  delivered=$(fm_task_inbox_body "$home/state/t1.inbox/004.msg"; printf x)
+  assert_equals "$answer" "${delivered%x}" "resend changed the answer"
+  before=$(wc -l < "$ledger")
+  review_send nm-2-review --review-real --review-reason 'wrong result' --review-stay 'known fix' "$answer" >/dev/null && fail "closed key resent"
+  assert_equals "$before" "$(wc -l < "$ledger")" "resend counted twice"
+  printf 'needs-decision [key=nm-2-review]: second run\n' >> "$home/state/t1.status"
+  review_refused nm-2-review --review-real --review-reason defect proceed >/dev/null || fail "later round"
+  review_send nm-2-review --review-real --review-reason defect --review-stay 'one line left' proceed || fail "later stay"
+  jq -es 'map(select(.event == "task.review")) | map([.spawn_gen,.real,.count,.reason,.stay]) ==
+    [["a",false,0,"signing failure",null],["a",true,1,"missing check",null],
+     ["a",true,2,"wrong result","known fix"],["a",true,3,"defect","one line left"]]' "$ledger" >/dev/null || fail "review ledger"
+  printf 'needs-decision [key=nm-2-review]: next\n' >> "$home/state/t1.status"
+  printf 'spawn_gen=b\n' >> "$home/state/t1.meta"
+  FM_HOME="$home" "$ROOT/bin/fm-fleet-ledger.sh" relaunched t1 ship sample claude opus 2 '' '' b high || fail "same tier"
+  review_refused nm-2-review --review-real --review-reason defect proceed >/dev/null || fail "same tier reset"
+  printf 'spawn_gen=c\ntier=3a\n' >> "$home/state/t1.meta"
+  FM_HOME="$home" "$ROOT/bin/fm-fleet-ledger.sh" relaunched t1 ship sample claude opus 3a '' '' c high || fail "higher tier"
+  chmod 0400 "$home/state/t1.status"
+  output=$(review_send nm-2-review --review-real --review-reason defect proceed) && fail "close should fail"
+  chmod 0600 "$home/state/t1.status"
+  assert_contains "$output" "do not resend" "delivery before failed close"
+  output=$(review_refused nm-2-review --review-real --review-reason defect proceed) || fail "retry after close failure"
+  assert_contains "$output" "already delivered" "retry should recognize the same occurrence"
+  printf 'resolved [key=nm-2-review]: closed manually\n' >> "$home/state/t1.status"
+  jq -es 'last | .count == 1 and .spawn_gen == "c"' "$ledger" >/dev/null || fail "wrong attempt count"
+  printf 'needs-decision [key=nm-2-test]: test\nneeds-decision [key=nm-2-document]: doc\n' >> "$home/state/t1.status"
+  review_send nm-2-test --resolve-key nm-2-document proceed || fail "other steps affected"
+  printf 'mode=direct-PR\n' >> "$home/state/t1.meta"
+  printf 'needs-decision [key=nm-2-review]: review\n' >> "$home/state/t1.status"
+  review_send nm-2-review proceed || fail "direct delivery affected"
+  pass "review decisions require classification and reasons, count across runs and distinguish reopenings"
+}
+
+# The oracle is the documented tier order, not the implementation's comparison.
+test_review_count_resets_only_on_a_higher_tier() {
+  local home old new want got
+  home=$(setup_home review-tiers)
+  mkdir -p "$home/config"
+  : > "$home/config/fleet-ledger"
+  while read -r old new want; do
+    [ "$old" != none ] || old=
+    [ "$new" != none ] || new=
+    rm -f "$home/state/fleet-ledger.jsonl"
+    FM_HOME="$home" "$ROOT/bin/fm-fleet-ledger.sh" dispatched t1 ship sample claude opus "$old" '' '' a high || fail "dispatch"
+    FM_HOME="$home" "$ROOT/bin/fm-fleet-ledger.sh" review t1 nm-1-review 1 a "$old" true 1 defect '' || fail "review"
+    FM_HOME="$home" "$ROOT/bin/fm-fleet-ledger.sh" relaunched t1 ship sample claude opus "$new" '' '' b high || fail "relaunch"
+    got=$(FM_HOME="$home" "$ROOT/bin/fm-fleet-ledger.sh" review-count t1 nm-2-review 2 "$new") || fail "count"
+    assert_equals "$want" "$got" "count after a relaunch from tier ${old:-none} to ${new:-none}"
+  done <<'EOF'
+1 2 0
+2 3a 0
+3a 3b 0
+3b 4 0
+9 10 0
+2 2 1
+2 1 1
+3b 3a 1
+4 3b 1
+10 9 1
+fast deep 1
+deep fast 1
+fast 3a 1
+3a fast 1
+none 3a 1
+3a none 1
+none none 1
+EOF
+  pass "a review count starts over only after a relaunch at a higher tier"
+}
+
+review_home() { # <name>; sets the caller's home, fb and log
+  home=$(setup_home "$1")
+  fb=$(make_stubs "$home")
+  log="$home/send.log"
+  mkdir -p "$home/config"
+  : > "$home/config/fleet-ledger"
+  printf '2\n' > "$home/config/review-round-limit"
+  fm_write_meta "$home/state/t1.meta" "window=sess:fm-t1" "kind=ship" "mode=no-mistakes" "spawn_gen=a" "tier=2"
+}
+
+test_limit_offers_a_relaunch_only_when_it_can_clear_the_count() {
+  local home fb log output limit tier
+  while read -r limit tier; do
+    review_home "review-offer-$limit-$tier"
+    printf '%s\n' "$limit" > "$home/config/review-round-limit"
+    set -- "tier=$tier"
+    [ "$tier" != none ] || set --
+    fm_write_meta "$home/state/t1.meta" "window=sess:fm-t1" "kind=ship" "mode=no-mistakes" "spawn_gen=a" "$@"
+    if [ "$limit" = 2 ]; then
+      printf 'needs-decision [key=nm-1-review]: one\n' > "$home/state/t1.status"
+      review_send nm-1-review --review-real --review-reason defect proceed || fail "$limit $tier: first real round"
+    fi
+    printf 'needs-decision [key=nm-2-review]: two\n' >> "$home/state/t1.status"
+    output=$(review_refused nm-2-review --review-real --review-reason defect proceed) || fail "$limit $tier: $output"
+    assert_contains "$output" "--review-stay with a reason" "$limit $tier: the refusal must ask for a reason to stay"
+    if [ "$limit $tier" = "2 3a" ]; then
+      assert_contains "$output" "relaunch --tier" "$limit $tier: an ordered tier must be offered the relaunch"
+      assert_not_contains "$output" "will not clear" "$limit $tier: an ordered tier can clear the count"
+    else
+      assert_not_contains "$output" "relaunch --tier" "$limit $tier: a relaunch that clears nothing was offered"
+      assert_contains "$output" "a relaunch will not clear the count" "$limit $tier: the refusal must say why"
+    fi
+    review_send nm-2-review --review-real --review-reason defect --review-stay 'known fix' proceed \
+      || fail "$limit $tier: --review-stay did not unblock the answer"
+  done <<'EOF'
+2 3a
+2 none
+2 fast
+1 3a
+EOF
+  pass "the limit offers a relaunch only when it can clear the count"
+}
+
+plain_send() {
+  env PATH="$fb:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$home" FM_SEND_LOG="$log" FM_SEND_SETTLE=0 \
+    "$SEND" t1 "$@" 2>&1
+}
+
+test_review_flags_never_reach_the_worker() {
+  local home fb log rc output
+  review_home review-flags
+  printf 'needs-decision [key=nm-1-review]: review\nneeds-decision [key=nm-1-test]: test\n' > "$home/state/t1.status"
+  review_refused nm-1-test --review-real --review-reason defect 'fix it' >/dev/null || fail "flags on an unchecked key"
+  output=$(plain_send --review-reason defect 'fix it'); rc=$?
+  expect_code 1 "$rc" "review flags without a key must refuse: $output"
+  [ ! -e "$home/state/t1.inbox" ] || fail "a refused send reached the worker"
+  plain_send --review-real --review-reason 'missing check' --resolve-key nm-1-review 'fix it' >/dev/null \
+    || fail "review flags before the key were refused"
+  jq -es 'map(select(.event == "task.review")) | length == 1 and .[0].key == "nm-1-review" and .[0].real' \
+    "$home/state/fleet-ledger.jsonl" >/dev/null || fail "the leading flags did not classify the round"
+  assert_no_grep "--review" "$home/state/t1.inbox/001.msg" "review flags were delivered as text"
+  rm "$home/config/review-round-limit"
+  review_refused nm-1-test --review-not-real --review-reason defect 'fix it' >/dev/null || fail "flags without the limit setting"
+  pass "review flags parse in any order and refuse when no review is checked"
+}
+
+test_plain_send_warns_about_an_open_review() {
+  local home fb log output
+  review_home review-plain
+  printf 'needs-decision [key=nm-1-review]: review\n' > "$home/state/t1.status"
+  output=$(plain_send 'keep going') || fail "a plain send was refused: $output"
+  assert_equals 1 "$(printf '%s\n' "$output" | grep -c 'answers and counts nothing')" "the plain send must warn once"
+  assert_grep "keep going" "$home/state/t1.inbox/001.msg" "the plain send was not delivered"
+  [ ! -e "$home/state/fleet-ledger.jsonl" ] || fail "a plain send was counted"
+  printf 'resolved [key=nm-1-review]: closed\n' >> "$home/state/t1.status"
+  output=$(plain_send 'keep going') || fail "a plain send was refused: $output"
+  assert_not_contains "$output" "counts nothing" "a closed review still warned"
+  pass "a plain send with an open review is delivered with a warning"
+}
+
+review_hold() { # <name> <held-id>...; review_home plus captain-held tasks
+  local id output
+  review_home "$1"
+  shift
+  mkdir -p "$home/data"
+  fm_test_tasks_toml "$home/.tasks.toml"
+  printf '## In flight\n\n## Queued\n\n## Done\n' > "$home/data/backlog.md"
+  for id in "$@"; do
+    output=$(FM_HOME="$home" "$ROOT/bin/fm-captain-hold.sh" hold "$id" --title "Call $id" \
+      --reason "captain must decide" --repo sample --top-level 2>&1) || fail "could not hold $id: $output"
+  done
+}
+
+review_transfer() { # <held-id>...
+  local output
+  output=$(FM_HOME="$home" "$ROOT/bin/fm-captain-hold.sh" complete t1 "$@" 2>&1) || fail "transfer failed: $output"
+}
+
+review_rows() {
+  jq -cs 'map(select(.event | startswith("task.review")) | if .event == "task.review" then [.key,.origin,.real,.count] else [.held,.waiting] end)' \
+    "$home/state/fleet-ledger.jsonl"
+}
+
+# Run one resend command a refusal printed, picked by a fragment of it.
+review_resend() { # <refusal output> <fragment>
+  local command
+  command=$(printf '%s\n' "$1" | grep -F -- "$2" | grep -F 'FM_HOME=' | head -1)
+  [ -n "$command" ] || fail "the refusal printed no resend with '$2': $1"
+  (cd / && PATH="$fb:$PATH" FM_SEND_LOG="$log" FM_SEND_SETTLE=0 bash -c "$command" 2>&1)
+}
+
+test_unedited_resend_is_refused() {
+  local home fb log output again flag before
+  review_home review-unedited
+  printf 'needs-decision [key=nm-1-review]: one\n' > "$home/state/t1.status"
+  output=$(review_refused nm-1-review 'fix it') || fail "unclassified answer: $output"
+  for flag in --review-real --review-not-real; do
+    again=$(review_resend "$output" "$flag") && fail "$flag: an unedited reason was accepted"
+    assert_contains "$again" "supply --review-reason" "$flag: the refusal must ask for the reason"
+  done
+  [ ! -e "$home/state/t1.inbox" ] || fail "an unedited resend reached the worker"
+  [ ! -s "$home/state/fleet-ledger.jsonl" ] || fail "an unedited resend was logged"
+  review_send nm-1-review --review-real --review-reason defect 'fix it' || fail "first real round"
+  printf 'needs-decision [key=nm-2-review]: two\n' >> "$home/state/t1.status"
+  before=$(cat "$home/state/fleet-ledger.jsonl" "$home/state/t1.status")
+  output=$(review_refused nm-2-review 'fix it') || fail "unclassified answer at the limit: $output"
+  again=$(review_resend "$output" --review-real) && fail "unedited reasons were accepted at the limit"
+  assert_contains "$again" "supply --review-reason" "the refusal must ask for the reason at the limit"
+  output=$(review_refused nm-2-review --review-real --review-reason defect 'fix it') || fail "no reason to stay: $output"
+  again=$(review_resend "$output" --review-stay) && fail "an unedited reason to stay was accepted"
+  assert_contains "$again" "or --review-stay with a reason" "the refusal must ask for the reason to stay"
+  [ ! -e "$home/state/t1.inbox/002.msg" ] || fail "an unedited resend reached the worker at the limit"
+  assert_equals "$before" "$(cat "$home/state/fleet-ledger.jsonl" "$home/state/t1.status")" "an unedited resend was logged or closed the review"
+  pass "a printed resend is refused until its reasons are filled in"
+}
+
+test_held_answer_must_name_the_waiting_review() {
+  local home fb log output how
+  command -v tasks-axi >/dev/null 2>&1 || { echo "skip: tasks-axi not found (held review answers)"; return 0; }
+  for how in open transferred; do
+    review_hold "review-held-$how" call-a call-b call-c t1-decision-other
+    printf 'working: started\nneeds-decision [key=nm-1-review]: one\n' > "$home/state/t1.status"
+    [ "$how" = open ] || review_transfer call-a
+    mv "$home/config/review-round-limit" "$home/config/off"
+    review_send call-c proceed || fail "$how: a held id was checked without the limit setting"
+    mv "$home/config/off" "$home/config/review-round-limit"
+    rm -r "$home/state/t1.inbox"
+    review_refused other proceed >/dev/null || fail "$how: a transferred key skipped the question"
+    output=$(review_refused call-b --review-real --review-reason 'missing check' "it's fine") || fail "$how: held id skipped the question: $output"
+    assert_contains "$output" "nm-1-review" "$how: the refusal must name the waiting review"
+    [ ! -e "$home/state/t1.inbox" ] || fail "$how: a refused answer reached the worker"
+    review_resend "$output" --review-unrelated || fail "$how: the unrelated resend failed"
+    assert_equals '[[["call-b"],["nm-1-review"]]]' "$(review_rows)" "$how: the unrelated answer was not logged alone"
+    assert_grep "it's fine" "$home/state/t1.inbox/001.msg" "$how: the unrelated answer was not delivered"
+    output=$(review_refused call-a --review-real --review-reason 'missing check' "it's fine") || fail "$how: the review stopped waiting: $output"
+    review_resend "$output" "--resolve-key nm-1-review" || fail "$how: the review resend failed"
+    assert_equals '[[["call-b"],["nm-1-review"]],["nm-1-review","2",true,1]]' "$(review_rows)" "$how: the named review was not counted once"
+    assert_not_contains "$(drain_out "$home")" "OPEN DECISIONS" "$how: the answered review stayed open"
+    review_send other proceed || fail "$how: a held id was checked with no review waiting"
+    review_refused nm-1-review --review-real --review-reason again proceed >/dev/null || fail "$how: an answered review was accepted again"
+  done
+  pass "a held answer names the waiting review or is logged as unrelated"
+}
+
+test_transferred_review_is_answered_by_its_key() {
+  local home fb log output rc
+  command -v tasks-axi >/dev/null 2>&1 || { echo "skip: tasks-axi not found (transferred reviews)"; return 0; }
+  review_hold review-transfer call-a
+  printf 'needs-decision [key=nm-1-review]: one\nneeds-decision [key=nm-2-review]: two\n' > "$home/state/t1.status"
+  review_transfer call-a
+  printf 'needs-decision [key=scope]: small or large\n' >> "$home/state/t1.status"
+  review_send scope small || fail "another own open key was checked"
+  output=$(plain_send 'keep going') || fail "a plain send was refused: $output"
+  assert_contains "$output" "nm-1-review nm-2-review" "a plain send must warn about transferred reviews"
+  output=$(review_refused call-a proceed) || fail "several waiting reviews: $output"
+  assert_contains "$output" "--resolve-key \\<key\\>" "several waiting reviews need a placeholder"
+  output=$(FM_SUPERVISION_ACTOR=branch review_send nm-1-review --review-real --review-reason defect proceed); rc=$?
+  expect_code 6 "$rc" "the supervision branch answered a transferred review: $output"
+  review_send nm-1-review --review-real --review-reason defect proceed || fail "transferred review by key"
+  assert_equals '[["nm-1-review","1",true,1]]' "$(review_rows)" "the transferred review was not counted once"
+  output=$(review_refused call-a proceed) || fail "the other review stopped waiting: $output"
+  assert_contains "$output" "--resolve-key nm-2-review" "the remaining review must be offered"
+  pass "a transferred review is answered by its own key"
+}
+
+test_finished_task_stops_waiting_for_a_transferred_review() {
+  local home fb log output end
+  command -v tasks-axi >/dev/null 2>&1 || { echo "skip: tasks-axi not found (finished transferred reviews)"; return 0; }
+  for end in 'done: PR ready' 'failed: gave up'; do
+    review_hold "review-finished-${end%%:*}" call-a call-b
+    printf 'needs-decision [key=nm-1-review]: one\n' > "$home/state/t1.status"
+    review_transfer call-a
+    output=$(review_refused nm-1-reveiw --review-real --review-reason defect proceed) || fail "$end: mistyped key: $output"
+    assert_contains "$output" "open on t1: nm-1-review" "$end: the refusal must list the transferred review"
+    printf '%s\n' "$end" >> "$home/state/t1.status"
+    output=$(plain_send 'keep going') || fail "$end: a plain send was refused: $output"
+    assert_not_contains "$output" "counts nothing" "$end: a finished task's review still warned"
+    review_send call-b proceed || fail "$end: a held id was checked against a finished task's review"
+    output=$(review_refused nm-1-review --review-real --review-reason defect proceed) || fail "$end: a cleared review was accepted: $output"
+    assert_contains "$output" "no decision or blocker is open" "$end: a cleared review was listed as open"
+    printf 'needs-decision [key=nm-2-review]: two\n' >> "$home/state/t1.status"
+    review_transfer call-a
+    output=$(plain_send 'keep going') || fail "$end: a plain send was refused: $output"
+    assert_contains "$output" "nm-2-review" "$end: a later transferred review must wait"
+    assert_not_contains "$output" "nm-1-review" "$end: a later transfer revived the cleared review"
+  done
+  pass "a finished task stops waiting for its transferred review"
+}
+
+test_review_flags_survive_a_mistyped_key() {
+  local home fb log output
+  review_home review-mistyped
+  printf 'needs-decision [key=nm-1-review]: review\n' > "$home/state/t1.status"
+  output=$(review_refused nm-1-reveiw --review-real --review-reason 'missing check' -- --review-stay) || fail "mistyped key: $output"
+  output=${output//"'<key>'"/nm-1-review}
+  review_resend "$output" "--resolve-key nm-1-review" || fail "the corrected resend failed"
+  assert_equals '[["nm-1-review","1",true,1]]' "$(review_rows)" "the corrected resend lost the classification"
+  assert_grep "--review-stay" "$home/state/t1.inbox/001.msg" "the corrected resend lost the message"
+  review_refused nm-1-review --review-unrelated proceed >/dev/null || fail "a review key was accepted as unrelated"
+  pass "a refused key's resend keeps the review flags and the message"
+}
+
+test_review_round_limit
+test_review_count_resets_only_on_a_higher_tier
+test_limit_offers_a_relaunch_only_when_it_can_clear_the_count
+test_review_flags_never_reach_the_worker
+test_plain_send_warns_about_an_open_review
+test_unedited_resend_is_refused
+test_held_answer_must_name_the_waiting_review
+test_transferred_review_is_answered_by_its_key
+test_finished_task_stops_waiting_for_a_transferred_review
+test_review_flags_survive_a_mistyped_key
+
 test_answer_send_closes_open_decision
 test_answer_close_is_self_announced
 test_separate_resolve_key_answers_do_not_rewake

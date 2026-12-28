@@ -6,12 +6,15 @@
 #
 # Off by default. Every producer guards its call with one file test on the
 # home's config/fleet-ledger flag, so while the flag is absent this script is
-# never run. It repeats that test so a direct invocation writes nothing.
+# never run. It repeats that test so a direct invocation writes nothing; the
+# review commands fail instead, because the review round limit needs the ledger.
 #
 # Producers:
 #   bin/fm-brief.sh              appended (in every worker's status command,
 #                                right after its unchanged plain append)
-#   bin/fm-spawn.sh              dispatched (fresh spawns only, never relaunch)
+#   bin/fm-spawn.sh              dispatched and relaunched
+#   bin/fm-send.sh               review and review-unrelated (after confirmed
+#                                delivery); it also reads review-count
 #   bin/fm-watch.sh              capture, once per poll cycle
 #   bin/fm-pr-check.sh           pr_ready (a PR registered for review, not the
 #                                merge-time re-record from bin/fm-pr-merge.sh)
@@ -21,6 +24,10 @@
 #
 # Usage:
 #   fm-fleet-ledger.sh dispatched <task> <kind> <project> <harness> <model> [<tier> [<quota-substitution> [<escalated-from>]]]
+#   fm-fleet-ledger.sh dispatched|relaunched <task> <kind> <project> <harness> <model> <tier> <quota> <from> <spawn-gen> <effort>
+#   fm-fleet-ledger.sh review-count <task> <key> <origin> <tier>
+#   fm-fleet-ledger.sh review <task> <key> <origin> <spawn-gen> <tier> <real> <count> <reason> <stay>
+#   fm-fleet-ledger.sh review-unrelated <task> <spawn-gen> <held-ids> <review-keys>   (whitespace-separated lists)
 #   fm-fleet-ledger.sh pr_ready <task> <url>
 #   fm-fleet-ledger.sh merged <task> pr <url>
 #   fm-fleet-ledger.sh merged <task> local
@@ -50,7 +57,10 @@
 # home exactly as the other bin/ scripts do.
 #
 # Exit status: 0 on success or when off, 2 on a usage error, 1 when a record
-# could not be written. Producers ignore a failure so it never changes theirs.
+# could not be written, a review count could not be read, or a review command ran
+# while off. Producers ignore a failure so it never changes theirs, except
+# bin/fm-send.sh, which refuses the send on a failed review-count and exits
+# nonzero when a delivered answer could not be recorded.
 set -u
 # Byte semantics for offsets and lengths; jq still reads the text as UTF-8.
 export LC_ALL=C
@@ -65,7 +75,7 @@ LOCK="$STATE/.fleet-ledger.lock"
 TEXT_MAX_CHARS=2000
 
 usage() {
-  echo "usage: fm-fleet-ledger.sh dispatched <task> <kind> <project> <harness> <model> [<tier> [<quota-substitution> [<escalated-from>]]] | pr_ready <task> <url> | merged <task> pr <url> | merged <task> local | cleaned_up <task> | capture | appended <config> <state>/<task>.status" >&2
+  echo "usage: fm-fleet-ledger.sh dispatched <task> <kind> <project> <harness> <model> [<tier> [<quota-substitution> [<escalated-from>]]] | relaunched ... | review-count ... | review ... | review-unrelated ... | pr_ready <task> <url> | merged <task> pr <url> | merged <task> local | cleaned_up <task> | capture | appended <config> <state>/<task>.status" >&2
   exit 2
 }
 
@@ -75,7 +85,17 @@ task_ok() {
 
 cmd=${1:-}
 case "$cmd" in
-  dispatched) { [ "$#" -ge 6 ] && [ "$#" -le 9 ] && task_ok "$2"; } || usage ;;
+  dispatched|relaunched)
+    task_ok "${2:-}" || usage
+    if [ "$#" -eq 11 ]; then
+      { [ -n "${11}" ] && { [ "$cmd" = dispatched ] || [ -n "${10}" ]; }; } || usage
+    else
+      [ "$cmd" = dispatched ] && [ "$#" -ge 6 ] && [ "$#" -le 9 ] || usage
+    fi
+    ;;
+  review-count) { [ "$#" -eq 5 ] && task_ok "$2"; } || usage ;;
+  review) { [ "$#" -eq 10 ] && task_ok "$2"; } || usage ;;
+  review-unrelated) { [ "$#" -eq 5 ] && task_ok "$2"; } || usage ;;
   pr_ready) { [ "$#" -eq 3 ] && task_ok "$2" && [ -n "$3" ]; } || usage ;;
   merged)
     task_ok "${2:-}" || usage
@@ -97,7 +117,10 @@ case "$cmd" in
   *) usage ;;
 esac
 
-[ -e "$CONFIG/fleet-ledger" ] || exit 0
+if [ ! -e "$CONFIG/fleet-ledger" ]; then
+  case "$cmd" in review|review-count|review-unrelated) echo "review-round-limit requires config/fleet-ledger" >&2; exit 1 ;; esac
+  exit 0
+fi
 [ -d "$STATE" ] && [ ! -L "$STATE" ] || exit 1
 
 offset_path() { printf '%s/.%s.fleet-ledger-offset' "$STATE" "$1"; }
@@ -209,15 +232,58 @@ case "$cmd" in
     . "$SCRIPT_DIR/fm-watch-doorbell.sh"
     fm_watcher_ring_doorbell "$STATE" "$CONFIG" >/dev/null 2>&1 || true
     ;;
-  dispatched)
-    rm -f -- "$(offset_path "$2")"
-    append task.dispatched "$2" \
+  dispatched|relaunched)
+    [ "$cmd" != dispatched ] || rm -f -- "$(offset_path "$2")"
+    append "task.$cmd" "$2" \
       '{kind: ($kind | n), project: ($project | n), harness: ($harness | n), model: ($model | n)}
+        + (if $gen != "" then {spawn_gen: $gen} else {} end)
+        + (if $effort != "" then {effort: $effort} else {} end)
         + (if $tier != "" then {tier: $tier[0:'"$TEXT_MAX_CHARS"']} else {} end)
         + (if $quota != "" then {quota_substitution: $quota[0:'"$TEXT_MAX_CHARS"']} else {} end)
         + (if $from != "" then {escalated_from: $from[0:'"$TEXT_MAX_CHARS"']} else {} end)' \
       --arg kind "$3" --arg project "$4" --arg harness "$5" --arg model "$6" \
-      --arg tier "${7:-}" --arg quota "${8:-}" --arg from "${9:-}" || rc=1
+      --arg tier "${7:-}" --arg quota "${8:-}" --arg from "${9:-}" \
+      --arg gen "${10:-}" --arg effort "${11:-}" || rc=1
+    ;;
+  review-count)
+    # Send holds the task's review lock across this read, delivery and append.
+    # A decision's opening line survives relaunch, unlike its attempt id.
+    # Tier labels that start with a digit compare in version order: digit runs
+    # as numbers, the rest as text (1 < 2 < 3a < 3b < 4). Any other label, or
+    # none, has no order, so a move from or to it never resets the count.
+    [ ! -L "$LEDGER" ] && : >> "$LEDGER" || exit 1
+    jq -nr --arg task "$2" --arg key "$3" --arg origin "$4" --arg tier "$5" '
+      def n: if . == "" then null else . end;
+      def order: [(. // "") | scan("[0-9]+|[^0-9]+") | tonumber? // .];
+      def ordered: (. // "") | test("\\A[0-9]");
+      def tier($new):
+        if ($new | ordered) and (.tier | ordered) and ($new | order) > (.tier | order)
+        then .count = 0 else . end | .tier = $new;
+      reduce inputs as $row ({count:0, tier:null, seen:false};
+        if $row.task != $task then .
+        elif $row.event == "task.dispatched" then {count:0, tier:$row.tier, seen:false}
+        elif $row.event == "task.relaunched" then tier($row.tier)
+        elif $row.event == "task.review" then
+          .seen = (.seen or ($row.key == $key and $row.origin == $origin))
+          | tier($row.tier)
+          | if $row.real == true then .count += 1
+            elif $row.real == false then . else error("invalid review record") end
+        else . end)
+      | if .seen then "answered" else tier($tier | n) | .count end
+    ' "$LEDGER" || rc=1
+    ;;
+  review)
+    append task.review "$2" \
+      '{key:$key, origin:$origin, spawn_gen:$gen, tier:($tier | n), real:$real,
+        count:$count, reason:$reason, stay:($stay | n)}' \
+      --arg key "$3" --arg origin "$4" --arg gen "$5" --arg tier "$6" \
+      --argjson real "$7" --argjson count "$8" --arg reason "$9" \
+      --arg stay "${10}" || rc=1
+    ;;
+  review-unrelated)
+    append task.review_unrelated "$2" \
+      '{spawn_gen: ($gen | n), held: [$held | scan("[^\\s]+")], waiting: [$waiting | scan("[^\\s]+")]}' \
+      --arg gen "$3" --arg held "$4" --arg waiting "$5" || rc=1
     ;;
   pr_ready)
     capture_task "$2" || rc=1

@@ -79,6 +79,7 @@ run_lifecycle() {
   local out
   out=$(in_home "$ROOT/bin/fm-spawn.sh" "$TASK" "$PROJ_DIR" --mode local-only --yolo off 2>&1) \
     || fail "spawn failed: $out"
+  LAUNCH_GEN=$(sed -n 's/^spawn_gen=//p' "$HOME_DIR/state/$TASK.meta")
   {
     printf 'working [at=1790000000]: setup done\n'
     printf 'needs-decision [key=pick-one]: choose "a"\\b or c\n'
@@ -111,7 +112,9 @@ test_flag_on_records_the_task_lifecycle() {
   jq -e -s 'all(.[]; .v == 1 and (.ts | type) == "number" and (.task | type) == "string")' \
     "$HOME_DIR/state/fleet-ledger.jsonl" >/dev/null \
     || fail "every record must carry v, ts, event, and task: $(cat "$HOME_DIR/state/fleet-ledger.jsonl")"
-  rows=$(ledger_rows '[.event, .task] + (del(.v, .ts, .event, .task) | to_entries | map(.value))')
+  jq -e --arg gen "$LAUNCH_GEN" 'select(.event == "task.dispatched") | .spawn_gen == $gen and .effort == "default"' \
+    "$HOME_DIR/state/fleet-ledger.jsonl" >/dev/null || fail "dispatch attempt or effort missing"
+  rows=$(ledger_rows '[.event, .task] + (del(.v, .ts, .event, .task, .spawn_gen, .effort) | to_entries | map(.value))')
   assert_equals "$(cat <<EOF
 ["task.dispatched","$TASK","ship","sample","claude",null]
 ["task.status","$TASK","working",null," setup done"]

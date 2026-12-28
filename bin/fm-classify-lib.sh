@@ -1173,6 +1173,17 @@ status_own_open_decisions() {  # <status-file>
   done
 }
 
+# Match the gate key from either known component. Run ids can contain dashes.
+fm_nm_decision_key_matches() { # <key> <run or empty> <step or empty>
+  local key=$1 run=$2 step=$3
+  if [ -n "$run" ]; then
+    case "$key" in "nm-$run-"?*) return 0 ;; esac
+  elif [ -n "$step" ]; then
+    case "$key" in nm-?*-"$step") return 0 ;; esac
+  fi
+  return 1
+}
+
 # 0 when the fold above still holds at least one decision OPENED by
 # `needs-decision` - the status side's own record that a human was asked
 # something and has not answered. A `blocked` record is deliberately not this: a
@@ -1196,7 +1207,7 @@ status_has_open_needs_decision() {  # <status-file> [<run-id>]
     verb=${line#*$'\t'}; verb=${verb%%$'\t'*}
     [ "$verb" = needs-decision ] || continue
     [ $# -ge 2 ] || return 0
-    case "$key" in "nm-$run-"?*) return 0 ;; esac
+    fm_nm_decision_key_matches "$key" "$run" "" && return 0
   done <<EOF
 $open
 EOF

@@ -3040,9 +3040,10 @@ test_dispatch_annotations_land_in_meta_and_ledger() {
   assert_grep 'escalated_from=annot-prev-z0' "$meta" "meta omitted the escalated-from value"
   assert_meta_profile "$meta" claude default default
   ledger="$HOME_DIR/state/fleet-ledger.jsonl"
-  jq -e --arg id "$id" 'select(.event == "task.dispatched" and .task == $id)
+  jq -e --arg gen "$(sed -n 's/^spawn_gen=//p' "$meta")" --arg id "$id" 'select(.event == "task.dispatched" and .task == $id)
     | .tier == "fast" and .quota_substitution == "codex tight, used claude \"opus\""
-      and .escalated_from == "annot-prev-z0"' "$ledger" >/dev/null \
+      and .escalated_from == "annot-prev-z0" and .effort == "default"
+      and .spawn_gen == $gen' "$ledger" >/dev/null \
     || fail "task.dispatched event omitted the annotations: $(cat "$ledger")"
   pass "dispatch annotations are recorded in the task meta and the task.dispatched ledger event"
 }

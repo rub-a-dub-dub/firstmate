@@ -272,6 +272,7 @@ Two channels feed that one intake today, and both are ordinary callers rather th
 - For a key the status log still owns, that script's header owns the status-log close.
 - A key the status log no longer owns is resolved to a still-open captain-held task and fed as one keyed line.
   The script tries the key as a task id first, then the legacy derived identity.
+- In a home with a [review round limit](configuration.md#review-round-limit-configreview-round-limit), that section owns how a send answers a transferred review, or a held task while a review waits.
 
 `bin/fm-procevent.sh` is the captured-result channel:
 
