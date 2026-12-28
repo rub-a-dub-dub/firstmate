@@ -11,8 +11,9 @@ post reply <n> [--covers <m>[,<k>...]] [--notice] | post update task:<id>|decisi
     --suggest-reply TEXT and --confirm-reply TEXT add suggested replies to
     the last part. Use the latter for wording that moves money: it asks the
     owner to confirm. Cross-thread copies carry buttons only in the primary
-    thread. The first click a session collects replaces all options with a
-    checked acknowledgement of the selected reply.
+    thread. A saved click replaces all options with the selected reply; the
+    session collecting it turns that line into a checked acknowledgement,
+    and a refusal restores the options.
     --notice leaves reactions to the listener for an unhandled message.
 react <n> eyes|check|warning
     React to the original message, not its parent. A successful reply adds
