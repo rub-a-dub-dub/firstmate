@@ -834,6 +834,7 @@ RUBY
 test_macos_shared_check() {
   local dir head url script real_git clone
   dir=$(fm_test_tmproot fm-macos-check)
+  fm_git_identity
   url=https://github.com/example/repo/pull/123
   real_git=$(command -v git)
   mkdir -p "$dir/home/state" "$dir/fakebin"
