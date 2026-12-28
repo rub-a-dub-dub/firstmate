@@ -32,6 +32,7 @@ Readers must ignore members and events they do not recognize, so later versions 
 | `task.dispatched`  | `kind`, `project`, `harness`, `model`, `effort`, local `spawn_gen`, optional `tier`, `quota_substitution`, `escalated_from` | A new worker or second mate is launched. |
 | `task.relaunched` | Same launch fields as `task.dispatched` | A replacement worker starts on the existing task. |
 | `task.review` | `key`, `origin`, `spawn_gen`, `tier`, `real`, `count`, `reason`, `stay` | A [review round](configuration.md#review-round-limit-configreview-round-limit) answer is delivered. |
+| `task.review_unrelated` | `spawn_gen`, `held`, `waiting` | A held task's answer is delivered as not about a waiting review. |
 | `task.status`      | `state`, `key`, `text`                         | A complete, nonblank line in the task's status log is captured. |
 | `task.pr_ready`    | `pr`                                           | Firstmate records the task's PR as ready for review. |
 | `task.merged`      | `via` (`"pr"` or `"local"`), plus `pr` when `via` is `"pr"` | The task's PR merge is recorded, or its local-only branch landed. |
@@ -51,6 +52,9 @@ The combination identifies an occurrence within one task, including a later reop
 `real` is a boolean and `count` is the number of real rounds through this answer since the last relaunch at a higher tier.
 `reason` is firstmate's classification rationale.
 `stay` records the reason to continue at the current tier, or `null` when none was given.
+
+`task.review_unrelated` members: `held` lists the answered captain-held task IDs and `waiting` lists the review keys left waiting.
+It counts no round.
 
 `task.pr_ready` members: `pr` is the PR's full URL.
 It is written each time firstmate records a PR for the task, so registering a replacement PR, or the same PR again, writes another record; recording the PR again as part of merging it writes none.

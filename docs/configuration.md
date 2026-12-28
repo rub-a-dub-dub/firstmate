@@ -836,19 +836,18 @@ Set the optional, home-local `config/review-round-limit` to one positive decimal
 Without the limit file, review answers use ordinary decision closure.
 A malformed limit or disabled ledger blocks the affected send before delivery.
 Only `fm-send.sh --resolve-key` answers to `nm-<run>-review` on a task with recorded mode `no-mistakes` use this check.
-An answer keyed by a captain-held task id takes the same check for the review it answers, chosen in this order:
+A review waits while its key is open in the status log, or was transferred to a captain-held task by `fm-captain-hold.sh complete` and has no answer yet.
+`--resolve-key` accepts the review key in both cases.
+An answer keyed by anything that is not open in the task's status log, such as a held task id, is refused while a review waits until the send says what it answers:
 
-1. the review whose `captain-held [key=nm-<run>-review]: tracked by <id>` status line lists that id;
-2. the review named in a legacy `<task>-decision-nm-<run>-review` id;
-3. otherwise the task's one open review decision, which the answer also closes.
+- add `--resolve-key` with the review key when it answers that review, which classifies, counts and closes that review along with the held task;
+- add `--review-unrelated` when it answers no review, which counts nothing, leaves every review waiting and records the choice in the ledger.
 
-When a step finds several reviews, a legacy id takes the one it names, and any other id is refused until you add `--resolve-key` with the review key beside it.
-That answer closes the held task and counts only the named review, so give each review its own held task when each needs its own answer.
-To answer an unrelated held task while a review is open, or a second held task that tracks an already answered review, record it with `fm-captain-hold.sh answer` instead.
-Answers to the task's other decision keys are unaffected.
+A review key alone answers a transferred review but leaves its held task open, so name both to close both.
+Answers to the task's other open decision keys are unaffected.
 Answer one review round per send.
-A send without `--resolve-key` while a review decision is open is delivered with a warning that it answers and counts nothing.
-Review flags on a send that answers no checked review decision are refused before delivery.
+A send without `--resolve-key` while a review waits is delivered with a warning that it answers and counts nothing.
+Review flags that apply to no waiting review are refused before delivery.
 
 Firstmate classifies each round and gives a short, nonblank reason naming the problem or explaining why it does not count.
 A round with a missed requirement or defect counts once regardless of how many findings it contains.

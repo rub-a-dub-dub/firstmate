@@ -25,6 +25,7 @@
 #   fm-fleet-ledger.sh dispatched|relaunched <task> <kind> <project> <harness> <model> <tier> <quota> <from> <spawn-gen> <effort>
 #   fm-fleet-ledger.sh review-count <task> <key> <origin> <tier>
 #   fm-fleet-ledger.sh review <task> <key> <origin> <spawn-gen> <tier> <real> <count> <reason> <stay>
+#   fm-fleet-ledger.sh review-unrelated <task> <spawn-gen> <held-ids> <review-keys>   (whitespace-separated lists)
 #   fm-fleet-ledger.sh pr_ready <task> <url>
 #   fm-fleet-ledger.sh merged <task> pr <url>
 #   fm-fleet-ledger.sh merged <task> local
@@ -69,7 +70,7 @@ LOCK="$STATE/.fleet-ledger.lock"
 TEXT_MAX_CHARS=2000
 
 usage() {
-  echo "usage: fm-fleet-ledger.sh dispatched <task> <kind> <project> <harness> <model> [<tier> [<quota-substitution> [<escalated-from>]]] | relaunched ... | review-count ... | review ... | pr_ready <task> <url> | merged <task> pr <url> | merged <task> local | cleaned_up <task> | capture | appended <config> <state>/<task>.status" >&2
+  echo "usage: fm-fleet-ledger.sh dispatched <task> <kind> <project> <harness> <model> [<tier> [<quota-substitution> [<escalated-from>]]] | relaunched ... | review-count ... | review ... | review-unrelated ... | pr_ready <task> <url> | merged <task> pr <url> | merged <task> local | cleaned_up <task> | capture | appended <config> <state>/<task>.status" >&2
   exit 2
 }
 
@@ -89,6 +90,7 @@ case "$cmd" in
     ;;
   review-count) { [ "$#" -eq 5 ] && task_ok "$2"; } || usage ;;
   review) { [ "$#" -eq 10 ] && task_ok "$2"; } || usage ;;
+  review-unrelated) { [ "$#" -eq 5 ] && task_ok "$2"; } || usage ;;
   pr_ready) { [ "$#" -eq 3 ] && task_ok "$2" && [ -n "$3" ]; } || usage ;;
   merged)
     task_ok "${2:-}" || usage
@@ -111,7 +113,7 @@ case "$cmd" in
 esac
 
 if [ ! -e "$CONFIG/fleet-ledger" ]; then
-  case "$cmd" in review|review-count) echo "review-round-limit requires config/fleet-ledger" >&2; exit 1 ;; esac
+  case "$cmd" in review|review-count|review-unrelated) echo "review-round-limit requires config/fleet-ledger" >&2; exit 1 ;; esac
   exit 0
 fi
 [ -d "$STATE" ] && [ ! -L "$STATE" ] || exit 1
@@ -269,6 +271,11 @@ case "$cmd" in
       --arg key "$3" --arg origin "$4" --arg gen "$5" --arg tier "$6" \
       --argjson real "$7" --argjson count "$8" --arg reason "$9" \
       --arg stay "${10}" || rc=1
+    ;;
+  review-unrelated)
+    append task.review_unrelated "$2" \
+      '{spawn_gen: ($gen | n), held: [$held | scan("[^\\s]+")], waiting: [$waiting | scan("[^\\s]+")]}' \
+      --arg gen "$3" --arg held "$4" --arg waiting "$5" || rc=1
     ;;
   pr_ready)
     capture_task "$2" || rc=1

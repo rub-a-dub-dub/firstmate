@@ -1362,85 +1362,87 @@ review_transfer() { # <held-id>...
 }
 
 review_rows() {
-  jq -cs 'map(select(.event == "task.review") | [.key,.origin,.real,.count])' "$home/state/fleet-ledger.jsonl"
+  jq -cs 'map(select(.event | startswith("task.review")) | if .event == "task.review" then [.key,.origin,.real,.count] else [.held,.waiting] end)' \
+    "$home/state/fleet-ledger.jsonl"
 }
 
-test_transferred_review_keeps_its_check() {
-  local home fb log output
-  command -v tasks-axi >/dev/null 2>&1 || { echo "skip: tasks-axi not found (transferred reviews)"; return 0; }
-  review_hold review-transfer call-a call-b
-  printf 'working: started\nneeds-decision [key=nm-1-review]: one\n' > "$home/state/t1.status"
-  review_transfer call-a
-  output=$(review_refused call-a proceed) || fail "a transferred review skipped the check: $output"
-  assert_contains "$output" "nm-1-review" "the refusal must name the transferred review"
-  printf 'needs-decision [key=nm-2-review]: two\n' >> "$home/state/t1.status"
-  review_transfer call-b
-  output=$(review_refused call-a proceed) || fail "an ambiguous held id was accepted: $output"
-  assert_contains "$output" "nm-1-review nm-2-review" "the refusal must name both tracked reviews"
-  printf 'needs-decision [key=nm-1-review]: again\n' >> "$home/state/t1.status"
-  review_send call-b --review-real --review-reason defect proceed || fail "classified transferred answer"
-  assert_equals '[["nm-2-review","4",true,1]]' "$(review_rows)" "the transferred review was not counted once"
-  assert_contains "$(drain_out "$home")" "[key=nm-1-review]" "answering one review closed another"
-  printf 'resolved [key=nm-1-review]: closed\n' >> "$home/state/t1.status"
-  review_send nm-1-review --resolve-key call-a --review-not-real --review-reason outage proceed \
-    || fail "the named review was not accepted beside its held task"
-  assert_equals '[["nm-2-review","4",true,1],["nm-1-review","2",false,1]]' "$(review_rows)" "the named review was not the one counted"
-  pass "a transferred review answered by its held task is classified and counted once"
+# Run one resend command a refusal printed, picked by a fragment of it.
+review_resend() { # <refusal output> <fragment>
+  local command
+  command=$(printf '%s\n' "$1" | grep -F -- "$2" | grep -F 'FM_HOME=' | head -1)
+  [ -n "$command" ] || fail "the refusal printed no resend with '$2': $1"
+  (cd / && PATH="$fb:$PATH" FM_SEND_LOG="$log" FM_SEND_SETTLE=0 bash -c "$command" 2>&1)
 }
 
-test_legacy_id_answers_only_its_own_review() {
-  local home fb log output order
-  command -v tasks-axi >/dev/null 2>&1 || { echo "skip: tasks-axi not found (legacy review ids)"; return 0; }
-  for order in first last; do
-    review_hold "review-legacy-$order" t1-decision-nm-3-review other-call
-    set -- t1-decision-nm-3-review --resolve-key other-call
-    [ "$order" = first ] || set -- other-call --resolve-key t1-decision-nm-3-review
-    printf 'needs-decision [key=nm-4-review]: four\n' > "$home/state/t1.status"
-    review_refused "$@" --review-real --review-reason defect proceed >/dev/null || fail "two reviews in one send"
-    printf 'resolved [key=nm-4-review]: closed\n' >> "$home/state/t1.status"
-    output=$(review_refused "$@" proceed) || fail "the legacy id named $order skipped the check: $output"
-    assert_contains "$output" "nm-3-review" "the refusal must name the legacy id's review"
-    printf 'needs-decision [key=nm-4-review]: again\n' >> "$home/state/t1.status"
-    review_send t1-decision-nm-3-review --review-real --review-reason defect proceed || fail "legacy answer"
-    assert_equals '[["nm-3-review","t1-decision-nm-3-review",true,1]]' "$(review_rows)" "the legacy id counted another review"
-    assert_contains "$(drain_out "$home")" "[key=nm-4-review]" "the legacy id closed another review"
+test_held_answer_must_name_the_waiting_review() {
+  local home fb log output how
+  command -v tasks-axi >/dev/null 2>&1 || { echo "skip: tasks-axi not found (held review answers)"; return 0; }
+  for how in open transferred; do
+    review_hold "review-held-$how" call-a call-b call-c t1-decision-other
+    printf 'working: started\nneeds-decision [key=nm-1-review]: one\n' > "$home/state/t1.status"
+    [ "$how" = open ] || review_transfer call-a
+    mv "$home/config/review-round-limit" "$home/config/off"
+    review_send call-c proceed || fail "$how: a held id was checked without the limit setting"
+    mv "$home/config/off" "$home/config/review-round-limit"
+    rm -r "$home/state/t1.inbox"
+    review_refused other proceed >/dev/null || fail "$how: a transferred key skipped the question"
+    output=$(review_refused call-b --review-real --review-reason 'missing check' "it's fine") || fail "$how: held id skipped the question: $output"
+    assert_contains "$output" "nm-1-review" "$how: the refusal must name the waiting review"
+    [ ! -e "$home/state/t1.inbox" ] || fail "$how: a refused answer reached the worker"
+    review_resend "$output" --review-unrelated || fail "$how: the unrelated resend failed"
+    assert_equals '[[["call-b"],["nm-1-review"]]]' "$(review_rows)" "$how: the unrelated answer was not logged alone"
+    assert_grep "it's fine" "$home/state/t1.inbox/001.msg" "$how: the unrelated answer was not delivered"
+    output=$(review_refused call-a --review-real --review-reason 'missing check' "it's fine") || fail "$how: the review stopped waiting: $output"
+    review_resend "$output" "--resolve-key nm-1-review" || fail "$how: the review resend failed"
+    assert_equals '[[["call-b"],["nm-1-review"]],["nm-1-review","2",true,1]]' "$(review_rows)" "$how: the named review was not counted once"
+    assert_not_contains "$(drain_out "$home")" "OPEN DECISIONS" "$how: the answered review stayed open"
+    review_send other proceed || fail "$how: a held id was checked with no review waiting"
+    review_refused nm-1-review --review-real --review-reason again proceed >/dev/null || fail "$how: an answered review was accepted again"
   done
-  pass "a legacy id answers only the review it names, in either key order"
+  pass "a held answer names the waiting review or is logged as unrelated"
 }
 
-test_held_task_answer_takes_the_review_check() {
-  local home fb log output
-  if ! command -v tasks-axi >/dev/null 2>&1; then
-    echo "skip: tasks-axi not found (held review answers)"
-    return 0
-  fi
-  review_hold review-held held-call t1-decision-nm-3-review t1-decision-other
+test_transferred_review_is_answered_by_its_key() {
+  local home fb log output rc
+  command -v tasks-axi >/dev/null 2>&1 || { echo "skip: tasks-axi not found (transferred reviews)"; return 0; }
+  review_hold review-transfer call-a
   printf 'needs-decision [key=nm-1-review]: one\nneeds-decision [key=nm-2-review]: two\n' > "$home/state/t1.status"
-  output=$(review_refused held-call proceed) || fail "two open reviews: $output"
-  assert_contains "$output" "nm-1-review nm-2-review" "the refusal must name the open reviews"
-  printf 'resolved [key=nm-2-review]: closed\n' >> "$home/state/t1.status"
-  output=$(review_refused held-call proceed) || fail "held task id skipped the check: $output"
-  assert_contains "$output" "nm-1-review" "the refusal must name the checked review"
-  # A short key is the task's own transferred decision, so it stays unaffected.
-  review_send other proceed || fail "another own key was checked"
-  review_send held-call --review-real --review-reason 'missing check' proceed || fail "classified held answer"
-  assert_not_contains "$(drain_out "$home")" "[key=nm-1-review]" "the answered review stayed open"
-  output=$(review_refused t1-decision-nm-3-review proceed) || fail "legacy id skipped the check: $output"
-  assert_contains "$output" "nm-3-review" "the legacy id must check its own review"
-  review_send t1-decision-nm-3-review --review-not-real --review-reason 'test outage' proceed || fail "legacy answer"
-  jq -es 'map(select(.event == "task.review")) | map([.key,.real,.count]) ==
-    [["nm-1-review",true,1],["nm-3-review",false,1]]' "$home/state/fleet-ledger.jsonl" >/dev/null \
-    || fail "held answers were not counted: $(cat "$home/state/fleet-ledger.jsonl")"
-  pass "a held task id or legacy id takes the check of the review it answers"
+  review_transfer call-a
+  printf 'needs-decision [key=scope]: small or large\n' >> "$home/state/t1.status"
+  review_send scope small || fail "another own open key was checked"
+  output=$(plain_send 'keep going') || fail "a plain send was refused: $output"
+  assert_contains "$output" "nm-1-review nm-2-review" "a plain send must warn about transferred reviews"
+  output=$(review_refused call-a proceed) || fail "several waiting reviews: $output"
+  assert_contains "$output" "--resolve-key \\<key\\>" "several waiting reviews need a placeholder"
+  output=$(FM_SUPERVISION_ACTOR=branch review_send nm-1-review --review-real --review-reason defect proceed); rc=$?
+  expect_code 6 "$rc" "the supervision branch answered a transferred review: $output"
+  review_send nm-1-review --review-real --review-reason defect proceed || fail "transferred review by key"
+  assert_equals '[["nm-1-review","1",true,1]]' "$(review_rows)" "the transferred review was not counted once"
+  output=$(review_refused call-a proceed) || fail "the other review stopped waiting: $output"
+  assert_contains "$output" "--resolve-key nm-2-review" "the remaining review must be offered"
+  pass "a transferred review is answered by its own key"
+}
+
+test_review_flags_survive_a_mistyped_key() {
+  local home fb log output
+  review_home review-mistyped
+  printf 'needs-decision [key=nm-1-review]: review\n' > "$home/state/t1.status"
+  output=$(review_refused nm-1-reveiw --review-real --review-reason 'missing check' -- --review-stay) || fail "mistyped key: $output"
+  output=${output//"'<key>'"/nm-1-review}
+  review_resend "$output" "--resolve-key nm-1-review" || fail "the corrected resend failed"
+  assert_equals '[["nm-1-review","1",true,1]]' "$(review_rows)" "the corrected resend lost the classification"
+  assert_grep "--review-stay" "$home/state/t1.inbox/001.msg" "the corrected resend lost the message"
+  review_refused nm-1-review --review-unrelated proceed >/dev/null || fail "a review key was accepted as unrelated"
+  pass "a refused key's resend keeps the review flags and the message"
 }
 
 test_review_round_limit
 test_review_count_resets_only_on_a_higher_tier
 test_review_flags_never_reach_the_worker
 test_plain_send_warns_about_an_open_review
-test_held_task_answer_takes_the_review_check
-test_transferred_review_keeps_its_check
-test_legacy_id_answers_only_its_own_review
+test_held_answer_must_name_the_waiting_review
+test_transferred_review_is_answered_by_its_key
+test_review_flags_survive_a_mistyped_key
 
 test_answer_send_closes_open_decision
 test_answer_close_is_self_announced
