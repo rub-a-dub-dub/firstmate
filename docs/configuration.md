@@ -1135,7 +1135,7 @@ The warning threshold is 20 GiB free and the critical threshold is 10 GiB free.
 Neither is configurable, so every home reports low space on the same terms.
 
 The watcher starts `bin/fm-disk-sweep.sh --apply --watcher` once per day by default as a detached job bounded by `FM_DISK_SWEEP_TIMEOUT`, and a later watcher pass collects its report, so a slow size walk never delays wakes.
-The standalone sweep is a dry run unless `--apply` is present, while `--cleanup-task` applies by default.
+The standalone sweep is a dry run unless `--apply` is present, while `--cleanup-task` always applies.
 The periodic apply mode deletes only two orphan categories.
 The first is structurally recognized temp Xcode caches older than 24 hours whose name, or parent directory name, carries a task id this home knows from `state/` or the backlog as a whole dash-, dot-, underscore-, or plus-delimited token, where no task the name carries is still live; a DerivedData layout must also record a WorkspacePath in one of this home's projects.
 The second is DerivedData entries older than seven days whose recorded WorkspacePath belongs to this home's projects, lies in no live task's worktree, and is missing or belongs to a Treehouse slot that Treehouse reports available.
@@ -1161,35 +1161,42 @@ Missing tools, timeouts, malformed plist provenance, ambiguous task ids, unreada
 The task's recorded temporary root and its home-bound launch namespace are the exception, because this fleet created each of them for that one task and teardown's landed-work gates and process reap are the authority to retire them.
 They carry the allowed-root and symlink re-proof, and teardown removes them whether or not the in-use listings complete, so a loaded machine cannot leak them permanently.
 
-### Task output cleanup and size alerts
+### Size alerts and task output cleanup
 
-Create the local, gitignored `config/task-output-cleanup` with the single line `list` to preview cleanup and enable daily size alerts.
-With the file absent, teardown and the daily sweep retain their default behavior.
-Any other value except `delete` stops cleanup with an error before removal.
-The opt-in requires Python 3.
+The detached daily sweep measures the home and each task directory by default, because measuring deletes nothing.
+Above 25 GB for the home or 5 GB for a task, the watcher queues one `check: disk-space` wake with the home size and the five largest measured tasks.
+Neither limit is configurable.
+The sweep reports unknown measurements separately and retains the previous alert state for those paths.
+When the home itself cannot be measured, the sum of its measured tasks stands in as a lower bound and the message says `at least`.
+An unchanged alert stays quiet until a folder crosses its threshold again or grows by at least 20 percent since the last alert.
+Size alerts and task output cleanup both require Python 3.
 
-In `list` mode teardown previews cache removal and records each task output candidate, size and disposition in `state/disk-sweep.log`.
+Listing and removing task output is opt-in.
+Create the local, gitignored `config/task-output-cleanup` with the single line `list` to record each task output candidate, size and disposition in `state/disk-sweep.log` at teardown.
 After checking the list, replace `list` with `delete` to enable removal.
+With the file absent, or holding any other value, task output is left alone; an invalid value also prints a warning.
+The file never affects the existing cache cleanup, which runs the same way in every mode.
 Only ordinary landed ship teardown considers output in its own `data/<id>/` after the landed-work checks and process reap.
 Forced teardown, scouts and secondmates have no task output removal authority.
-Use `bin/fm-disk-sweep.sh --task-output` to preview closed tasks in the default Markdown backlog and archive.
-That command requires both `delete` and `--apply` to remove anything.
-It skips tasks with active backlog entries or remaining runtime records.
+Use `bin/fm-disk-sweep.sh --task-output` to list the output of closed tasks in the default Markdown backlog and archive.
+That command needs the file to hold `list` or `delete`, never removes anything, and skips tasks with active backlog entries or remaining runtime records.
 
-The sweep recognizes Xcode build trees with DerivedData metadata or both Products and Intermediates directories, including downloaded Swift packages within those trees.
-It also recognizes `node_modules` beside or beneath a package manifest, Python environments containing `pyvenv.cfg`, and Apple log archives with metadata and persisted trace files.
-Generic pytest temporary directories, including Parley test archives and databases, lack a reliable disposable marker and stay in place.
-The sweep keeps top-level files, briefs, reports, notes, findings, patches, screenshots and `.xcresult` bundles.
-Any protected item inside a candidate keeps the whole tree.
-This includes nested Git checkouts, even clean ones, tracked files, links and their targets within the home, paths referenced by task records, and in-use paths.
-The bounded checks repeat before removal and skip candidates when proof fails.
+Each candidate is a part that one tool owns and can recreate:
+
+- the `Build`, `SourcePackages`, `Index.noindex` and `ModuleCache.noindex` directories of an Xcode DerivedData tree, recognized by its `info.plist` metadata or by both Products and Intermediates directories; `Logs`, including its `.xcresult` bundles, and everything else in the tree stay;
+- `node_modules` beside or beneath a package manifest;
+- a Python environment containing `pyvenv.cfg`;
+- an Apple log archive with metadata and persisted trace files;
+- a `pytest-of-<name>` directory holding only pytest's own `pytest-<number>` directories and bookkeeping entries.
+
+A test run given a custom `--basetemp` folder has no such layout, so those folders are not cleaned.
+A candidate is removed whole, including any documents, links and package checkouts inside it; links are removed and never followed.
+It is kept when Git tracks anything in it, when it lies inside a nested Git checkout, when its own path is a link, when it contains a mount, or when a running process, another task's record under `state/` or `data/`, or a link outside tool-owned output refers to it.
+For an Xcode part, a process or record that names its DerivedData tree also keeps it.
+Everything outside these parts stays, including top-level files, briefs, reports, notes, findings, patches, screenshots, `.xcresult` bundles and nested Git checkouts, and nothing is removed from inside a directory with such a name.
+The checks have a 120 second bound each, repeat immediately before removal, and keep the candidate when proof fails.
+An unfinished size measurement is reported as unknown and does not prevent removal.
 Cleanup failures leave teardown free to finish.
-
-The detached daily sweep measures the home and each task directory without deleting task data.
-It reports unknown measurements separately and retains the previous alert state for those paths.
-Above 25 GB for the home or 5 GB for a task, the watcher queues one `check: disk-space` wake with the home size and the five largest measured tasks.
-Override either threshold with a positive whole number of decimal GB in `config/task-output-home-gb` or `config/task-output-task-gb`.
-An unchanged alert stays quiet until a folder crosses its threshold again or grows by at least 20 percent since the last alert.
 
 ## No-mistakes home resolver (config/nm-home-resolver)
 

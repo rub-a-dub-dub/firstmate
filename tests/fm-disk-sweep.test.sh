@@ -580,7 +580,6 @@ test_watcher_wakes_once_and_collects_detached_sweep() {
 
   dir=$(make_case size-watcher)
   state="$dir/home/state"
-  printf 'list\n' > "$dir/home/config/task-output-cleanup"
   mkdir -p "$dir/home/data/big"
   cat > "$dir/fakebin/du" <<'SH'
 #!/usr/bin/env bash
@@ -595,109 +594,176 @@ SH
   stop_pid "$pid"
   assert_grep 'check: disk-space: disk usage above limit' "$state/.wake-queue" "size alert was not queued: $(cat "$dir/watch3.out")"
   assert_grep 'data/big 6.14 GB' "$state/.wake-queue" "size alert omitted largest task"
-  pass "detached daily size alert reaches the durable disk-space queue"
+  ack_wakes "$state" || fail "could not acknowledge the size alert"
+
+  rm -f "$state/.last-disk-check"
+  watch_disk "$dir" $((50 * 1024 * 1024)) "$dir/watch4.out" 86400
+  pid=$!
+  wait_for_file "$state/.last-disk-check" || fail "second watcher never reached the space check: $(cat "$dir/watch4.out")"
+  stop_pid "$pid"
+  assert_not_contains "$(cat "$dir/watch4.out")" "check: disk-space" "a delivered size alert woke the next watcher"
+  ! grep -q 'disk-space' "$state/.wake-queue" 2>/dev/null || fail "a delivered size alert was queued again"
+  pass "detached daily size alert reaches the durable disk-space queue exactly once"
+}
+
+# The layouts below follow what each tool writes: Swift package checkouts are Git
+# repositories beside bare clones, npm links .bin, venv links its interpreter,
+# and pytest links its latest run.
+xcode_build() {  # <tree> <workspace>
+  plist "$1" "$2"
+  mkdir -p "$1/Build/Products/Debug" "$1/Build/Intermediates.noindex" \
+    "$1/Index.noindex/DataStore" "$1/ModuleCache.noindex" "$1/SourcePackages/repositories" "$1/Logs/Test"
+  fm_git_init_commit "$1/SourcePackages/checkouts/lib"
+  git clone -q --bare "$1/SourcePackages/checkouts/lib" "$1/SourcePackages/repositories/lib-1a2b"
+  printf '%s/SourcePackages/checkouts/lib\n' "$1" > "$1/Build/Intermediates.noindex/build-notes.txt"
+  ln -s ../../SourcePackages/checkouts/lib "$1/Build/Products/lib"
+  xcresult "$1/Logs/Test/Run.xcresult"
+}
+
+node_project() {  # <dir>
+  mkdir -p "$1/node_modules/pkg" "$1/node_modules/.bin"
+  printf '{}\n' > "$1/package.json"
+  printf '# pkg\n' > "$1/node_modules/pkg/README.md"
+  printf 'cli\n' > "$1/node_modules/pkg/cli.js"
+  ln -s ../pkg/cli.js "$1/node_modules/.bin/pkg"
+}
+
+venv() {  # <dir>
+  mkdir -p "$1/bin" "$1/lib/site-packages/dep"
+  touch "$1/pyvenv.cfg" "$1/lib/site-packages/dep/LICENSE.txt"
+  ln -s /bin/sh "$1/bin/python"
+}
+
+pytest_tmp() {  # <parent>
+  mkdir -p "$1/pytest-of-me/pytest-0/test_a0" "$1/pytest-of-me/pytest-1"
+  printf 'x\n' > "$1/pytest-of-me/pytest-0/test_a0/report.md"
+  ln -s "$1/pytest-of-me/pytest-1" "$1/pytest-of-me/pytest-current"
 }
 
 test_output_modes() {
-  local dir home task out path
+  local dir home task out path cache scratch
   dir=$(make_case output)
   home="$dir/home"
   task="$home/data/closed"
-  mkdir -p "$task/build/Build" "$task/build/SourcePackages/checkouts/lib" \
-    "$task/app/lib/node_modules/pkg" "$task/env" "$task/device.logarchive/Persist" \
-    "$task/unrelated/node_modules" "$task/fake.logarchive" "$home/data/live/env" \
-    "$home/data/archived/env" "$home/data/unknown/env"
-  plist "$task/build" "$dir/App.xcodeproj"
-  printf 'spot check\n' > "$task/build/SourcePackages/checkouts/lib/Package.swift"
-  printf '{}\n' > "$task/app/package.json"
-  touch "$task/env/pyvenv.cfg" "$task/device.logarchive/Info.plist" \
-    "$task/device.logarchive/Persist/0001.tracev3" "$task/pyvenv.cfg" \
-    "$home/data/live/env/pyvenv.cfg" "$home/data/archived/env/pyvenv.cfg" \
-    "$home/data/unknown/env/pyvenv.cfg"
+  scratch="$dir/scratch"
+  cache="$dir/temp/closed-cache"
+  mkdir -p "$task" "$scratch" "$dir/wt" "$dir/outside"
+  touch "$dir/outside/keep"
+  xcode_build "$task/build" "$dir/App.xcodeproj"
+  node_project "$task/app"
+  venv "$task/env"
+  ln -s "$dir/outside" "$task/env/outside"
+  pytest_tmp "$task"
+  mkdir -p "$task/device.logarchive/Persist" "$task/unrelated/node_modules" "$task/fake.logarchive" \
+    "$task/basetemp/test_a0" "$task/mixed/pytest-of-me/pytest-0"
+  touch "$task/device.logarchive/Info.plist" "$task/device.logarchive/Persist/0001.tracev3" \
+    "$task/pyvenv.cfg" "$task/mixed/pytest-of-me/saved.db"
+  printf 'built in data/closed/build, ran data/closed/env/bin/python\n' > "$task/report.md"
+  printf 'data/closed/env\n' > "$home/state/closed.meta"
+  venv "$home/data/live/env"
+  venv "$home/data/archived/env"
+  venv "$home/data/unknown/env"
   printf '## In flight\n- [ ] live\n## Done\n- [x] closed\n- [x] live\n' > "$home/data/backlog.md"
   printf '## Archived 2026-12-27\n- [x] archived - old output\n' > "$home/data/done-archive.md"
   touch "$home/state/live.meta"
-  printf 'list\n' > "$home/config/task-output-cleanup"
-  out=$(FM_DISK_LANDED_SHIP=1 run_sweep "$dir" --cleanup-task closed "$dir/wt") || fail "list failed"
-  assert_contains "$out" "would remove Xcode build" "missing build"
-  grep -Eq 'would remove=Python virtual environment.*bytes=[0-9]' "$home/state/disk-sweep.log" || fail "no durable size or reason"
-  [ -d "$task/build" ] && [ -d "$task/env" ] && [ -d "$task/app/lib/node_modules" ] \
-    && [ -d "$task/device.logarchive" ] || fail "list deleted output"
-  run_sweep "$dir" --task-output --apply >/dev/null 2>&1 && fail "list allowed apply"
+
+  mkdir -p "$cache/Build"
+  plist "$cache" "$dir/wt/App.xcodeproj"
   printf 'delete\ninvalid\n' > "$home/config/task-output-cleanup"
-  run_sweep "$dir" --task-output --apply >/dev/null 2>&1 && fail "malformed config accepted"
-  printf 'delete\n' > "$home/config/task-output-cleanup"
-  out=$(run_sweep "$dir" --task-output) || fail "preview failed"
-  assert_contains "$out" "archived/env" "archive missed"
-  [ -d "$task/env" ] || fail "preview deleted output"
-  run_sweep "$dir" --apply --watcher >/dev/null || fail "daily sweep failed"
-  [ -d "$task/env" ] || fail "daily removed task output"
-  FM_DISK_LANDED_SHIP=1 run_sweep "$dir" --cleanup-task closed "$dir/wt" >/dev/null || fail "teardown cleanup failed"
-  for path in build env app/lib/node_modules device.logarchive; do
-    [ ! -e "$task/$path" ] || fail "did not remove $path"
+  run_sweep "$dir" --task-output >/dev/null 2>&1 && fail "malformed config enabled the listing"
+  FM_DISK_LANDED_SHIP=1 run_sweep "$dir" --cleanup-task closed "$dir/wt" >/dev/null 2>&1 || fail "malformed config stopped cache cleanup"
+  [ ! -e "$cache" ] || fail "malformed config kept a task cache"
+  [ -d "$task/env" ] || fail "malformed config deleted output"
+
+  mkdir -p "$cache/Build"
+  plist "$cache" "$dir/wt/App.xcodeproj"
+  printf 'list\n' > "$home/config/task-output-cleanup"
+  out=$(TMPDIR="$scratch" FM_DISK_LANDED_SHIP=1 run_sweep "$dir" --cleanup-task closed "$dir/wt") || fail "list failed"
+  [ ! -e "$cache" ] || fail "list mode kept a task cache"
+  for path in build/Build build/SourcePackages build/Index.noindex build/ModuleCache.noindex \
+    env app/node_modules device.logarchive pytest-of-me; do
+    assert_contains "$out" "$task/$path (" "list missed $path"
+    [ -d "$task/$path" ] || fail "list deleted $path"
   done
-  [ -d "$home/data/archived/env" ] || fail "teardown removed a second task"
-  run_sweep "$dir" --task-output --apply >/dev/null || fail "explicit apply failed"
-  [ ! -d "$home/data/archived/env" ] || fail "archive survived apply"
-  [ -f "$task/pyvenv.cfg" ] && [ -d "$task/unrelated/node_modules" ] && [ -d "$task/fake.logarchive" ] \
-    && [ -d "$home/data/live/env" ] && [ -d "$home/data/unknown/env" ] || fail "removed protected task or name-only match"
-  pass "task output requires opt-in and structural proof, and daily sweeps never remove it"
+  assert_contains "$out" "; skipped 0" "list refused realistic output"
+  grep -Eq 'would remove=Python virtual environment.*bytes=[0-9]' "$home/state/disk-sweep.log" || fail "no durable size or reason"
+  [ -z "$(ls -A "$scratch")" ] || fail "cleanup left scratch files: $(ls -A "$scratch")"
+
+  printf 'delete\n' > "$home/config/task-output-cleanup"
+  run_sweep "$dir" --task-output --apply >/dev/null 2>&1 && fail "listing accepted --apply"
+  out=$(TMPDIR="$scratch" run_sweep "$dir" --task-output) || fail "listing failed"
+  assert_contains "$out" "archived/env" "archive missed"
+  assert_not_contains "$out" "unknown/env" "listing included an unknown task"
+  assert_not_contains "$out" "live/env" "listing included a live task"
+  [ -z "$(ls -A "$scratch")" ] || fail "listing left scratch files: $(ls -A "$scratch")"
+  run_sweep "$dir" --apply --watcher >/dev/null || fail "daily sweep failed"
+  [ -d "$task/env" ] && [ -d "$home/data/archived/env" ] || fail "listing or daily sweep removed task output"
+
+  out=$(FM_DISK_LANDED_SHIP=0 run_sweep "$dir" --cleanup-task closed "$dir/wt") || fail "unlanded cleanup failed"
+  [ -d "$task/env" ] || fail "unlanded teardown removed output"
+  out=$(FM_DISK_LANDED_SHIP=1 run_sweep "$dir" --cleanup-task closed "$dir/wt") || fail "teardown cleanup failed"
+  for path in build/Build build/SourcePackages build/Index.noindex build/ModuleCache.noindex \
+    env app/node_modules device.logarchive pytest-of-me; do
+    [ ! -e "$task/$path" ] || fail "did not remove $path: $out"
+  done
+  assert_contains "$out" "from 8 cache path(s); skipped 0" "totals omitted task output"
+  assert_not_contains "$out" "freed 0 B" "totals omitted freed task output"
+  [ -f "$task/build/Logs/Test/Run.xcresult/Info.plist" ] && [ -f "$task/build/info.plist" ] || fail "removed build evidence"
+  [ -f "$dir/outside/keep" ] || fail "followed a link out of the output"
+  [ -f "$task/report.md" ] && [ -f "$task/app/package.json" ] && [ -f "$task/pyvenv.cfg" ] \
+    && [ -d "$task/unrelated/node_modules" ] && [ -d "$task/fake.logarchive" ] && [ -d "$task/basetemp/test_a0" ] \
+    && [ -f "$task/mixed/pytest-of-me/saved.db" ] || fail "removed evidence or a name-only match"
+  [ -d "$home/data/archived/env" ] && [ -d "$home/data/live/env" ] && [ -d "$home/data/unknown/env" ] \
+    || fail "teardown removed another task's output"
+  pass "landed teardown removes only tool-owned output, and every other mode only lists it"
 }
 
 test_output_protection() {
-  local dir home task name out file index=0
+  local dir home task name out
   dir=$(make_case protect)
   home="$dir/home"
   task="$home/data/closed"
   fm_git_init_commit "$home" || fail "home git fixture"
-  printf '## Done\n- [x] closed\n' > "$home/data/backlog.md"
   printf 'delete\n' > "$home/config/task-output-cleanup"
-  for name in result tracked linked target referenced live-ref in-use command nested clean; do
-    mkdir -p "$task/$name"
-    touch "$task/$name/pyvenv.cfg"
+  for name in tracked target referenced live-ref in-use command clean repo/env review-notes/env; do
+    venv "$task/$name"
   done
-  for file in notes.md brief.md report.md findings.txt changes.patch phone.png; do
-    index=$((index + 1))
-    mkdir -p "$task/keep-$index"
-    touch "$task/keep-$index/pyvenv.cfg" "$task/keep-$index/$file"
-  done
-  xcresult "$task/result/run.xcresult"
+  xcode_build "$task/used-build" "$dir/App.xcodeproj"
+  xcode_build "$task/cited-build" "$dir/App.xcodeproj"
   git -C "$home" add -f data/closed/tracked/pyvenv.cfg || fail "tracked fixture"
-  ln -s "$dir/temp" "$task/linked/out"
   ln -s "$task/target/pyvenv.cfg" "$task/reference"
-  mkdir -p "$home/data/other"
-  printf 'data/closed/referenced/pyvenv.cfg\n' > "$home/data/other/report.md"
+  mkdir -p "$dir/elsewhere"
+  venv "$dir/elsewhere/env"
+  ln -s "$dir/elsewhere/env" "$task/linked"
+  mkdir -p "$home/data/other/sub"
+  printf 'data/closed/referenced/pyvenv.cfg\n' > "$home/data/other/sub/report.md"
+  printf 'compare data/closed/cited-build\n' > "$home/data/other/brief.md"
   printf 'path=%s/live-ref\n' "$task" > "$home/state/other.meta"
-  fm_git_init_commit "$task/nested/pkg" || fail "nested repo fixture"
-  printf 'modified\n' >> "$task/nested/pkg/README.md"
-  touch "$task/nested/pkg/untracked"
-  mkdir -p "$task/repo/env"
   fm_git_init_commit "$task/repo" || fail "repo fixture"
-  touch "$task/repo/env/pyvenv.cfg"
-  out=$(FM_FAKE_PS_PATH="$task/command/pyvenv.cfg" run_sweep "$dir" --task-output --apply) || fail "apply failed"
-  [ ! -d "$task/clean" ] || fail "control was not removed"
-  index=0
-  for file in notes.md brief.md report.md findings.txt changes.patch phone.png; do
-    index=$((index + 1))
-    [ -f "$task/keep-$index/$file" ] && [ -f "$task/keep-$index/pyvenv.cfg" ] || fail "removed evidence tree $file"
-  done
-  for name in result tracked linked target referenced live-ref in-use command nested repo/env; do
+  out=$(FM_FAKE_PS_PATH="$task/command/pyvenv.cfg -derivedDataPath $task/used-build" FM_DISK_LANDED_SHIP=1 \
+    run_sweep "$dir" --cleanup-task closed "") || fail "cleanup failed"
+  [ ! -e "$task/clean" ] || fail "control was not removed: $out"
+  for name in tracked target referenced live-ref in-use command repo/env review-notes/env; do
     [ -f "$task/$name/pyvenv.cfg" ] || fail "removed protected path $name"
   done
+  for name in used-build cited-build; do
+    [ -d "$task/$name/Build" ] && [ -d "$task/$name/SourcePackages" ] || fail "removed part of $name"
+  done
+  [ -L "$task/linked" ] && [ -f "$dir/elsewhere/env/pyvenv.cfg" ] || fail "removed or followed a linked candidate"
   assert_contains "$out" "tracked by Git" "missing tracked refusal"
   assert_contains "$out" "symlink target" "missing reference refusal"
-  assert_contains "$out" "contains Git checkout" "missing nested repo refusal"
   assert_contains "$out" "in use" "missing in-use refusal"
-  mkdir -p "$task/untested"
-  touch "$task/untested/pyvenv.cfg"
-  FM_FAKE_LSOF_FAIL=1 run_sweep "$dir" --task-output --apply >/dev/null || fail "unavailable lsof"
+  assert_not_contains "$out" "; skipped 0" "totals omitted refusals"
+
+  venv "$task/untested"
+  FM_FAKE_LSOF_FAIL=1 FM_DISK_LANDED_SHIP=1 run_sweep "$dir" --cleanup-task closed "" >/dev/null || fail "unavailable lsof"
   [ -f "$task/untested/pyvenv.cfg" ] || fail "missing process proof allowed deletion"
   printf '#!/usr/bin/env bash\nexit 124\n' > "$dir/fakebin/du"
   chmod +x "$dir/fakebin/du"
-  run_sweep "$dir" --task-output --apply >/dev/null || fail "unavailable sizing"
-  [ -f "$task/untested/pyvenv.cfg" ] || fail "missing size proof allowed deletion"
-  assert_grep 'reason=size unavailable or timed out' "$home/state/disk-sweep.log" "missing size refusal"
-  pass "whole output trees survive evidence, Git, links, record references and unavailable process proof"
+  out=$(FM_DISK_LANDED_SHIP=1 run_sweep "$dir" --cleanup-task closed "") || fail "unavailable sizing"
+  [ ! -e "$task/untested" ] || fail "an unfinished size measurement blocked deletion"
+  assert_contains "$out" "removed path(s) of unmeasured size" "unmeasured removal was not reported"
+  pass "tool-owned output survives Git tracking, links, other tasks' references and process use"
 }
 
 test_output_alerts() {
@@ -710,15 +776,13 @@ test_output_alerts() {
 case "$2" in
   */home) size=${FM_HOME_KIB:-30000000} ;;
   */big) size=${FM_BIG_KIB:-6000000} ;;
+  */t[1-7]) size=${FM_TASK_KIB:-100} ;;
   *) size=100 ;;
 esac
 [ "$size" != unknown ] || exit 1
 printf '%s\t%s\n' "$size" "$2"
 SH
   chmod +x "$dir/fakebin/du"
-  out=$(run_sweep "$dir" --apply --watcher)
-  assert_not_contains "$out" "wake:" "opt-out produced a wake"
-  printf 'list\n' > "$home/config/task-output-cleanup"
   out=$(run_sweep "$dir" --apply --watcher)
   assert_contains "$out" "wake: disk usage above limit, home 30.72 GB" "missing home size"
   assert_contains "$out" "data/big 6.14 GB" "missing largest task"
@@ -734,9 +798,16 @@ SH
   assert_not_contains "$out" "wake:" "recovery alerted"
   out=$(FM_HOME_KIB=100 run_sweep "$dir" --apply --watcher)
   assert_contains "$out" "wake:" "task-only recurrence did not alert"
-  printf '10\n' > "$home/config/task-output-task-gb"
-  out=$(run_sweep "$dir" --apply --watcher)
+  out=$(FM_BIG_KIB=100 run_sweep "$dir" --apply --watcher)
   assert_contains "$out" "wake:" "home-only recurrence did not alert"
+
+  out=$(FM_HOME_KIB=100 FM_BIG_KIB=100 run_sweep "$dir" --apply --watcher)
+  assert_not_contains "$out" "wake:" "second recovery alerted"
+  mkdir -p "$home/data/t1" "$home/data/t2" "$home/data/t3" "$home/data/t4" "$home/data/t5" "$home/data/t6" "$home/data/t7"
+  out=$(FM_HOME_KIB=unknown FM_BIG_KIB=100 FM_TASK_KIB=4000000 run_sweep "$dir" --apply --watcher)
+  assert_contains "$out" "wake: disk usage above limit, home at least 28.67 GB" "unmeasured home hid its measured tasks"
+  out=$(FM_HOME_KIB=unknown FM_BIG_KIB=100 FM_TASK_KIB=4000000 run_sweep "$dir" --apply --watcher)
+  assert_not_contains "$out" "wake:" "unchanged lower bound repeated"
   pass "daily alerts track growth, unknowns and recovery independently"
 }
 
