@@ -606,6 +606,61 @@ SH
   pass "detached daily size alert reaches the durable disk-space queue exactly once"
 }
 
+kill_tree() {  # <pid>; kills a process this test started and everything below it
+  local child
+  for child in $(pgrep -P "$1"); do kill_tree "$child"; done
+  kill -KILL "$1" 2>/dev/null || true
+}
+
+test_size_alert_survives_a_killed_sweep() {
+  local dir state pid i cycle
+  dir=$(make_case killed-sweep)
+  state="$dir/home/state"
+  mkdir -p "$dir/home/data/big"
+  printf '#!/usr/bin/env bash\nprintf "6000000\\t%%s\\n" "$2"\n' > "$dir/fakebin/du"
+  cp "$dir/fakebin/treehouse" "$dir/treehouse.real"
+  printf '#!/usr/bin/env bash\ntouch "%s/sweeping"\nexec sleep 60\n' "$dir" > "$dir/fakebin/treehouse"
+  chmod +x "$dir/fakebin/du" "$dir/fakebin/treehouse"
+  old "$state/.last-disk-sweep"
+  FM_DISK_SCAN_TIMEOUT=60 watch_disk "$dir" $((50 * 1024 * 1024)) "$dir/watch1.out" 86400
+  pid=$!
+  wait_for_file "$dir/sweeping" 300 || fail "the sweep never got past its size check: $(cat "$dir/watch1.out")"
+  kill_tree "$pid"
+  wait "$pid" 2>/dev/null || true
+  [ -f "$state/.disk-output-alert" ] || fail "the sweep was killed before it saved its baseline"
+  [ -d "$state/.disk-sweep.running" ] || fail "the killed sweep left no claim"
+  ! grep -q 'disk-space' "$state/.wake-queue" 2>/dev/null || fail "the alert was queued before the kill"
+  cp "$dir/treehouse.real" "$dir/fakebin/treehouse"
+
+  # The next daily sweep is already due when the watcher returns.
+  old "$state/.disk-sweep.running"
+  old "$state/.last-disk-sweep"
+  # A watcher returning from a kill first reports its own downtime and exits.
+  for cycle in 1 2; do
+    watch_disk "$dir" $((50 * 1024 * 1024)) "$dir/watch2.out" 86400
+    pid=$!
+    i=0
+    while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+    stop_pid "$pid"
+    [ "$cycle" = 2 ] || ! grep -q 'check: rearm-resurface' "$dir/watch2.out" || { ack_wakes "$state" || true; continue; }
+    break
+  done
+  [ "$(grep -c 'check: disk-space: disk usage above limit.*data/big 6.14 GB' "$state/.wake-queue")" = 1 ] \
+    || fail "the killed sweep's alert was not delivered once: $(cat "$dir/watch2.out")"
+  ack_wakes "$state" || fail "could not acknowledge the size alert"
+
+  rm -f "$state/disk-sweep.log"
+  watch_disk "$dir" $((50 * 1024 * 1024)) "$dir/watch3.out" 86400
+  pid=$!
+  wait_for_file "$state/disk-sweep.log" 300 || fail "the due sweep never ran: $(cat "$dir/watch3.out")"
+  i=0
+  while { [ -d "$state/.disk-sweep.running" ] || [ -e "$state/.disk-sweep.report" ]; } && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+  stop_pid "$pid"
+  [ ! -e "$state/.disk-sweep.report" ] || fail "the due sweep's report was not collected"
+  ! grep -q 'disk-space' "$state/.wake-queue" 2>/dev/null || fail "the alert was delivered twice"
+  pass "a size alert from a killed sweep is delivered exactly once"
+}
+
 # The layouts below follow what each tool writes: Swift package checkouts are Git
 # repositories beside bare clones, npm links .bin, venv links its interpreter,
 # and pytest links its latest run.
@@ -655,7 +710,7 @@ test_output_modes() {
   xcode_build "$task/build" "$dir/App.xcodeproj"
   node_project "$task/app"
   venv "$task/env"
-  ln -s "$dir/outside" "$task/env/outside"
+  ln -s "$dir/outside" "$task/env/lib/outside"
   pytest_tmp "$task"
   mkdir -p "$task/device.logarchive/Persist" "$task/unrelated/node_modules" "$task/unrelated/CompilationCache.noindex" "$task/fake.logarchive" \
     "$task/basetemp/test_a0" "$task/mixed/pytest-of-me/pytest-0"
@@ -784,6 +839,43 @@ test_output_protection() {
   pass "tool-owned output survives Git tracking, links, other tasks' references and process use"
 }
 
+# The oracle is the owner's rule: reports, notes and screenshots stay.
+test_output_keeps_files_saved_beside_an_environment() {
+  local dir home task out name
+  dir=$(make_case venv-extras)
+  home="$dir/home"
+  task="$home/data/closed"
+  fm_git_init_commit "$home" || fail "home git fixture"
+  printf 'delete\n' > "$home/config/task-output-cleanup"
+  for name in memo shot scripted late clean; do venv "$task/$name"; done
+  mkdir -p "$task/clean/include" "$task/clean/share"
+  ln -s lib "$task/clean/lib64"
+  touch "$task/clean/.gitignore" "$task/clean/CACHEDIR.TAG" "$task/clean/.lock"
+  touch "$task/memo/notes.md" "$task/shot/results.png" "$task/scripted/run.py"
+  node_project "$task/scripted/web"
+  # Git runs inside the final proof, after the first structure check.
+  cat > "$dir/fakebin/git" <<SH
+#!/usr/bin/env bash
+case "\$*" in *ls-files*data/closed/late) touch "$task/late/notes.md" ;; esac
+PATH=\${PATH#"$dir/fakebin:"} exec git "\$@"
+SH
+  chmod +x "$dir/fakebin/git"
+  out=$(run_sweep "$dir" --clean-task-output closed) || fail "cleanup failed"
+  [ ! -e "$task/clean" ] || fail "a clean environment was kept: $out"
+  [ -f "$task/memo/notes.md" ] && [ -f "$task/shot/results.png" ] && [ -f "$task/scripted/run.py" ] \
+    || fail "removed a file saved beside an environment: $out"
+  [ -f "$task/late/notes.md" ] || fail "removed a note added after the listing: $out"
+  for name in memo shot scripted late; do
+    [ -f "$task/$name/pyvenv.cfg" ] && [ -d "$task/$name/lib" ] || fail "removed part of $name: $out"
+  done
+  [ -d "$task/scripted/web/node_modules" ] || fail "removed output inside a kept environment: $out"
+  for name in memo/notes.md shot/results.png scripted/run.py; do
+    grep "path=$task/${name%/*}	" "$home/state/disk-sweep.log" | grep -q "skipped=.*reason=.*'${name#*/}'" \
+      || fail "no recorded reason for keeping $name: $(cat "$home/state/disk-sweep.log")"
+  done
+  pass "an environment holding anything its tool did not create is kept whole"
+}
+
 test_output_budget_records_leftovers() {
   local dir home task out name kept=0 started
   dir=$(make_case budget)
@@ -892,6 +984,7 @@ SH
 
 test_output_modes
 test_output_protection
+test_output_keeps_files_saved_beside_an_environment
 test_output_budget_records_leftovers
 test_output_alerts
 test_task_cleanup_rules
@@ -903,3 +996,4 @@ test_usage_cache_attributes_each_slot_to_its_own_project
 test_usage_cache_never_publishes_unfinished_probes
 test_low_disk_thresholds
 test_watcher_wakes_once_and_collects_detached_sweep
+test_size_alert_survives_a_killed_sweep

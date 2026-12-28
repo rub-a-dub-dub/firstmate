@@ -804,7 +804,10 @@ exec /usr/bin/du "\$@"
 SH
   chmod +x "$case_dir/fakebin/du"
 
-  out=$(FM_HOME="$case_dir" FM_DISK_IN_USE_TIMEOUT=60 run_teardown "$case_dir" 2>&1 8>&1) \
+  out=$(set -m
+    (set +m; FM_HOME="$case_dir" FM_DISK_IN_USE_TIMEOUT=60 run_teardown "$case_dir" 2>&1 8>&1) &
+    echo "$!" > "$case_dir/pgid"
+    wait "$!") \
     || fail "output-slow: teardown failed: $out"
   [ -f "$env/pyvenv.cfg" ] || fail "output-slow: teardown waited for the task output step"
   assert_contains "$out" "task output step for task-x1 started in the background" "output-slow: the step was not reported"
@@ -813,6 +816,8 @@ SH
   local i=0
   while [ ! -e "$case_dir/du-started" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
   [ -e "$case_dir/du-started" ] || fail "output-slow: the step never started"
+  # A harness can reap the whole process group once its tool call returns.
+  kill -KILL -- "-$(cat "$case_dir/pgid")" 2>/dev/null || true
   # shellcheck disable=SC2016 # Expanded by the inner shell.
   FM_HOME="$case_dir" FM_STATE_OVERRIDE="$case_dir/state" bash -c '
     . "$1/bin/fm-wake-lib.sh"
@@ -820,9 +825,9 @@ SH
   ' _ "$ROOT" "$case_dir/project" || fail "output-slow: another task could not take the project lock"
   [ -f "$env/pyvenv.cfg" ] || fail "output-slow: the step finished before the lock was checked"
   touch "$case_dir/release"
-  wait_for_output_step "$case_dir" || fail "output-slow: the step never finished"
+  wait_for_output_step "$case_dir" || fail "output-slow: the step did not survive its process group"
   [ ! -e "$env" ] || fail "output-slow: the step kept merged output: $(cat "$case_dir/state/disk-sweep.log")"
-  pass "teardown returns with its locks released while the task output step still runs"
+  pass "teardown returns with its locks released while the task output step runs in its own session"
 }
 
 test_failed_task_output_step_leaves_teardown_result_unchanged() {

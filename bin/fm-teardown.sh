@@ -4432,11 +4432,17 @@ fi
 backlog_refresh_reminder
 if [ "${TASK_OUTPUT_PROOF:-}" = merged ]; then
   teardown_release_locks 0 || true
-  (
-    exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-
-    exec env FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
-      FM_CONFIG_OVERRIDE="$CONFIG" "$SCRIPT_DIR/fm-disk-sweep.sh" --clean-task-output "$ID"
-  ) </dev/null >/dev/null 2>&1 &
-  echo "task output step for $ID started in the background; results go to $STATE/disk-sweep.log"
+  # Its own session, because a harness can reap teardown's process group as soon
+  # as the tool call returns.
+  if FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
+    FM_CONFIG_OVERRIDE="$CONFIG" python3 -I -c '
+import subprocess, sys
+null = subprocess.DEVNULL
+subprocess.Popen(sys.argv[1:], stdin=null, stdout=null, stderr=null, start_new_session=True)
+' "$SCRIPT_DIR/fm-disk-sweep.sh" --clean-task-output "$ID"; then
+    echo "task output step for $ID started in the background; results go to $STATE/disk-sweep.log"
+  else
+    echo "warning: task output step for $ID could not start; its output stays in $DATA/$ID" >&2
+  fi
 fi
 [ "$TEARDOWN_POOL_SLOT_LOST" = 0 ] || exit "$TEARDOWN_LOST_SLOT_EXIT"

@@ -1180,7 +1180,7 @@ Teardown selects output in the task's own `data/<id>/` only when it closes the b
 The proof is teardown's own: the recorded PR reads as merged with the task's work in its head, or a local-only task's work is on its local base branch.
 Work that is only pushed, a PR that is open, closed unmerged or unreadable, an item retained for the captain or left to the operator, forced teardown, scouts and secondmates all keep their output, and `state/disk-sweep.log` records why.
 Teardown makes that decision while it still has the task's worktree, but lists or removes nothing itself.
-Once the task is closed and every teardown lock is released, it starts the task output step as a detached background process, says so, and returns; the step's outcome never changes teardown's result.
+Once the task is closed and every teardown lock is released, it starts the task output step as a detached background process in its own session, says so, and returns; the step's outcome never changes teardown's result.
 The step leaves everything alone when the task has a live record again, such as a relaunch under the same id, and checks that again before each removal.
 It has one total budget of 15 minutes, and appends each result and its totals to `state/disk-sweep.log`.
 Candidates left when the budget ends are recorded there as skipped, and a removal the budget cuts short can leave part of its candidate behind.
@@ -1192,12 +1192,12 @@ Each candidate is a part that one tool owns and can recreate:
 
 - the `Build`, `SourcePackages`, `Index.noindex`, `ModuleCache.noindex`, `SDKExplicitPrecompiledModules`, `SDKStatCaches.noindex` and `CompilationCache.noindex` directories of an Xcode DerivedData tree, recognized by its `info.plist` metadata or by both Products and Intermediates directories; `Logs`, including its `.xcresult` bundles, and everything else in the tree stay;
 - `node_modules` beside or beneath a package manifest;
-- a Python environment containing `pyvenv.cfg`;
+- a Python environment containing `pyvenv.cfg` whose top-level entries are all ones its tool creates: `bin`, `include`, `lib`, `lib64`, `share`, `pyvenv.cfg`, `.gitignore`, `CACHEDIR.TAG` and `.lock`; any other entry, such as a note or script saved beside them, keeps the whole environment and is named in the log;
 - an Apple log archive with metadata and persisted trace files;
 - a `pytest-of-<name>` directory holding only pytest's own `pytest-<number>` directories and bookkeeping entries.
 
 A test run given a custom `--basetemp` folder has no such layout, so those folders are not cleaned.
-A candidate is removed whole, including any documents, links and package checkouts inside it; links are removed and never followed.
+A candidate is removed whole, including any documents, links and package checkouts below the entries checked above; links are removed and never followed.
 It is kept when Git tracks anything in it, when it lies inside a nested Git checkout, when its own path is a link, when it contains a mount, or when a running process, another task's record under `state/` or `data/`, or a link outside tool-owned output refers to it.
 For an Xcode part, a process or record that names its DerivedData tree also keeps it.
 Everything outside these parts stays, including top-level files, briefs, reports, notes, findings, patches, screenshots, `.xcresult` bundles and nested Git checkouts, and nothing is removed from inside a directory with such a name.

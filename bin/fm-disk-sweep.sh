@@ -941,6 +941,8 @@ if data != home / "data" or state != home / "state":
 if config.is_symlink() or config.read_bytes() not in (mode.encode(), (mode + "\n").encode()):
     sys.exit("cleanup mode changed")
 
+VENV = "Python virtual environment"
+
 def valid_id(name):
     return re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*", name)
 
@@ -1009,6 +1011,16 @@ def pytest_root(path):
             return False
     return runs > 0
 
+# People save files beside an in-place environment, so only the top-level entries
+# that venv, virtualenv and uv create are accepted.
+def is_venv(path):
+    return regular(path / "pyvenv.cfg")
+
+def venv_extra(path):
+    created = {"bin", "include", "lib", "lib64", "share", "pyvenv.cfg",
+               ".gitignore", "CACHEDIR.TAG", ".lock"}
+    return min(set(os.listdir(path)) - created, default=None)
+
 # A match is wholly owned by its tool, so its contents carry no evidence. The
 # second value is the tree a process or record would name when using it.
 def shape(path, task):
@@ -1027,8 +1039,8 @@ def shape(path, task):
                     return None
             if parent == task:
                 break
-    if regular(path / "pyvenv.cfg"):
-        return "Python virtual environment", path
+    if is_venv(path) and venv_extra(path) is None:
+        return VENV, path
     if (path.name.lower().endswith(".logarchive") and regular(path / "Info.plist")
             and any(regular(f) for f in path.glob("Persist/*.tracev3"))):
         return "Apple logarchive", path
@@ -1055,6 +1067,8 @@ def candidates(task):
             dirs.clear()
             continue
         found = shape(path, task) if path != task else None
+        if path != task and not found and is_venv(path):
+            found = VENV, path  # the proof refuses it and names the extra entry
         if found:
             dirs.clear()
             if any(c in str(path) for c in "\r\n\t"):
@@ -1158,6 +1172,8 @@ else:
     if any(protected(p) for p in (path, *path.parents) if task in p.parents):
         sys.exit("protected path")
     found = shape(path, task)
+    if not found and reason == VENV and is_venv(path):
+        sys.exit("holds an entry its tool did not create: " + repr(venv_extra(path)))
     if not found or found[0] != reason:
         sys.exit("output structure changed")
     check_git(path)

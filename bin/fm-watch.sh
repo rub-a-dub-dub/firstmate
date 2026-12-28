@@ -4952,6 +4952,15 @@ EOF
 disk_hygiene_tick() {
   local out rc reason='' sweep_reason running="$STATE/.disk-sweep.running"
   local report="$STATE/.disk-sweep.report"
+  # A sweep killed with its watcher leaves its claim behind; reclaim it once
+  # the sweep's own bound has certainly passed. A size alert it already printed
+  # is recorded as sent, so publish that report before a new sweep replaces it.
+  if [ -d "$running" ] && [ "$(age_of "$running")" -gt $((DISK_SWEEP_TIMEOUT + 60)) ]; then
+    if grep -q '^wake: ' "$report.partial" 2>/dev/null; then
+      mv -f "$report.partial" "$report"
+    fi
+    rmdir "$running" 2>/dev/null || true
+  fi
   if [ -f "$report" ] && [ ! -d "$running" ]; then
     sweep_reason=$(disk_report_lines "$(cat "$report" 2>/dev/null || true)")
     if [ -n "$sweep_reason" ]; then
@@ -4959,11 +4968,6 @@ disk_hygiene_tick() {
     fi
     rm -f "$report"
     [ -z "$sweep_reason" ] || wake "check: disk-space: $sweep_reason"
-  fi
-  # A sweep killed with its watcher leaves its claim behind; reclaim it once
-  # the sweep's own bound has certainly passed.
-  if [ -d "$running" ] && [ "$(age_of "$running")" -gt $((DISK_SWEEP_TIMEOUT + 60)) ]; then
-    rmdir "$running" 2>/dev/null || true
   fi
   if [ ! -e "$STATE/.last-disk-sweep" ]; then
     # A new home or an upgrade establishes the daily cadence first. Starting a
