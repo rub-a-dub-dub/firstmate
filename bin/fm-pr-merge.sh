@@ -132,6 +132,11 @@
 # The verified head is then passed to gh as
 # --match-head-commit, so a push that lands between that read and the merge
 # fails the merge instead of landing commits nothing verified.
+# For GitHub repositories in config/pr-macos, require a local stock Bash
+# pass for the final head (including after --update-branch). Run the check
+# separately via bin/fm-pr-macos.sh <pr-url>. These repositories refuse
+# --auto and any base branch not proven free of a merge queue, because a
+# later merge could land a head without that pass.
 # An optional --expected-head <full-sha> pins the commit the caller already
 # reviewed. It must be one full lowercase hex commit of 40 or 64 characters,
 # given once as its own argument. The initial live head must equal it or the
@@ -349,6 +354,8 @@ STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 
 # shellcheck source=bin/fm-pr-lib.sh
 . "$SCRIPT_DIR/fm-pr-lib.sh"
+# shellcheck source=bin/fm-pr-macos-lib.sh
+. "$SCRIPT_DIR/fm-pr-macos-lib.sh"
 # shellcheck source=bin/fm-backlog-transition-lib.sh
 . "$SCRIPT_DIR/fm-backlog-transition-lib.sh"
 # shellcheck source=bin/fm-merge-outcome-lib.sh
@@ -2226,6 +2233,29 @@ require_current_away_authority() {
   fi
 }
 
+require_local_macos_pass() {
+  local repo covered record
+  repo=$(fm_pr_macos_repo "$PR_HOST" "$PR_PATH") || return 1
+  covered=$(fm_pr_macos_coverage "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/pr-macos" "$repo") || return 1
+  [ "$covered" = false ] && return 0
+  if [ "$FM_PR_GITHUB_AUTO_REQUESTED" = true ]; then
+    echo "error: $repo is listed in config/pr-macos, so --auto is refused because GitHub could merge a later head without a local macOS Bash pass; merge directly without --auto after bin/fm-pr-macos.sh $URL passes" >&2
+    return 1
+  fi
+  github_read_queue_method
+  if [ "$FM_PR_GITHUB_QUEUE_STATUS" != none ]; then
+    echo "error: $repo is listed in config/pr-macos, but base branch $FM_PR_GITHUB_BASE is not proven free of a merge queue (queue rules: $FM_PR_GITHUB_QUEUE_STATUS), so GitHub could merge later; merge directly to a base without a merge queue after bin/fm-pr-macos.sh $URL passes" >&2
+    return 1
+  fi
+  record=$(fm_pr_macos_record "$STATE" "$repo" "$FM_PR_MERGE_HEAD") || return 1
+  if [ ! -d "$record.running" ] && [ -f "$record" ] && [ ! -L "$record" ] &&
+    printf 'passed %s %s\n' "$repo" "$FM_PR_MERGE_HEAD" | cmp -s - "$record"; then
+    return 0
+  fi
+  echo "error: no local macOS Bash pass for $FM_PR_MERGE_HEAD; run bin/fm-pr-macos.sh $URL" >&2
+  return 1
+}
+
 persist_accepted_merge_authority() {
   local status=0
   MERGE_META_LOCK=$(fm_meta_lock_path "$META") || return 1
@@ -2495,6 +2525,7 @@ case "$PROVIDER" in
       fi
       github_update_behind_branch || exit 1
     fi
+    require_local_macos_pass || exit 1
     merge_status=0
     merge_output=$(gh pr merge "$PR_NUMBER" --repo "$PR_OWNER/$PR_REPO" \
       --match-head-commit "$FM_PR_MERGE_HEAD" \
