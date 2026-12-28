@@ -132,6 +132,10 @@
 # The verified head is then passed to gh as
 # --match-head-commit, so a push that lands between that read and the merge
 # fails the merge instead of landing commits nothing verified.
+# For GitHub repositories in config/pr-macos, require a local stock Bash
+# pass for the final head (including after --update-branch). Run the check
+# separately via bin/fm-pr-macos.sh <pr-url>. The attended --allow-missing
+# 'Local macOS Bash' waiver records attended-ci-waived on acceptance.
 # An optional --expected-head <full-sha> pins the commit the caller already
 # reviewed. It must be one full lowercase hex commit of 40 or 64 characters,
 # given once as its own argument. The initial live head must equal it or the
@@ -349,6 +353,8 @@ STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 
 # shellcheck source=bin/fm-pr-lib.sh
 . "$SCRIPT_DIR/fm-pr-lib.sh"
+# shellcheck source=bin/fm-pr-macos-lib.sh
+. "$SCRIPT_DIR/fm-pr-macos-lib.sh"
 # shellcheck source=bin/fm-backlog-transition-lib.sh
 . "$SCRIPT_DIR/fm-backlog-transition-lib.sh"
 # shellcheck source=bin/fm-merge-outcome-lib.sh
@@ -2226,6 +2232,25 @@ require_current_away_authority() {
   fi
 }
 
+require_local_macos_pass() {
+  local repo covered record
+  repo=$(fm_pr_macos_repo "$PR_HOST" "$PR_PATH") || return 1
+  covered=$(fm_pr_macos_coverage "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/pr-macos" "$repo") || return 1
+  [ "$covered" = false ] && return 0
+  record=$(fm_pr_macos_record "$STATE" "$repo" "$FM_PR_MERGE_HEAD") || return 1
+  if [ ! -d "$record.running" ] && [ -f "$record" ] && [ ! -L "$record" ] &&
+    printf 'passed %s %s\n' "$repo" "$FM_PR_MERGE_HEAD" | cmp -s - "$record"; then
+    return 0
+  fi
+  if [ "${#ALLOW_MISSING[@]}" -gt 0 ] && [ "${ALLOW_MISSING[0]}" = 'Local macOS Bash' ]; then
+    echo "notice: --allow-missing waived Local macOS Bash for $FM_PR_MERGE_HEAD" >&2
+    FM_PR_MERGE_AUTHORITY=attended-ci-waived
+    return 0
+  fi
+  echo "error: no local macOS Bash pass for $FM_PR_MERGE_HEAD; run bin/fm-pr-macos.sh $URL" >&2
+  return 1
+}
+
 persist_accepted_merge_authority() {
   local status=0
   MERGE_META_LOCK=$(fm_meta_lock_path "$META") || return 1
@@ -2495,6 +2520,7 @@ case "$PROVIDER" in
       fi
       github_update_behind_branch || exit 1
     fi
+    require_local_macos_pass || exit 1
     merge_status=0
     merge_output=$(gh pr merge "$PR_NUMBER" --repo "$PR_OWNER/$PR_REPO" \
       --match-head-commit "$FM_PR_MERGE_HEAD" \

@@ -493,10 +493,10 @@ case "${1:-} ${2:-}" in
     esac
     exit 0
     ;;
-  api\ repos/*/commits/*)
-    case " $* " in
-      *"/check-runs"*) ;;
-      *)
+  api\ *)
+    case "$*" in
+      *"/commits/"*"/check-runs"*) ;;
+      "api repos/"*"/commits/"*)
         if [ -f "${FM_TEST_GH_COMMIT_FAIL:-}" ]; then
           echo 'gh: Bad gateway (HTTP 502)' >&2
           exit 1
@@ -505,8 +505,6 @@ case "${1:-} ${2:-}" in
         exit 0
         ;;
     esac
-    ;;&
-  api\ *)
     case " $* " in
       *"pulls/"*"/files"*)
         if [ -f "${FM_TEST_GH_PR_FILES_FAIL:-}" ]; then
@@ -872,9 +870,12 @@ write_forgejo_status_json() {
   if [ "$total" = 0 ]; then
     printf '{"state":"","total_count":0,"statuses":[]}\n' > "$file"
   else
-    printf '{"state":"%s","total_count":%s,"statuses":[%s]}\n' "$state" "$total" \
-      "$(seq "$total" | sed "s/.*/{\"context\":\"ci-&\",\"status\":\"$state\"}/" | paste -sd, -)" \
-      > "$file"
+    # jq expands its own arguments.
+    # shellcheck disable=SC2016
+    "$JQ_BIN" -nc --arg state "$state" --argjson total "$total" '
+      {state: $state, total_count: $total,
+       statuses: [range(1; $total + 1) | {context: "ci-\(.)", status: $state}]}
+    ' > "$file"
   fi
 }
 
@@ -5194,6 +5195,60 @@ run_required_case() {
   RC=$?
   set -e
 }
+
+test_local_macos_guard() {
+  local case_dir head config record variant
+  head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  for variant in absent other malformed empty missing failed running locked unreadable corrupt pushed passed waived away; do
+    case_dir=$(make_case "local-macos-$variant")
+    add_gh_mocks "$case_dir" "$head"
+    config="$case_dir/home/config/pr-macos"
+    record="$case_dir/state/pr-macos/github.com/example/repo/$head"
+    mkdir -p "$(dirname "$record")"
+    printf 'github.com/example/repo\n' > "$config"
+    printf 'passed github.com/example/repo %s\n' "$head" > "$record"
+    case "$variant" in
+      absent) rm "$config" "$record" ;;
+      other) printf 'github.com/example/other\n' > "$config"; rm "$record" ;;
+      empty) : > "$config" ;;
+      locked) mkdir "$record.running" ;;
+      malformed) printf 'bad entry\n' >> "$config" ;;
+      missing|waived|away) rm "$record" ;;
+      failed|running) printf '%s github.com/example/repo %s\n' "$variant" "$head" > "$record" ;;
+      unreadable) rm "$record"; mkdir "$record" ;;
+      corrupt) printf 'extra\n' >> "$record" ;;
+      pushed) write_github_live_json "$case_dir" "$MR_STALE_HEAD" ;;
+    esac
+    case "$variant" in
+      waived|away)
+        if [ "$variant" = away ]; then write_away_record "$case_dir" --words 'merge task-x1 when green'; fi
+        run_required_case "$case_dir" 123 --allow-missing 'Local macOS Bash'
+        ;;
+      *) run_required_case "$case_dir" 123 ;;
+    esac
+    case "$variant" in
+      absent|other|passed|waived)
+        expect_code 0 "$RC" "$variant: expected merge: $(cat "$case_dir/stderr")"
+        assert_grep 'pr merge' "$case_dir/gh.log" "$variant: forge merge missing"
+        ;;
+      *)
+        [ "$RC" -ne 0 ] || fail "$variant: local macOS guard let the merge through"
+        assert_no_grep 'pr merge' "$case_dir/gh.log" "$variant: forge merge ran"
+        case "$variant" in
+          malformed|empty) assert_grep 'config/pr-macos' "$case_dir/stderr" "missing config diagnostic" ;;
+          away) assert_grep 'attended-only' "$case_dir/stderr" "missing away refusal" ;;
+          *) assert_grep 'fm-pr-macos.sh https://github.com/example/repo/pull/123' "$case_dir/stderr" "$variant: missing rerun command" ;;
+        esac
+        ;;
+    esac
+    if [ "$variant" = waived ]; then
+      assert_grep 'attended-ci-waived' "$case_dir/state/task-x1.merge-authority" "local waiver not recorded"
+    fi
+  done
+  pass "local macOS evidence binds the repository and live head, with attended waiver only"
+}
+
+test_local_macos_guard
 
 test_required_producer_identity() {
   local case_dir head kind variant expected app
