@@ -655,6 +655,38 @@ class PostingTest(unittest.TestCase):
         self.assertEqual(buttons[2]["confirm"]["text"], buttons[2]["text"])
         self.assertEqual(self.reactions()[0]["name"], "white_check_mark")
 
+    def test_late_button_updates_cannot_reopen_a_spent_offer(self):
+        self.enable()
+        self.command("post", "update", "decision:test", "--suggest-reply", "yes",
+                     "--suggest-reply", "no", body="Choose.")
+        offer, = (self.state / "suggested-replies").glob("*.json")
+        receipt = json.loads(offer.read_text())
+        def stage(number, state):
+            self.message(number, source="button", state=state, button=[offer.stem, number - 1],
+                         reaction_ts=receipt["ts"], slack_ts=f"{time.time():.6f}")
+            job = {"button_record": number, "button_state": state, "target": f"button:{number}",
+                   "channel": "DTEST", "generation": 1, "pairing": receipt["pairing"]}
+            (self.spool / f"button-{number:024d}-{state}.json").write_text(json.dumps(job))
+
+        stage(1, "saved")
+        self.command("drain")
+        stage(1, "refused")
+        self.behaviors[len(self.calls) + 1] = (500, {})
+        self.command("drain", success=False)
+        stage(2, "read")
+        self.command("drain")
+        delayed, = self.spool.iterdir()
+        job = json.loads(delayed.read_text())
+        job["not_before"] = 0
+        delayed.write_text(json.dumps(job))
+        self.command("drain")
+        updates = [payload for path, payload, _ in self.calls if path == "/api/chat.update"]
+        self.assertEqual(len(updates), 3)
+        self.assertEqual(updates[0]["blocks"][-1]["elements"][0]["text"], "yes — clicked")
+        self.assertEqual(updates[1]["blocks"][-1]["type"], "actions")
+        self.assertEqual(updates[2]["blocks"][-1]["elements"][0]["text"], "✅ no — sent by you")
+        self.assertFalse(list(self.spool.iterdir()))
+
     def test_unusable_suggestions_are_refused_before_posting(self):
         self.enable()
         for text in ("", " \n ", "a" * 76, "merge\n66"):

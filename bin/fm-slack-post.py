@@ -237,6 +237,9 @@ def suggestion_blocks(offer_id, offer):
     if used is not None:
         # One click spends the whole offer, so no button survives it.
         return [*blocks, {"type": "context", "elements": [plain_text(offer_ack(offer))]}]
+    if "clicked" in offer:
+        choice = offer["suggestions"][offer["clicked"][1]][0]
+        return [*blocks, {"type": "context", "elements": [plain_text(f"{choice} — clicked")]}]
     buttons = []
     for index, (text, confirmed) in enumerate(offer["suggestions"]):
         button = {"type": "button", "text": plain_text(text), "action_id": f"fm_suggest_reply_{index}",
@@ -645,7 +648,15 @@ class Slack:
         return ts
 
     def replace_button(self, path, job):
-        record = read_json(self.state / "inbox" / f"{job['button_record']}.json", {})
+        number = job["button_record"]
+        inbox = self.state / "inbox"
+        # Never hold the listener's lock across a Slack request.
+        fd = os.open(inbox, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH)
+            record = read_json(inbox / f"{number}.json", {})
+        finally:
+            os.close(fd)
         if not record:
             # Retention can reach the record before a failing update clears.
             if time.time() - path.stat().st_mtime > RETRY_FLOOR:
@@ -658,9 +669,25 @@ class Slack:
                 or offer["pairing"] != job["pairing"] or offer["ts"] != record["reaction_ts"]):
             path.unlink()
             return
-        if offer["used"] is None:
+        state = record["state"]
+        if (state != job.get("button_state", state)
+                or (offer["used"] is not None and state != "read")):
+            path.unlink()
+            return
+        if state == "read":
             # Keep the offer spent even if this update has to be retried.
             offer["used"] = index
+            offer.pop("clicked", None)
+        elif state == "saved":
+            offer["clicked"] = [number, index]
+        elif offer.get("clicked") == [number, index]:
+            # Retain the marker until Slack confirms restoration. A later
+            # click can supersede a deferred restore on this same message.
+            offer.pop("clicked")
+        else:
+            path.unlink()
+            return
+        if state != "refused":
             replace_json(receipt, offer)
         log = {"kind": "button", "target": job["target"], "time": int(time.time())}
         try:
@@ -669,6 +696,8 @@ class Slack:
         except DeliveryError as error:
             self.record({**log, "error": str(error)})
             raise
+        if state == "refused":
+            replace_json(receipt, offer)
         self.record({**log, "ts": offer["ts"]})
         path.unlink()
 

@@ -1751,29 +1751,89 @@ async def lane_c_closes_the_turn():
     assert len(staged) == 2 and all("no longer available" in json.loads(path.read_text())["note_text"]
                                     for path in staged), "the owner is told why a click did nothing"
 
+    (inbox.root / "bearings.json").write_text(json.dumps({
+        "pairing": pairing.fields(), "next_check": time.time() + 3600,
+        "next_event_check": time.time() + 3600,
+    }))
+    # Clear the simulated !mirror marker before draining with the real helper.
+    assert post_command("mirror", "off").returncode == 0
+    def replacement():
+        start = len(api_calls)
+        assert post_command("drain").returncode == 0
+        update, = [payload for path, payload in api_calls[start:] if path == "/api/chat.update"]
+        assert update["ts"] == thread
+        return update["blocks"][-1]
+
+    def restored(block):
+        assert block["type"] == "actions" and block["elements"] == [merge, second]
+
+    await admit(bridge, click("lost", second))
+    lost = queue.get_nowait()
+    assert "say <word> & check" in (replacement())["elements"][0]["text"]
+    restarted = api["Bridge"](inbox, pairing, inbox.enabled(), slack, dispatch)
+    restarted.restore(asyncio.Queue())
+    assert inbox.get(lost["n"])["state"] == "refused"
+    restored(replacement())
+
+    # A handed-off click that nobody reads expires even outside the delivery queue.
+    await admit(bridge, click("uncollected", second))
+    waiting = queue.get_nowait()
+    await bridge.deliver(waiting)
+    assert inbox.marked(waiting["n"], "waked")
+    assert "say <word> & check" in replacement()["elements"][0]["text"]
+    waiting = inbox.get(waiting["n"])
+    waiting["saved_at"] -= api["QUEUE_MAX_AGE"]
+    inbox.put(waiting)
+    pulse = api["Bridge"](inbox, pairing, inbox.enabled(), slack, dispatch, beat=.01)
+    task = asyncio.create_task(pulse.heartbeat())
+    try:
+        await until(lambda: inbox.get(waiting["n"])["state"] == "refused")
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    restored(replacement())
+    new_wakes = len(wakes())
+
     # A click the bridge cannot run keeps the suggestion clickable.
     readiness = ("free", False)
     await admit(bridge, click("no_session", merge))
     unrun = queue.get_nowait()
+    assert "merge 66" in (replacement())["elements"][0]["text"]
     await bridge.deliver(unrun)
+    restored(replacement())
     assert inbox.get(unrun["n"])["refuse_reason"] == "no-session"
-    assert not list(staging.glob("button-*.json")), "a refused turn does not spend the offer"
 
     readiness = ("held", True)
     mark = len(api_calls)
     original = list(inbox.records())
     pressed = click("merge", merge)
     pressed["payload"]["actions"][0]["text"]["text"] = "untrusted text"
+    drain = asyncio.create_task(bridge.drain_outbox())
+    await asyncio.sleep(0)
+    start = time.monotonic()
     assert await admit(bridge, pressed) == original, "interaction ack precedes local work"
     turn = queue.get_nowait()
     assert (turn["text"], turn["source"], turn["thread_ts"]) == ("merge 66", "button", thread)
     assert (turn["bound_kind"], turn["bound_id"]) == ("decision", "buttons")
+    for _ in range(100):
+        clicked = [payload for path, payload in api_calls[mark:] if path == "/api/chat.update"]
+        if clicked:
+            break
+        await asyncio.sleep(0.02)
+    print(f"Fake Slack click to replacement: {time.monotonic() - start:.3f}s")
+    drain.cancel()
+    await asyncio.gather(drain, return_exceptions=True)
+    assert len(clicked) == 1 and clicked[0]["ts"] == thread
+    assert [b["type"] for b in clicked[0]["blocks"]] == ["section", "context"]
+    line = clicked[0]["blocks"][-1]["elements"][0]["text"]
+    assert "merge 66" in line and "sent by you" not in line
+    assert inbox.get(turn["n"])["state"] == "saved"
     await bridge.deliver(turn)
     number = turn["n"]
     assert wakes()[new_wakes:] == [["check", "slack-push", f"check: slack-message {number}"]]
     assert api_calls[-1][1]["timestamp"] == thread
     assert not list(staging.glob("button-*.json")), "a published wake does not spend the offer"
-    await admit(bridge, click("repeat", merge))
+    await admit(bridge, click("repeat", second))
     restarted = api["Bridge"](inbox, pairing, inbox.enabled(), slack, dispatch)
     await admit(restarted, click("repeat_after_restart", merge))
     assert queue.empty(), "a click still being handled holds the whole offer"
@@ -1806,12 +1866,6 @@ async def lane_c_closes_the_turn():
 
     # A failed chat.update keeps the offer spent, and the pending private
     # explanations still go out. A later retry must not restore any button.
-    (inbox.root / "bearings.json").write_text(json.dumps({
-        "pairing": pairing.fields(), "next_check": time.time() + 3600,
-        "next_event_check": time.time() + 3600,
-    }))
-    # Clear the simulated !mirror marker before draining with the real helper.
-    assert post_command("mirror", "off").returncode == 0
     api_failures.append(500)
     spent = len(api_calls)
     failed = post_command("drain")
@@ -1823,8 +1877,7 @@ async def lane_c_closes_the_turn():
         "the accepted click removes every button on the offer"
     assert updates[0]["blocks"][1]["elements"][0]["text"] == "✅ merge 66 — sent by you"
     private = [payload for path, payload in api_calls[spent:] if path == "/api/chat.postEphemeral"]
-    assert [payload["user"] for payload in private] == [pairing.owner] * 4, private
-    assert sum("no longer available" in payload["text"] for payload in private) == 2
+    assert [payload["user"] for payload in private] == [pairing.owner] * 2, private
     assert sum("already being handled" in payload["text"] for payload in private) == 2
     assert not list(staging.glob("note-*.json"))
 
