@@ -1135,7 +1135,7 @@ The warning threshold is 20 GiB free and the critical threshold is 10 GiB free.
 Neither is configurable, so every home reports low space on the same terms.
 
 The watcher starts `bin/fm-disk-sweep.sh --apply --watcher` once per day by default as a detached job bounded by `FM_DISK_SWEEP_TIMEOUT`, and a later watcher pass collects its report, so a slow size walk never delays wakes.
-The standalone sweep is a dry run unless `--apply` is present, while `--cleanup-task` always applies.
+The standalone sweep is a dry run unless `--apply` is present, while `--cleanup-task` applies by default.
 The periodic apply mode deletes only two orphan categories.
 The first is structurally recognized temp Xcode caches older than 24 hours whose name, or parent directory name, carries a task id this home knows from `state/` or the backlog as a whole dash-, dot-, underscore-, or plus-delimited token, where no task the name carries is still live; a DerivedData layout must also record a WorkspacePath in one of this home's projects.
 The second is DerivedData entries older than seven days whose recorded WorkspacePath belongs to this home's projects, lies in no live task's worktree, and is missing or belongs to a Treehouse slot that Treehouse reports available.
@@ -1145,7 +1145,7 @@ Every run appends totals to `state/disk-sweep.log`; warning attribution is cache
 Each Treehouse slot is sized and attributed to its own project, so projects sharing one pool root each keep their own row.
 Sizing a candidate is bounded like every other probe here, so a walk that cannot finish reports that path's size as unknown and counts it apart from the freed total rather than as zero bytes.
 For the same reason the attribution record names itself partial when a size probe could not finish, and a refresh that attributed nothing is discarded rather than published over the last good record.
-A sweep never wakes the firstmate; the five-minute space check is the one owner of low-disk warnings and the critical wake.
+The five-minute space check owns low-disk warnings and the critical wake.
 
 Successful task teardown calls the same owner after landed-work checks and process reaping.
 It cleans structurally recognized task-named caches under `/tmp` and `/private/tmp` (a DerivedData layout whose `WorkspacePath` is the task's worktree or lies inside it), the task's recorded temporary root and home-bound launch namespace, and global DerivedData whose `WorkspacePath` is that task's worktree or lies inside it.
@@ -1155,11 +1155,42 @@ It prints one totals line and never changes `--force` authority or landed-work c
 
 A secondmate keeps both its launch namespace and its task temporary root until its endpoint is closed and every teardown refusal has passed, so a retry that preserves the secondmate home and route leaves a still-running agent's temporary root intact.
 
-Immediately before every removal, the command re-proves that the candidate is a strict descendant of one of two allowed roots: a configured system temp root, or the global Xcode DerivedData root.
+For cache removal the command requires a strict descendant of a configured system temp root or the global Xcode DerivedData root.
 It refuses symlinks and skips an inferred candidate unless bounded whole-system `lsof` and `ps` listings both prove that no running process has the path, or anything below it, open or in its command line.
 Missing tools, timeouts, malformed plist provenance, ambiguous task ids, unreadable Treehouse state, and any path outside those roots all fail closed by retaining the candidate.
 The task's recorded temporary root and its home-bound launch namespace are the exception, because this fleet created each of them for that one task and teardown's landed-work gates and process reap are the authority to retire them.
 They carry the allowed-root and symlink re-proof, and teardown removes them whether or not the in-use listings complete, so a loaded machine cannot leak them permanently.
+
+### Task output cleanup and size alerts
+
+Create the local, gitignored `config/task-output-cleanup` with the single line `list` to preview cleanup and enable daily size alerts.
+With the file absent, teardown and the daily sweep retain their default behavior.
+Any other value except `delete` stops cleanup with an error before removal.
+The opt-in requires Python 3.
+
+In `list` mode teardown previews cache removal and records each task output candidate, size and disposition in `state/disk-sweep.log`.
+After checking the list, replace `list` with `delete` to enable removal.
+Only ordinary landed ship teardown considers output in its own `data/<id>/` after the landed-work checks and process reap.
+Forced teardown, scouts and secondmates have no task output removal authority.
+Use `bin/fm-disk-sweep.sh --task-output` to preview closed tasks in the default Markdown backlog and archive.
+That command requires both `delete` and `--apply` to remove anything.
+It skips tasks with active backlog entries or remaining runtime records.
+
+The sweep recognizes Xcode build trees with DerivedData metadata or both Products and Intermediates directories, including downloaded Swift packages within those trees.
+It also recognizes `node_modules` beside or beneath a package manifest, Python environments containing `pyvenv.cfg`, and Apple log archives with metadata and persisted trace files.
+Generic pytest temporary directories, including Parley test archives and databases, lack a reliable disposable marker and stay in place.
+The sweep keeps top-level files, briefs, reports, notes, findings, patches, screenshots and `.xcresult` bundles.
+Any protected item inside a candidate keeps the whole tree.
+This includes nested Git checkouts, even clean ones, tracked files, links and their targets within the home, paths referenced by task records, and in-use paths.
+The bounded checks repeat before removal and skip candidates when proof fails.
+Cleanup failures leave teardown free to finish.
+
+The detached daily sweep measures the home and each task directory without deleting task data.
+It reports unknown measurements separately and retains the previous alert state for those paths.
+Above 25 GB for the home or 5 GB for a task, the watcher queues one `check: disk-space` wake with the home size and the five largest measured tasks.
+Override either threshold with a positive whole number of decimal GB in `config/task-output-home-gb` or `config/task-output-task-gb`.
+An unchanged alert stays quiet until a folder crosses its threshold again or grows by at least 20 percent since the last alert.
+
 ## No-mistakes home resolver (config/nm-home-resolver)
 
 The optional local, gitignored `config/nm-home-resolver` file opts this home into finding each task's no-mistakes home through a site-provided resolver, for sites that run one no-mistakes daemon per isolated workspace, each against its own `NM_HOME`.

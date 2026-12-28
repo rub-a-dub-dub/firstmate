@@ -4953,7 +4953,12 @@ disk_hygiene_tick() {
   local out rc reason='' sweep_reason running="$STATE/.disk-sweep.running"
   local report="$STATE/.disk-sweep.report"
   if [ -f "$report" ] && [ ! -d "$running" ]; then
-    disk_report_lines "$(cat "$report" 2>/dev/null || true)" >/dev/null
+    reason=$(disk_report_lines "$(cat "$report" 2>/dev/null || true)")
+    if [ -n "$reason" ]; then
+      fm_wake_append check disk-space "check: disk-space: $reason" || exit 1
+      wake "check: disk-space: $reason"
+      reason=
+    fi
     rm -f "$report"
   fi
   # A sweep killed with its watcher leaves its claim behind; reclaim it once

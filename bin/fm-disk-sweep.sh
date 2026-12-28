@@ -7,6 +7,12 @@
 #   fm-disk-sweep.sh --check [--watcher]     Print only a low-disk warning.
 #   fm-disk-sweep.sh --cleanup-task <id> <worktree>
 #                                             Remove one landed task's caches.
+#   fm-disk-sweep.sh --task-output [--apply]  Inspect closed tasks in this home.
+#
+# config/task-output-cleanup opts in to landed ship output cleanup and daily
+# size warnings (docs/configuration.md). Only "delete" permits removal, and
+# the explicit --task-output command also requires --apply. The daily run
+# measures data but never removes it. Output cleanup requires python3 and git.
 #
 # The orphan sweep removes only two categories:
 #   - structurally recognized task-named Xcode caches below the configured
@@ -28,7 +34,8 @@
 # path this script did not create and carries the full proof below.
 #
 # Safety contract:
-#   - every candidate is re-proved below an allowed root immediately before rm;
+#   - every candidate is proved below an allowed root before rm, with a fresh
+#     proof after all other probes for task output;
 #   - a task id matches a temp entry's or its parent's name only as a whole
 #     token delimited by start/end or one of - _ . +; teardown skips a cache
 #     also named for another live task, and the sweep requires every task id
@@ -70,6 +77,9 @@ FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
+CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
+OUTPUT_CONFIG="$CONFIG/task-output-cleanup"
+OUTPUT_MODE=
 PROJECTS="${FM_PROJECTS_OVERRIDE:-$FM_HOME/projects}"
 TEMP_ROOTS=${FM_DISK_TEMP_ROOTS:-/tmp:/private/tmp}
 DERIVED_ROOT=${FM_DISK_DERIVED_DATA_ROOT:-$HOME/Library/Developer/Xcode/DerivedData}
@@ -120,6 +130,11 @@ case "${1:-}" in
   '') ;;
   --apply) APPLY=1; shift ;;
   --check) MODE=check; shift ;;
+  --task-output)
+    MODE=task-output
+    shift
+    if [ "${1:-}" = --apply ]; then APPLY=1; shift; fi
+    ;;
   --cleanup-task)
     MODE=cleanup-task
     shift
@@ -132,6 +147,25 @@ case "${1:-}" in
 esac
 if [ "${1:-}" = --watcher ]; then WATCHER=1; shift; fi
 [ "$#" -eq 0 ] || { echo "fm-disk-sweep: unexpected argument: $1" >&2; exit 2; }
+
+if [ "$MODE" != check ] && { [ -e "$OUTPUT_CONFIG" ] || [ -L "$OUTPUT_CONFIG" ]; }; then
+  if [ -f "$OUTPUT_CONFIG" ] && [ ! -L "$OUTPUT_CONFIG" ]; then
+    for value in list delete; do
+      if printf '%s\n' "$value" | cmp -s - "$OUTPUT_CONFIG" || printf '%s' "$value" | cmp -s - "$OUTPUT_CONFIG"; then
+        OUTPUT_MODE=$value
+        break
+      fi
+    done
+  fi
+  if [ -z "$OUTPUT_MODE" ]; then
+    echo "fm-disk-sweep: set $OUTPUT_CONFIG to list or delete, or remove it to opt out" >&2
+    exit 2
+  fi
+fi
+if [ "$MODE" = task-output ] && { [ -z "$OUTPUT_MODE" ] || { [ "$APPLY" = 1 ] && [ "$OUTPUT_MODE" != delete ]; }; }; then
+  echo "fm-disk-sweep: enable $OUTPUT_CONFIG with list or delete, and use delete for --apply" >&2
+  exit 2
+fi
 
 case "$IN_USE_TIMEOUT" in ''|*[!0-9]*|0) IN_USE_TIMEOUT=10 ;; esac
 case "$SCAN_TIMEOUT" in ''|*[!0-9]*|0) SCAN_TIMEOUT=3 ;; esac
@@ -321,10 +355,16 @@ canonical_path() {  # <existing non-symlink path>; resolves its parent
 }
 
 allowed_candidate() {  # <path> <colon-separated-roots>
-  local path=$1 roots=$2 resolved root root_real old_ifs
+  local path=$1 roots=$2 resolved root root_real old_ifs data_real
   [ -e "$path" ] && [ ! -L "$path" ] || return 1
   case "$path" in *$'\n'*|*$'\r'*|*$'\t'*) return 1 ;; esac
   resolved=$(canonical_path "$path") || return 1
+  # Even a misconfigured temp root must never give the daily sweep authority
+  # over task data or a parent containing it.
+  data_real=$(real_dir "$DATA" 2>/dev/null || true)
+  if [ -n "$data_real" ] && { path_at_or_under "$resolved" "$data_real" || path_under "$data_real" "$resolved"; }; then
+    return 1
+  fi
   old_ifs=$IFS
   IFS=:
   for root in $roots; do
@@ -341,13 +381,19 @@ allowed_candidate() {  # <path> <colon-separated-roots>
 }
 
 safe_remove() {  # <path> <allowed-roots> <label>
-  local path=$1 roots=$2 label=$3 bytes=0 rc real
+  local path=$1 roots=$2 label=$3
   [ -e "$path" ] || return 0
   if ! allowed_candidate "$path" "$roots"; then
     printf 'skip unsafe path outside allowed roots: %s\n' "$path" >&2
     SAFE_SKIPPED=$((SAFE_SKIPPED + 1))
     return 1
   fi
+  unused_candidate "$path" "$label" || return 1
+  commit_remove "$path" "$label"
+}
+
+unused_candidate() {  # <path> <label>
+  local path=$1 label=$2 rc real
   # lsof reports resolved paths (/private/tmp, not /tmp), so prove against
   # the canonical spelling and match command lines under either spelling.
   real=$(canonical_path "$path") || real=$path
@@ -375,7 +421,7 @@ safe_remove() {  # <path> <allowed-roots> <label>
       return 1
     fi
   fi
-  commit_remove "$path" "$label"
+  return 0
 }
 
 commit_remove() {  # <path> <label>; the candidate is already proved
@@ -624,9 +670,13 @@ cleanup_task() {
   local worktree_real
   case "$TASK_ID" in ''|*[!A-Za-z0-9._-]*) echo "fm-disk-sweep: invalid task id" >&2; exit 2 ;; esac
   APPLY=1
+  if [ "$OUTPUT_MODE" = list ]; then APPLY=0; fi
   worktree_real=$(real_dir "$TASK_WORKTREE" 2>/dev/null || true)
   cleanup_temp_for_task "$TASK_ID" "$worktree_real"
   cleanup_derived_for_task "$worktree_real"
+  if [ -n "$OUTPUT_MODE" ] && [ "${FM_DISK_LANDED_SHIP:-}" = 1 ]; then
+    task_output "$TASK_ID" || return 1
+  fi
   log_totals cleanup-task
   printf 'disk cleanup %s: freed %s from %s cache path(s)%s; skipped %s\n' \
     "$TASK_ID" "$(human_bytes "$SAFE_FREED")" "$SAFE_REMOVED" "$(unsized_note)" "$SAFE_SKIPPED"
@@ -824,8 +874,361 @@ refresh_usage_cache() {
   USAGE_CACHE_TMP=
 }
 
+# The safety walk is bounded independently of the existing cache sweep.
+# Discovery emits only outermost candidates. The second walk repeats the
+# ownership, shape, record and Git checks after the process-use checks.
+output_probe() {  # <discover|prove> <landed-id> [candidate] [reason]
+  fm_run_timed "$SCAN_TIMEOUT" python3 -I - "$FM_HOME" "$DATA" "$STATE" \
+    "$OUTPUT_CONFIG" "$OUTPUT_MODE" "$@" <<'PY'
+import json
+import os
+import plistlib
+import re
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+home, data, state, config = map(Path, sys.argv[1:5])
+mode, action, landed = sys.argv[5:8]
+original_home = home
+home = home.resolve(strict=True)
+if data.is_symlink() or state.is_symlink():
+    sys.exit("unsafe data or state root")
+data = data.resolve(strict=True)
+state = state.resolve(strict=True)
+if data != home / "data" or state != home / "state":
+    sys.exit("unsafe data or state root")
+if config.is_symlink() or config.read_bytes() not in (mode.encode(), (mode + "\n").encode()):
+    sys.exit("cleanup mode changed")
+
+def valid_id(name):
+    return re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*", name)
+
+def entries(path):
+    if path.is_symlink():
+        sys.exit("symlinked backlog")
+    try:
+        return path.read_text().splitlines()
+    except FileNotFoundError:
+        return []
+
+def closed_tasks():
+    done, active = set(), set()
+    for file in (data / "backlog.md", data / "done-archive.md"):
+        section = ""
+        for line in entries(file):
+            if line.startswith("#"):
+                section = line.strip()
+            item = re.match(r"- \[([ x])\]\s+(\S+)", line)
+            if item:
+                archived = file.name == "done-archive.md" and section.startswith("## Archived ")
+                target = done if (section == "## Done" or archived) and item[1] == "x" else active
+                target.add(item[2])
+    for record in state.iterdir():
+        if record.suffix in (".meta", ".status", ".inbox"):
+            active.add(record.stem)
+    return done - active
+
+def protected(path):
+    name = path.name.lower()
+    return (name in (".git", ".gitmodules") or
+            name.endswith((".xcresult", ".md", ".markdown", ".patch", ".diff",
+                           ".png", ".jpg", ".jpeg", ".heic", ".gif", ".webp",
+                           ".tiff", ".bmp", ".svg", ".pdf", ".rtf", ".txt")) or
+            re.search(r"brief|report|notes?|findings?|screenshots?|patch", name))
+
+def regular(path):
+    try:
+        return stat.S_ISREG(path.lstat().st_mode)
+    except FileNotFoundError:
+        return False
+
+def shape(path, task):
+    build = path / "Build"
+    info = path / "info.plist"
+    if (build / "Products").is_dir() and (build / "Intermediates.noindex").is_dir():
+        return "Xcode build"
+    if build.is_dir() and regular(info):
+        try:
+            plist = plistlib.loads(info.read_bytes())
+        except (ValueError, TypeError, OverflowError):
+            return ""
+        if isinstance(plist, dict) and plist.get("WorkspacePath"):
+            return "Xcode build"
+    if path.name == "node_modules":
+        for parent in path.parents:
+            manifest = parent / "package.json"
+            if regular(manifest):
+                try:
+                    if isinstance(json.loads(manifest.read_bytes()), dict):
+                        return "node_modules"
+                except ValueError:
+                    return ""
+            if parent == task:
+                break
+    if regular(path / "pyvenv.cfg"):
+        return "Python virtual environment"
+    if (path.name.lower().endswith(".logarchive") and regular(path / "Info.plist")
+            and any(regular(f) for f in path.glob("Persist/*.tracev3"))):
+        return "Apple logarchive"
+    return ""
+
+def walk(root):
+    def fail(error):
+        raise error
+    return os.walk(root, onerror=fail, followlinks=False)
+
+def checkout(path):
+    return (os.path.lexists(path / ".git") or
+            (regular(path / "HEAD") and (path / "objects").is_dir()))
+
+def candidates(task):
+    if task.is_symlink() or not task.is_dir():
+        return
+    for root, dirs, _ in walk(task):
+        path = Path(root)
+        if checkout(path) or (path != task and protected(path)):
+            dirs.clear()
+            continue
+        if path != task:
+            reason = shape(path, task)
+            if reason:
+                dirs.clear()
+                if any(c in str(path) for c in "\r\n\t"):
+                    print("skip unsafe output name", file=sys.stderr)
+                else:
+                    print(reason, path, sep="\t")
+
+def overlaps(left, right):
+    return left == right or left in right.parents or right in left.parents
+
+def check_git(path):
+    # A nested checkout is protected wholesale, including clean checkouts:
+    # an apparently clean branch can still contain unpublished commits.
+    for parent in path.parents:
+        if parent == home:
+            break
+        if checkout(parent):
+            sys.exit("inside Git checkout")
+    # The home itself normally is a Git checkout with ignored task data.
+    # Check its index explicitly, including force-added files and gitlinks.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    for parent in (home, *home.parents):
+        if checkout(parent):
+            result = subprocess.run(["git", "-C", str(parent), "ls-files", "-z",
+                                     "--", str(path.relative_to(parent))],
+                                    env=env, check=True, stdout=subprocess.PIPE)
+            if result.stdout:
+                sys.exit("tracked by Git")
+            break
+
+def check_tree(path):
+    device = path.stat().st_dev
+    for root, dirs, files in walk(path):
+        base = Path(root)
+        if checkout(base):
+            sys.exit("contains Git checkout")
+        for name in dirs + files:
+            item = base / name
+            info = item.lstat()
+            if (info.st_dev != device or
+                    not (stat.S_ISDIR(info.st_mode) or
+                         (stat.S_ISREG(info.st_mode) and info.st_nlink == 1))):
+                sys.exit("symlink, hard link, mount or special file")
+            if protected(item):
+                sys.exit("protected evidence: " + repr(name))
+
+def check_records(path):
+    # Check actual records, including references to descendants. Exclude
+    # only this sweep's own log and the retiring task's runtime records.
+    relative = path.relative_to(home)
+    needles = [os.fsencode(str(p)) for p in (path, original_home / relative, relative)]
+    tail = max(map(len, needles))
+    for root, dirs, files in walk(home):
+        base = Path(root)
+        if base == path:
+            dirs.clear()
+            continue
+        for name in dirs + files:
+            item = base / name
+            if item.is_symlink():
+                if overlaps(item.resolve(), path):
+                    sys.exit("symlink target")
+                continue
+            if name in dirs or item == state / "disk-sweep.log":
+                continue
+            if landed and base == state and name in (landed + ".meta", landed + ".status"):
+                continue
+            # Task records are top-level files or named evidence in nested
+            # directories. Other output can be many GiB of binary data.
+            is_record = state in item.parents or (data in item.parents and
+                        (base == data or base.parent == data or protected(item)))
+            if not is_record:
+                continue
+            if not regular(item):
+                sys.exit("unreadable record")
+            with item.open("rb") as stream:
+                previous = b""
+                while True:
+                    chunk = stream.read(65536)
+                    if not chunk:
+                        break
+                    block = previous + chunk
+                    if any(key in block for key in needles):
+                        sys.exit("referenced by " + repr(str(item)))
+                    previous = block[-tail:]
+
+if action == "discover":
+    for name in ([landed] if landed else sorted(closed_tasks())):
+        if valid_id(name):
+            candidates(data / name)
+else:
+    path, reason = Path(sys.argv[8]), sys.argv[9]
+    relative = path.relative_to(data)
+    name = relative.parts[0]
+    task = data / name
+    if (not valid_id(name) or path == task or path.resolve(strict=True) != path
+            or not path.is_dir() or (name != landed and (landed or name not in closed_tasks()))):
+        sys.exit("unsafe or live task path")
+    if any(protected(p) for p in (path, *path.parents) if task in p.parents):
+        sys.exit("protected path")
+    if shape(path, task) != reason:
+        sys.exit("output structure changed")
+    check_git(path)
+    check_tree(path)
+    check_records(path)
+    if path.resolve(strict=True) != path or shape(path, task) != reason:
+        sys.exit("path or output structure changed")
+PY
+}
+
+task_output() {  # <landed task id, or empty for closed tasks>
+  local id=$1 candidates label path bytes size result reason log="$STATE/disk-sweep.log"
+  [ -d "$DATA" ] && [ -d "$STATE" ] || return 0
+  [ ! -L "$log" ] || return 1
+  candidates=$(output_probe discover "$id") || {
+    printf '%s\tmode=task-output\tskipped=discovery\treason=proof unavailable or timed out\n' "$(epoch_now)" >> "$log"
+    echo "disk sweep: skipped task output discovery, proof unavailable or timed out" >&2
+    return 1
+  }
+  [ -n "$candidates" ] || return 0
+  while IFS=$'\t' read -r label path; do
+    [ -n "$path" ] || continue
+    result=skipped
+    size=unknown
+    reason=
+    if ! bytes=$(size_bytes "$path"); then
+      reason="size unavailable or timed out"
+    else
+      size=$(human_bytes "$bytes")
+      if ! reason=$(unused_candidate "$path" "$label" 2>&1); then
+        reason="in use or process state unavailable: $reason"
+      elif ! reason=$(output_probe prove "$id" "$path" "$label" 2>&1); then
+        reason="proof unavailable or timed out: $reason"
+      elif [ "$OUTPUT_MODE" = list ] || { [ "$MODE" = task-output ] && [ "$APPLY" = 0 ]; }; then
+        result="would remove"
+      elif rm -rf -- "$path"; then
+        result=removed
+      else
+        reason="removal failed"
+      fi
+    fi
+    reason=$(printf '%s' "$reason" | tr '\r\n\t' ' ')
+    printf '%s\tmode=task-output\t%s=%s\tbytes=%s\tpath=%s\treason=%s\n' \
+      "$(epoch_now)" "$result" "$label" "$size" "$path" "$reason" >> "$log" || return 1
+    printf '%s %s: %s (%s) %s\n' "$result" "$label" "$path" "$size" "$reason"
+  done <<EOF
+$candidates
+EOF
+}
+
+# Only the detached daily invocation calls this. Keep a separate high-water
+# mark for each over-limit folder so one growing task cannot mask another.
+measure_home() {
+  local path bytes rows='' label
+  for path in "$FM_HOME" "$DATA"/* "$DATA"/.[!.]* "$DATA"/..?*; do
+    [ -d "$path" ] && [ ! -L "$path" ] || continue
+    label=home
+    if [ "$path" != "$FM_HOME" ]; then
+      label="data/$(printf '%s' "${path##*/}" | LC_ALL=C tr -c 'A-Za-z0-9._-' '?')"
+    fi
+    bytes=$(size_bytes "$path") || bytes=unknown
+    rows="$rows$label $bytes"$'\n'
+  done
+  python3 -I - "$CONFIG" "$STATE" "$rows" <<'PY'
+import json
+import os
+import re
+import sys
+import tempfile
+from pathlib import Path
+
+config, state = map(Path, sys.argv[1:3])
+def limit(name, default):
+    path = config / name
+    if not path.exists() and not path.is_symlink():
+        return default * 10**9
+    if path.is_symlink() or not path.is_file():
+        sys.exit("invalid threshold: " + str(path))
+    value = path.read_bytes()
+    if not re.fullmatch(rb"[1-9][0-9]{0,8}\n?", value):
+        sys.exit("set " + str(path) + " to a positive whole number of GB")
+    return int(value) * 10**9
+
+home_limit = limit("task-output-home-gb", 25)
+task_limit = limit("task-output-task-gb", 5)
+marker = state / ".disk-output-alert"
+if marker.is_symlink():
+    sys.exit("unsafe disk alert marker")
+previous = json.loads(marker.read_text()) if marker.exists() else {}
+current = {}
+largest = []
+unknown = []
+notify = False
+for line in sys.argv[3].splitlines():
+    name, value = line.split()
+    if value == "unknown":
+        unknown.append(name)
+        if name in previous:
+            current[name] = previous[name]
+        continue
+    size = int(value)
+    if name != "home":
+        largest.append((size, name))
+    if size > (home_limit if name == "home" else task_limit):
+        old = previous.get(name, 0)
+        if not old or size >= old * 1.2:
+            notify = True
+        current[name] = old or size
+    if name == "home":
+        home = f"{size / 1e9:.2f} GB"
+if unknown:
+    print("disk sweep: unknown size for " + ", ".join(unknown))
+if notify:
+    for line in sys.argv[3].splitlines():
+        name, value = line.split()
+        if name in current and value != "unknown":
+            current[name] = int(value)
+    summary = "home " + ("unknown" if "home" in unknown else home)
+    top = [f"{name} {size / 1e9:.2f} GB" for size, name in sorted(largest, reverse=True)[:5]]
+    if top:
+        summary += ", largest tasks " + ", ".join(top)
+    if unknown:
+        summary += ", unknown " + ", ".join(unknown[:5])
+    print("wake: disk usage above limit, " + summary, flush=True)
+if current != previous:
+    with tempfile.NamedTemporaryFile(dir=state, delete=False) as tmp:
+        tmp.write(json.dumps(current).encode())
+    os.replace(tmp.name, marker)
+PY
+}
+
 orphan_sweep() {
   mkdir -p "$STATE" "$DATA" 2>/dev/null || true
+  if [ "$WATCHER" = 1 ] && [ -n "$OUTPUT_MODE" ]; then
+    measure_home || echo "disk sweep: home and task sizes unknown" >&2
+  fi
   collect_task_ids
   collect_available_worktrees
   sweep_temp
@@ -841,5 +1244,6 @@ orphan_sweep() {
 case "$MODE" in
   check) check_space ;;
   cleanup-task) cleanup_task ;;
+  task-output) task_output "" ;;
   sweep) orphan_sweep ;;
 esac

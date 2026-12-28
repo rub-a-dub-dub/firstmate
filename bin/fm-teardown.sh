@@ -4132,6 +4132,7 @@ if [ "$KIND" != secondmate ]; then
     DISK_CLEANUP_WORKTREE=$WT
   fi
   FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
+    FM_DISK_LANDED_SHIP="$([ "$KIND" = ship ] && [ "$FORCE" != --force ] && [ -n "$DISK_CLEANUP_WORKTREE" ] && echo 1 || echo 0)" \
     FM_DISK_TASK_TMP="$TASK_TMP" \
     "$SCRIPT_DIR/fm-disk-sweep.sh" --cleanup-task "$ID" "$DISK_CLEANUP_WORKTREE" \
     || echo "warning: task cache cleanup could not complete for $ID; teardown continues conservatively" >&2
