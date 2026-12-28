@@ -1214,7 +1214,8 @@ After checking the list, replace `list` with `delete` to enable removal.
 With the file absent, or holding any other value, task output is left alone; an invalid value also prints a warning.
 The file never affects the existing cache cleanup, which runs the same way in every mode.
 Teardown selects output in the task's own `data/<id>/` only when it closes the backlog item of a ship task whose work it proves merged, after the landed-work checks and process reap.
-The proof is teardown's own: the recorded PR reads as merged with the task's work in its head, or a local-only task's work is on its local base branch.
+For a no-mistakes task with a recorded pipeline head, teardown checks that the forge reports the same PR and head as merged, even after a squash merge or pool return changes the checkout.
+Other PR tasks require the merged PR head to contain the local work, and local-only tasks require the work on the local base branch.
 Work that is only pushed, a PR that is open, closed unmerged or unreadable, an item retained for the captain or left to the operator, forced teardown, scouts and secondmates all keep their output, and `state/disk-sweep.log` records why.
 Teardown makes that decision while it still has the task's worktree, but lists or removes nothing itself.
 Once the task is closed and every teardown lock is released, it starts the task output step as a detached background process in its own session, says so, and returns; the step's outcome never changes teardown's result.

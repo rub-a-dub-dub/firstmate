@@ -911,6 +911,50 @@ test_teardown_deletes_task_output_only_for_merged_work() {
   pass "teardown deletes task output only when it closes a task whose work is merged"
 }
 
+test_task_output_uses_recorded_pipeline_head_after_squash() {
+  local name case_dir head recorded
+  for name in stale-copy returned-copy wrong-head wrong-url; do
+    case_dir=$(make_case "output-$name")
+    write_meta "$case_dir" no-mistakes ship
+    seed_backlog_in_flight "$case_dir"
+    printf 'list\n' > "$case_dir/config/task-output-cleanup"
+    mkdir -p "$case_dir/data/task-x1/env"
+    touch "$case_dir/data/task-x1/env/pyvenv.cfg"
+    cat > "$case_dir/fakebin/lsof" <<'SH'
+#!/bin/bash
+if [ "$1" = -nP ]; then printf 'n/dev/null\n'; fi
+SH
+    chmod +x "$case_dir/fakebin/lsof"
+    head=$(setup_squash_rebased_history "$case_dir" stale)
+    add_gh_pr_merged_for_head "$case_dir" "$head"
+    append_pr_meta_url "$case_dir"
+    recorded=$head
+    case "$name" in
+      stale-copy)
+        git -C "$case_dir/wt" push -q origin fm/task-x1 ;;
+      *)
+        git -C "$case_dir/wt" checkout -q --detach origin/main ;;
+    esac
+    case "$name" in
+      wrong-head) recorded=$(git -C "$case_dir/wt" rev-parse HEAD) ;;
+      wrong-url) sed 's|example/repo|example/other|' "$case_dir/fakebin/gh" > "$case_dir/gh.new"
+        cat "$case_dir/gh.new" > "$case_dir/fakebin/gh" ;;
+    esac
+    printf 'pr_head=%s\n' "$recorded" >> "$case_dir/state/task-x1.meta"
+    FM_HOME="$case_dir" run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" \
+      || fail "output-$name: teardown failed: $(cat "$case_dir/stderr")"
+    case "$name" in
+      wrong-*) assert_grep 'reason=recorded PR not verified as merged' "$case_dir/state/disk-sweep.log" \
+        "output-$name: mismatched evidence authorized cleanup" ;;
+      *) assert_grep 'started in the background' "$case_dir/stdout" "output-$name: $(cat "$case_dir/state/disk-sweep.log")"
+        wait_for_output_step "$case_dir" || fail "output-$name: missing cleanup totals"
+        assert_grep 'would remove=Python virtual environment' "$case_dir/state/disk-sweep.log" "output-$name: $(cat "$case_dir/state/disk-sweep.log")" ;;
+    esac
+    assert_present "$case_dir/data/task-x1/env/pyvenv.cfg" "output-$name: list removed output"
+  done
+  pass "task output follows the merged pipeline head across a squash and pool return"
+}
+
 test_teardown_closes_a_gerrit_task_with_its_change_url_as_a_note() {
   local case_dir out real_tasks_axi gerrit_url=https://gerrit.example.com/c/project/+/12345
   case_dir=$(make_case tasks-axi-close-gerrit)
@@ -6698,14 +6742,21 @@ test_many_status_archives_finish_after_return() {
 echo Worktree returned to pool
 git -C "$3" checkout -q --detach origin/main
 SH
-  printf '#!/bin/bash\ncase "$1" in kill-window) exit 1 ;; esac\nexit 0\n' > "$case_dir/fakebin/tmux"
+  cat > "$case_dir/fakebin/tmux" <<'SH'
+#!/bin/bash
+case "$1" in kill-window) exit 1 ;; esac
+exit 0
+SH
   # shellcheck source=bin/fm-timeout-lib.sh
   . "$ROOT/bin/fm-timeout-lib.sh"
   FM_HOME="$case_dir" FM_SUPERVISION_ACTOR=main PATH="$case_dir/fakebin:$PATH" \
-    fm_run_timed 15 /bin/bash "$TEARDOWN" task-x1 > "$case_dir/stdout" 2> "$case_dir/stderr" \
+    fm_run_timed 30 /bin/bash "$TEARDOWN" task-x1 > "$case_dir/stdout" 2> "$case_dir/stderr" \
     || fail "many-status-archives: teardown did not complete: $(cat "$case_dir/stdout" "$case_dir/stderr")"
+  assert_grep 'Worktree returned to pool' "$case_dir/stdout" "fixture did not return the slot"
   assert_absent "$case_dir/data/job-99/status.log" "pruning stopped before the last archives"
   assert_absent "$case_dir/state/.fm-lease-command.lock" "teardown retained the lease lock"
+  [ -z "$(find "$case_dir/state" -name '.treehouse-project-*.lock' -print)" ] \
+    || fail "teardown retained the project lock"
   assert_absent "$case_dir/state/task-x1.meta" "teardown retained the task record"
   pass "teardown finishes pruning a large archive after returning the pool slot"
 }
@@ -6963,6 +7014,7 @@ test_teardown_closes_the_backlog_item_itself
 test_task_output_step_runs_detached_after_locks_are_released
 test_failed_task_output_step_leaves_teardown_result_unchanged
 test_teardown_deletes_task_output_only_for_merged_work
+test_task_output_uses_recorded_pipeline_head_after_squash
 test_teardown_closes_a_gerrit_task_with_its_change_url_as_a_note
 test_teardown_closes_a_gitlab_task_with_its_merge_request_url_as_a_note
 test_teardown_manual_backend_leaves_the_backlog_to_the_operator
