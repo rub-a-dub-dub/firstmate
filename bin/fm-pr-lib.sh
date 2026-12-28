@@ -1401,7 +1401,7 @@ FIELDS
   # Consumed by bin/fm-crew-state.sh passed_pr_detail and bin/fm-teardown.sh.
   # shellcheck disable=SC2034
   FM_PR_RECORD_MERGED=$merged
-  # Consumed by bin/fm-teardown.sh pr_is_merged; empty when the forge omitted it.
+  # Consumed by bin/fm-teardown.sh read_merged_pr; empty when the forge omitted it.
   # shellcheck disable=SC2034
   FM_PR_RECORD_HEAD=$head
 }
@@ -1493,7 +1493,7 @@ FIELDS
   # Consumed by bin/fm-crew-state.sh passed_pr_detail and bin/fm-teardown.sh.
   # shellcheck disable=SC2034
   FM_PR_RECORD_MERGED=$merged
-  # Consumed by bin/fm-teardown.sh pr_is_merged.
+  # Consumed by bin/fm-teardown.sh read_merged_pr.
   # shellcheck disable=SC2034
   FM_PR_RECORD_HEAD=$head
 }
