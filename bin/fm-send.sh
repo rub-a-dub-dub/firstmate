@@ -157,10 +157,10 @@
 # For an opted-in no-mistakes review key, use --review-real or --review-not-real
 # and --review-reason <text>. At the limit a real round also requires either an
 # actual relaunch at a higher tier before the answer or --review-stay <reason>.
-# A --resolve-key naming a captain-held task id or legacy decision id answers
-# the task's one open review decision too: it is checked and closed with it, and
-# more than one open review refuses until the review key is named. A send without
-# --resolve-key while a review decision is open is delivered with a warning.
+# A --resolve-key naming a captain-held task id answers the review that task
+# tracks, then the review a legacy id names, then the one open review; where
+# several fit, the send refuses until the review key is named beside the id. A
+# send without --resolve-key while a review is open is delivered with a warning.
 # Review flags without a checked review decision are refused before sending.
 # After --resolve-key or a review flag, -- ends the options, so an answer may
 # start with a review flag.
@@ -274,6 +274,8 @@ REVIEW_CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 REVIEW_ENFORCED=0
 REVIEW_FLAGS=0
 REVIEW_KEY=
+REVIEW_ORIGIN=
+REVIEW_TRANSFERS=
 REVIEW_REAL=
 REVIEW_REASON=
 REVIEW_STAY=
@@ -556,10 +558,6 @@ fm_send_add_resolve_key() { # <key>
     ;;
   esac
   RESOLVE_KEYS="${RESOLVE_KEYS}${RESOLVE_KEYS:+ }$k"
-  if [ "$REVIEW_ENFORCED" = 1 ] && fm_nm_decision_key_matches "$k" "" review; then
-    [ -z "$REVIEW_KEY" ] || { echo "error: answer one review round per send" >&2; return 1; }
-    REVIEW_KEY=$k
-  fi
 }
 while :; do
   case "${1:-}" in
@@ -704,6 +702,77 @@ fm_send_open_review_keys() {  # <open-set>
   done
 }
 
+# Every review decision handed to captain-held tasks, one per line as
+# "<line-number>\t<review-key>\t<held-id>[,<held-id>]...". The status line that
+# bin/fm-captain-hold.sh complete writes is the only link between the two.
+fm_send_review_transfers() {
+  local held=${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT} row line key note
+  grep -nF -- "$held" "$RESOLVE_STATUS_FILE" 2>/dev/null | while IFS= read -r row; do
+    line=${row#*:}
+    [ "$(status_line_verb "$line")" = "$held" ] || continue
+    key=$(_fm_decision_key "$line") || continue
+    fm_nm_decision_key_matches "$key" "" review || continue
+    note=$(status_line_note "$line")
+    printf '%s\t%s\t%s\n' "${row%%:*}" "$key" "${note#tracked by }"
+  done
+}
+
+fm_send_linked_reviews() { # <held-id>
+  awk -F '\t' -v id="$1" 'index("," $3 ",", "," id ",") && !seen[$2]++ {print $2}' <<< "$REVIEW_TRANSFERS"
+}
+
+fm_send_transfer_line() { # <review-key>
+  awk -F '\t' -v key="$1" '$2 == key {n = $1} END {if (n) print n}' <<< "$REVIEW_TRANSFERS"
+}
+
+# Set RESOLVED_REVIEW to the one candidate, or to the one this send names.
+fm_send_pick_review() { # <value> <answer> <candidates> [<review-named-by-value>]
+  local k
+  RESOLVED_REVIEW=$3
+  case "$3" in *$'\n'*) ;; *) return 0 ;; esac
+  for k in ${4:-} $RESOLVE_KEYS; do
+    case $'\n'"$3"$'\n' in *$'\n'"$k"$'\n'*) RESOLVED_REVIEW=$k; return 0 ;; esac
+  done
+  {
+    echo "error: $1 can answer more than one review decision ($(printf '%s' "$3" | tr '\n' ' ')); add --resolve-key with the review key this answers; nothing was sent"
+    printf '  %s%s %s%s --resolve-key %q -- %q\n' "$(fm_send_resend_env)" "$(fm_send_resend_exe)" \
+      "$RESOLVE_TASK_ID" "$resolve_resend_args" '<key>' "$2"
+  } >&2
+  return 1
+}
+
+# Map one named --resolve-key value to the review it answers, or to nothing.
+fm_send_resolve_review() { # <value> <answer>
+  local value=$1 named linked open
+  RESOLVED_REVIEW=
+  if fm_nm_decision_key_matches "$value" "" review; then
+    RESOLVED_REVIEW=$value
+    return 0
+  fi
+  case " $RESOLVE_HOLD_KEYS " in *" $value "*) ;; *) return 0 ;; esac
+  named=${value##*-decision-}
+  fm_nm_decision_key_matches "$named" "" review || named=
+  linked=$(fm_send_linked_reviews "$value")
+  if [ -n "$linked" ]; then
+    fm_send_pick_review "$value" "$2" "$linked" "$named" || return 1
+    REVIEW_ORIGIN=$value
+    return 0
+  fi
+  open=$(fm_send_open_review_keys "$resolve_open_set")
+  if [ -n "$named" ]; then
+    RESOLVED_REVIEW=$named
+    REVIEW_ORIGIN=$value
+    [ -z "$(fm_send_transfer_line "$named")" ] || return 0
+    case $'\n'"$open"$'\n' in *$'\n'"$named"$'\n'*) ;; *) return 0 ;; esac
+  else
+    fm_send_pick_review "$value" "$2" "$open" || return 1
+    [ -n "$RESOLVED_REVIEW" ] || return 0
+  fi
+  case " $RESOLVE_STATUS_KEYS " in *" $RESOLVED_REVIEW "*) return 0 ;; esac
+  RESOLVE_STATUS_KEYS="${RESOLVE_STATUS_KEYS}${RESOLVE_STATUS_KEYS:+ }$RESOLVED_REVIEW"
+  resolve_resend_args="$resolve_resend_args --resolve-key $RESOLVED_REVIEW"
+}
+
 # The message this send was carrying, quoted for a copy-paste resend, so a
 # refused key never costs the operator the text they typed.
 fm_send_quoted_message() {  # <text...>
@@ -757,7 +826,7 @@ fm_send_review_resend() { # <classification> <answer>
 }
 
 fm_send_review_check() { # <answer>
-  local origins limit_file="$REVIEW_CONFIG/review-round-limit"
+  local origins='' origin line limit_file="$REVIEW_CONFIG/review-round-limit"
   REVIEW_LIMIT=$(jq -Rrse 'select(test("\\A0*[1-9][0-9]*\\n?\\z")) | sub("^0+"; "") | rtrimstr("\n")' "$limit_file") || {
     echo "error: $limit_file must contain one positive integer; nothing was sent" >&2
     return 1
@@ -765,8 +834,16 @@ fm_send_review_check() { # <answer>
   REVIEW_GEN=$(fm_meta_get "$TARGET_META" spawn_gen)
   REVIEW_TIER=$(fm_meta_get "$TARGET_META" tier)
   [ -n "$REVIEW_GEN" ] || { echo "error: missing spawn_gen in $TARGET_META; nothing was sent" >&2; return 1; }
-  origins=$(_fm_status_open_decision_origins "$RESOLVE_STATUS_FILE") || return 1
-  REVIEW_ORIGIN=$(awk -F '\t' -v key="$REVIEW_KEY" '$1 == key {print $2}' <<< "$origins")
+  case " $RESOLVE_STATUS_KEYS " in
+  *" $REVIEW_KEY "*) origins=$(_fm_status_open_decision_origins "$RESOLVE_STATUS_FILE") || return 1 ;;
+  *)
+    line=$(fm_send_transfer_line "$REVIEW_KEY")
+    [ -z "$line" ] || origins=$(_fm_status_open_decision_origins \
+      <(head -n "$((line - 1))" "$RESOLVE_STATUS_FILE") "$(_fm_status_kind "$RESOLVE_STATUS_FILE")") || return 1
+    ;;
+  esac
+  origin=$(awk -F '\t' -v key="$REVIEW_KEY" '$1 == key {print $2}' <<< "$origins")
+  [ -z "$origin" ] || REVIEW_ORIGIN=$origin
   if [ -z "$REVIEW_ORIGIN" ]; then
     REVIEW_ORIGIN=$(fm_send_hold_resolved_id "$RESOLVE_TASK_ID" "$REVIEW_KEY") || {
       echo "error: cannot identify the open review decision; nothing was sent" >&2
@@ -776,7 +853,7 @@ fm_send_review_check() { # <answer>
   REVIEW_COUNT=$("$SCRIPT_DIR/fm-fleet-ledger.sh" review-count "$RESOLVE_TASK_ID" "$REVIEW_KEY" \
     "$REVIEW_ORIGIN" "$REVIEW_TIER") || { echo "error: cannot read review ledger; nothing was sent" >&2; return 1; }
   if [ "$REVIEW_COUNT" = answered ]; then
-    echo "error: this review was already delivered; close the decision manually; nothing was sent" >&2
+    echo "error: the answer to review $REVIEW_KEY was already delivered; close the decision manually; nothing was sent" >&2
     return 1
   fi
   if [ "$REVIEW_REAL" != false ]; then
@@ -870,7 +947,7 @@ if [ -n "$RESOLVE_KEYS" ]; then
   resolve_open_set=$(status_open_decisions "$RESOLVE_STATUS_FILE")
   resolve_resend_args=
   resolve_refused_keys=
-  resolve_named_hold=
+  [ "$REVIEW_ENFORCED" = 0 ] || REVIEW_TRANSFERS=$(fm_send_review_transfers)
   for k in $RESOLVE_KEYS; do
     case "$resolve_open_set" in
     "$k"$'\t'* | *$'\n'"$k"$'\t'*)
@@ -884,10 +961,18 @@ if [ -n "$RESOLVE_KEYS" ]; then
     # through the other ledger - so check there before refusing.
     if resolved_hold_id=$(fm_send_hold_resolved_id "$RESOLVE_TASK_ID" "$k"); then
       RESOLVE_HOLD_KEYS="${RESOLVE_HOLD_KEYS}${RESOLVE_HOLD_KEYS:+ }$resolved_hold_id"
-      [ "$resolved_hold_id" != "$k" ] || resolve_named_hold=$k
       resolve_resend_args="$resolve_resend_args --resolve-key $k"
       continue
     fi
+    # A transferred review key beside its held task says which review is meant.
+    for resolved_hold_id in $RESOLVE_KEYS; do
+      case $'\n'"$(fm_send_linked_reviews "$resolved_hold_id")"$'\n' in
+      *$'\n'"$k"$'\n'*)
+        resolve_resend_args="$resolve_resend_args --resolve-key $k"
+        continue 2
+        ;;
+      esac
+    done
     resolve_refused_keys="${resolve_refused_keys}${resolve_refused_keys:+ }$k"
     resolve_resend_args="$resolve_resend_args --resolve-key '<key>'"
   done
@@ -922,30 +1007,16 @@ if [ -n "$RESOLVE_KEYS" ]; then
     } >&2
     exit 1
   fi
-  # A key naming the held task itself does not name the review it settles. The
-  # one open review is that decision, so check it and close it with this answer.
-  if [ "$REVIEW_ENFORCED" = 1 ] && [ -z "$REVIEW_KEY" ] && [ -n "$resolve_named_hold" ]; then
-    resolve_open_reviews=$(fm_send_open_review_keys "$resolve_open_set")
-    case "$resolve_open_reviews" in
-    '')
-      # A transferred review is no longer open here, but its legacy id names it.
-      k=${resolve_named_hold#"$RESOLVE_TASK_ID-decision-"}
-      if fm_nm_decision_key_matches "$k" "" review; then REVIEW_KEY=$k; fi
-      ;;
-    *$'\n'*)
-      {
-        echo "error: $RESOLVE_TASK_ID has more than one open review decision ($(printf '%s' "$resolve_open_reviews" | tr '\n' ' ')); add --resolve-key with the review key this answers; nothing was sent"
-        printf '  %s%s %s%s --resolve-key %q -- %s\n' "$(fm_send_resend_env)" "$(fm_send_resend_exe)" \
-          "$RESOLVE_TASK_ID" "$resolve_resend_args" '<key>' "$(fm_send_quoted_message "$@")"
-      } >&2
-      exit 1
-      ;;
-    *)
-      REVIEW_KEY=$resolve_open_reviews
-      RESOLVE_STATUS_KEYS="${RESOLVE_STATUS_KEYS}${RESOLVE_STATUS_KEYS:+ }$REVIEW_KEY"
-      resolve_resend_args="$resolve_resend_args --resolve-key $REVIEW_KEY"
-      ;;
-    esac
+  if [ "$REVIEW_ENFORCED" = 1 ]; then
+    for k in $RESOLVE_KEYS; do
+      fm_send_resolve_review "$k" "$*" || exit 1
+      [ -n "$RESOLVED_REVIEW" ] || continue
+      if [ -n "$REVIEW_KEY" ] && [ "$REVIEW_KEY" != "$RESOLVED_REVIEW" ]; then
+        echo "error: these keys answer reviews $REVIEW_KEY and $RESOLVED_REVIEW; answer one review round per send; nothing was sent" >&2
+        exit 1
+      fi
+      REVIEW_KEY=$RESOLVED_REVIEW
+    done
   fi
   fm_send_require_review_key || exit 1
   if [ -n "$REVIEW_KEY" ]; then

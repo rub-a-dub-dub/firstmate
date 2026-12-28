@@ -1343,20 +1343,78 @@ test_plain_send_warns_about_an_open_review() {
   pass "a plain send with an open review is delivered with a warning"
 }
 
+review_hold() { # <name> <held-id>...; review_home plus captain-held tasks
+  local id output
+  review_home "$1"
+  shift
+  mkdir -p "$home/data"
+  fm_test_tasks_toml "$home/.tasks.toml"
+  printf '## In flight\n\n## Queued\n\n## Done\n' > "$home/data/backlog.md"
+  for id in "$@"; do
+    output=$(FM_HOME="$home" "$ROOT/bin/fm-captain-hold.sh" hold "$id" --title "Call $id" \
+      --reason "captain must decide" --repo sample --top-level 2>&1) || fail "could not hold $id: $output"
+  done
+}
+
+review_transfer() { # <held-id>...
+  local output
+  output=$(FM_HOME="$home" "$ROOT/bin/fm-captain-hold.sh" complete t1 "$@" 2>&1) || fail "transfer failed: $output"
+}
+
+review_rows() {
+  jq -cs 'map(select(.event == "task.review") | [.key,.origin,.real,.count])' "$home/state/fleet-ledger.jsonl"
+}
+
+test_transferred_review_keeps_its_check() {
+  local home fb log output
+  command -v tasks-axi >/dev/null 2>&1 || { echo "skip: tasks-axi not found (transferred reviews)"; return 0; }
+  review_hold review-transfer call-a call-b
+  printf 'working: started\nneeds-decision [key=nm-1-review]: one\n' > "$home/state/t1.status"
+  review_transfer call-a
+  output=$(review_refused call-a proceed) || fail "a transferred review skipped the check: $output"
+  assert_contains "$output" "nm-1-review" "the refusal must name the transferred review"
+  printf 'needs-decision [key=nm-2-review]: two\n' >> "$home/state/t1.status"
+  review_transfer call-b
+  output=$(review_refused call-a proceed) || fail "an ambiguous held id was accepted: $output"
+  assert_contains "$output" "nm-1-review nm-2-review" "the refusal must name both tracked reviews"
+  printf 'needs-decision [key=nm-1-review]: again\n' >> "$home/state/t1.status"
+  review_send call-b --review-real --review-reason defect proceed || fail "classified transferred answer"
+  assert_equals '[["nm-2-review","4",true,1]]' "$(review_rows)" "the transferred review was not counted once"
+  assert_contains "$(drain_out "$home")" "[key=nm-1-review]" "answering one review closed another"
+  printf 'resolved [key=nm-1-review]: closed\n' >> "$home/state/t1.status"
+  review_send nm-1-review --resolve-key call-a --review-not-real --review-reason outage proceed \
+    || fail "the named review was not accepted beside its held task"
+  assert_equals '[["nm-2-review","4",true,1],["nm-1-review","2",false,1]]' "$(review_rows)" "the named review was not the one counted"
+  pass "a transferred review answered by its held task is classified and counted once"
+}
+
+test_legacy_id_answers_only_its_own_review() {
+  local home fb log output order
+  command -v tasks-axi >/dev/null 2>&1 || { echo "skip: tasks-axi not found (legacy review ids)"; return 0; }
+  for order in first last; do
+    review_hold "review-legacy-$order" t1-decision-nm-3-review other-call
+    set -- t1-decision-nm-3-review --resolve-key other-call
+    [ "$order" = first ] || set -- other-call --resolve-key t1-decision-nm-3-review
+    printf 'needs-decision [key=nm-4-review]: four\n' > "$home/state/t1.status"
+    review_refused "$@" --review-real --review-reason defect proceed >/dev/null || fail "two reviews in one send"
+    printf 'resolved [key=nm-4-review]: closed\n' >> "$home/state/t1.status"
+    output=$(review_refused "$@" proceed) || fail "the legacy id named $order skipped the check: $output"
+    assert_contains "$output" "nm-3-review" "the refusal must name the legacy id's review"
+    printf 'needs-decision [key=nm-4-review]: again\n' >> "$home/state/t1.status"
+    review_send t1-decision-nm-3-review --review-real --review-reason defect proceed || fail "legacy answer"
+    assert_equals '[["nm-3-review","t1-decision-nm-3-review",true,1]]' "$(review_rows)" "the legacy id counted another review"
+    assert_contains "$(drain_out "$home")" "[key=nm-4-review]" "the legacy id closed another review"
+  done
+  pass "a legacy id answers only the review it names, in either key order"
+}
+
 test_held_task_answer_takes_the_review_check() {
-  local home fb log output id
+  local home fb log output
   if ! command -v tasks-axi >/dev/null 2>&1; then
     echo "skip: tasks-axi not found (held review answers)"
     return 0
   fi
-  review_home review-held
-  mkdir -p "$home/data"
-  fm_test_tasks_toml "$home/.tasks.toml"
-  printf '## In flight\n\n## Queued\n\n## Done\n' > "$home/data/backlog.md"
-  for id in held-call t1-decision-nm-3-review t1-decision-other; do
-    output=$(FM_HOME="$home" "$ROOT/bin/fm-captain-hold.sh" hold "$id" --title "Call $id" \
-      --reason "captain must decide" --repo sample --top-level 2>&1) || fail "could not hold $id: $output"
-  done
+  review_hold review-held held-call t1-decision-nm-3-review t1-decision-other
   printf 'needs-decision [key=nm-1-review]: one\nneeds-decision [key=nm-2-review]: two\n' > "$home/state/t1.status"
   output=$(review_refused held-call proceed) || fail "two open reviews: $output"
   assert_contains "$output" "nm-1-review nm-2-review" "the refusal must name the open reviews"
@@ -1381,6 +1439,8 @@ test_review_count_resets_only_on_a_higher_tier
 test_review_flags_never_reach_the_worker
 test_plain_send_warns_about_an_open_review
 test_held_task_answer_takes_the_review_check
+test_transferred_review_keeps_its_check
+test_legacy_id_answers_only_its_own_review
 
 test_answer_send_closes_open_decision
 test_answer_close_is_self_announced

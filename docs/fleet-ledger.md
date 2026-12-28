@@ -45,7 +45,7 @@ Count only `task.dispatched` for new tasks.
 The optional `tier`, `quota_substitution`, and `escalated_from` members carry the dispatch annotations a ship or scout spawn was given and are absent when it was given none.
 Each is capped at 2000 characters, the same bound `text` carries; a longer value is truncated, never refused.
 
-`task.review` members: `key` is the decision key and `origin` is its opening status line number as a string or its transferred decision ID.
+`task.review` members: `key` is the decision key and `origin` is its opening status line number as a string, or the captain-held task ID when the status log has no opening line for it.
 The combination identifies an occurrence within one task, including a later reopening of the same key.
 `spawn_gen` and `tier` identify the answering attempt, with `null` for an unlabelled tier.
 `real` is a boolean and `count` is the number of real rounds through this answer since the last relaunch at a higher tier.
