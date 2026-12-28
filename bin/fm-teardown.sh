@@ -30,7 +30,10 @@
 # After those gates pass and task processes are reaped, teardown delegates
 # regenerable build-cache cleanup to bin/fm-disk-sweep.sh --cleanup-task. That
 # script owns the allowed roots, structure and WorkspacePath provenance,
-# in-use refusal, and one-line freed-space report.
+# in-use refusal, and one-line freed-space report. When config/task-output-cleanup
+# exists, teardown also decides whether the closed task's work is proved merged
+# and, only then, starts that script's --clean-task-output step detached after
+# releasing its locks (docs/configuration.md "Disk hygiene").
 # The close - and only the close - is replaced by `tasks-axi reopen` with the
 # deliverable recorded while the backlog item is still an open captain call
 # (bin/fm-captain-hold.sh `open` owns that predicate), because the policy holds

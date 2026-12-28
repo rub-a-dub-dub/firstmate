@@ -12,7 +12,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [several Codex accounts](#several-codex-accounts-configcodex-accounts), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
 | Launching a primary session or using a built-in skill | [Requirements](#requirements) and [built-in skills](#built-in-skills) |
 | Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), and [stow guard](#stow-guard-configstow-guard) |
-| Disk warnings and build-cache cleanup | [Disk hygiene](#disk-hygiene) |
+| Disk warnings, size alerts, and cleanup of build caches or merged tasks' output | [Disk hygiene](#disk-hygiene) |
 | Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [away standing-order dispatch](#away-standing-order-dispatch-configaway-standing-dispatch), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), [freshness gate](#freshness-gate-configfm-ask-freshness), and [Calm preference](#calm-preference-configcalm) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
 | Review bots on owned GitHub pull requests | [Contribution review bots](#contribution-review-bots-configcontribution-review-bots) |
@@ -1125,7 +1125,7 @@ An existing ledger is left untouched while recording is disabled.
 
 ## Disk hygiene
 
-`bin/fm-disk-sweep.sh` owns low-space reporting, task-cache cleanup, and the conservative orphan sweep.
+`bin/fm-disk-sweep.sh` owns low-space reporting, home and task size alerts, task-cache and opt-in task output cleanup, and the conservative orphan sweep.
 The session-start digest runs its read-only space check with a two-second bound, and the watcher repeats that check every five minutes by default.
 Healthy checks are silent.
 Below the warning threshold the digest names each affected volume, prints the largest cached consumers attributable to this home, and prints the safe apply command.
@@ -1141,7 +1141,7 @@ The first is structurally recognized temp Xcode caches older than 24 hours whose
 The second is DerivedData entries older than seven days whose recorded WorkspacePath belongs to this home's projects, lies in no live task's worktree, and is missing or belongs to a Treehouse slot that Treehouse reports available.
 A WorkspacePath belongs to this home only when it lies below `projects/<name>`, or at `<pool-root>/<slot>/<name>` for a Treehouse pool root this home's own slot paths prove, so an unrelated path that merely happens to end in a project name is never attributed here.
 It never removes simulator runtimes or Treehouse pool slots.
-Every run appends totals to `state/disk-sweep.log`; warning attribution is cached in `state/disk-usage.cache` so session start never performs an unbounded size walk.
+Every sweep and task cleanup appends totals to `state/disk-sweep.log`; warning attribution is cached in `state/disk-usage.cache` so session start never performs an unbounded size walk.
 Each Treehouse slot is sized and attributed to its own project, so projects sharing one pool root each keep their own row.
 Sizing a candidate is bounded like every other probe here, so a walk that cannot finish reports that path's size as unknown and counts it apart from the freed total rather than as zero bytes.
 For the same reason the attribution record names itself partial when a size probe could not finish, and a refresh that attributed nothing is discarded rather than published over the last good record.
@@ -4516,7 +4516,7 @@ FM_INACTIVE_RECONCILE_SECS=900  # 60..1800-second watcher cadence and inactivity
 FM_INACTIVE_RECONCILE_BUDGET_SECS=10  # 1..30-second scan deadline; wedged-scan kill backstop follows one second later
 FM_CHECK_INTERVAL=300   # seconds between slow checks (authenticated merge polls, custom checks, or Relay dispatch)
 FM_DISK_CHECK_INTERVAL=300   # seconds between watcher low-space checks; invalid or zero uses 300
-FM_DISK_SWEEP_INTERVAL=86400 # seconds between watcher orphan sweeps; invalid or zero uses 86400
+FM_DISK_SWEEP_INTERVAL=86400 # seconds between watcher orphan sweeps and size measurements; invalid or zero uses 86400
 FM_DISK_SWEEP_TIMEOUT=1800   # seconds allowed for the watcher's detached daily sweep; invalid or zero uses 1800
 FM_DISK_IN_USE_TIMEOUT=10    # seconds allowed for each lsof or ps listing before a deletion is skipped
 FM_DISK_SCAN_TIMEOUT=3       # seconds allowed for each best-effort size or Treehouse attribution probe; the detached daily sweep defaults to 120

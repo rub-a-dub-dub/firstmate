@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# fm-disk-sweep.sh - bounded disk warnings and conservative cache cleanup.
+# fm-disk-sweep.sh - bounded disk and size warnings, conservative cache cleanup,
+# and opt-in cleanup of merged tasks' output.
 #
 # Public modes:
 #   fm-disk-sweep.sh                         Dry-run the orphan sweep.
@@ -66,11 +67,14 @@
 # removing the home whose own state directory it was told to record in
 # (bin/fm-remote-secondmate-control.sh retire), and a record must not
 # resurrect that retired home.
-#   state/disk-sweep.log      One totals row per sweep or task cleanup.
+#   state/disk-sweep.log      One totals row per sweep or task cleanup, plus one
+#                             row per removed path, task output result, or
+#                             reason for keeping task output.
 #   state/disk-usage.cache    Best-effort current-home consumer attribution.
 #   state/.disk-space-critical-woke
 #                             Throttles the critical wake to one per six hours
 #                             while space stays critical; removed on recovery.
+#   state/.disk-output-alert  Size alert baseline for each over-limit folder.
 #
 # Test-only path seams:
 #   FM_DISK_TEMP_ROOTS         Colon-separated temporary roots.
