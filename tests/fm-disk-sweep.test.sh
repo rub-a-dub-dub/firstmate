@@ -617,7 +617,10 @@ test_size_alert_survives_a_killed_sweep() {
   dir=$(make_case killed-sweep)
   state="$dir/home/state"
   mkdir -p "$dir/home/data/big"
-  printf '#!/usr/bin/env bash\nprintf "6000000\\t%%s\\n" "$2"\n' > "$dir/fakebin/du"
+  cat > "$dir/fakebin/du" <<'SH'
+#!/usr/bin/env bash
+printf "6000000\t%s\n" "$2"
+SH
   cp "$dir/fakebin/treehouse" "$dir/treehouse.real"
   printf '#!/usr/bin/env bash\ntouch "%s/sweeping"\nexec sleep 60\n' "$dir" > "$dir/fakebin/treehouse"
   chmod +x "$dir/fakebin/du" "$dir/fakebin/treehouse"
