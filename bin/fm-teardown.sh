@@ -458,9 +458,15 @@ teardown_archive_directory() {  # <directory>
   mkdir -p -- "$1"
 }
 
-teardown_prune_status_archives() {  # <task-directory>
-  local dir=$1 child file suffix
+teardown_prune_status_archives() {  # <task-directory> <private scan file>
+  local dir=$1 scan=$2 child file suffix
   [ -d "$dir" ] && [ ! -L "$dir" ] || return 0
+  # Repeated process substitutions here can spin in fork on macOS Bash 3.2
+  # with the lease and project locks held. Join each find before reading its
+  # NUL-delimited results or reusing the scan file for a child directory.
+  find "$dir" -maxdepth 1 -type f \
+    \( -name status.log -o -name 'status.[0-9]*.log' -o -name '.status-archive.*' \) \
+    -mtime +30 -print0 > "$scan" || echo "warning: could not scan status archives: $dir" >&2
   while IFS= read -r -d '' file; do
     suffix=${file##*/}
     case "$suffix" in
@@ -469,18 +475,16 @@ teardown_prune_status_archives() {  # <task-directory>
          case "$suffix" in ''|*[!0-9]*) continue ;; esac ;;
     esac
     rm -f -- "$file" || echo "warning: could not prune status archive: $file" >&2
-  done < <(find "$dir" -maxdepth 1 -type f \
-    \( -name status.log -o -name 'status.[0-9]*.log' -o -name '.status-archive.*' \) \
-    -mtime +30 -print0 || echo "warning: could not scan status archives: $dir" >&2)
+  done < "$scan"
   [ ! -L "$dir/children" ] || return 0
   for child in "$dir/children"/*; do
-    teardown_prune_status_archives "$child"
+    teardown_prune_status_archives "$child" "$scan"
   done
   return 0
 }
 
 teardown_retire_status() {  # <state> <task-id> [<archive-relative-directory>]
-  local state=$1 task=$2 relative=${3:-$2} dir part archive n=0 entry
+  local state=$1 task=$2 relative=${3:-$2} dir part archive n=0 entry scan
   if [ ! -e "$CONFIG/status-archive" ]; then
     status_retire_presentation_task "$state" "$task" || return $?
     rm -f -- "$state/.paused-overdue-$task" || return 1
@@ -520,9 +524,15 @@ teardown_retire_status() {  # <state> <task-id> [<archive-relative-directory>]
     return 1
   }
   rm -f -- "$state/.paused-overdue-$task" || return 1
+  scan=$(mktemp "$state/.status-prune.XXXXXX") || {
+    echo "warning: could not stage status archive scan for $DATA" >&2
+    return 0
+  }
   for entry in "$DATA"/*; do
-    teardown_prune_status_archives "$entry"
+    teardown_prune_status_archives "$entry" "$scan"
   done
+  rm -f -- "$scan" || echo "warning: could not remove status archive scan: $scan" >&2
+  return 0
 }
 
 teardown_export_records() {  # <state> <task-id>

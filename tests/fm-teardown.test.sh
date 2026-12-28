@@ -6674,6 +6674,42 @@ test_status_archive_publish_and_cold_log_stay_inert() {
   pass "archive publication and cold logs never re-wake or re-present"
 }
 
+test_many_status_archives_finish_after_return() {
+  local case_dir wt
+  case_dir=$(make_case many-status-archives)
+  seed_merged_task_output "$case_dir"
+  wt=$(move_case_to_pool_slot "$case_dir" 5)
+  write_meta "$case_dir" no-mistakes ship "$wt"
+  append_pr_meta_url "$case_dir"
+  touch "$case_dir/config/status-archive" "$case_dir/config/fleet-ledger"
+  printf 'list\n' > "$case_dir/config/task-output-cleanup"
+  printf 'task=task-x1\nhome=%s\n' "$case_dir" > "$case_dir/pool/5/.fm-slot-owner"
+  printf 'task-x1\t123\t1\t0\nother\t456\t1\t0\n' > "$case_dir/state/.status-presentation-cursor"
+  printf '1\t1\tsignal\ttask-x1\tfoo\n' > "$case_dir/state/.wake-queue"
+  printf 'done: current history\n' > "$case_dir/state/task-x1.status"
+  # Stock macOS Bash 3.2 can spin in a process substitution after dozens
+  # of consecutive archive scans, holding the project and lease locks.
+  mkdir -p "$case_dir/data/job-"{1..300}
+  touch -t 200001010000 "$case_dir/data/job-99/status.log"
+  printf '#!/bin/bash\nexit 0\n' > "$case_dir/fakebin/lsof"
+  chmod +x "$case_dir/fakebin/lsof"
+  cat > "$case_dir/fakebin/treehouse" <<'SH'
+#!/bin/bash
+echo Worktree returned to pool
+git -C "$3" checkout -q --detach origin/main
+SH
+  printf '#!/bin/bash\ncase "$1" in kill-window) exit 1 ;; esac\nexit 0\n' > "$case_dir/fakebin/tmux"
+  # shellcheck source=bin/fm-timeout-lib.sh
+  . "$ROOT/bin/fm-timeout-lib.sh"
+  FM_HOME="$case_dir" FM_SUPERVISION_ACTOR=main PATH="$case_dir/fakebin:$PATH" \
+    fm_run_timed 15 /bin/bash "$TEARDOWN" task-x1 > "$case_dir/stdout" 2> "$case_dir/stderr" \
+    || fail "many-status-archives: teardown did not complete: $(cat "$case_dir/stdout" "$case_dir/stderr")"
+  assert_absent "$case_dir/data/job-99/status.log" "pruning stopped before the last archives"
+  assert_absent "$case_dir/state/.fm-lease-command.lock" "teardown retained the lease lock"
+  assert_absent "$case_dir/state/task-x1.meta" "teardown retained the task record"
+  pass "teardown finishes pruning a large archive after returning the pool slot"
+}
+
 test_status_archive_pruning_failure_warns_and_completes() {
   local case_dir rc operation
   for operation in rm find; do
@@ -6914,6 +6950,7 @@ test_status_archive_unsafe_paths_refuse
 test_status_archive_failed_publish_preserves_presentation
 test_status_archive_cursor_failure_retries_without_duplicate
 test_status_archive_publish_and_cold_log_stay_inert
+test_many_status_archives_finish_after_return
 test_status_archive_pruning_failure_warns_and_completes
 test_missing_startup_source_refuses_before_cleanup
 test_unreadable_startup_source_refuses_before_cleanup
