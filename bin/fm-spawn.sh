@@ -68,7 +68,7 @@
 #   refused) recording the routing tier label, any quota-driven substitution,
 #   and the task or profile this dispatch escalated from. Each given value is
 #   written to state/<id>.meta as tier=, quota_substitution=, and
-#   escalated_from=, and to the task.dispatched ledger event as optional
+#   escalated_from=, and to the task's launch ledger events as optional
 #   members; absent when not given. They are annotations only:
 #   they never change the harness, model, effort, profile resolution, or the
 #   --dispatch-override requirement. A fresh ship or scout spawn given no --tier

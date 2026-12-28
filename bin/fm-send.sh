@@ -159,6 +159,8 @@
 # actual relaunch at a higher tier before the answer or --review-stay <reason>.
 # Only --review-stay works when the limit is 1 or when the current tier is
 # missing or does not start with a digit: a relaunch then clears no count.
+# Blank text, or a placeholder left unedited from a printed resend, counts as no
+# reason.
 # A review waits while its key is open in the status log, or was transferred to a
 # captain-held task and not yet answered; either way --resolve-key takes its key.
 # When a held task id is answered while a review waits, also name the review key
@@ -186,7 +188,8 @@
 # exiting 0 on a silent no-op. A key nothing owns refuses the same way, for the
 # same reason: delivering an answer this send cannot close would leave the
 # decision open behind an answer the operator believes settled it. That refusal
-# never costs the message - it lists the keys the status log still holds open and
+# never costs the message - it lists the keys the status log still holds open,
+# plus any transferred review still waiting under config/review-round-limit, and
 # prints the resend commands with the message quoted back verbatim. The keyed
 # resend leaves an explicit <key> placeholder for the operator to replace, even
 # when only one key is open, so an answer cannot be redirected to an unrelated

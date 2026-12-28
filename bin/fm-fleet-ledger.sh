@@ -6,13 +6,15 @@
 #
 # Off by default. Every producer guards its call with one file test on the
 # home's config/fleet-ledger flag, so while the flag is absent this script is
-# never run. It repeats that test so a direct invocation writes nothing.
+# never run. It repeats that test so a direct invocation writes nothing; the
+# review commands fail instead, because the review round limit needs the ledger.
 #
 # Producers:
 #   bin/fm-brief.sh              appended (in every worker's status command,
 #                                right after its unchanged plain append)
 #   bin/fm-spawn.sh              dispatched and relaunched
-#   bin/fm-send.sh               review (after confirmed delivery)
+#   bin/fm-send.sh               review and review-unrelated (after confirmed
+#                                delivery); it also reads review-count
 #   bin/fm-watch.sh              capture, once per poll cycle
 #   bin/fm-pr-check.sh           pr_ready (a PR registered for review, not the
 #                                merge-time re-record from bin/fm-pr-merge.sh)
@@ -55,7 +57,10 @@
 # home exactly as the other bin/ scripts do.
 #
 # Exit status: 0 on success or when off, 2 on a usage error, 1 when a record
-# could not be written. Producers ignore a failure so it never changes theirs.
+# could not be written, a review count could not be read, or a review command ran
+# while off. Producers ignore a failure so it never changes theirs, except
+# bin/fm-send.sh, which refuses the send on a failed review-count and exits
+# nonzero when a delivered answer could not be recorded.
 set -u
 # Byte semantics for offsets and lengths; jq still reads the text as UTF-8.
 export LC_ALL=C

@@ -2526,7 +2526,7 @@ The optional `--tier`, `--quota-substitution`, and `--escalated-from` annotation
 **Dispatch annotations**
 
 A ship or scout spawn also accepts the optional `--tier <label>`, `--quota-substitution <text>`, and `--escalated-from <task-or-profile>` annotations, single-line text; an over-long value is truncated to 2000 characters rather than refused.
-Each given value is recorded in `state/<id>.meta` as `tier=`, `quota_substitution=`, and `escalated_from=` and in the task's `task.dispatched` ledger event (see [`fleet-ledger.md`](fleet-ledger.md)), and a relaunch keeps it except for an explicit tier change under the [review round limit](#review-round-limit-configreview-round-limit).
+Each given value is recorded in `state/<id>.meta` as `tier=`, `quota_substitution=`, and `escalated_from=` and in the task's launch ledger events (see [`fleet-ledger.md`](fleet-ledger.md)), and a relaunch keeps it except for an explicit tier change under the [review round limit](#review-round-limit-configreview-round-limit).
 They change no harness, model, effort, or profile resolution and do not count as launch flags for `--dispatch-override`.
 When `config/crew-dispatch.json` carries a non-empty `rules` array and a fresh ship or scout spawn passes no `--tier`, `fm-spawn.sh` prints one warning line to stderr and continues; tier routing lives only in those rules, so a `default`-only file never warns.
 
