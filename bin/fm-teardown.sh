@@ -1870,19 +1870,16 @@ commits_outside_local_branch() {  # <branch>
   git -C "$WT" log --oneline HEAD --not "refs/heads/$1" -- 2>/dev/null
 }
 
-# A no-mistakes task names the pipeline's published head. That head can be
-# absent locally, and a returned slot can be on the squash commit instead.
-# Only output cleanup may use the recorded head in place of the checkout.
+checkout_in_fetched_base() {
+  local base=${BASE_BRANCH:-}
+  [ -n "$base" ] || base=$(default_branch) || return 1
+  git -C "$WT" fetch --quiet origin "+refs/heads/$base:refs/remotes/origin/$base" >/dev/null 2>&1 || return 1
+  git -C "$WT" merge-base --is-ancestor HEAD "refs/remotes/origin/$base" 2>/dev/null
+}
+
 task_output_pr_merged() {
-  local recorded
   read_merged_pr "$PR_URL" || return 1
-  [ "$MERGED_PR_URL" = "$PR_URL" ] || return 1
-  recorded=$(meta_value "$META" pr_head)
-  if [ -n "$recorded" ] && fm_dod_forge_head_is_named_head "$MODE"; then
-    [ "$recorded" = "$MERGED_PR_HEAD" ]
-  else
-    worktree_in_merged_pr "$PR_URL" "$MERGED_PR_HEAD"
-  fi
+  worktree_in_merged_pr "$PR_URL" "$MERGED_PR_HEAD" || checkout_in_fetched_base
 }
 
 task_output_proof() {  # prints "merged", or why this close keeps the task's output

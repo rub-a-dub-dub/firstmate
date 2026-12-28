@@ -911,9 +911,9 @@ test_teardown_deletes_task_output_only_for_merged_work() {
   pass "teardown deletes task output only when it closes a task whose work is merged"
 }
 
-test_task_output_uses_recorded_pipeline_head_after_squash() {
-  local name case_dir head recorded
-  for name in stale-copy returned-copy wrong-head wrong-url; do
+test_task_output_requires_checkout_merged_after_squash() {
+  local name case_dir head recorded history
+  for name in stale-head returned-copy returned-stale-head redirected-url pushed-followup pushed-pre-rebase unrelated; do
     case_dir=$(make_case "output-$name")
     write_meta "$case_dir" no-mistakes ship
     seed_backlog_in_flight "$case_dir"
@@ -925,34 +925,47 @@ test_task_output_uses_recorded_pipeline_head_after_squash() {
 if [ "$1" = -nP ]; then printf 'n/dev/null\n'; fi
 SH
     chmod +x "$case_dir/fakebin/lsof"
-    head=$(setup_squash_rebased_history "$case_dir" stale)
+    case "$name" in
+      stale-head) history=rebased ;;
+      pushed-followup) history=rebased-plus-unlanded ;;
+      *) history=stale ;;
+    esac
+    head=$(setup_squash_rebased_history "$case_dir" "$history")
     add_gh_pr_merged_for_head "$case_dir" "$head"
     append_pr_meta_url "$case_dir"
     recorded=$head
     case "$name" in
-      stale-copy)
+      stale-head)
+        git -C "$case_dir/wt" reset -q --hard "$head~1"
+        recorded=$(git -C "$case_dir/wt" rev-parse HEAD) ;;
+      pushed-*)
         git -C "$case_dir/wt" push -q origin fm/task-x1 ;;
       *)
         git -C "$case_dir/wt" checkout -q --detach origin/main ;;
     esac
     case "$name" in
-      wrong-head) recorded=$(git -C "$case_dir/wt" rev-parse HEAD) ;;
-      wrong-url) sed 's|example/repo|example/other|' "$case_dir/fakebin/gh" > "$case_dir/gh.new"
+      returned-stale-head) recorded=$(git -C "$case_dir/wt" rev-parse "$head~1") ;;
+      redirected-url)
+        sed 's|example/repo|example/renamed|' "$case_dir/fakebin/gh" > "$case_dir/gh.new"
         cat "$case_dir/gh.new" > "$case_dir/fakebin/gh" ;;
+      unrelated)
+        wt_commit_file "$case_dir" unrelated.txt other "unrelated work"
+        git -C "$case_dir/wt" push -q origin HEAD:refs/heads/unrelated ;;
     esac
     printf 'pr_head=%s\n' "$recorded" >> "$case_dir/state/task-x1.meta"
     FM_HOME="$case_dir" run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" \
       || fail "output-$name: teardown failed: $(cat "$case_dir/stderr")"
     case "$name" in
-      wrong-*) assert_grep 'reason=recorded PR not verified as merged' "$case_dir/state/disk-sweep.log" \
-        "output-$name: mismatched evidence authorized cleanup" ;;
+      pushed-*|unrelated) assert_grep 'reason=recorded PR not verified as merged' "$case_dir/state/disk-sweep.log" \
+        "output-$name: unmerged checkout authorized cleanup"
+        assert_no_grep 'started in the background' "$case_dir/stdout" "output-$name: cleanup started for unmerged work" ;;
       *) assert_grep 'started in the background' "$case_dir/stdout" "output-$name: $(cat "$case_dir/state/disk-sweep.log")"
         wait_for_output_step "$case_dir" || fail "output-$name: missing cleanup totals"
         assert_grep 'would remove=Python virtual environment' "$case_dir/state/disk-sweep.log" "output-$name: $(cat "$case_dir/state/disk-sweep.log")" ;;
     esac
     assert_present "$case_dir/data/task-x1/env/pyvenv.cfg" "output-$name: list removed output"
   done
-  pass "task output follows the merged pipeline head across a squash and pool return"
+  pass "task output counts as merged only when the checkout holds nothing unmerged"
 }
 
 test_teardown_closes_a_gerrit_task_with_its_change_url_as_a_note() {
@@ -7014,7 +7027,7 @@ test_teardown_closes_the_backlog_item_itself
 test_task_output_step_runs_detached_after_locks_are_released
 test_failed_task_output_step_leaves_teardown_result_unchanged
 test_teardown_deletes_task_output_only_for_merged_work
-test_task_output_uses_recorded_pipeline_head_after_squash
+test_task_output_requires_checkout_merged_after_squash
 test_teardown_closes_a_gerrit_task_with_its_change_url_as_a_note
 test_teardown_closes_a_gitlab_task_with_its_merge_request_url_as_a_note
 test_teardown_manual_backend_leaves_the_backlog_to_the_operator
