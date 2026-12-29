@@ -205,8 +205,9 @@ Workers lists this home's running ships and scouts with their recorded dispatch
   classified stopped state (parked, paused, blocked, done or failed), an unknown
   state whose reason names the agent or the worktree as gone, or - for a Codex
   lane, whose pane state is never classified - a last status declaration of
-  done, failed, paused, blocked or needs-decision. That historical verb only
-  subtracts from this section; it never becomes the lane's reported state.
+  done, failed, paused, blocked or needs-decision. A declared [wait=job] pause
+  is not stop evidence: that worker is waiting for its own running job. The
+  historical verb never becomes the lane's reported state.
 Raise FM_BEARINGS_PR_LIMIT to expand per-repository open-PR results.
 EOF
 }
@@ -436,8 +437,9 @@ MODEL=$(printf '%s' "$SNAP" | jq \
     (.current_state.detail // "") as $why
     | ($why | test("agent gone|worktree gone")) as $gone
     | ($why | test("codex-unverified")) as $unclassified
-    | ((.paths.status_log.last_event.state // "")
-       | IN("done", "failed", "blocked", "needs-decision", $paused_verb)) as $declared_stop
+    | .paths.status_log as $log
+    | (($log.last_event.state | IN("done", "failed", "blocked", "needs-decision"))
+       or ($log.last_event.state == $paused_verb and ($log.job_wait | not))) as $declared_stop
     | ($gone | not) and (($unclassified and $declared_stop) | not);
   def fit($n):
     tostring | gsub("\\s+"; " ")
@@ -803,6 +805,8 @@ MODEL=$(printf '%s' "$SNAP" | jq \
        | select((.kind == "ship" or .kind == "scout") and .endpoint.exists == true)
        | select(.backlog.hold_bucket == null)
        | select(.current_state.state == "working"
+                or (.current_state.state == "paused" and .current_state.source == "status-log"
+                    and .paths.status_log.job_wait)
                 or (.current_state.state == "unknown" and unknown_lane_running))
        | {id, title:(.backlog.title | limit_title(70)), tier:((.tier // "") | trunc(40)), harness, model, effort} ]) as $workers_all
   | . + (if $f_workers then
