@@ -1,0 +1,44 @@
+== helper change (clean), full local lint: bin/fm-lint.sh
+fm-lint.sh: checking changed files only; GitHub Lint may run the full set.
+fm-lint.sh: ShellCheck 0.11.0 (pinned 0.11.0)
+fm-lint.sh: local changed-file mode; ShellCheck source following disabled
+fm-lint-workflows.sh: actionlint 1.7.12 (pinned 1.7.12)
+fm-lint-workflows.sh: 3 workflow files valid
+exit=0 seconds=4
+format	fm-lint-roots-v1
+meta	shellcheck_version	0.11.0
+meta	platform	Darwin arm64
+meta	image_os	unknown
+meta	image_version	unknown
+meta	mode	local
+meta	partition	all
+meta	jobs	2
+meta	bounds_enforced	0
+meta	root_deadline_seconds	unbounded
+meta	root_kill_grace_seconds	unbounded
+meta	root_memory_limit_kib	unbounded
+meta	timing_mechanism	none
+begin	1	bin/fm-wake-lib.sh	0	local	1798508635000
+end	1	bin/fm-wake-lib.sh	0	local	1798508635000	1798508636000	1000	0	ok	unavailable	0
+meta	roots_begun	1
+meta	roots_completed	1
+meta	roots_unfinished	0
+meta	result_exit	0
+
+== helper change with a real defect
+fm-lint.sh: checking changed files only; GitHub Lint may run the full set.
+fm-lint.sh: ShellCheck 0.11.0 (pinned 0.11.0)
+fm-lint.sh: local changed-file mode; ShellCheck source following disabled
+
+In bin/fm-wake-lib.sh line 3684:
+fm_bad() { local a=$1; rm $a; }
+                          ^-- SC2086 (info): Double quote to prevent globbing and word splitting.
+
+Did you mean:
+fm_bad() { local a=$1; rm "$a"; }
+
+For more information:
+  https://www.shellcheck.net/wiki/SC2086 -- Double quote to prevent globbing ...
+fm-lint-workflows.sh: actionlint 1.7.12 (pinned 1.7.12)
+fm-lint-workflows.sh: 3 workflow files valid
+exit=1 seconds=3

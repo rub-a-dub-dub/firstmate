@@ -1,0 +1,99 @@
+##### old version (base 6f45ddb0)
+== shared helper edited, committed
+  $ bin/fm-lint.sh --list-files
+    rc=0 files=660 secs=0.2
+    stderr: fm-lint.sh: a sourced helper changed; using full canonical lint
+  $ bin/fm-lint.sh --changed --list-files
+    rc=0 files=660 secs=0.1
+    stderr: fm-lint.sh: a sourced helper changed; using full canonical lint
+== shared helper edited, uncommitted
+  $ bin/fm-lint.sh --list-files
+    rc=0 files=660 secs=0.1
+    stderr: fm-lint.sh: a sourced helper changed; using full canonical lint
+== lint definition edited
+  $ bin/fm-lint.sh --list-files
+    rc=0 files=660 secs=0.1
+    stderr: fm-lint.sh: lint definition files changed; using full canonical lint
+  $ bin/fm-lint.sh --changed --list-files
+    rc=0 files=660 secs=0.0
+    stderr: fm-lint.sh: lint definition files changed; using full canonical lint
+== shared helper renamed
+  $ bin/fm-lint.sh --list-files
+    rc=0 files=660 secs=0.1
+    stderr: fm-lint.sh: a sourced helper changed; using full canonical lint
+  $ bin/fm-lint.sh --changed --list-files
+    rc=0 files=660 secs=0.1
+    stderr: fm-lint.sh: a sourced helper changed; using full canonical lint
+== shared helper deleted
+  $ bin/fm-lint.sh --list-files
+    rc=0 files=659 secs=0.1
+    stderr: fm-lint.sh: a sourced helper changed; using full canonical lint
+  $ bin/fm-lint.sh --changed --list-files
+    rc=0 files=659 secs=0.1
+    stderr: fm-lint.sh: a sourced helper changed; using full canonical lint
+== leaf script edited
+  $ bin/fm-lint.sh --list-files
+    rc=0 files=1 secs=10.2
+    file: bin/fm-afk-launch.sh
+  $ bin/fm-lint.sh --changed --list-files
+    rc=0 files=1 secs=10.0
+    file: bin/fm-afk-launch.sh
+== docs only
+  $ bin/fm-lint.sh --list-files
+    rc=0 files=0 secs=8.9
+    file: 
+##### new version (target f8831163)
+== shared helper edited, committed
+  $ bin/fm-lint.sh --list-files
+    rc=0 files=1 secs=0.1
+    stderr: fm-lint.sh: checking changed files only; GitHub Lint may run the full set.
+    file: bin/fm-wake-lib.sh
+  $ bin/fm-lint.sh --changed --list-files
+    rc=0 files=660 secs=0.1
+    stderr: fm-lint.sh: a sourced helper changed; using full canonical lint
+== shared helper edited, uncommitted
+  $ bin/fm-lint.sh --list-files
+    rc=0 files=1 secs=0.1
+    stderr: fm-lint.sh: checking changed files only; GitHub Lint may run the full set.
+    file: bin/fm-wake-lib.sh
+== lint definition edited
+  $ bin/fm-lint.sh --list-files
+    rc=0 files=1 secs=0.0
+    stderr: fm-lint.sh: checking changed files only; GitHub Lint may run the full set.
+    file: bin/fm-lint.sh
+  $ bin/fm-lint.sh --changed --list-files
+    rc=0 files=660 secs=0.0
+    stderr: fm-lint.sh: lint definition files changed; using full canonical lint
+== shared helper renamed
+  $ bin/fm-lint.sh --list-files
+    rc=0 files=1 secs=0.1
+    stderr: fm-lint.sh: checking changed files only; GitHub Lint may run the full set.
+    file: bin/fm-wake2-lib.sh
+  $ bin/fm-lint.sh --changed --list-files
+    rc=0 files=660 secs=0.1
+    stderr: fm-lint.sh: a sourced helper changed; using full canonical lint
+== shared helper deleted
+  $ bin/fm-lint.sh --list-files
+    rc=0 files=0 secs=0.1
+    stderr: fm-lint.sh: checking changed files only; GitHub Lint may run the full set.
+    file: 
+  $ bin/fm-lint.sh --changed --list-files
+    rc=0 files=659 secs=0.1
+    stderr: fm-lint.sh: a sourced helper changed; using full canonical lint
+== leaf script edited
+  $ bin/fm-lint.sh --list-files
+    rc=0 files=1 secs=0.1
+    stderr: fm-lint.sh: checking changed files only; GitHub Lint may run the full set.
+    file: bin/fm-afk-launch.sh
+  $ bin/fm-lint.sh --changed --list-files
+    rc=0 files=1 secs=9.7
+    file: bin/fm-afk-launch.sh
+== docs only
+  $ bin/fm-lint.sh --list-files
+    rc=0 files=0 secs=0.0
+    stderr: fm-lint.sh: checking changed files only; GitHub Lint may run the full set.
+    file: 
+##### GitHub job shape, target version: helper PR, 4 partitions
+listed=     660 unique=     660 canonical=     660 differences=       0
+main push (CI, no --changed):      660 files
+local on main branch:      660 files
