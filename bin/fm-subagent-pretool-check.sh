@@ -34,6 +34,7 @@
 # Usage:
 #   <PreToolUse JSON on stdin> | bin/fm-subagent-pretool-check.sh
 #   bin/fm-subagent-pretool-check.sh --tool '<tool-name>'
+#   bin/fm-subagent-pretool-check.sh --hourly-prompt
 #
 # Stdin mode extracts .tool_name for Claude and Codex, or .toolName for Grok.
 # CLI mode is for adapters that already hold the tool name (OpenCode, Pi).

@@ -70,7 +70,7 @@ Only exact `CronCreate` with cron `17 * * * *` and the exact prompt printed by `
 The input may omit `recurring` and `durable` or explicitly set them to true and false respectively.
 Any other field or value stays denied; unparseable transport fails open as for every other tool.
 The fired prompt is internal input: it is not mirrored as captain dialog and never ends away or quiet mode.
-The session checks `CronList` before registering the timer to avoid duplicates.
+The timer ends with its Claude session and expires after 30 days, so an opted-in home's session-start instructions say to check `CronList` and register it when missing.
 The hook validates each call independently and keeps no timer state.
 For an opted-in home, omit `CronCreate` and `CronList` from the local deny list below so Claude can use them.
 
@@ -159,7 +159,8 @@ The hook scope is the shipped enforcement boundary, and the linked-worktree nega
 ## Escape hatch
 
 `FM_ALLOW_SUBAGENT=1` in the session environment allows the call at the shipped hook.
-This is the only escape hatch and the guard fails closed on every other value, including empty, `0`, `yes`, and `true`.
+This is the only general escape hatch; the [hourly wake opt-in](#claude-hourly-wake) admits only its one exact timer.
+The guard fails closed on every other value of the variable, including empty, `0`, `yes`, and `true`.
 
 It is an environment variable rather than a flag, a config file, or a state file because that makes it unforgeable in-session.
 The variable must be present when the harness process is launched, so no tool call the agent makes can enable it for the call that follows.
@@ -371,7 +372,7 @@ The live consequence is confirmed by the shipped-guard result above: Claude hono
 ## Automated validation
 
 `tests/fm-subagent-pretool-check.test.sh` owns the acceptance matrix and is registered in the `pure-contract-unit` family in `bin/fm-test-run.sh`.
-It covers the tracked Claude settings boundary that forbids a `permissions` key; the match-all Claude hook registration; denial of every work-creating delegation tool by shape; denial of hypothetical future tool names that appear on no list; the observe-or-stop, plan-only, and MCP exclusions; the exactness of the plan-only exclusion against six near-miss names a substring or shorter-stem widening would release; the scout-present and scout-absent message variants; the escape hatch including its fail-closed values; inertness in a linked task worktree and in a non-firstmate repo; in-scope enforcement for a marked secondmate home; both stdin transports; the raw stdin fast path and a generated-name equivalence check against a reference model; the empty-stdout requirement; fail-open transport behavior; and the preserved `Bash` seatbelts and `Stop` guard.
+It covers the tracked Claude settings boundary that forbids a `permissions` key; the match-all Claude hook registration; denial of every work-creating delegation tool by shape; denial of hypothetical future tool names that appear on no list; the observe-or-stop, plan-only, and MCP exclusions; the exactness of the plan-only exclusion against six near-miss names a substring or shorter-stem widening would release; the scout-present and scout-absent message variants; the escape hatch including its fail-closed values; the opt-in hourly wake exception and its denied near misses; inertness in a linked task worktree and in a non-firstmate repo; in-scope enforcement for a marked secondmate home; both stdin transports; the raw stdin fast path and a generated-name equivalence check against a reference model; the empty-stdout requirement; fail-open transport behavior; and the preserved `Bash` seatbelts and `Stop` guard.
 
 Run:
 
