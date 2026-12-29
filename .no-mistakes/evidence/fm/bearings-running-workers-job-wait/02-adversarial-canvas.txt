@@ -1,0 +1,95 @@
+
+### job wait then an unrelated note
+expected for the two test-waiting workers: LISTED
+publisher exit=0
+{"error":null}
+## Running Workers
+Tier 3a: 4
+- Tidy the exporter · Tier 3a · haiku · low effort
+- Harden the scheduler · Tier 3a · haiku · low effort
+- Rework the importer · Tier 3a · codex default model · low effort
+- Speed up the parser · Tier 3a · codex default model · low effort
+
+### job wait then an unrelated decision resolved
+expected for the two test-waiting workers: LISTED
+publisher exit=0
+{"error":null}
+## Running Workers
+Tier 3a: 4
+- Tidy the exporter · Tier 3a · haiku · low effort
+- Harden the scheduler · Tier 3a · haiku · low effort
+- Rework the importer · Tier 3a · codex default model · low effort
+- Speed up the parser · Tier 3a · codex default model · low effort
+
+### job wait then waiting on captain
+expected for the two test-waiting workers: absent
+publisher exit=0
+{"error":null}
+## Running Workers
+Tier 3a: 2
+- Tidy the exporter · Tier 3a · haiku · low effort
+- Rework the importer · Tier 3a · codex default model · low effort
+
+### external wait merely mentioning wait=job in its reason
+expected for the two test-waiting workers: absent
+publisher exit=0
+{"error":null}
+## Running Workers
+Tier 3a: 2
+- Tidy the exporter · Tier 3a · haiku · low effort
+- Rework the importer · Tier 3a · codex default model · low effort
+
+### untyped pause (no [wait=job])
+expected for the two test-waiting workers: absent
+publisher exit=0
+{"error":null}
+## Running Workers
+Tier 3a: 2
+- Tidy the exporter · Tier 3a · haiku · low effort
+- Rework the importer · Tier 3a · codex default model · low effort
+
+### job wait then done
+expected for the two test-waiting workers: absent
+publisher exit=0
+{"error":null}
+## Running Workers
+Tier 3a: 2
+- Tidy the exporter · Tier 3a · haiku · low effort
+- Rework the importer · Tier 3a · codex default model · low effort
+
+### job wait then failed
+expected for the two test-waiting workers: absent
+publisher exit=0
+{"error":null}
+## Running Workers
+Tier 3a: 2
+- Tidy the exporter · Tier 3a · haiku · low effort
+- Rework the importer · Tier 3a · codex default model · low effort
+
+### job wait then blocked
+expected for the two test-waiting workers: absent
+publisher exit=0
+{"error":null}
+## Running Workers
+Tier 3a: 2
+- Tidy the exporter · Tier 3a · haiku · low effort
+- Rework the importer · Tier 3a · codex default model · low effort
+
+### job wait then needs-decision
+expected for the two test-waiting workers: absent
+publisher exit=0
+{"error":null}
+## Running Workers
+Tier 3a: 2
+- Tidy the exporter · Tier 3a · haiku · low effort
+- Rework the importer · Tier 3a · codex default model · low effort
+
+### claude worker review-parked with an old job wait
+expected for the two test-waiting workers: claude (Harden) absent, codex (Speed) LISTED
+publisher exit=0
+{"error":null}
+## Running Workers
+Tier 3a: 3
+- Tidy the exporter · Tier 3a · haiku · low effort
+- Rework the importer · Tier 3a · codex default model · low effort
+- Speed up the parser · Tier 3a · codex default model · low effort

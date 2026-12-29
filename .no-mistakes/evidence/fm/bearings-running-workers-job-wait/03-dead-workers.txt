@@ -1,0 +1,50 @@
+claude-tests pane now runs: zsh
+codex-tests pane now runs: zsh
+
+### both waiting agents killed, pane shells remain
+--- base
+publisher exit=0
+{"error":null}
+## Running Workers
+Tier 3a: 2
+- Tidy the exporter · Tier 3a · haiku · low effort
+- Rework the importer · Tier 3a · codex default model · low effort
+--- 01MAZHXK3HHQWEMKM06VYFSY6D
+publisher exit=0
+{"error":null}
+## Running Workers
+Tier 3a: 4
+- Tidy the exporter · Tier 3a · haiku · low effort
+- Harden the scheduler · Tier 3a · haiku · low effort
+- Rework the importer · Tier 3a · codex default model · low effort
+- Speed up the parser · Tier 3a · codex default model · low effort
+claude-tests: state: paused · source: status-log · running tests
+codex-tests: state: unknown · source: pane · harness state unavailable (unknown codex-unverified)
+
+### both waiting workers' windows gone
+--- base
+publisher exit=0
+{"error":null}
+## Running Workers
+Tier 3a: 2
+- Tidy the exporter · Tier 3a · haiku · low effort
+- Rework the importer · Tier 3a · codex default model · low effort
+--- 01MAZHXK3HHQWEMKM06VYFSY6D
+publisher exit=0
+{"error":null}
+## Running Workers
+Tier 3a: 2
+- Tidy the exporter · Tier 3a · haiku · low effort
+- Rework the importer · Tier 3a · codex default model · low effort
+claude-tests: state: unknown · source: none · backend target gone: lab:fm-claude-tests
+codex-tests: state: unknown · source: none · backend target gone: lab:fm-codex-tests
+
+### control: ordinary 'working' agents killed, pane shells remain, BEFORE the change (3319d0c9)
+claude-edit pane now runs: zsh
+codex-edit pane now runs: zsh
+publisher exit=0
+{"error":null}
+## Running Workers
+Tier 3a: 2
+- Tidy the exporter · Tier 3a · haiku · low effort
+- Rework the importer · Tier 3a · codex default model · low effort

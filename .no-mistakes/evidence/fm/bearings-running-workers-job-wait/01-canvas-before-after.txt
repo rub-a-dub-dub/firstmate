@@ -1,0 +1,43 @@
+### 4 live workers: last status
+claude-edit: working: editing the code
+claude-tests: paused [wait=job] [at=1798503367]: running tests; resume when they finish
+codex-edit: working: editing the code
+codex-tests: paused [wait=job] [at=1798503473]: running tests; resume when they finish
+
+##### BEFORE (3319d0c9) canvas
+publisher exit=0
+{"error":null}
+## Running Workers
+
+Tier 3a: 2
+
+- Tidy the exporter · Tier 3a · haiku · low effort
+- Rework the importer · Tier 3a · codex default model · low effort
+
+## Underway
+
+- Tidy the exporter · In progress
+- Harden the scheduler · Waiting
+- Rework the importer · Status unavailable
+- Speed up the parser · Status unavailable
+
+
+##### AFTER (38932c14) canvas
+publisher exit=0
+{"error":null}
+## Running Workers
+
+Tier 3a: 4
+
+- Tidy the exporter · Tier 3a · haiku · low effort
+- Harden the scheduler · Tier 3a · haiku · low effort
+- Rework the importer · Tier 3a · codex default model · low effort
+- Speed up the parser · Tier 3a · codex default model · low effort
+
+## Underway
+
+- Tidy the exporter · In progress
+- Harden the scheduler · Waiting
+- Rework the importer · Status unavailable
+- Speed up the parser · Status unavailable
+
