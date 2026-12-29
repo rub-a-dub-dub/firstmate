@@ -1,0 +1,29 @@
+[  1.616s] listener connected
+[  1.744s] slack: new message buttons [merge 66] [hold 66] 'PR 66 is ready. Reply `merge 66` or `hold 66`.'
+[  1.750s] $ fm-slack.sh post update decision:d0 --suggest-reply merge 66 --suggest-reply hold 66 -> exit 0 
+[  2.152s] OWNER CLICKS [merge 66]
+[  2.230s] slack: message now shows line "merge 66 — clicked"
+[  2.233s] buttons gone 0.080s after click, before any session read; record state=saved
+[  2.337s] $ fm-slack.sh read 1 -> exit 0 {"slack_event_id": null, "slack_ts": "1798507827.335141", "reaction_ts": "1798507826.926876", "thread_ts": "1798507826.926876", "channel": "D123", "user": "U123", "source": "button", "button": ["41b7e7f0485a4f639e17c779e4cf5b69", 0], "text": "merge 66", "n": 1
+[  2.374s] slack: reactions.add eyes
+[  7.303s] slack: message now shows line "✅ merge 66 — sent by you"
+[  7.313s] acknowledgement 5.080s after session read
+[  7.401s] slack: new message buttons [merge 66] [hold 66] 'PR 66 is ready. Reply `merge 66` or `hold 66`.'
+[  7.410s] $ fm-slack.sh post update decision:d1 --suggest-reply merge 66 --suggest-reply hold 66 -> exit 0 
+[  9.112s] OWNER CLICKS [merge 66]
+[  9.180s] slack: message now shows line "merge 66 — clicked"
+[  9.182s] buttons gone 0.070s after click, before any session read; record state=saved
+[  9.293s] $ fm-slack.sh read 2 -> exit 0 {"slack_event_id": null, "slack_ts": "1798507834.294802", "reaction_ts": "1798507832.584215", "thread_ts": "1798507832.584215", "channel": "D123", "user": "U123", "source": "button", "button": ["a1c251916f5e46489561cd23d7153ee5", 0], "text": "merge 66", "n": 2
+[  9.301s] slack: reactions.add eyes
+[ 14.248s] slack: message now shows line "✅ merge 66 — sent by you"
+[ 14.253s] acknowledgement 5.071s after session read
+[ 14.343s] slack: new message buttons [merge 66] [hold 66] 'PR 66 is ready. Reply `merge 66` or `hold 66`.'
+[ 14.350s] $ fm-slack.sh post update decision:d2 --suggest-reply merge 66 --suggest-reply hold 66 -> exit 0 
+[ 17.352s] OWNER CLICKS [merge 66]
+[ 17.419s] slack: message now shows line "merge 66 — clicked"
+[ 17.423s] buttons gone 0.070s after click, before any session read; record state=saved
+[ 17.521s] $ fm-slack.sh read 3 -> exit 0 {"slack_event_id": null, "slack_ts": "1798507842.535563", "reaction_ts": "1798507839.525771", "thread_ts": "1798507839.525771", "channel": "D123", "user": "U123", "source": "button", "button": ["6beb336b4ffe401cba9ce7bb5bc752e9", 0], "text": "merge 66", "n": 3
+[ 17.526s] slack: reactions.add eyes
+[ 22.494s] slack: message now shows line "✅ merge 66 — sent by you"
+[ 22.504s] acknowledgement 5.082s after session read
+[ 24.532s] listener stopped (SIGTERM)

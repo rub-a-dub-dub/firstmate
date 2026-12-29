@@ -1,0 +1,33 @@
+[  1.648s] listener connected
+[  1.649s] === no Firstmate session running; outbox idle
+[  1.776s] slack: new message buttons [yes] [no] 'Deploy? Reply yes or no.'
+[  1.782s] $ fm-slack.sh post update decision:nosessTrue --suggest-reply yes --suggest-reply no -> exit 0 
+[  7.284s] OWNER CLICKS [yes]
+[  7.433s] slack: new message text 'No Firstmate session is running. Start Firstmate and send this again.'
+[  7.507s] slack: reactions.add warning
+[  7.511s] slack: reactions.remove eyes
+[  8.363s] message shows buttons [yes] [no]
+[  8.363s] PASS both buttons available after the refusal
+[  8.364s] OWNER CLICKS [no]
+[  8.442s] slack: message now shows line "no — clicked"
+[  8.527s] $ fm-slack.sh read 2 -> exit 0 {"slack_event_id": null, "slack_ts": "1798507980.981887", "reaction_ts": "1798507974.393668", "thread_ts": "1798507974.393668", "channel": "D123", "user": "U123", "source": "button", "button": ["762343ff97734ebd9f9ae12aeba18c20", 1], "text": "no", "n": 2, "gen
+[  8.625s] slack: reactions.add eyes
+[ 13.517s] slack: message now shows line "✅ no — sent by you"
+[ 13.519s] PASS choosing again works once a session is up
+[ 13.519s] === no Firstmate session running; outbox busy at click time
+[ 13.607s] slack: new message buttons [yes] [no] 'Deploy? Reply yes or no.'
+[ 13.612s] $ fm-slack.sh post update decision:nosessFalse --suggest-reply yes --suggest-reply no -> exit 0 
+[ 13.613s] OWNER CLICKS [yes]
+[ 13.669s] slack: private note to owner: 'fixture note'
+[ 13.741s] slack: new message text 'No Firstmate session is running. Start Firstmate and send this again.'
+[ 13.816s] slack: reactions.add warning
+[ 13.820s] slack: reactions.remove eyes
+[ 14.665s] message shows buttons [yes] [no]
+[ 14.665s] PASS both buttons available after the refusal
+[ 14.666s] OWNER CLICKS [no]
+[ 14.735s] slack: message now shows line "no — clicked"
+[ 14.829s] $ fm-slack.sh read 4 -> exit 0 {"slack_event_id": null, "slack_ts": "1798507987.283137", "reaction_ts": "1798507986.224441", "thread_ts": "1798507986.224441", "channel": "D123", "user": "U123", "source": "button", "button": ["f08d688861ac4cf085206a103b04edd3", 1], "text": "no", "n": 4, "gen
+[ 14.837s] slack: reactions.add eyes
+[ 19.815s] slack: message now shows line "✅ no — sent by you"
+[ 19.825s] PASS choosing again works once a session is up
+[ 21.975s] listener stopped (SIGTERM)

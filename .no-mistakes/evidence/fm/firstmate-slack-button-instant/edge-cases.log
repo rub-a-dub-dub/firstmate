@@ -1,0 +1,67 @@
+[  1.638s] listener connected
+[  1.638s] === rapid either/or double click: yes then no, no wait
+[  1.736s] slack: new message buttons [yes] [no] 'Deploy tonight? Reply yes or no.'
+[  1.743s] $ fm-slack.sh post update decision:dbl --suggest-reply yes --suggest-reply no -> exit 0 
+[  1.743s] OWNER CLICKS [yes]
+[  1.743s] OWNER CLICKS [no]
+[  1.803s] slack: message now shows line "yes — clicked"
+[  1.803s] OWNER CLICKS [no]
+[  1.808s] slack: private note to owner: "A click on this suggestion is already being handled. If it isn't accepted, you can try again."
+[  1.937s] slack: reactions.add eyes
+[  6.873s] slack: private note to owner: "A click on this suggestion is already being handled. If it isn't accepted, you can try again."
+[  6.884s] PASS only the first click became a turn
+[  6.974s] $ fm-slack.sh read 1 -> exit 0 {"slack_event_id": null, "slack_ts": "1798507852.027969", "reaction_ts": "1798507852.020903", "thread_ts": "1798507852.020903", "channel": "D123", "user": "U123", "source": "button", "button": ["b5073f8d0ce940a39c3e9ce96881921d", 0], "text": "yes", "n": 1, "ge
+[  6.974s] PASS session reads 'yes'
+[ 11.938s] slack: message now shows line "✅ yes — sent by you"
+[ 11.938s] OWNER CLICKS [no]
+[ 13.941s] PASS late 'no' after collection changes nothing
+[ 13.941s] === no Firstmate session running
+[ 14.035s] slack: new message buttons [yes] [no] 'Deploy? Reply yes or no.'
+[ 14.043s] $ fm-slack.sh post update decision:nosess --suggest-reply yes --suggest-reply no -> exit 0 
+[ 14.043s] OWNER CLICKS [yes]
+[ 14.105s] slack: private note to owner: 'That suggestion was already used. Send the text as a message if you need it again.'
+[ 14.183s] slack: new message text 'No Firstmate session is running. Start Firstmate and send this again.'
+[ 14.267s] slack: reactions.add warning
+[ 14.272s] slack: reactions.remove eyes
+[ 26.115s] SCENARIO FAILED s3: AssertionError('timed out')
+[ 26.115s] === listener killed before the click reaches a session
+[ 26.215s] slack: new message buttons [yes] [no] 'Deploy? Reply yes or no.'
+[ 26.221s] $ fm-slack.sh post update decision:restart --suggest-reply yes --suggest-reply no -> exit 0 
+[ 26.221s] OWNER CLICKS [yes]
+[ 26.279s] slack: message now shows line "yes — clicked"
+[ 26.289s] listener stopped (SIGKILL)
+[ 26.413s] slack: message now shows buttons [yes] [no]
+[ 26.467s] slack: new message text 'I did not run these messages sent from 2026-12-28T17:31:16-08:00 to 2026-12-28T17:31:16-08:00. Resend any you '
+[ 26.540s] slack: reactions.add warning
+[ 26.544s] slack: reactions.remove eyes
+[ 27.875s] listener connected
+[ 27.875s] PASS buttons restored after restart
+[ 27.975s] $ fm-slack.sh read 3 -> exit 1 fm-slack-listen: Slack message is unavailable or was already read.
+[ 27.975s] PASS lost click can no longer run
+[ 27.975s] === collection window expires (fixture: record marked handed-off and backdated 4h)
+[ 30.021s] listener stopped (SIGTERM)
+[ 31.608s] listener connected
+[ 31.708s] slack: new message buttons [yes] [no] 'Deploy? Reply yes or no.'
+[ 31.714s] $ fm-slack.sh post update decision:expire --suggest-reply yes --suggest-reply no -> exit 0 
+[ 31.714s] OWNER CLICKS [yes]
+[ 31.774s] slack: message now shows line "yes — clicked"
+[ 31.861s] slack: reactions.add eyes
+[ 40.213s] slack: new message text 'I did not run these messages sent from 2026-12-28T17:31:21-08:00 to 2026-12-28T17:31:21-08:00. Resend any you '
+[ 40.314s] slack: reactions.add warning
+[ 40.319s] slack: reactions.remove eyes
+[ 41.924s] slack: message now shows buttons [yes] [no]
+[ 41.928s] PASS buttons restored on expiry
+[ 41.928s] === Slack rejects the 'clicked' update, session reads before the retry
+[ 42.034s] slack: new message buttons [yes] [no] 'Deploy? Reply yes or no.'
+[ 42.041s] $ fm-slack.sh post update decision:outage --suggest-reply yes --suggest-reply no -> exit 0 
+[ 42.041s] OWNER CLICKS [yes]
+[ 42.110s] slack <- chat.update -> HTTP 500 (injected outage)
+[ 42.111s] PASS click itself survives the outage
+[ 42.219s] $ fm-slack.sh read 5 -> exit 0 {"slack_event_id": null, "slack_ts": "1798507892.326354", "reaction_ts": "1798507892.319306", "thread_ts": "1798507892.319306", "channel": "D123", "user": "U123", "source": "button", "button": ["02a416d58381497588d11fef02accf70", 0], "text": "yes", "n": 5, "ge
+[ 42.235s] slack: reactions.add eyes
+[ 47.177s] slack: message now shows line "✅ yes — sent by you"
+[ 85.181s] PASS delayed retry never reopens or regresses the message
+[ 85.182s] PASS no update left queued
+[ 87.287s] listener stopped (SIGTERM)
+[ 87.308s] exit 1
+NOTE: the "s3" failure above is a driver error: it waited for a chat.update, but the click was refused before any update was sent, so the buttons never left. Re-driven with a corrected check in no-session.log.
