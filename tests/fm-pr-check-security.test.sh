@@ -5374,7 +5374,7 @@ SH
     FM_TEST_GH_LOG="$dir/gh.log" FM_TEST_GH_STATE=OPEN \
       run_watcher_bounded "$dir/home" "$dir/fakebin" > "$dir/watch-open.out" 2> "$dir/watch-open.err" || rc=$?
     [ "$rc" -eq 0 ] || fail "$scenario open watcher failed: $(cat "$dir/watch-open.err")"
-    ! grep -F 'rejected unauthenticated state checks' "$dir/watch-open.out" >/dev/null \
+    ! grep -F 'rejected untrusted state checks' "$dir/watch-open.out" >/dev/null \
       || fail "$scenario revoked an intact generation before its merge: $(cat "$dir/watch-open.out")"
     case "$(cat "$dir/watch-open.out")" in
       check:*z-stop.check.sh:*stop-cycle) ;;
@@ -5443,7 +5443,7 @@ test_device_renumbered_poll_stays_armed() {
   [ "$rc" -eq 0 ] || fail "renumbered poll watcher failed: $(cat "$dir/watch.err")"
   out=$(cat "$dir/watch.out")
   case "$out" in
-    *'rejected unauthenticated state checks'*) fail "watcher refused a poll whose only change was a renumbered volume: $out" ;;
+    *'rejected untrusted state checks'*) fail "watcher refused a poll whose only change was a renumbered volume: $out" ;;
   esac
   [ "$(grep -c '^check: .*task-a\.check\.sh: merged$' "$dir/watch.out")" -eq 1 ] \
     || fail "renumbered poll did not surface its merge exactly once: $out"
@@ -5564,7 +5564,7 @@ SH
     [ "$rc" -eq 0 ] || fail "$mutation watcher failed: $(cat "$dir/watch.err")"
     out=$(cat "$dir/watch.out")
     case "$out" in
-      "check: rejected unauthenticated state checks:"*"task-a.check.sh"*) ;;
+      "check: rejected untrusted state checks:"*"task-a.check.sh"*) ;;
       *) fail "$mutation on a renumbered registration was not refused: $out" ;;
     esac
     # The rejection names WHICH artifact failed and HOW, so a captain reading
@@ -5882,7 +5882,7 @@ test_registration_identity_refuses_inode_swap_with_identical_content() {
   rc=$?
   set -e
   [ "$rc" -eq 0 ] || fail "watcher did not complete after the inode swap: $(cat "$dir/watch.err")"
-  assert_grep 'rejected unauthenticated state checks' "$dir/watch.out" \
+  assert_grep 'rejected untrusted state checks' "$dir/watch.out" \
     "an inode-swapped sidecar was not reported as an unauthenticated state check"
   assert_grep 'data file inode' "$dir/watch.out" \
     "the unauthenticated state check did not name the inode mismatch it found"
@@ -5929,7 +5929,7 @@ test_armed_poll_refuses_sidecar_content_change_the_parser_admits() {
   rc=$?
   set -e
   [ "$rc" -eq 0 ] || fail "watcher did not complete after the sidecar rewrite: $(cat "$dir/watch.err")"
-  assert_grep 'rejected unauthenticated state checks' "$dir/watch.out" \
+  assert_grep 'rejected untrusted state checks' "$dir/watch.out" \
     "a rewritten sidecar was not reported as an unauthenticated state check"
   assert_grep 'data file content' "$dir/watch.out" \
     "the unauthenticated state check did not name the content mismatch it found"

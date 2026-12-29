@@ -169,6 +169,7 @@ A keyed status decision opened after the last `complete` makes `verify` fail, an
 Done-history retention can prune an answered call out of the active backlog before its scout is torn down, so `complete` and `verify` both read the Done archive for the same resolution record a live closed row must carry, through the one definition of that record both paths already share.
 The append-only archive can list two incarnations of one reused call id, and this gate has no recorded date to bound them by the way replay's `fm_backlog_archive_row_probe` does, so an archived identity counts only when every archived row for that id carries a record: an earlier answered incarnation cannot answer for a later bare close whatever order the archive lists the two in, and a bare `tasks-axi done` close still fails the gate after pruning.
 The recorded-origin binding across those incarnations is per id rather than per row: one archived row recording the origin being completed satisfies it, and the gate refuses only when origins are recorded and none matches, so when two incarnations were each answered under their own origin neither one's answered row wedges the other's teardown.
+When `verify` fails, the teardown refusal lists each open keyed decision with its question (the first five, then a count). It names the existing commands that clear the gate: `bin/fm-send.sh --resolve-key` for a captain answer, or `hold` then `complete` here. It also states when no inventory is recorded. The refusal is read-only and resolves nothing.
 The `--force` path remains the explicit captain-approved discard escape hatch.
 
 ## Cleanup never closes a captain call
@@ -589,6 +590,7 @@ Neither tests the accepted merge-to-cleanup re-hold window or asynchronous queue
 
 - A report-only unresolved captain call refuses `--none` completion before teardown can erase the source.
 - Non-forced scout teardown always requires the durable inventory verification.
+- `test_scout_refusal_names_blocking_decisions_and_commands` in `tests/fm-captain-hold-teardown.test.sh` pins that the refusal names each blocking key and its clearing commands, and leaves the decisions open.
 - The recorded-answer guard holds: a bare `tasks-axi done` close fails `verify` until `answer` records the captain's word, and an ordinary finished task cannot be dressed up as an answered call.
 - The recorded-answer guard survives Done-history pruning.
   An answered call pruned into the archive still satisfies `complete` and lets teardown finish.

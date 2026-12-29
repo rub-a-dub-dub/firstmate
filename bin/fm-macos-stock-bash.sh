@@ -1,6 +1,6 @@
 #!/bin/bash
 # Run from a checkout root with RUNNER_TEMP set and npm and jq on PATH.
-# The caller supplies the npm prefix. CI and fm-pr-macos.sh share this job.
+# CI and fm-pr-macos.sh share this job.
 set -eu
 case "$BASH_VERSION" in
   3.2.57*) ;;
@@ -18,8 +18,8 @@ done < "$shell_inventory"
 [ "$parse_fail" -eq 0 ] || { echo "::error::stock macOS Bash 3.2 parse sweep failed"; exit 1; }
 
 command -v npm >/dev/null || { echo "::error::npm is required to install tasks-axi"; exit 1; }
-npm install -g tasks-axi@0.2.6 >/dev/null
-PATH="$(npm prefix -g)/bin:$PATH"
+bin/fm-install-ci-npm.sh "$RUNNER_TEMP/fm-ci-npm"
+PATH="$RUNNER_TEMP/fm-ci-npm/node_modules/.bin:$PATH"
 export PATH
 command -v tasks-axi >/dev/null || { echo "::error::tasks-axi is required for the stock Bash regressions"; exit 1; }
 
