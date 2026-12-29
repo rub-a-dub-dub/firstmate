@@ -91,7 +91,7 @@ Pull requests pass `--changed` so only the canonical-set files changed since the
 A change to lint definition files (`bin/fm-lint.sh`, `bin/fm-lint-workflows.sh`, the pinned installers, or `bin/fm-timeout-lib.sh`), including a delete or rename of any of those paths, upgrades that PR to the full canonical set.
 A change to a file that another canonical script sources, found from `# shellcheck source=` directives rather than a hand list, also upgrades to the full set so an unchanged consumer cannot hide a new ShellCheck finding from the PR and then fail the full gate on main.
 A delete or rename of that helper counts, including the old path of a rename.
-Local branch lint with a merge-base keeps only changed canonical files in both cases and notes the full GitHub Lint run.
+Local branch lint with a merge-base always checks only changed canonical files, without looking for either upgrade, and prints a fixed note that GitHub Lint may run the full set.
 Main pushes keep the full canonical gate.
 CI caches the pinned ShellCheck and actionlint binaries and skips the download when the pin is already present.
 `FM_LINT_JOBS=1` stays in force because a second concurrent ShellCheck process does not fit the hosted runner's memory envelope.

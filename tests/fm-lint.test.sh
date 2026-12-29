@@ -1115,14 +1115,14 @@ test_local_branch_keeps_changed_roots_on_pr_upgrades() {
   tmp=$(fm_test_tmproot fm-lint-local-upgrade)
   fakebin=$(fm_fakebin "$tmp")
   fm_lint_stub_git "$fakebin"
-  for path in bin/fm-wake-lib.sh bin/fm-lint.sh; do
+  for path in bin/fm-wake-lib.sh bin/fm-lint.sh bin/fm-afk-launch.sh; do
     fm_lint_write_diff_file "$tmp/diff.nul" "$path" README.md
     listed=$(PATH="$fakebin:$PATH" CI='' GITHUB_ACTIONS='' \
       FM_TEST_GIT_BRANCH=feature FM_TEST_GIT_DIFF_FILE="$tmp/diff.nul" \
       "$LINT" --list-files 2>"$tmp/err") || fail "local selection failed for $path"
     [ "$listed" = "$path" ] || fail "local selection included extra roots for $path"
-    assert_contains "$(cat "$tmp/err")" "GitHub Lint runs the full set" \
-      "local selection missed the GitHub Lint note for $path"
+    [ "$(cat "$tmp/err")" = "fm-lint.sh: checking changed files only; GitHub Lint may run the full set." ] \
+      || fail "local selection did not print only the fixed GitHub Lint note for $path"
   done
   pass "local lint keeps changed roots when a sourced helper or lint definition changes"
 }
