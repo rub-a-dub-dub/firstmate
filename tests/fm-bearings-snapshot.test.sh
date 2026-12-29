@@ -1635,6 +1635,46 @@ test_an_unclassified_codex_lane_declaring_a_stop_leaves_the_workers() {
   pass "an unclassified codex lane declaring a stop leaves the worker counts and rows"
 }
 
+test_an_idle_classified_lane_waiting_on_its_own_job_stays_a_worker() {
+  local home fakebin json id
+  home=$(make_home worker-classified-job-wait)
+  printf '## In flight\n' > "$home/data/backlog.md"
+  for id in answered-job-lane captain-lane ended-job-lane job-lane noted-job-lane parked-lane stopped-lane; do
+    mkdir -p "$home/projects/$id"
+    printf -- '- [ ] %s - Lane %s (repo: repo-%s) (kind: ship)\n' "$id" "$id" "$id" \
+      >> "$home/data/backlog.md"
+    fm_write_meta "$home/state/$id.meta" \
+      "window=firstmate:fm-$id" \
+      "worktree=$home/projects/$id" \
+      "project=repo-$id" \
+      "harness=claude" \
+      "kind=ship" \
+      "mode=local-only" \
+      "tier=3a"
+    record_claude_state "$home/state" "$id" idle
+    printf 'paused [wait=job] [at=1700000000]: running tests\n' > "$home/state/$id.status"
+  done
+  printf 'resolved [key=api-choice]: use v2\n' >> "$home/state/answered-job-lane.status"
+  printf 'note: the suite is slow today\n' >> "$home/state/noted-job-lane.status"
+  printf 'paused [wait=external]: awaiting vendor\n' >> "$home/state/ended-job-lane.status"
+  printf 'paused [wait=captain]: awaiting reply\n' > "$home/state/captain-lane.status"
+  printf 'paused: awaiting captain\n' > "$home/state/stopped-lane.status"
+  printf 'pr=https://github.com/acme/repo/pull/1\nhead=%040d\nparked_at=1700000000\n' 1 \
+    > "$home/state/parked-lane.review-park"
+  printf '\n## Queued\n\n## Done\n' >> "$home/data/backlog.md"
+  fakebin=$(make_fakebin "$home")
+  json=$(run "$home" "$fakebin" --json --fields workers)
+  printf '%s' "$json" | jq -e '
+    (.in_flight | length) == 7 and all(.in_flight[]; .state == "paused")
+  ' >/dev/null || fail "the idle classified lanes were not all read as paused: $json"
+  printf '%s' "$json" | jq -e '
+    (.workers | map(.id)) == ["answered-job-lane", "job-lane", "noted-job-lane"]
+    and ([.worker_tiers[] | select(.tier == "3a") | .count] == [3])
+  ' >/dev/null \
+    || fail "wrong running classified workers or tier count: $(echo "$json" | jq -c '{workers,worker_tiers}')"
+  pass "an idle classified lane waiting on its own job stays in the worker counts and rows"
+}
+
 test_section_caps_and_expansion_flags() {
   local home fakebin json expanded
   home=$(make_home caps); write_large_fixture "$home" 5
@@ -4083,6 +4123,7 @@ fm_test_run \
   test_section_caps_and_expansion_flags \
   test_worker_rows_share_the_in_flight_bound_with_full_tier_totals \
   test_an_unclassified_codex_lane_declaring_a_stop_leaves_the_workers \
+  test_an_idle_classified_lane_waiting_on_its_own_job_stays_a_worker \
   test_collapsed_captain_call_deferral_and_landed \
   test_undated_hold_phrasing_and_aging_projection \
   test_blocked_deferred_hold_has_concrete_disclosure \
