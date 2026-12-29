@@ -11,8 +11,10 @@ The coverage guard still checks the complete inventory and supplies the plan to 
 The planner checks the PR head's history for merges and uses the checkout's tree for selection, so GitHub's synthetic merge with the base does not itself trigger a full run.
 Any merge in the PR history since the merge base forces a full run, including upstream reconciliations.
 The same fallback applies to missing or ambiguous merge bases, unexpected or dirty checkouts, selection errors, unknown tests, and a selection that cannot fit within the serial shard limit.
-An empty selection requires a full run unless all changed paths are under `docs/` or match the root README Markdown names.
-Changes to `.github/workflows/`, `bin/fm-test-run.sh` (including the change map), `bin/fm-test-isolation-proof.sh`, `bin/fm-timeout-lib.sh`, `tests/fm-test-ci-timings.tsv`, `tests/lib.sh`, `tests/fixtures.sh`, or `tests/git-config-helpers.sh` force a full run, including deletions and renames.
+An empty selection, a changed path the map does not know, or any removed or renamed path also forces a full run.
+Documentation changes run the documentation audience suite plus any suite that reads the changed file.
+Changes to the files that set up a behavior lane force a full run: `.github/workflows/`, `.github/ci-npm/`, the `bin/fm-install-*` installers, `bin/fm-lint.sh` and `bin/fm-lint-workflows.sh` (which own the installed linter versions), `bin/fm-herdr-ci-cleanup.sh`, and `bin/fm-hc-ci-cleanup.sh`.
+So do changes to `bin/fm-test-run.sh` (including the change map), `bin/fm-test-isolation-proof.sh`, `bin/fm-timeout-lib.sh`, `tests/fm-test-ci-timings.tsv`, `tests/lib.sh`, `tests/fixtures.sh`, or `tests/git-config-helpers.sh`.
 
 The serial matrix uses first-fit decreasing packing with the same 15-minute target, default hint and singleton exception as the [full layout](#portable-serial-ci-shards).
 Only occupied shards start, and each runs one script at a time.
@@ -23,6 +25,7 @@ The aggregate checks timing evidence for every planned lane and matches affected
 The `Full suite` verdict requires verified evidence and successful selected jobs, and reports the scope and distinct file count.
 
 The nightly full run uses the default branch at 10:00 UTC (02:00 or 03:00 Pacific) when the switch is on.
+This workflow sends no alert when the nightly run fails; the operating home that enables the switch must watch the result.
 Manual dispatch always runs the full layout.
 Neither trigger uses the push skip, and both respect the macOS skip.
 Main pushes retain their existing full-run policy.

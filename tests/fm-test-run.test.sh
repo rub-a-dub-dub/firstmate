@@ -752,15 +752,52 @@ PY
   pass "family proofs run concurrently only within separate family phases"
 }
 
+test_changed_tracked_text_selects_its_readers() {
+  local tmp repo path readers reader listed
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-text.XXXXXX")
+  repo="$tmp/repo"
+  init_changed_fixture_repo "$repo"
+  while IFS='|' read -r path readers; do
+    for reader in $readers; do
+      printf '#!/usr/bin/env bash\n' >"$repo/tests/$reader.test.sh"
+    done
+    git -C "$repo" add .
+    git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -q --allow-empty -m readers
+    mkdir -p "$repo/$(dirname "$path")"
+    printf '\n' >>"$repo/$path"
+    listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) || fail "$path selection failed"
+    for reader in $readers; do
+      assert_contains "$listed" "tests/$reader.test.sh" "$path selects $reader"
+    done
+    git -C "$repo" add .
+    git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm "$path"
+  done <<'EOF'
+README.zh-CN.md|fm-documentation-audiences
+docs/new.md|fm-documentation-audiences
+docs/examples/crew-dispatch.json|fm-documentation-audiences fm-dispatch-resolve
+docs/supervision-protocols/codex.md|fm-documentation-audiences fm-supervision-instructions fm-codex-stop-park fm-turnend-guard fm-cursor-primary fm-agy-primary fm-session-start
+AGENTS.md|fm-documentation-audiences fm-task-delivery fm-control-relaunch fm-live-lab fm-live-lab-up-mate fm-spawn-dispatch-profile
+.agents/skills/scout-completion/SKILL.md|fm-documentation-audiences fm-branch-supervision
+.gitignore|fm-gitignore-config
+.tasks.toml|fm-tasks-axi
+.no-mistakes.yaml|fm-nm-test-contract
+.github/ci-npm/package.json|fm-install-ci-npm
+.claude/settings.json|fm-host-mirror fm-primary-hook-scope fm-prompt-alert fm-stow-guard fm-turnend-guard
+.codex/hooks.json|fm-primary-hook-scope fm-turnend-guard fm-session-start
+.pi/extensions/fm-primary-turnend-guard.ts|fm-live-lab fm-pi-bash-timeout fm-primary-hook-scope fm-supervision-instructions fm-turnend-guard
+EOF
+  rm -rf "$tmp"
+  pass "changed tracked text and tool settings select the suites that read them"
+}
+
 test_empty_selection_emits_summary() {
   local tmp repo out json rc fake_bin real_git
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-empty.XXXXXX")
   repo="$tmp/repo"
   init_changed_fixture_repo "$repo"
-  # Another README language changes the public documentation, not the runnable suite.
-  cp "$ROOT/README.md" "$ROOT/README.zh-CN.md" "$repo/"
+  printf 'license\n' >"$repo/LICENSE"
   out=$(cd "$repo" && bin/fm-test-run.sh --changed --base HEAD --json "$tmp/artifacts/timing.json" 2>"$tmp/err") \
-    || fail "README-only changes must select no behavior tests: $(cat "$tmp/err")"
+    || fail "LICENSE-only changes must select no behavior tests: $(cat "$tmp/err")"
   printf '%s\n' "$out" | grep -Eq \
     '^FM_TEST_SUMMARY total=0 failed=0 skipped_gate=0 duration_ms=[0-9]+$' \
     || fail "empty selection summary is missing or malformed: $out"
@@ -2043,6 +2080,7 @@ test_changed_uses_bounded_automatic_concurrency
 test_windows_posix_mode_emulation_does_not_fail_parallel_runs
 test_script_list_uses_bounded_automatic_concurrency
 test_family_proofs_run_in_separate_concurrent_phases
+test_changed_tracked_text_selects_its_readers
 test_empty_selection_emits_summary
 test_timing_markers_and_json
 test_aggregate_exit_behavior

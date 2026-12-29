@@ -1271,6 +1271,33 @@ families_for_changed_path() {
     bin/fm-remote*|bin/fm-secondmate*)
       printf '%s\n' "__script__:fm-remote-inherit-generation.test.sh"
       ;;
+    *.md|*.mdx|*.rst|*.txt|docs/*|assets/*)
+      printf '%s\n' "__script__:fm-documentation-audiences.test.sh"
+      ;;
+    .claude/settings.json)
+      printf '%s\n' "__script__:fm-host-mirror.test.sh"
+      printf '%s\n' "__script__:fm-primary-hook-scope.test.sh"
+      printf '%s\n' "__script__:fm-prompt-alert.test.sh"
+      printf '%s\n' "__script__:fm-stow-guard.test.sh"
+      printf '%s\n' "__script__:fm-turnend-guard.test.sh"
+      ;;
+    .codex/hooks.json)
+      printf '%s\n' "__script__:fm-primary-hook-scope.test.sh"
+      printf '%s\n' "__script__:fm-turnend-guard.test.sh"
+      ;;
+    .pi/extensions/fm-primary-turnend-guard.ts)
+      printf '%s\n' "__script__:fm-calm-pi-extension.test.sh"
+      printf '%s\n' "__script__:fm-live-lab.test.sh"
+      printf '%s\n' "__script__:fm-pi-bash-timeout.test.sh"
+      printf '%s\n' "__script__:fm-pi-primary-types.test.sh"
+      printf '%s\n' "__script__:fm-primary-hook-scope.test.sh"
+      printf '%s\n' "__script__:fm-supervision-instructions.test.sh"
+      printf '%s\n' "__script__:fm-turnend-guard.test.sh"
+      ;;
+    .pi/extensions/*)
+      printf '%s\n' "__script__:fm-live-lab.test.sh"
+      printf '%s\n' "__script__:fm-primary-hook-scope.test.sh"
+      ;;
   esac
   case "$path" in
     tests/fm-backend-herdr-eventwait.test.py)
@@ -1505,6 +1532,7 @@ families_for_changed_path() {
     .pi/extensions/lib/fm-operational-input.ts)
       # The same rule for the operational-input library, whose reach is wider:
       # every Pi extension that classifies or encodes operational text.
+      printf '%s\n' __script__:fm-omp-harness.test.sh
       printf '%s\n' __script__:fm-pi-windows-shell-invocation.test.sh
       printf '%s\n' __script__:fm-pi-branch-extension.test.sh
       printf '%s\n' __script__:fm-pi-watch-extension.test.sh
@@ -1664,12 +1692,51 @@ families_for_changed_path() {
       # The layers bin/fm-lavish-url.sh injects into every snapshot.
       printf '%s\n' "__script__:fm-lavish-url.test.sh"
       ;;
+    .agents/skills/ask-user-authority/SKILL.md|.agents/skills/captain-hold-lifecycle/SKILL.md|\
+    .agents/skills/scout-completion/SKILL.md|.agents/skills/stuck-crewmate-recovery/SKILL.md)
+      printf '%s\n' pure-contract-unit
+      printf '%s\n' "__script__:fm-branch-supervision.test.sh"
+      printf '%s\n' "__script__:fm-pi-branch-extension.test.sh"
+      printf '%s\n' "__script__:fm-supervision-host-hook.test.sh"
+      ;;
     .agents/skills/*/SKILL.md)
       printf '%s\n' pure-contract-unit
       ;;
     .github/workflows/ci.yml|.no-mistakes.yaml)
       printf '%s\n' pure-contract-unit
       printf '%s\n' real-herdr-gated
+      printf '%s\n' "__script__:fm-ci-workflow.test.sh"
+      printf '%s\n' "__script__:fm-nm-test-contract.test.sh"
+      ;;
+    .github/ci-npm/*)
+      printf '%s\n' pure-contract-unit
+      printf '%s\n' "__script__:fm-install-ci-npm.test.sh"
+      ;;
+    .gitignore)
+      printf '%s\n' "__script__:fm-gitignore-config.test.sh"
+      ;;
+    .tasks.toml)
+      printf '%s\n' pure-contract-unit
+      printf '%s\n' "__script__:fm-tasks-axi.test.sh"
+      ;;
+    AGENTS.md)
+      printf '%s\n' pure-contract-unit
+      printf '%s\n' "__script__:fm-control-relaunch.test.sh"
+      printf '%s\n' "__script__:fm-live-lab-up-mate.test.sh"
+      printf '%s\n' "__script__:fm-live-lab.test.sh"
+      printf '%s\n' "__script__:fm-spawn-dispatch-profile.test.sh"
+      ;;
+    docs/supervision-protocols/*)
+      printf '%s\n' pure-contract-unit
+      printf '%s\n' "__script__:fm-agy-primary.test.sh"
+      printf '%s\n' "__script__:fm-codex-stop-park.test.sh"
+      printf '%s\n' "__script__:fm-cursor-primary.test.sh"
+      printf '%s\n' "__script__:fm-guard-stale-banner.test.sh"
+      printf '%s\n' "__script__:fm-session-start.test.sh"
+      printf '%s\n' "__script__:fm-turnend-guard.test.sh"
+      ;;
+    docs/examples/crew-dispatch.json)
+      printf '%s\n' "__script__:fm-dispatch-resolve.test.sh"
       ;;
     docs/fm-test-portable-shards.md|docs/fm-test-isolation-proof.md|\
     docs/fm-test-isolation-proof.json|tests/fm-test-ci-timings.tsv)
@@ -1680,8 +1747,7 @@ families_for_changed_path() {
       printf '%s\n' __script__:fm-ci-workflow.test.sh
       printf '%s\n' __script__:fm-test-run.test.sh
       ;;
-    .github/*|.gitattributes|.tasks.toml|AGENTS.md|CLAUDE.md|CONTRIBUTING.md|\
-    docs/configuration.md|docs/supervision-protocols/*)
+    .github/*|.gitattributes|CLAUDE.md|CONTRIBUTING.md|docs/configuration.md)
       printf '%s\n' pure-contract-unit
       ;;
     tests/git-config-helpers.sh)
@@ -1733,7 +1799,7 @@ families_for_changed_path() {
     tests/*)
       printf '%s\n' "__unmapped__:$path"
       ;;
-    README.md|README.*.md|LICENSE|assets/*|docs/*|.gitignore)
+    README.md|README.*.md|LICENSE|assets/*|docs/*)
       ;;
     *)
       if [ -e "$path" ]; then
@@ -1969,15 +2035,19 @@ def select(base, head):
     changes = run("git", "diff", "--no-renames", "--name-only", common, "HEAD").splitlines()
     if run("git", "status", "--porcelain"):
         raise ValueError("dirty checkout")
+    if run("git", "diff", "--no-renames", "--diff-filter=D", "--name-only", common, "HEAD"):
+        raise ValueError("removed path")
     for path in changes:
-        if (path.startswith(".github/workflows/") or path in {
+        if (path.startswith((".github/workflows/", ".github/ci-npm/", "bin/fm-install-")) or path in {
+                "bin/fm-lint.sh", "bin/fm-lint-workflows.sh",
+                "bin/fm-herdr-ci-cleanup.sh", "bin/fm-hc-ci-cleanup.sh",
                 "bin/fm-test-run.sh", "bin/fm-test-isolation-proof.sh",
                 "bin/fm-timeout-lib.sh", "tests/fm-test-ci-timings.tsv",
                 "tests/lib.sh", "tests/fixtures.sh", "tests/git-config-helpers.sh"}):
             raise ValueError("shared CI input changed: " + path)
     selected = set(run(runner, "--list", "--changed", "--base", common).splitlines())
-    if not selected and not all(p.startswith("docs/") or re.fullmatch("README(.*)?[.]md", p) for p in changes):
-        raise ValueError("empty selection outside documentation")
+    if not selected:
+        raise ValueError("empty selection")
     if not selected <= families.keys():
         raise ValueError("unknown test")
     return selected

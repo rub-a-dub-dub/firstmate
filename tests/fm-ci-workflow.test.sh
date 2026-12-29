@@ -885,13 +885,14 @@ test_ci_planning() {
   dir=$(fm_test_tmproot fm-ci-plan)/repo
   fm_git_identity
   fm_git_init_commit "$dir"
-  mkdir -p "$dir/bin" "$dir/tests" "$dir/docs" "$dir/.github/workflows"
+  mkdir -p "$dir/bin" "$dir/tests" "$dir/docs/examples" "$dir/.github/workflows" "$dir/.github/ci-npm"
   cp "$ROOT/bin/fm-test-run.sh" "$dir/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$dir/tests/"
   printf 'tests/a.test.sh\t450000\ntests/b.test.sh\t450000\ntests/c.test.sh\t1\n' > "$dir/tests/fm-test-ci-timings.tsv"
-  for path in a b c unrelated; do
+  for path in a b c unrelated fm-documentation-audiences fm-dispatch-resolve; do
     printf '#!/bin/bash\nexit 0\n' > "$dir/tests/$path.test.sh"
   done
+  echo '# fm-install-ci-npm.sh' >> "$dir/tests/unrelated.test.sh"
   git -C "$dir" add .
   git -C "$dir" commit -qm fixture
   base=$(git -C "$dir" rev-parse HEAD)
@@ -946,7 +947,10 @@ test_ci_planning() {
   "$dir/bin/fm-test-run.sh" --ci-plan "$base" "$head" | jq -e '.mode == "affected-only"' >/dev/null || fail "synthetic merge forced full"
   "$dir/bin/fm-test-run.sh" --ci-plan "$base" "$merge" | jq -e '.mode == "full"' >/dev/null || fail "PR merge reduced"
   "$dir/bin/fm-test-run.sh" --ci-plan missing "$merge" | jq -e '.mode == "full"' >/dev/null || fail "missing base reduced"
-  for path in .github/workflows/ci.yml bin/fm-test-run.sh bin/fm-test-isolation-proof.sh bin/fm-timeout-lib.sh \
+  for path in .github/workflows/ci.yml .github/ci-npm/package.json .github/ci-npm/package-lock.json \
+    bin/fm-install-ci-npm.sh bin/fm-install-shellcheck.sh bin/fm-install-actionlint.sh bin/fm-install-herdr.sh \
+    bin/fm-install-treehouse.sh bin/fm-install-hc.sh bin/fm-lint.sh bin/fm-lint-workflows.sh \
+    bin/fm-herdr-ci-cleanup.sh bin/fm-hc-ci-cleanup.sh bin/fm-test-run.sh bin/fm-test-isolation-proof.sh bin/fm-timeout-lib.sh \
     tests/fm-test-ci-timings.tsv tests/lib.sh tests/fixtures.sh tests/git-config-helpers.sh tests/unmapped.txt; do
     echo '# changed' >> "$dir/$path"
     git -C "$dir" add "$path"
@@ -954,18 +958,29 @@ test_ci_planning() {
     "$dir/bin/fm-test-run.sh" --ci-plan "$(git -C "$dir" rev-parse HEAD^)" "$(git -C "$dir" rev-parse HEAD)" \
       | jq -e '.mode == "full"' >/dev/null || fail "$path reduced"
   done
-  for path in docs/guide.md .gitignore; do
+  while IFS='|' read -r path expected; do
     echo '# changed' >> "$dir/$path"
     git -C "$dir" add "$path"
     git -C "$dir" commit -qm "$path"
     plan=$("$dir/bin/fm-test-run.sh" --ci-plan "$(git -C "$dir" rev-parse HEAD^)" "$(git -C "$dir" rev-parse HEAD)")
-    if [ "$path" = docs/guide.md ]; then
-      jq -e '.mode == "affected-only" and .files == 0 and .shards == []' <<<"$plan" >/dev/null || fail "docs-only plan"
-      run_full_suite_verdict association=OWNER "plan=$plan" >/dev/null || fail "docs-only verdict"
-    else
-      jq -e '.mode == "full"' <<<"$plan" >/dev/null || fail "empty non-doc selection reduced"
-    fi
-  done
+    jq -e --argjson expected "$expected" '.mode == "affected-only" and ([.lanes[][]] | sort) == $expected' \
+      <<<"$plan" >/dev/null || fail "$path plan: $plan"
+    run_full_suite_verdict association=OWNER "plan=$plan" >/dev/null || fail "$path verdict"
+  done <<'EOF'
+docs/guide.md|["tests/fm-documentation-audiences.test.sh"]
+README.md|["tests/fm-documentation-audiences.test.sh"]
+docs/examples/crew-dispatch.json|["tests/fm-dispatch-resolve.test.sh","tests/fm-documentation-audiences.test.sh"]
+EOF
+  echo '# changed' >> "$dir/LICENSE"
+  git -C "$dir" add LICENSE
+  git -C "$dir" commit -qm license
+  "$dir/bin/fm-test-run.sh" --ci-plan "$(git -C "$dir" rev-parse HEAD^)" "$(git -C "$dir" rev-parse HEAD)" \
+    | jq -e '.mode == "full"' >/dev/null || fail "empty selection reduced"
+  git -C "$dir" rm -q docs/guide.md
+  echo '# changed' >> "$dir/tests/a.test.sh"
+  git -C "$dir" commit -qam removal
+  "$dir/bin/fm-test-run.sh" --ci-plan "$(git -C "$dir" rev-parse HEAD^)" "$(git -C "$dir" rev-parse HEAD)" \
+    | jq -e '.mode == "full"' >/dev/null || fail "removed path reduced"
   pass "CI packs affected tests, verifies each shard and falls back on uncertain selections"
 }
 
