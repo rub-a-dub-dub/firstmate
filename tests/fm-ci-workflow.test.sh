@@ -881,7 +881,7 @@ puts "#{env} bash -c #{step.fetch("run").shellescape}"
 }
 
 test_ci_planning() {
-  local dir base head path plan out expected result tree merge
+  local dir base head path plan out expected result tree merge behind real_git
   dir=$(fm_test_tmproot fm-ci-plan)/repo
   fm_git_identity
   fm_git_init_commit "$dir"
@@ -889,9 +889,11 @@ test_ci_planning() {
   cp "$ROOT/bin/fm-test-run.sh" "$dir/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$dir/tests/"
   printf 'tests/a.test.sh\t450000\ntests/b.test.sh\t450000\ntests/c.test.sh\t1\n' > "$dir/tests/fm-test-ci-timings.tsv"
-  for path in a b c unrelated fm-documentation-audiences fm-dispatch-resolve; do
+  for path in a b c unrelated fm-documentation-audiences fm-dispatch-resolve fm-arm-pretool-check; do
     printf '#!/bin/bash\nexit 0\n' > "$dir/tests/$path.test.sh"
   done
+  # shellcheck disable=SC2016  # fixture text, not an expansion
+  echo 'cat "$ROOT/docs/examples/crew-dispatch.json"' >> "$dir/tests/fm-dispatch-resolve.test.sh"
   echo '# fm-install-ci-npm.sh' >> "$dir/tests/unrelated.test.sh"
   git -C "$dir" add .
   git -C "$dir" commit -qm fixture
@@ -947,6 +949,31 @@ test_ci_planning() {
   "$dir/bin/fm-test-run.sh" --ci-plan "$base" "$head" | jq -e '.mode == "affected-only"' >/dev/null || fail "synthetic merge forced full"
   "$dir/bin/fm-test-run.sh" --ci-plan "$base" "$merge" | jq -e '.mode == "full"' >/dev/null || fail "PR merge reduced"
   "$dir/bin/fm-test-run.sh" --ci-plan missing "$merge" | jq -e '.mode == "full"' >/dev/null || fail "missing base reduced"
+  git -C "$dir" checkout -q --detach "$base"
+  echo '# upstream' >> "$dir/bin/fm-spawn.sh"
+  git -C "$dir" add .
+  git -C "$dir" commit -qm upstream
+  behind=$(git -C "$dir" rev-parse HEAD)
+  git -C "$dir" checkout -q --detach "$base"
+  echo '# main' >> "$dir/tests/lib.sh"
+  git -C "$dir" add .
+  git -C "$dir" commit -qm main
+  git -C "$dir" merge -q --no-ff -m reconcile "$behind"
+  behind=$(git -C "$dir" rev-parse HEAD)
+  git -C "$dir" merge -q --no-ff -m synthetic "$head"
+  for path in "$base" "$behind"; do
+    plan=$("$dir/bin/fm-test-run.sh" --ci-plan "$path" "$head")
+    jq -e '.mode == "affected-only" and ([.lanes[][]] | sort) == ["tests/a.test.sh","tests/b.test.sh","tests/c.test.sh"]' \
+      <<<"$plan" >/dev/null || fail "PR behind main was charged for main's changes: $plan"
+  done
+  git -C "$dir" checkout -q --detach "$merge"
+  mkdir "$RUNNER_TEMP/broken-git"
+  real_git=$(command -v git)
+  # shellcheck disable=SC2016  # fixture text, not an expansion
+  printf '#!/bin/bash\n[ "$1" = rev-list ] || exec "%s" "$@"\n' "$real_git" > "$RUNNER_TEMP/broken-git/git"
+  chmod +x "$RUNNER_TEMP/broken-git/git"
+  PATH="$RUNNER_TEMP/broken-git:$PATH" "$dir/bin/fm-test-run.sh" --ci-plan "$base" "$head" \
+    | jq -e '.mode == "full"' >/dev/null || fail "unexpected planner error did not run everything"
   for path in .github/workflows/ci.yml .github/ci-npm/package.json .github/ci-npm/package-lock.json \
     bin/fm-install-ci-npm.sh bin/fm-install-shellcheck.sh bin/fm-install-actionlint.sh bin/fm-install-herdr.sh \
     bin/fm-install-treehouse.sh bin/fm-install-hc.sh bin/fm-lint.sh bin/fm-lint-workflows.sh \
@@ -969,6 +996,7 @@ test_ci_planning() {
   done <<'EOF'
 docs/guide.md|["tests/fm-documentation-audiences.test.sh"]
 README.md|["tests/fm-documentation-audiences.test.sh"]
+tests/fm-arm-pretool-check.test.sh|["tests/fm-arm-pretool-check.test.sh"]
 docs/examples/crew-dispatch.json|["tests/fm-dispatch-resolve.test.sh","tests/fm-documentation-audiences.test.sh"]
 EOF
   echo '# changed' >> "$dir/LICENSE"

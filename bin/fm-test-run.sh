@@ -1263,40 +1263,58 @@ families_for_unmapped_bin() {
   [ "$found" -eq 1 ]
 }
 
+# Tests that read a tracked file outside bin/ and tests/, by its own path or
+# through a directory they copy, glob, or join to a variable. A shared helper's
+# read counts for every test that sources it. Single-component names need the
+# repo-root prefix, since fixtures reuse them.
+scripts_reading_tracked_path() {
+  local path=$1 dir=$1 quoted pattern file
+  local root='\$\{?(ROOT|REPO|REPO_ROOT)\}?"?/'
+  quoted=$(quote_ere "$path")
+  pattern="$root$quoted"
+  case "$path" in */*) pattern="$pattern|$quoted" ;; esac
+  while [ "$dir" != "${dir%/*}" ]; do
+    dir=${dir%/*}
+    quoted=$(quote_ere "$dir")
+    pattern="$pattern|$root$quoted/?([\"'[:space:];)]|\$)"
+    case "$dir" in
+      */*) quoted="(^|[^[:alnum:]_.-])$quoted" ;;
+      *) quoted="$root$quoted" ;;
+    esac
+    pattern="$pattern|${quoted}[\"']?/[^/[:space:]\"']*[\"']?[\$*{]"
+  done
+  while IFS= read -r file; do
+    case "$file" in
+      *.test.sh) printf '__script__:%s\n' "${file##*/}" ;;
+      *) scripts_for_test_reference "${file##*/}" || true ;;
+    esac
+  done < <(grep -lE "^[[:space:]]*([^#[:space:]].*)?($pattern)" tests/*.sh)
+}
+
+quote_ere() {
+  printf '%s\n' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g'
+}
+
 # Conservative path → family map. Over-selects rather than under-selects.
 # Never expands to the complete suite.
 families_for_changed_path() {
   local path=$1 fixture_ref capture_ref
   case "$path" in
+    bin/*|tests/*) ;;
+    *) scripts_reading_tracked_path "$path" ;;
+  esac
+  case "$path" in
     bin/fm-remote*|bin/fm-secondmate*)
       printf '%s\n' "__script__:fm-remote-inherit-generation.test.sh"
       ;;
+    .agents/skills/*/SKILL.md)
+      # bin/fm_slack_commands.py builds the Slack command list from every skill.
+      printf '%s\n' "__script__:fm-documentation-audiences.test.sh"
+      printf '%s\n' "__script__:fm-slack-control.test.sh"
+      printf '%s\n' "__script__:fm-slack-post.test.sh"
+      ;;
     *.md|*.mdx|*.rst|*.txt|docs/*|assets/*)
       printf '%s\n' "__script__:fm-documentation-audiences.test.sh"
-      ;;
-    .claude/settings.json)
-      printf '%s\n' "__script__:fm-host-mirror.test.sh"
-      printf '%s\n' "__script__:fm-primary-hook-scope.test.sh"
-      printf '%s\n' "__script__:fm-prompt-alert.test.sh"
-      printf '%s\n' "__script__:fm-stow-guard.test.sh"
-      printf '%s\n' "__script__:fm-turnend-guard.test.sh"
-      ;;
-    .codex/hooks.json)
-      printf '%s\n' "__script__:fm-primary-hook-scope.test.sh"
-      printf '%s\n' "__script__:fm-turnend-guard.test.sh"
-      ;;
-    .pi/extensions/fm-primary-turnend-guard.ts)
-      printf '%s\n' "__script__:fm-calm-pi-extension.test.sh"
-      printf '%s\n' "__script__:fm-live-lab.test.sh"
-      printf '%s\n' "__script__:fm-pi-bash-timeout.test.sh"
-      printf '%s\n' "__script__:fm-pi-primary-types.test.sh"
-      printf '%s\n' "__script__:fm-primary-hook-scope.test.sh"
-      printf '%s\n' "__script__:fm-supervision-instructions.test.sh"
-      printf '%s\n' "__script__:fm-turnend-guard.test.sh"
-      ;;
-    .pi/extensions/*)
-      printf '%s\n' "__script__:fm-live-lab.test.sh"
-      printf '%s\n' "__script__:fm-primary-hook-scope.test.sh"
       ;;
   esac
   case "$path" in
@@ -1692,12 +1710,15 @@ families_for_changed_path() {
       # The layers bin/fm-lavish-url.sh injects into every snapshot.
       printf '%s\n' "__script__:fm-lavish-url.test.sh"
       ;;
+    .agents/skills/bearings/assets/*)
+      printf '%s\n' snapshot-bearings
+      printf '%s\n' "__script__:fm-bearings-board.test.sh"
+      ;;
     .agents/skills/ask-user-authority/SKILL.md|.agents/skills/captain-hold-lifecycle/SKILL.md|\
     .agents/skills/scout-completion/SKILL.md|.agents/skills/stuck-crewmate-recovery/SKILL.md)
       printf '%s\n' pure-contract-unit
       printf '%s\n' "__script__:fm-branch-supervision.test.sh"
       printf '%s\n' "__script__:fm-pi-branch-extension.test.sh"
-      printf '%s\n' "__script__:fm-supervision-host-hook.test.sh"
       ;;
     .agents/skills/*/SKILL.md)
       printf '%s\n' pure-contract-unit
@@ -1705,38 +1726,15 @@ families_for_changed_path() {
     .github/workflows/ci.yml|.no-mistakes.yaml)
       printf '%s\n' pure-contract-unit
       printf '%s\n' real-herdr-gated
-      printf '%s\n' "__script__:fm-ci-workflow.test.sh"
-      printf '%s\n' "__script__:fm-nm-test-contract.test.sh"
-      ;;
-    .github/ci-npm/*)
-      printf '%s\n' pure-contract-unit
-      printf '%s\n' "__script__:fm-install-ci-npm.test.sh"
-      ;;
-    .gitignore)
-      printf '%s\n' "__script__:fm-gitignore-config.test.sh"
       ;;
     .tasks.toml)
       printf '%s\n' pure-contract-unit
       printf '%s\n' "__script__:fm-tasks-axi.test.sh"
       ;;
-    AGENTS.md)
-      printf '%s\n' pure-contract-unit
-      printf '%s\n' "__script__:fm-control-relaunch.test.sh"
-      printf '%s\n' "__script__:fm-live-lab-up-mate.test.sh"
-      printf '%s\n' "__script__:fm-live-lab.test.sh"
-      printf '%s\n' "__script__:fm-spawn-dispatch-profile.test.sh"
-      ;;
     docs/supervision-protocols/*)
       printf '%s\n' pure-contract-unit
-      printf '%s\n' "__script__:fm-agy-primary.test.sh"
-      printf '%s\n' "__script__:fm-codex-stop-park.test.sh"
-      printf '%s\n' "__script__:fm-cursor-primary.test.sh"
       printf '%s\n' "__script__:fm-guard-stale-banner.test.sh"
       printf '%s\n' "__script__:fm-session-start.test.sh"
-      printf '%s\n' "__script__:fm-turnend-guard.test.sh"
-      ;;
-    docs/examples/crew-dispatch.json)
-      printf '%s\n' "__script__:fm-dispatch-resolve.test.sh"
       ;;
     docs/fm-test-portable-shards.md|docs/fm-test-isolation-proof.md|\
     docs/fm-test-isolation-proof.json|tests/fm-test-ci-timings.tsv)
@@ -1747,7 +1745,7 @@ families_for_changed_path() {
       printf '%s\n' __script__:fm-ci-workflow.test.sh
       printf '%s\n' __script__:fm-test-run.test.sh
       ;;
-    .github/*|.gitattributes|CLAUDE.md|CONTRIBUTING.md|docs/configuration.md)
+    .github/*|.gitattributes|AGENTS.md|CLAUDE.md|CONTRIBUTING.md|docs/configuration.md)
       printf '%s\n' pure-contract-unit
       ;;
     tests/git-config-helpers.sh)
@@ -1799,7 +1797,7 @@ families_for_changed_path() {
     tests/*)
       printf '%s\n' "__unmapped__:$path"
       ;;
-    README.md|README.*.md|LICENSE|assets/*|docs/*)
+    README.md|README.*.md|LICENSE|assets/*|docs/*|.gitignore)
       ;;
     *)
       if [ -e "$path" ]; then
@@ -1996,7 +1994,8 @@ PY
 }
 
 # CI plans against the checked-out tree, but inspects the PR head's own
-# history so GitHub's synthetic merge does not itself force a full run.
+# history so GitHub's synthetic merge does not itself force a full run. That
+# merge is compared with its own base parent, so main's changes stay out.
 ci_plan() {
   local path family
   {
@@ -2015,8 +2014,6 @@ limit, target, default = map(int, sys.argv[1:4])
 runner = sys.argv[4]
 inventory, isolated, hints = sys.stdin.read().split("---\n")
 families = dict(line.split() for line in inventory.splitlines())
-parallel = set(isolated.splitlines())
-weights = {path: int(ms) for path, ms in map(str.split, hints.splitlines())}
 
 def run(*args):
     return subprocess.check_output(args).decode().strip()
@@ -2024,18 +2021,22 @@ def run(*args):
 def select(base, head):
     if not all(re.fullmatch("[0-9a-f]{40}", rev) for rev in (base, head)):
         raise ValueError("missing PR revisions")
+    parents = run("git", "rev-list", "--parents", "-1", "HEAD").split()
+    synthetic = parents[0] != head
+    if synthetic:
+        if len(parents) != 3 or parents[2] != head:
+            raise ValueError("unexpected checkout")
+        base = parents[1]
     common = run("git", "merge-base", "--all", base, head)
     if not re.fullmatch("[0-9a-f]{40}", common):
         raise ValueError("ambiguous merge base")
-    parents = run("git", "rev-list", "--parents", "-1", "HEAD").split()
-    if parents[0] != head and parents[1:] != [base, head]:
-        raise ValueError("unexpected checkout")
     if run("git", "rev-list", "--merges", common + ".." + head):
         raise ValueError("merge in PR history")
-    changes = run("git", "diff", "--no-renames", "--name-only", common, "HEAD").splitlines()
+    compare = base if synthetic else common
+    changes = run("git", "diff", "--no-renames", "--name-only", compare, "HEAD").splitlines()
     if run("git", "status", "--porcelain"):
         raise ValueError("dirty checkout")
-    if run("git", "diff", "--no-renames", "--diff-filter=D", "--name-only", common, "HEAD"):
+    if run("git", "diff", "--no-renames", "--diff-filter=D", "--name-only", compare, "HEAD"):
         raise ValueError("removed path")
     for path in changes:
         if (path.startswith((".github/workflows/", ".github/ci-npm/", "bin/fm-install-")) or path in {
@@ -2045,7 +2046,7 @@ def select(base, head):
                 "bin/fm-timeout-lib.sh", "tests/fm-test-ci-timings.tsv",
                 "tests/lib.sh", "tests/fixtures.sh", "tests/git-config-helpers.sh"}):
             raise ValueError("shared CI input changed: " + path)
-    selected = set(run(runner, "--list", "--changed", "--base", common).splitlines())
+    selected = set(run(runner, "--list", "--changed", "--base", compare).splitlines())
     if not selected:
         raise ValueError("empty selection")
     if not selected <= families.keys():
@@ -2053,11 +2054,13 @@ def select(base, head):
     return selected
 
 def pack(selected):
+    parallel = set(isolated.splitlines())
+    weights = {path: int(ms) for path, ms in map(str.split, hints.splitlines())}
     lanes = {}
     # Keep the proven parallel split for large selections. The two fixed
     # lanes already balance the full inventory, so subsets cannot grow.
     parallel_lanes = {}
-    if sum(weights[p] for p in selected & parallel) > target:
+    if sum(weights.get(p, default) for p in selected & parallel) > target:
         for row in run(runner, "--list", "--lane", "portable-parallel-2").splitlines():
             parallel_lanes[row] = "portable-parallel-2"
     serial, loads = [], []
@@ -2090,7 +2093,7 @@ plan = full()
 if len(sys.argv) > 5:
     try:
         plan = pack(select(*sys.argv[5:]))
-    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+    except Exception as error:
         print("Using full suite:", error, file=sys.stderr)
 print(json.dumps(plan, separators=(",", ":")))
 ' "$PORTABLE_SERIAL_SHARDS" "$PORTABLE_SERIAL_MAX_WEIGHT_MS" "$PORTABLE_SERIAL_DEFAULT_WEIGHT_MS" \

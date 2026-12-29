@@ -6,13 +6,17 @@
 
 ## Affected pull requests
 
-With `FM_CI_AFFECTED_TESTS=1`, eligible pull requests use the runner's existing `--changed` selection against the PR merge base.
+With `FM_CI_AFFECTED_TESTS=1`, eligible pull requests use the runner's existing `--changed` selection.
 The coverage guard still checks the complete inventory and supplies the plan to the behavior jobs.
-The planner checks the PR head's history for merges and uses the checkout's tree for selection, so GitHub's synthetic merge with the base does not itself trigger a full run.
+GitHub checks out a merge of the PR head into its base, so the planner compares that merge with its base parent and a PR behind main is not charged for main's changes.
+A checkout of the PR head itself is compared with the merge base.
+Only the PR's own commits are checked for merges, so neither GitHub's merge nor one already on main triggers a full run.
 Any merge in the PR history since the merge base forces a full run, including upstream reconciliations.
-The same fallback applies to missing or ambiguous merge bases, unexpected or dirty checkouts, selection errors, unknown tests, and a selection that cannot fit within the serial shard limit.
+The same fallback applies to missing or ambiguous merge bases, unexpected or dirty checkouts, any planner error, unknown tests, and a selection that cannot fit within the serial shard limit.
 An empty selection, a changed path the map does not know, or any removed or renamed path also forces a full run.
 Documentation changes run the documentation audience suite plus any suite that reads the changed file.
+For files outside `bin/` and `tests/`, the change map finds readers by scanning the tests for the file's path, or for a parent directory that a test copies, globs, or joins to a variable.
+Only suites that reach a file through a `bin/` script need an entry in the map.
 Changes to the files that set up a behavior lane force a full run: `.github/workflows/`, `.github/ci-npm/`, the `bin/fm-install-*` installers, `bin/fm-lint.sh` and `bin/fm-lint-workflows.sh` (which own the installed linter versions), `bin/fm-herdr-ci-cleanup.sh`, and `bin/fm-hc-ci-cleanup.sh`.
 So do changes to `bin/fm-test-run.sh` (including the change map), `bin/fm-test-isolation-proof.sh`, `bin/fm-timeout-lib.sh`, `tests/fm-test-ci-timings.tsv`, `tests/lib.sh`, `tests/fixtures.sh`, or `tests/git-config-helpers.sh`.
 

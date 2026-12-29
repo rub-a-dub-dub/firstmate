@@ -774,20 +774,49 @@ test_changed_tracked_text_selects_its_readers() {
   done <<'EOF'
 README.zh-CN.md|fm-documentation-audiences
 docs/new.md|fm-documentation-audiences
-docs/examples/crew-dispatch.json|fm-documentation-audiences fm-dispatch-resolve
-docs/supervision-protocols/codex.md|fm-documentation-audiences fm-supervision-instructions fm-codex-stop-park fm-turnend-guard fm-cursor-primary fm-agy-primary fm-session-start
-AGENTS.md|fm-documentation-audiences fm-task-delivery fm-control-relaunch fm-live-lab fm-live-lab-up-mate fm-spawn-dispatch-profile
-.agents/skills/scout-completion/SKILL.md|fm-documentation-audiences fm-branch-supervision
-.gitignore|fm-gitignore-config
+docs/supervision-protocols/codex.md|fm-documentation-audiences fm-supervision-instructions fm-guard-stale-banner fm-session-start
+AGENTS.md|fm-documentation-audiences fm-task-delivery
+.agents/skills/scout-completion/SKILL.md|fm-documentation-audiences fm-pi-branch-extension fm-slack-control fm-slack-post
+.agents/skills/bearings/assets/board-template.html|fm-bearings-board fm-bearings-board-render
 .tasks.toml|fm-tasks-axi
-.no-mistakes.yaml|fm-nm-test-contract
-.github/ci-npm/package.json|fm-install-ci-npm
-.claude/settings.json|fm-host-mirror fm-primary-hook-scope fm-prompt-alert fm-stow-guard fm-turnend-guard
-.codex/hooks.json|fm-primary-hook-scope fm-turnend-guard fm-session-start
-.pi/extensions/fm-primary-turnend-guard.ts|fm-live-lab fm-pi-bash-timeout fm-primary-hook-scope fm-supervision-instructions fm-turnend-guard
 EOF
   rm -rf "$tmp"
   pass "changed tracked text and tool settings select the suites that read them"
+}
+
+test_changed_tracked_path_selects_direct_and_directory_readers() {
+  local tmp repo path reader line listed
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-readers.XXXXXX")
+  repo="$tmp/repo"
+  init_changed_fixture_repo "$repo"
+  while IFS='|' read -r reader line; do
+    printf '%s\n' "$line" >>"$repo/tests/$reader"
+  done <<'EOF'
+fm-backend-tern.test.sh|  cp "$ROOT/.opencode/plugins/one.js" "$dir/"
+fm-backend-tern.test.sh|  cp "$ROOT/.gitignore" "$dir/"
+variable.test.sh|  PLUGIN="$ROOT/.opencode/plugins/$plugin" node
+glob.test.sh|  cp "$ROOT"/.opencode/plugins/*.js "$dir/"
+copied.test.sh|  cp -R "$ROOT/.opencode" "$dir/"
+probe-helpers.sh|  ln -s "$ROOT/.opencode/plugins" "$dir/plugins"
+helped.test.sh|. "$ROOT/tests/probe-helpers.sh"
+unrelated.test.sh|  mkdir -p "$home/.opencode" && cp "$home/.gitignore" "$dir/"
+unrelated.test.sh|# cp "$ROOT/.opencode/plugins/$plugin" "$dir/"
+unrelated.test.sh|  cp "$ROOT/.opencode/pluginsX/$plugin" "$dir/"
+EOF
+  git -C "$repo" add .
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm readers
+  while IFS='|' read -r path line; do
+    mkdir -p "$repo/$(dirname "$path")"
+    printf '\n' >"$repo/$path"
+    listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD | LC_ALL=C sort | tr '\n' ' ')
+    [ "$listed" = "$line" ] || fail "$path selected '$listed', expected '$line'"
+    rm "$repo/$path"
+  done <<'EOF'
+.opencode/plugins/one.js|tests/copied.test.sh tests/fm-backend-tern.test.sh tests/glob.test.sh tests/helped.test.sh tests/variable.test.sh 
+.gitignore|tests/fm-backend-tern.test.sh 
+EOF
+  rm -rf "$tmp"
+  pass "a changed tracked file selects tests that name it or read its directory, not fixtures that reuse the name"
 }
 
 test_empty_selection_emits_summary() {
@@ -2081,6 +2110,7 @@ test_windows_posix_mode_emulation_does_not_fail_parallel_runs
 test_script_list_uses_bounded_automatic_concurrency
 test_family_proofs_run_in_separate_concurrent_phases
 test_changed_tracked_text_selects_its_readers
+test_changed_tracked_path_selects_direct_and_directory_readers
 test_empty_selection_emits_summary
 test_timing_markers_and_json
 test_aggregate_exit_behavior
