@@ -59,9 +59,19 @@ Three exclusions keep the shape test from producing false positives.
 Both exclusion lists match the whole normalized name, never a substring, so neither can widen by accident: `TaskCreateAgent` and `RemoteTaskCreate` stay denied.
 Folding the two lists together would be the drift risk, because the observe-or-stop rationale is not true of a tool that writes.
 
-The shipped guard fires on every delegation-shaped name that reaches it, including future names that no deny list knows about yet.
+The shipped guard checks every delegation-shaped name that reaches it, including future names that no deny list knows about yet.
 That future-name behavior is the reason the tracked matcher must match all tools and let the script filter.
 On the stdin path the guard first searches a raw JSON payload of at most 64 KiB for any stem, allowing for the bytes normalization drops, and allows at once when none appears, so most tool calls are allowed before any `jq` process starts; a larger payload goes straight to `jq`, which costs less than the scan at that size.
+
+## Claude hourly wake
+
+The [home-local opt-in](configuration.md#claude-hourly-wake-configclaude-hourly-wake) permits one specific kind of Claude stdin call after the usual primary scope check.
+Only exact `CronCreate` with cron `17 * * * *` and the exact prompt printed by `bin/fm-subagent-pretool-check.sh --hourly-prompt` qualifies.
+The input may omit `recurring` and `durable` or explicitly set them to true and false respectively.
+Other input fields, malformed inputs and identifiable timer requests without jq stay denied.
+The session checks `CronList` before registering the timer to avoid duplicates.
+The hook validates each call independently and keeps no timer state.
+For an opted-in home, omit `CronCreate` and `CronList` from the local deny list below so Claude can use them.
 
 ## Recommended Local Claude Deny List
 
@@ -165,7 +175,7 @@ A tool removed from the schema stays removed, so a genuinely intended use of a l
 - `--claude` suppresses stdout completely, because Claude Code ignores a PreToolUse deny when stdout is nonempty.
   This is the same verified quirk recorded in [`arm-pretool-check.md`](arm-pretool-check.md), and the tracked Claude hook therefore passes `--claude`.
 - `--agy` reads the tool name from `.toolCall.name`, `.tool_name`, or `.toolName` in stdin JSON, suppresses stderr, and emits `{"decision":"deny","reason":"[subagent-dispatch] ..."}` on stdout with exit 0 when denied.
-- Malformed or empty stdin, invalid JSON, a payload with no tool name, and missing `jq` for stdin transport all fail open with exit 0 and no output.
+- Malformed or empty stdin, invalid JSON, a payload with no tool name, and missing `jq` for stdin transport fail open with exit 0 and no output except for recognizable Claude timer requests.
 
 The deny message names the real dispatch path.
 When `bin/fm-scout.sh` exists in the home the message first defers to the `AGENTS.md` intake classification, then routes work already classified as a scout there and authorized ship work with its bounded research to `bin/fm-brief.sh` then `bin/fm-spawn.sh`.

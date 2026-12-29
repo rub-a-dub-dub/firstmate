@@ -410,6 +410,14 @@ The command's closing message reports both choices as they will take effect.
 
 Both choices are local to each Firstmate home and are not part of secondmate inherited configuration, the same as the Calm preference; a secondmate home pins its own supervision model and effort with its own `/supervision-model`.
 
+## Claude hourly wake (config/claude-hourly-wake)
+
+Create an empty regular file at `config/claude-hourly-wake` to enable the optional hourly missed-wake check in this Claude home.
+The file is gitignored and secondmates must opt in separately.
+The hook reads it on each call, so an active session can use the timer immediately.
+Remove it to prevent new registrations.
+See [the delegation guard](subagent-guard.md#claude-hourly-wake) for the exact exception and local permission requirements.
+
 ## Supervision host (config/supervision-host)
 
 Two optional local, gitignored files control the supervision host for this home: `config/supervision-host-off` opts the home out, and `config/supervision-host` opts a home in and selects its engine.
