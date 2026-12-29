@@ -1,0 +1,4 @@
+ok - teardown leaves opencode's busy plugin in the returned pool worktree as on main
+ok - teardown finishes pruning a large archive after returning the pool slot
+EXIT 0 test_many_status_archives_finish_after_return test_task_output_requires_checkout_merged_after_squash test_task_output_is_kept_when_a_close_is_retried_after_return test_teardown_deletes_task_output_only_for_merged_work test_status_archive_reuse_and_retention test_status_archive_pruning_failure_warns_and_completes
+/bin/bash tests/zz-focus.sh $T  2.09s user 2.23s system 64% cpu 6.684 total

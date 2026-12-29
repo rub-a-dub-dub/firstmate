@@ -1,0 +1,3 @@
+ok - teardown leaves opencode's busy plugin in the returned pool worktree as on main
+ok - task output counts as merged only when the checkout holds nothing unmerged
+EXIT 0 test_task_output_requires_checkout_merged_after_squash

@@ -1,0 +1,3 @@
+ok - teardown leaves opencode's busy plugin in the returned pool worktree as on main
+ok - retention failures warn without aborting unrelated teardown
+EXIT 0 test_status_archive_pruning_failure_warns_and_completes

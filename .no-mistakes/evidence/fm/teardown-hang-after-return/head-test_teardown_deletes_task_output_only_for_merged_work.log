@@ -1,0 +1,3 @@
+ok - teardown leaves opencode's busy plugin in the returned pool worktree as on main
+ok - teardown deletes task output only when it closes a task whose work is merged
+EXIT 0 test_teardown_deletes_task_output_only_for_merged_work

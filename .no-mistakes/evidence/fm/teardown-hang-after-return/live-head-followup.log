@@ -1,0 +1,24 @@
+## head-followup: code=01MAZPYQSBJC5FCZ0W14H6PWVA checkout=36931912 follow-up, pushed but never merged
+PR per GitHub: MERGED cc58079c46630be1566d581bdc330a4720eec470
+windows before: main fm-live-x1 
+$ fm-teardown.sh live-x1
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /private/var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T/fm-live.QKjNUD/head-followup
+task output kept for live-x1: recorded PR not verified as merged
+disk cleanup live-x1: freed 0 B from 0 cache path(s); skipped 0
+🌳 Worktree returned to pool.
+firstmate: already current
+teardown live-x1 complete (window firstmate:fm-live-x1, worktree /private/var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T/fm-live.QKjNUD/head-followup/pool/.treehouse/firstmate-cdae9f/1/firstmate)
+Backlog: live-x1 is closed in /private/var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T/fm-live.QKjNUD/head-followup/data/backlog.md. Run bin/fm-tasks-axi.sh ready for dependency-cleared candidates, check date gates, and dispatch only work whose blockers are gone and date is due.
+exit=0 seconds=4
+--- disk-sweep.log
+1798508310	mode=task-output	kept=live-x1	reason=recorded PR not verified as merged
+1798508310	mode=cleanup-task	apply=1	candidates=0	removed=0	skipped=0	freed_bytes=0	unsized=0
+--- after
+absent  state/live-x1.meta
+present data/live-x1/env/pyvenv.cfg
+absent  data/job-99/status.log
+leftover locks: 
+  state: done
+base  main  (repository default)
+1     available    /private/var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T/fm-live.QKjNUD/head-followup/pool/.treehouse/firstmate-cdae9f/1/firstmate  (detached)
+window after: main

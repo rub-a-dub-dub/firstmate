@@ -1,0 +1,3 @@
+ok - teardown leaves opencode's busy plugin in the returned pool worktree as on main
+not ok - output-pushed-landed-cleanly: 1798508246	mode=task-output	kept=task-x1	reason=recorded PR not verified as merged
+1798508246	mode=cleanup-task	apply=1	candidates=0	removed=0	skipped=0	freed_bytes=0	unsized=0

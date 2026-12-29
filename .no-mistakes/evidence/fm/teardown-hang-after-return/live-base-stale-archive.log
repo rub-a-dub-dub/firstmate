@@ -1,0 +1,22 @@
+error creating /tmp/fml.ufMych/tmux-501/default (No such file or directory)
+error connecting to /tmp/fml.ufMych/tmux-501/default (No such file or directory)
+## base-stale-archive: code=fm-base.knuCXD checkout=a54d4319 fix(bin): count workers waiting on their own jobs as running in Bearings (#98)
+PR per GitHub: MERGED cc58079c46630be1566d581bdc330a4720eec470
+$ fm-teardown.sh live-x1
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /private/var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T/fm-live.QKjNUD/base-stale-archive
+task output kept for live-x1: recorded PR not verified as merged
+disk cleanup live-x1: freed 0 B from 0 cache path(s); skipped 0
+🌳 Worktree returned to pool.
+exit=124 seconds=60
+--- disk-sweep.log
+1798508240	mode=task-output	kept=live-x1	reason=recorded PR not verified as merged
+1798508240	mode=cleanup-task	apply=1	candidates=0	removed=0	skipped=0	freed_bytes=0	unsized=0
+--- after
+present state/live-x1.meta
+present data/live-x1/env/pyvenv.cfg
+present data/job-99/status.log
+leftover locks: .fm-lease-command.lock .control-live-x1.lock .meta-live-x1.lock .treehouse-project-e64913dd103313d86bb0881baa9ad12ff1ed6d97.lock 
+  state: in_flight
+base  main  (repository default)
+1     available    /private/var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T/fm-live.QKjNUD/base-stale-archive/pool/.treehouse/firstmate-cdae9f/1/firstmate  (detached)
+error connecting to /tmp/fml.ufMych/tmux-501/default (No such file or directory)

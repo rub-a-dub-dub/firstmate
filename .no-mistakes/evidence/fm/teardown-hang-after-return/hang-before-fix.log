@@ -1,0 +1,6 @@
+ok - teardown leaves opencode's busy plugin in the returned pool worktree as on main
+not ok - many-status-archives: teardown did not complete: disk cleanup task-x1: freed 0 B from 0 cache path(s); skipped 0
+Worktree returned to pool
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+EXIT 1 test_many_status_archives_finish_after_return test_task_output_requires_checkout_merged_after_squash test_task_output_is_kept_when_a_close_is_retried_after_return test_teardown_deletes_task_output_only_for_merged_work test_status_archive_reuse_and_retention test_status_archive_pruning_failure_warns_and_completes
+/bin/bash $B/tests/focus.sh $T  0.80s user 0.94s system 5% cpu 32.473 total

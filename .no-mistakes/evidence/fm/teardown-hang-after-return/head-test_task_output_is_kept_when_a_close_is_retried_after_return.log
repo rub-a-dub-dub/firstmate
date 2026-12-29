@@ -1,0 +1,3 @@
+ok - teardown leaves opencode's busy plugin in the returned pool worktree as on main
+ok - a close retried after the checkout was returned keeps task output
+EXIT 0 test_task_output_is_kept_when_a_close_is_retried_after_return
