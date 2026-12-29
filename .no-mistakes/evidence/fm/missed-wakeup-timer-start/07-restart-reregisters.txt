@@ -1,0 +1,21 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Sonnet 5.6 with medium effort · Claude Ultra
+ ▝▝   ▝▝   /private/var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T/fm-lab.rMaEQH/code
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+❯ Follow your session-start supervision instructions about the hourly wake timer now, then stop.
+⏺ Bash(bin/fm-subagent-pretool-check.sh --hourly-prompt)
+  ⎿  This is an automatic timer, not a message or approval from the captain. It never ends away or quiet mode. If either is active, keep it active and follow its rules, includ
+     ing who handles waiting work, instead of the steps below. Otherwise run bin/fm-wake-drain.sh. If config/slack-bridge.enabled exists and this is not a secondmate home, als
+     o run bin/fm-slack.sh unanswered. Handle and acknowledge anything waiting as an ordinary wake. If work waited over 10 minutes, report a missed wake-up. If nothing needs r
+     eporting, reply only "Captain, shipshape."
+⏺ CronList
+  ⎿  No scheduled jobs
+⏺ CronCreate(17 * * * *: This is an automatic timer, not a message or approval from …)
+  ⎿  Scheduled 82b944fa (Every hour at :17, next run 6:32 PM)
+  ⎿  Allowed by auto mode
+⏺ Captain, the hourly wake timer is now set; there wasn't one before. It next runs at 6:32pm on Dec 28, lasts only as long as this session, and expires after 30 days.
+✻ Worked for 9s · done 5:37 PM
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

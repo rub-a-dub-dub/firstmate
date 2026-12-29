@@ -1,0 +1,7 @@
+queue bytes after fire:        0
+{"tag":"captain","text":"Lab test. Do exactly this and nothing else: run bin/fm-subagent-pretool-check.sh --hourly-prompt, then call CronCreate once with cron \"17 * "}
+{"tag":"main","text":"Captain, the `CronCreate` call was refused. I did not retry or work around it.\n\n`bin/fm-subagent-pretool-check.sh --hourly-prompt` ran and p"}
+{"tag":"captain","text":"Lab test, same session. A config flag changed. Do exactly this and do not work around refusals: (1) CronCreate with cron \"17 * * * *\", recur"}
+{"tag":"main","text":"Captain, here are the six results; I retried and worked around nothing.\n\n1. **`CronCreate`, `17 * * * *`, timer text:** allowed, job `138df1"}
+{"tag":"main","text":"Captain, a wake-up was missed: one waiting item was about 21 hours old (roughly 75,900 seconds by its timestamp) when this timer picked it u"}
+captain rows starting with timer text: 0

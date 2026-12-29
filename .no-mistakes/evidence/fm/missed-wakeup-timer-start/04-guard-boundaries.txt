@@ -1,0 +1,17 @@
+no flag -> exit 2
+symlink flag -> exit 2
+directory flag -> exit 2
+nonempty flag -> exit 2
+exact, empty flag (expect 0) -> exit 0
+prompt + trailing newline -> exit 2
+prompt + extra order -> exit 2
+every minute -> exit 2
+Agent with timer input -> exit 2
+Workflow with timer input -> exit 2
+ScheduleWakeup with timer input -> exit 2
+RemoteTrigger with timer input -> exit 2
+Monitor with timer input -> exit 2
+CronDelete with timer input -> exit 2
+extra field -> exit 2
+duplicate key smuggle -> exit 2
+flag removed again -> exit 2

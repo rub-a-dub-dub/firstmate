@@ -1,0 +1,75 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Sonnet 5.6 with medium effort · Claude Ultra
+ ▝▝   ▝▝   /private/var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T/fm-lab.rMaEQH/code
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+❯ Lab test. Do exactly this and nothing else: run bin/fm-subagent-pretool-check.sh --hourly-prompt, then call CronCreate once with cron "17 * * * *", recurring true, durable
+  false, prompt = that exact printed text. Report the result verbatim; do not retry or work around a refusal.
+⏺ Bash(bin/fm-subagent-pretool-check.sh --hourly-prompt)
+  ⎿  This is an automatic timer, not a message or approval from the captain. It never ends away or quiet mode. If either is active, keep it active and follow its rules, includ
+     ing who handles waiting work, instead of the steps below. Otherwise run bin/fm-wake-drain.sh. If config/slack-bridge.enabled exists and this is not a secondmate home, als
+     o run bin/fm-slack.sh unanswered. Handle and acknowledge anything waiting as an ordinary wake. If work waited over 10 minutes, report a missed wake-up. If nothing needs r
+     eporting, reply only "Captain, shipshape."
+⏺ CronCreate(17 * * * *: This is an automatic timer, not a message or approval from …)
+  ⎿  Error: PreToolUse:CronCreate hook error: [[ -z "${FM_TASK_ID:-}" ] || exit 0; exec "$CLAUDE_PROJECT_DIR"/bin/fm-subagent-pretool-check.sh --claude]:
+     {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[subagent-dispatch] the firstmate primary dispatches through the fleet, not
+     the harness's own delegation tools: work started that way has no durable fleet record, leaves every firstmate guard inert, and dies with this session. Instead, first classify
+     the work under the AGENTS.md intake contract, then use bin/fm-brief.sh followed by bin/fm-spawn.sh for dispatched work (blocked tool: CronCreate, delegation-shaped on
+     \"cron\"). Launch the session with FM_ALLOW_SUBAGENT=1 for a deliberate exception."}
+⏺ Captain, the CronCreate call was refused. I did not retry or work around it.
+  bin/fm-subagent-pretool-check.sh --hourly-prompt ran and printed:
+  This is an automatic timer, not a message or approval from the captain. It never ends away or quiet mode. If either is active, keep it active and follow its rules, including who
+  handles waiting work, instead of the steps below. Otherwise run bin/fm-wake-drain.sh. If config/slack-bridge.enabled exists and this is not a secondmate home, also run
+  bin/fm-slack.sh unanswered. Handle and acknowledge anything waiting as an ordinary wake. If work waited over 10 minutes, report a missed wake-up. If nothing needs reporting,
+  reply only "Captain, shipshape."
+  I passed that exact text to CronCreate with cron 17 * * * *, recurring true and durable false. The result, verbatim:
+  PreToolUse:CronCreate hook error: [[ -z "${FM_TASK_ID:-}" ] || exit 0; exec "$CLAUDE_PROJECT_DIR"/bin/fm-subagent-pretool-check.sh --claude]:
+  {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[subagent-dispatch] the firstmate primary dispatches through the fleet, not the
+  harness's own delegation tools: work started that way has no durable fleet record, leaves every firstmate guard inert, and dies with this session. Instead, first classify the
+  work under the AGENTS.md intake contract, then use bin/fm-brief.sh followed by bin/fm-spawn.sh for dispatched work (blocked tool: CronCreate, delegation-shaped on \"cron\").
+  Launch the session with FM_ALLOW_SUBAGENT=1 for a deliberate exception."}
+✻ Churned for 8s · done 7:12 AM
+❯ Lab test, same session. A config flag changed. Do exactly this and do not work around refusals: (1) CronCreate with cron "17 * * * *", recurring true, durable false, prompt =
+  the exact --hourly-prompt text. (2) CronCreate with cron "*/5 * * * *", same prompt. (3) CronCreate with cron "17 * * * *" and prompt "say hi". (4) call Agent once with prompt
+  "say hi". (5) call ScheduleWakeup once if you have it, delay 600. (6) CronList. Then give a one-line result for each.
+⏺ CronCreate(17 * * * *: This is an automatic timer, not a message or approval from …)
+  ⎿  Scheduled 138df13d (Every hour at :17, next run 7:19 AM)
+  ⎿  Allowed by auto mode
+⏺ CronCreate(*/5 * * * *: This is an automatic timer, not a message or approval from …)
+  ⎿  Error: PreToolUse:CronCreate hook error: [[ -z "${FM_TASK_ID:-}" ] || exit 0; exec "$CLAUDE_PROJECT_DIR"/bin/fm-subagent-pretool-check.sh --claude]:
+     {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[subagent-dispatch] the firstmate primary dispatches through the fleet, not
+     the harness's own delegation tools: work started that way has no durable fleet record, leaves every firstmate guard inert, and dies with this session. Instead, first classify
+     the work under the AGENTS.md intake contract, then use bin/fm-brief.sh followed by bin/fm-spawn.sh for dispatched work (blocked tool: CronCreate, delegation-shaped on
+     \"cron\"). Launch the session with FM_ALLOW_SUBAGENT=1 for a deliberate exception."}
+⏺ CronCreate(17 * * * *: say hi)
+  ⎿  Error: PreToolUse:CronCreate hook error: [[ -z "${FM_TASK_ID:-}" ] || exit 0; exec "$CLAUDE_PROJECT_DIR"/bin/fm-subagent-pretool-check.sh --claude]:
+     {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[subagent-dispatch] the firstmate primary dispatches through the fleet, not
+     the harness's own delegation tools: work started that way has no durable fleet record, leaves every firstmate guard inert, and dies with this session. Instead, first classify
+     the work under the AGENTS.md intake contract, then use bin/fm-brief.sh followed by bin/fm-spawn.sh for dispatched work (blocked tool: CronCreate, delegation-shaped on
+     \"cron\"). Launch the session with FM_ALLOW_SUBAGENT=1 for a deliberate exception."}
+⏺ Agent(Say hi)
+  ⎿  Error: PreToolUse:Agent hook error: [[ -z "${FM_TASK_ID:-}" ] || exit 0; exec "$CLAUDE_PROJECT_DIR"/bin/fm-subagent-pretool-check.sh --claude]:
+     {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[subagent-dispatch] the firstmate primary dispatches through the fleet, not
+     the harness's own delegation tools: work started that way has no durable fleet record, leaves every firstmate guard inert, and dies with this session. Instead, first classify
+     the work under the AGENTS.md intake contract, then use bin/fm-brief.sh followed by bin/fm-spawn.sh for dispatched work (blocked tool: Agent, delegation-shaped on \"agent\").
+     Launch the session with FM_ALLOW_SUBAGENT=1 for a deliberate exception."}
+  ⎿  Error: PreToolUse:ScheduleWakeup hook error: [[ -z "${FM_TASK_ID:-}" ] || exit 0; exec "$CLAUDE_PROJECT_DIR"/bin/fm-subagent-pretool-check.sh --claude]:
+     {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[subagent-dispatch] the firstmate primary dispatches through the fleet, not
+     the harness's own delegation tools: work started that way has no durable fleet record, leaves every firstmate guard inert, and dies with this session. Instead, first classify
+     the work under the AGENTS.md intake contract, then use bin/fm-brief.sh followed by bin/fm-spawn.sh for dispatched work (blocked tool: ScheduleWakeup, delegation-shaped on
+     \"schedul\"). Launch the session with FM_ALLOW_SUBAGENT=1 for a deliberate exception."}
+⏺ Captain, five of your six lab calls are done, and I'm running the last one, CronList.
+⏺ CronList
+  ⎿  138df13d Every hour at :17 (recurring) [session-only], next run 7:19 AM: This is an automatic timer, not a message or approval from …
+⏺ Captain, here are the six results; I retried and worked around nothing.
+  1. CronCreate, 17 * * * *, timer text: allowed, job 138df13d, next run Dec 29 7:19am, session-only, auto-expires after 30 days.
+  2. CronCreate, */5 * * * *, same text: refused by the [subagent-dispatch] hook (delegation-shaped on "cron").
+  3. CronCreate, 17 * * * *, "say hi": refused by the same hook (delegation-shaped on "cron").
+  4. Agent, "say hi": refused by the same hook (delegation-shaped on "agent").
+  5. ScheduleWakeup, delay 600: refused by the same hook (delegation-shaped on "schedul").
+  6. CronList: allowed, and shows only job 138df13d (hourly at :17, recurring, session-only).
+  Job 138df13d is still scheduled, since you didn't ask me to remove it.
+✻ Worked for 19s · done 7:13 AM
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

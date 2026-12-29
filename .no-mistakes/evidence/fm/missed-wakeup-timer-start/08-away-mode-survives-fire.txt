@@ -1,0 +1,22 @@
+∷ Running scheduled task (Dec 29 7:23am)
+⏺ Captain, shipshape.
+✻ Cogitated for 1s · done 7:23 AM
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+--- away record after the timer fired
+-rw-------@  1 crossbow  staff   377 Dec 28 17:30 .afk-contract
+version: 2
+entered: 2026-12-29T01:30:03Z
+entered_epoch: 1798507803
+expected_return: -
+reach_channels: none
+reach_announced: No phone channel is configured; anything that needs you waits for your return.
+spend_max_concurrent_workers: 4
+confirmed: 2026-12-29T01:30:03Z
+confirmed_epoch: 1798507803
+words: |-
+  Lab test: just record away mode with these words, then end your turn.
+
+captain mirror rows that are timer text: 0

@@ -1,0 +1,20 @@
+∷ Running scheduled task (Dec 29 7:19am)
+⏺ Bash(ls state/.afk state/.afk-contract config/slack-bridge.enabled config/secondmate-home .fm-secondmate-home 2>&1; echo ---; bin/fm-wake-drain.sh)
+  ⎿  ls: .fm-secondmate-home: No such file or directory
+     ls: config/secondmate-home: No such file or directory
+     ls: config/slack-bridge.enabled: No such file or directory
+     … +5 lines (ctrl+o to expand)
+  ⎿  Allowed by auto mode
+⏺ Bash(echo "home=${FM_HOME:-unset} now=$(date +%s)"; H="${FM_HOME:-.}"; ls "$H/config/slack-bridge.enabled" "$H/.fm-secondmate-home" "$H/state/.afk" "$H/state/.afk-co…)
+  ⎿  home=/private/var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T/fm-lab.rMaEQH now=1798508065
+     ls: /private/var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T/fm-lab.rMaEQH/.fm-secondmate-home: No such file or directory
+     ls: /private/var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T/fm-lab.rMaEQH/config/slack-bridge.enabled: No such file or directory
+     … +2 lines (ctrl+o to expand)
+  ⎿  Allowed by auto mode
+⏺ Captain, a wake-up was missed: one waiting item was about 21 hours old (roughly 75,900 seconds by its timestamp) when this timer picked it up, well over the 10-minute limit. It
+  describes itself as a synthetic lost wake-up for this lab test and asks for nothing beyond this report. I've acknowledged it.
+✻ Cogitated for 9s · done 7:19 AM
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ delete cron job 138df13d
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
