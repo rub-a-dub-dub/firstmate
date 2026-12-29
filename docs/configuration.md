@@ -3908,7 +3908,7 @@ Positive stop evidence is a classified stopped state - a ship parked on review, 
 A lane paused by a declared `paused [wait=job]` still counts as running, because the worker is waiting for its own running job.
 For an unclassified Codex lane the last status declaration decides whether to exclude it.
 The section excludes `done:`, `failed:`, `blocked:`, `needs-decision:` and every pause except `paused [wait=job]`.
-That historical verb is only ever subtractive here - it never becomes the lane's reported state, so Underway still shows such a lane with whatever its canonical current state says.
+For such a Codex lane the declaration only decides membership in this section - it never becomes the reported state, so Underway still shows the lane with whatever its canonical current state says.
 Each recorded tier label appears behind a `Tier ` prefix, normalized for display: whitespace collapsed, surrounding `/:-` trimmed, markdown escaped, and bounded at 40 characters so one long label cannot garble the counts line.
 Recorded tiers that differ only in those characters therefore count as one tier, and a worker whose tier is unrecorded or normalizes away appears as **untiered**.
 The row list shares the in-flight bound (`FM_BEARINGS_IN_FLIGHT`), while the tier counts cover every running worker whether or not its row fits that bound.
