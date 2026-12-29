@@ -1597,7 +1597,7 @@ test_an_unclassified_codex_lane_declaring_a_stop_leaves_the_workers() {
   local home fakebin json id
   home=$(make_home worker-codex-declared-stop)
   printf '## In flight\n' > "$home/data/backlog.md"
-  for id in busy-lane stopped-lane; do
+  for id in busy-lane captain-lane external-lane job-lane stopped-lane; do
     mkdir -p "$home/projects/$id"
     printf -- '- [ ] %s - Lane %s (repo: repo-%s) (kind: ship)\n' "$id" "$id" "$id" \
       >> "$home/data/backlog.md"
@@ -1611,21 +1611,24 @@ test_an_unclassified_codex_lane_declaring_a_stop_leaves_the_workers() {
       "tier=3a"
   done
   printf 'working: still editing\n' > "$home/state/busy-lane.status"
+  printf 'paused [wait=job] [at=1700000000]: running tests\n' > "$home/state/job-lane.status"
+  printf 'paused [wait=captain]: awaiting reply\n' > "$home/state/captain-lane.status"
+  printf 'paused [wait=external]: awaiting vendor\n' > "$home/state/external-lane.status"
   printf 'paused: awaiting captain\n' > "$home/state/stopped-lane.status"
   printf '\n## Queued\n\n## Done\n' >> "$home/data/backlog.md"
   fakebin=$(make_fakebin "$home")
   # The stock pane probe answers within the bound; Codex panes are never
-  # classified, so both lanes record an unknown codex-unverified live state.
+  # classified, so all lanes record an unknown codex-unverified live state.
   json=$(run "$home" "$fakebin" --json --fields workers)
   printf '%s' "$json" | jq -e '
     [.in_flight[] | select(.state == "unknown" and (.doing | test("codex-unverified"))) | .id]
-    == ["busy-lane", "stopped-lane"]
+    == ["busy-lane", "captain-lane", "external-lane", "job-lane", "stopped-lane"]
   ' >/dev/null || fail "the codex panes were not read in bound as unclassified: $json"
   printf '%s' "$json" | jq -e '
-    (.workers | map(.id)) == ["busy-lane"]
-    and ([.worker_tiers[] | select(.tier == "3a") | .count] == [1])
+    (.workers | map(.id)) == ["busy-lane", "job-lane"]
+    and ([.worker_tiers[] | select(.tier == "3a") | .count] == [2])
   ' >/dev/null \
-    || fail "a codex lane whose last declaration is paused was counted as running: $json"
+    || fail "wrong running Codex workers or tier count: $(echo "$json" | jq -c '{workers,worker_tiers}')"
   printf '%s' "$json" | jq -e '
     [.in_flight[] | select(.id == "stopped-lane" and .state == "unknown")] | length == 1
   ' >/dev/null || fail "the paused codex lane did not reach Underway with unknown state: $json"

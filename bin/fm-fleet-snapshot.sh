@@ -77,7 +77,8 @@
 #     an explicit unknown value because their endpoint liveness belongs to
 #     supervision rather than this snapshot path.
 #     paths.status_log.last_event is historical wake-event data only, never
-#     current state. age_seconds is null when the emission time is unknown;
+#     current state. job_wait records the fm-classify-lib.sh job-wait verdict.
+#     age_seconds is null when the emission time is unknown;
 #     fm-classify-lib.sh owns the optional emission-time field, and only the
 #     age derived from it is published here. A future event time leaves that age
 #     unknown rather than clamped to zero.
@@ -391,10 +392,12 @@ crew_state_json() {  # <id> <captured-meta> <captured-status> <pinned-meta-copy>
 
 status_event_json() {  # <observed-status-log> [<contract-path>]
   local log=$1 path=${2:-$1} present=0 raw='' verb='' note='' epoch=null age=null
+  local job_wait=false
   if [ -f "$log" ]; then
     present=1
     raw=$(last_nonempty_line "$log" || true)
     verb=$(status_line_verb "$raw")
+    if status_is_job_wait "$raw"; then job_wait=true; fi
     note=$(status_line_note "$raw")
     epoch=$(status_line_at_epoch "$raw") || epoch=null
     if [ "$epoch" != null ] && [ "$epoch" -le "$SNAPSHOT_EPOCH" ]; then
@@ -407,8 +410,10 @@ status_event_json() {  # <observed-status-log> [<contract-path>]
     --arg verb "$verb" \
     --arg note "$note" \
     --argjson age "$age" \
+    --argjson job_wait "$job_wait" \
     --argjson present "$(bool_json "$present")" \
-    '{path:$path,present:$present,kind:"event_history",last_event:{state:$verb,note:$note,raw:$raw,age_seconds:$age}}'
+    '{path:$path,present:$present,kind:"event_history",
+      last_event:{state:$verb,note:$note,raw:$raw,age_seconds:$age,job_wait:$job_wait}}'
 }
 
 first_pr_url_in_file() {  # <file>

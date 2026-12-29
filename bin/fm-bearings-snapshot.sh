@@ -436,8 +436,9 @@ MODEL=$(printf '%s' "$SNAP" | jq \
     (.current_state.detail // "") as $why
     | ($why | test("agent gone|worktree gone")) as $gone
     | ($why | test("codex-unverified")) as $unclassified
-    | ((.paths.status_log.last_event.state // "")
-       | IN("done", "failed", "blocked", "needs-decision", $paused_verb)) as $declared_stop
+    | .paths.status_log.last_event as $event
+    | (($event.state | IN("done", "failed", "blocked", "needs-decision"))
+       or ($event.state == $paused_verb and ($event.job_wait | not))) as $declared_stop
     | ($gone | not) and (($unclassified and $declared_stop) | not);
   def fit($n):
     tostring | gsub("\\s+"; " ")
