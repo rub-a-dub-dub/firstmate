@@ -147,11 +147,12 @@
 # suite, and serial_hard_budget_ms (the 35-minute ceiling for any shard).
 # Neither budget is an execution timeout or proof of observed headroom.
 # --changed is conservative: it over-selects related families rather than
-# under-selecting, and never expands to the complete suite unless --all. The one
-# place it is deliberately narrow is a bin/ path with no curated family: a test
-# that names it is selected as that SCRIPT, because the reference is per-script
-# evidence. Consumer bin/ scripts still resolve through the curated map, so
-# recorded family-level coupling still expands to the whole family.
+# under-selecting, and never expands to the complete suite unless --all. Every
+# changed path also selects the tests that read it, each as a SCRIPT rather than
+# its family, because the reference is per-script evidence. A bin/ path with no
+# curated family relies on those references. Consumer bin/ scripts still resolve
+# through the curated map, so recorded family-level coupling still expands to
+# the whole family.
 # tests/lib.sh, tests/fixtures.sh, tests/*-helpers.sh and tests/*-fixture.sh are
 # shared files that map to the suites naming them; a fixture under
 # tests/fixtures/<dir>/ or a recorded capture under tests/captures/<dir>/ is

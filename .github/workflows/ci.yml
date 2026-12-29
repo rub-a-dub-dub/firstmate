@@ -19,6 +19,7 @@ permissions:
 # Supersession: a new push to the same PR replaces that PR's in-flight CI
 # instead of letting superseded heads keep the full hosted-runner fan-out, and
 # each main push keeps its own run so every landed merge retains CI evidence.
+# Nightly and manual runs also keep their own.
 # A label other than full-ci gets a unique, non-cancelling group, so adding
 # one never cancels a running suite. Evidence and rationale: the September 12
 # Actions starvation report, section 3 "Workflow mechanics to ship first", and
@@ -35,16 +36,19 @@ concurrency:
 
 # Fork opt-out: a fork sets the repository variable FM_CI_SKIP_PUSH to 1 to
 # skip the push run, and FM_CI_SKIP_MACOS to 1 to skip the macOS job, without
-# a tracked edit that drifts from upstream; with neither set, every job runs
-# exactly as before. The skip is a job-level condition, repeated per job
-# because workflow syntax has no shared anchor, and never a trigger filter: a
+# a tracked edit that drifts from upstream. The skip is a job-level condition,
+# repeated per job because workflow syntax has no shared anchor, and never a trigger filter: a
 # job skipped by its condition reports success, while a workflow filtered out
 # at the trigger stays pending and blocks the merge. CONTRIBUTING.md documents
 # the variables.
 #
+# Fork opt-in: FM_CI_AFFECTED_TESTS=1 reduces PR behavior lanes to the planned
+# tests and enables the nightly run; docs/fm-test-portable-shards.md "Affected
+# pull requests" owns the policy.
+#
 # Outside pull request gate: the full suite (lint, every test lane, macOS and
-# the timing aggregate) runs on main pushes, PRs from this repository's own
-# branches, PRs whose author has write access (OWNER, MEMBER, COLLABORATOR),
+# the timing aggregate) runs on every non-PR event, PRs from this repository's
+# own branches, PRs whose author has write access (OWNER, MEMBER, COLLABORATOR),
 # and PRs carrying the full-ci label, which the maintainer or their fleet adds
 # when a PR is picked up for review. Any other PR runs only the coverage guard
 # and the invariants, and the Full suite job fails naming the label, so no
@@ -130,7 +134,7 @@ jobs:
     name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && 'Not run for label - ' || '' }}Test coverage guard
     runs-on: ubuntu-24.04
     if: ${{ !(github.event_name == 'schedule' && vars.FM_CI_AFFECTED_TESTS != '1') && !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') }}
-    # Fast tier: the coverage guard is a seconds-long local computation.
+    # Fast tier: local computation; affected selection grows with changed files.
     timeout-minutes: 5
     outputs:
       plan: ${{ steps.plan.outputs.plan }}
@@ -698,7 +702,8 @@ jobs:
           fi
 
   # The Full suite verdict: one check that fails until an outside PR has the
-  # full-ci go-ahead and otherwise fails when any lane failed or was cancelled.
+  # full-ci go-ahead and otherwise fails when any lane failed or was cancelled,
+  # or a planned lane lacks a success or verified timing evidence.
   # It runs even when every lane is skipped, because a skipped job would read
   # as passing. On an unrelated label event it skips under the prefixed name
   # like every other job: that run is never cancelled, so a verdict it computed
