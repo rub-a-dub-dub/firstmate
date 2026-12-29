@@ -25,8 +25,7 @@
 #   - In CI without --changed, on the main branch, or when no merge-base
 #     against origin/main (or local main) can be found, it lints the full
 #     canonical set: bin/*.sh bin/backends/*.sh tests/*.sh, with
-#     --external-sources and full dataflow first. Main-push CI and any run
-#     that changes lint tooling keep this full gate; memory failures may take
+#     --external-sources and full dataflow first. Memory failures may take
 #     the narrower retry below.
 #   - --changed (CI pull requests) lints only the canonical-set files changed
 #     since the merge-base, still with --external-sources and full dataflow, so
@@ -39,7 +38,8 @@
 #   - Otherwise (an ordinary local branch with a real merge-base) it lints
 #     only the canonical-set files changed since that merge-base, including
 #     uncommitted local edits, via plain local `git diff` (no network, no
-#     `gh`). That local pass drops --external-sources and excludes SC1091,
+#     `gh`). Even when --changed would upgrade to the full set, the local
+#     pass prints a note and keeps only changed roots. It drops --external-sources and excludes SC1091,
 #     SC2034, SC2153, and SC2329. A branch with zero matching changed files
 #     skips ShellCheck and prints a "no changed lint targets" note, then
 #     still runs the backend-purity check and validates workflows.
@@ -1008,14 +1008,20 @@ else
     base_ref=$(fm_lint_changed_base_ref) || base_ref=
     [ -z "$base_ref" ] || merge_base=$(git merge-base "$base_ref" HEAD 2>/dev/null) || merge_base=
     if [ -n "$merge_base" ]; then
+      full_lint=0
+      upgrade_reason=
       if fm_lint_definition_changed "$merge_base"; then
-        printf 'fm-lint.sh: lint definition files changed; using full canonical lint\n' >&2
-        full_lint=1
+        upgrade_reason='lint definition files changed'
       elif fm_lint_sourced_helper_changed "$merge_base"; then
-        printf 'fm-lint.sh: a sourced helper changed; using full canonical lint\n' >&2
-        full_lint=1
-      else
-        full_lint=0
+        upgrade_reason='a sourced helper changed'
+      fi
+      if [ -n "$upgrade_reason" ]; then
+        if [ "$FORCE_CHANGED" -eq 1 ]; then
+          printf 'fm-lint.sh: %s; using full canonical lint\n' "$upgrade_reason" >&2
+          full_lint=1
+        else
+          printf 'fm-lint.sh: %s; checking changed files locally. GitHub Lint runs the full set.\n' "$upgrade_reason" >&2
+        fi
       fi
     elif [ "$FORCE_CHANGED" -eq 1 ]; then
       printf 'fm-lint.sh: --changed needs a merge-base against origin/main or main.\n' >&2

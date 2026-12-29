@@ -1110,6 +1110,23 @@ test_changed_flag_keeps_source_following_in_ci() {
   pass "fm-lint.sh --changed in CI keeps source-aware analysis on the changed set"
 }
 
+test_local_branch_keeps_changed_roots_on_pr_upgrades() {
+  local tmp fakebin path listed
+  tmp=$(fm_test_tmproot fm-lint-local-upgrade)
+  fakebin=$(fm_fakebin "$tmp")
+  fm_lint_stub_git "$fakebin"
+  for path in bin/fm-wake-lib.sh bin/fm-lint.sh; do
+    fm_lint_write_diff_file "$tmp/diff.nul" "$path" README.md
+    listed=$(PATH="$fakebin:$PATH" CI='' GITHUB_ACTIONS='' \
+      FM_TEST_GIT_BRANCH=feature FM_TEST_GIT_DIFF_FILE="$tmp/diff.nul" \
+      "$LINT" --list-files 2>"$tmp/err") || fail "local selection failed for $path"
+    [ "$listed" = "$path" ] || fail "local selection included extra roots for $path"
+    assert_contains "$(cat "$tmp/err")" "GitHub Lint runs the full set" \
+      "local selection missed the GitHub Lint note for $path"
+  done
+  pass "local lint keeps changed roots when a sourced helper or lint definition changes"
+}
+
 test_changed_flag_upgrades_when_lint_definition_changes() {
   local tmp fakebin listed expected diff_file out
   tmp=$(fm_test_tmproot fm-lint-changed-upgrade)
@@ -2499,6 +2516,7 @@ test_explicit_path_keeps_external_sources
 test_fast_mode_on_a_local_branch_keeps_source_following
 test_changed_mode_hides_cross_file_codes_that_ci_still_sees
 test_changed_flag_keeps_source_following_in_ci
+test_local_branch_keeps_changed_roots_on_pr_upgrades
 test_changed_flag_upgrades_when_lint_definition_changes
 test_changed_flag_upgrades_when_a_sourced_helper_changes
 test_changed_flag_upgrades_when_a_sourced_helper_is_deleted
