@@ -458,9 +458,15 @@ teardown_archive_directory() {  # <directory>
   mkdir -p -- "$1"
 }
 
-teardown_prune_status_archives() {  # <task-directory>
-  local dir=$1 child file suffix
+teardown_prune_status_archives() {  # <task-directory> <private scan file>
+  local dir=$1 scan=$2 child file suffix
   [ -d "$dir" ] && [ ! -L "$dir" ] || return 0
+  # Repeated process substitutions here can spin in fork on macOS Bash 3.2
+  # with the lease and project locks held. Join each find before reading its
+  # NUL-delimited results or reusing the scan file for a child directory.
+  find "$dir" -maxdepth 1 -type f \
+    \( -name status.log -o -name 'status.[0-9]*.log' -o -name '.status-archive.*' \) \
+    -mtime +30 -print0 > "$scan" || echo "warning: could not scan status archives: $dir" >&2
   while IFS= read -r -d '' file; do
     suffix=${file##*/}
     case "$suffix" in
@@ -469,18 +475,16 @@ teardown_prune_status_archives() {  # <task-directory>
          case "$suffix" in ''|*[!0-9]*) continue ;; esac ;;
     esac
     rm -f -- "$file" || echo "warning: could not prune status archive: $file" >&2
-  done < <(find "$dir" -maxdepth 1 -type f \
-    \( -name status.log -o -name 'status.[0-9]*.log' -o -name '.status-archive.*' \) \
-    -mtime +30 -print0 || echo "warning: could not scan status archives: $dir" >&2)
+  done < "$scan"
   [ ! -L "$dir/children" ] || return 0
   for child in "$dir/children"/*; do
-    teardown_prune_status_archives "$child"
+    teardown_prune_status_archives "$child" "$scan"
   done
   return 0
 }
 
 teardown_retire_status() {  # <state> <task-id> [<archive-relative-directory>]
-  local state=$1 task=$2 relative=${3:-$2} dir part archive n=0 entry
+  local state=$1 task=$2 relative=${3:-$2} dir part archive n=0 entry scan
   if [ ! -e "$CONFIG/status-archive" ]; then
     status_retire_presentation_task "$state" "$task" || return $?
     rm -f -- "$state/.paused-overdue-$task" || return 1
@@ -520,9 +524,15 @@ teardown_retire_status() {  # <state> <task-id> [<archive-relative-directory>]
     return 1
   }
   rm -f -- "$state/.paused-overdue-$task" || return 1
+  scan=$(mktemp "$state/.status-prune.XXXXXX") || {
+    echo "warning: could not stage status archive scan for $DATA" >&2
+    return 0
+  }
   for entry in "$DATA"/*; do
-    teardown_prune_status_archives "$entry"
+    teardown_prune_status_archives "$entry" "$scan"
   done
+  rm -f -- "$scan" || echo "warning: could not remove status archive scan: $scan" >&2
+  return 0
 }
 
 teardown_export_records() {  # <state> <task-id>
@@ -1740,16 +1750,12 @@ $unpushed
 EOF
 }
 
-# Is the worktree's PR merged for local work contained in that PR? Resolves the
-# PR from the recorded pr= URL first, then from the branch name, and asks the
+# Read the state and head of the recorded PR or the PR found by branch. Ask the
 # forge for both the PR state and head: a recorded Forgejo URL is read through
 # tea (fm_pr_forgejo_read_record), a recorded GitLab merge request through glab
 # (fm_pr_gitlab_read_record, whose head is the MR's own head rather than the
 # squash or merge-train commit main received) when gitlab_mr_landing_opted_in,
-# and everything else through GitHub. Returns
-# non-zero when the PR is not merged, the current work is not contained in the
-# PR head, no PR is found, or any forge read error occurs - the caller then
-# falls back to the content check.
+# and everything else through GitHub.
 # The GitLab merged-MR read is opt-in with the park-on-review flags
 # (bin/fm-park.sh, docs/configuration.md "Park on review"); without either a
 # GitLab MR goes through the GitHub read like any other target.
@@ -1757,13 +1763,8 @@ gitlab_mr_landing_opted_in() {
   [ -e "$CONFIG/park-on-review" ] || [ -e "$CONFIG/auto-land" ]
 }
 
-pr_is_merged() {
-  local branch=$1 target view state remainder head resolved_url current landed=0
-  if [ -n "$PR_URL" ]; then
-    target=$PR_URL
-  else
-    target=$(fm_pr_number_from_branch "$WT" "$branch") || return 1
-  fi
+read_merged_pr() {
+  local target=$1 view state remainder head resolved_url
   [ -n "$target" ] || return 1
   if fm_pr_url_parse "$target" && [ "$FM_PR_PROVIDER" = forgejo ]; then
     fm_pr_forgejo_read_record "$FM_PR_HOST" "$FM_PR_PATH" "$FM_PR_NUMBER" || return 1
@@ -1790,18 +1791,30 @@ pr_is_merged() {
       *) return 1 ;;
     esac
   fi
-  [ -n "$head" ] || return 1
+  fm_pr_head_valid "$head" || return 1
+  MERGED_PR_HEAD=$head
+  MERGED_PR_URL=$resolved_url
+}
+
+worktree_in_merged_pr() {
+  local target=$1 head=$2 current
   ensure_commit_object "$target" "$head" || return 1
   current=$(git -C "$WT" rev-parse --verify HEAD 2>/dev/null) || return 1
-  if git -C "$WT" merge-base --is-ancestor "$current" "$head" 2>/dev/null; then
-    landed=1
-  elif unpushed_patches_are_in_pr_head "$head"; then
-    landed=1
+  git -C "$WT" merge-base --is-ancestor "$current" "$head" 2>/dev/null \
+    || unpushed_patches_are_in_pr_head "$head"
+}
+
+# The landed-work gate always tests the current local work against the PR head.
+pr_is_merged() {
+  local branch=$1 target=$PR_URL
+  if [ -z "$target" ]; then
+    target=$(fm_pr_number_from_branch "$WT" "$branch") || return 1
   fi
-  [ "$landed" = 1 ] || return 1
+  read_merged_pr "$target" || return 1
+  worktree_in_merged_pr "$target" "$MERGED_PR_HEAD" || return 1
   if [ -z "$PR_URL" ]; then
-    [ -n "$resolved_url" ] || return 1
-    PR_URL=$resolved_url
+    [ -n "$MERGED_PR_URL" ] || return 1
+    PR_URL=$MERGED_PR_URL
   fi
   return 0
 }
@@ -1857,8 +1870,15 @@ commits_outside_local_branch() {  # <branch>
   git -C "$WT" log --oneline HEAD --not "refs/heads/$1" -- 2>/dev/null
 }
 
+task_output_pr_merged() {
+  read_merged_pr "$PR_URL" || return 1
+  worktree_in_merged_pr "$PR_URL" "$MERGED_PR_HEAD" || content_in_default
+}
+
 task_output_proof() {  # prints "merged", or why this close keeps the task's output
-  local base unmerged
+  local base unmerged branch
+  branch=$(meta_value "$META" branch)
+  branch=${branch:-fm/$ID}
   if [ "$KIND" != ship ]; then
     echo "$KIND task"
   elif [ "$FORCE" = --force ]; then
@@ -1869,7 +1889,9 @@ task_output_proof() {  # prints "merged", or why this close keeps the task's out
     echo "backlog item retained for the captain"
   elif [ -z "$DISK_CLEANUP_WORKTREE" ]; then
     echo "no worktree to prove the work merged"
-  elif [ -n "$PR_URL" ] && pr_is_merged ""; then
+  elif [ "$(git -C "$WT" symbolic-ref --quiet HEAD 2>/dev/null)" != "refs/heads/$branch" ]; then
+    echo "checkout is no longer on task branch $branch, so it cannot prove the work merged"
+  elif [ -n "$PR_URL" ] && task_output_pr_merged; then
     echo merged
   elif [ "$MODE" = local-only ] && base=${BASE_BRANCH:-$(default_branch)} \
     && unmerged=$(commits_outside_local_branch "$base") && [ -z "$unmerged" ]; then
