@@ -3855,6 +3855,8 @@ Once the session reads the click, the offer stays spent and the line changes to 
 Later clicks on a spent offer get a private note.
 If the bridge refuses the saved click, loses it on restart before handing it to a session, or the collection window expires, the outbox restores the original buttons so you can choose again.
 The outbox retries unconfirmed updates under its normal retry limits.
+After a Slack outage that outlasts those limits, or when the bridge is turned off and on while a click is still waiting, a click that was never submitted can leave the message saying `clicked` without its buttons.
+In that case, type the reply instead.
 An offer expires with that same 30-day cleanup, or when the bridge switches enable generations; a click on an expired or unknown offer gets a private explanation in the DM, while a click from any other identity or channel is dropped without one.
 A click the listener never admitted - one that reached it while the Mac was asleep or the listener was offline - gets that same private explanation instead of a refused turn, so it carries no warning reaction and no missed-messages line, and its buttons stay clickable.
 Use `--confirm-reply` instead for wording that moves money, including a review approval that releases a payment, which asks the owner to confirm before it is sent; merges and ordinary review approvals stay one click.
