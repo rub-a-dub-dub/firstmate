@@ -1,0 +1,27 @@
+[base/active#0] command 56958 running; stopping worker group
+[base/active#0] stop rc=0 in .46s; command alive=no
+[base/active#0] left: processes=0 lock=released
+[base/active#0] next worker ready, job: ran-ok
+[base/active#0] RESULT=PASS
+[base/heartbeat#0] supervisor=47650 serving=48235; job: ran-ok
+[base/heartbeat#0] froze heartbeat 50184, sending TERM to supervisor
+[base/heartbeat#0] supervisor STILL WAITING after 20s
+[base/heartbeat#0] left: processes=3 lock=present
+[base/heartbeat#0] RESULT=HUNG
+[target/active#0] command 59882 running; stopping worker group
+[target/active#0] stop rc=0 in .61s; command alive=no
+[target/active#0] left: processes=0 lock=released
+[target/active#0] next worker ready, job: ran-ok
+[target/active#0] RESULT=PASS
+[target/heartbeat#0] supervisor=47733 serving=48241; job: ran-ok
+[target/heartbeat#0] froze heartbeat 49835, sending TERM to supervisor
+[target/heartbeat#0] supervisor exited after 4.54s
+[target/heartbeat#0] left: processes=0 lock=released
+[target/heartbeat#0] next worker ready, job: ran-ok
+[target/heartbeat#0] RESULT=PASS
+[target/upgrade#0] replaced 76150 -> 77939 in .79s; old alive=no; job: ran-ok
+[target/upgrade#0] supervisors=1
+[target/upgrade#0] RESULT=PASS
+[base/upgrade#0] replaced 76296 -> 77940 in .78s; old alive=no; job: ran-ok
+[base/upgrade#0] supervisors=1
+[base/upgrade#0] RESULT=PASS
