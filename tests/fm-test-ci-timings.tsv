@@ -16,6 +16,9 @@
 # fm-spawn-shell-history-ignorespace, fm-watch-doorbell and
 # fm-watch-fast-wake take the median of three successful Ubuntu samples
 # from the reraise_runs green upstream main runs.
+# reconcile_runs: 52366924215 52371738612 52440403456
+# fm-install-ci-npm and fm-prompt-alert use the median of three successful
+# non-skipped Ubuntu samples from the reconcile_runs green upstream main runs.
 path	duration_ms
 tests/fm-abacusai-harness.test.sh	15000
 tests/fm-abacusai-signals-live-e2e.test.sh	345
@@ -171,6 +174,7 @@ tests/fm-host-mirror-live-e2e.test.sh	259
 tests/fm-host-mirror.test.sh	18565
 tests/fm-inactive-reconcile.test.sh	79585
 tests/fm-inbox.test.sh	7219
+tests/fm-install-ci-npm.test.sh	401
 tests/fm-install-herdr.test.sh	1000
 tests/fm-jev-mem-guard.test.sh	336
 tests/fm-kimi-harness.test.sh	92422
@@ -237,6 +241,7 @@ tests/fm-progress-sweep.test.sh	28204
 tests/fm-project-capacity.test.sh	83310
 tests/fm-project-mode.test.sh	678
 tests/fm-project-origin.test.sh	312
+tests/fm-prompt-alert.test.sh	2641
 tests/fm-public-followup.test.sh	436520
 tests/fm-quota-array-dispatch-live-e2e.test.sh	186
 tests/fm-quota-choose.test.sh	2966
