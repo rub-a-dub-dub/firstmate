@@ -32,8 +32,9 @@
 # owner's record-backed doorbell: the envelope is written to this home's
 # state/operational-inbox and only a plain doorbell line naming it is typed.
 # Firstmate's contract: a message that starts with the current prefix, a
-# legacy bare-marker daemon escalation, or a doorbell whose record this home
-# holds (a verbatim pasted copy of a live doorbell included) is internal (stay
+# legacy bare-marker daemon escalation, a doorbell whose record this home
+# holds (a verbatim pasted copy of a live doorbell included), or the exact
+# Claude hourly wake prompt is internal (stay
 # afk); any other message means the captain is back
 # (exit afk, flush catch-up, resume per-wake responsiveness). The prefix and busy-guard solve the same problem - the
 # daemon and the human share one input channel - so they live together under
@@ -313,12 +314,13 @@ afk_exit() {  # <state>
 # should_exit_afk: encodes firstmate's afk-exit contract as a testable function.
 #   away posture inactive   -> 1 (nothing to exit; the posture is the record
 #                              bin/fm-afk-contract.sh owns, or the legacy flag)
-#   message has marker, or is a doorbell for a record in this home
-#                           -> 1 (internal escalation; stay afk)
+#   message has marker, is a doorbell for a record in this home, or is the
+#   exact Claude hourly wake prompt
+#                           -> 1 (internal input; stay afk)
 #   message is /afk command -> 1 (re-entering/extending afk; stay afk)
 #   anything else           -> 0 (captain is back; exit afk)
-# Bias toward exit: only the marker, a doorbell this home's record backs, and an
-# explicit /afk invocation keep afk alive. A false exit is self-correcting (the
+# Bias toward exit: only the marker, a doorbell this home's record backs, the
+# exact hourly wake prompt, and an explicit /afk invocation keep afk alive. A false exit is self-correcting (the
 # captain re-runs /afk).
 should_exit_afk() {  # <state> <message-text>
   local state=$1 msg=$2
@@ -332,8 +334,9 @@ should_exit_afk() {  # <state> <message-text>
 
 # message_is_injection: 0 if the given message text starts with the sentinel
 # marker, or is a record-backed doorbell whose record sits in <state>'s own
-# operational inbox (a daemon escalation), 1 otherwise (a real user message). Firstmate's
-# afk-exit contract uses this: a marker or backed doorbell stays afk; other
+# operational inbox (a daemon escalation), or is exactly the Claude hourly wake
+# prompt, 1 otherwise (a real user message). Firstmate's
+# afk-exit contract uses this: those internal forms stay afk; other
 # messages return the captain. Bias ambiguous cases toward exit (a false exit
 # is self-correcting).
 message_is_injection() {  # <message-text> [state]
@@ -344,7 +347,8 @@ message_is_injection() {  # <message-text> [state]
   case "$msg" in
     "$FM_INJECT_MARK"*) return 0 ;;
   esac
-  fm_operational_doorbell_kind "$msg" "$state" record_kind
+  fm_operational_doorbell_kind "$msg" "$state" record_kind && return 0
+  [ "$msg" = "$("$FM_DAEMON_DIR/fm-subagent-pretool-check.sh" --hourly-prompt)" ]
 }
 
 # strip_injection_marker: remove a current typed away envelope, the landed

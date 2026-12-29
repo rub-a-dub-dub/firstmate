@@ -2443,7 +2443,13 @@ test_marker_detection() {
     && fail "marker message should not exit afk (internal escalation)"
   should_exit_afk "$state" "status update please" \
     || fail "plain message should exit afk (captain is back)"
-  pass "marker detection: marker -> stay afk, no marker -> exit afk"
+  local hourly
+  hourly=$("$ROOT/bin/fm-subagent-pretool-check.sh" --hourly-prompt) || fail "cannot print hourly prompt"
+  should_exit_afk "$state" "$hourly" \
+    && fail "the hourly timer prompt should not exit afk"
+  should_exit_afk "$state" "About this: $hourly" \
+    || fail "a message quoting the hourly timer prompt should exit afk"
+  pass "marker detection: marker or timer -> stay afk, otherwise -> exit afk"
 }
 
 test_afk_turn_exemption() {

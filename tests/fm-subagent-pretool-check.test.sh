@@ -299,6 +299,64 @@ stdin_rc() {  # <path-prefix> <payload>
   printf '%s' "$rc"
 }
 
+test_claude_hourly_wake() {
+  local flag="$PRIMARY/config/claude-hourly-wake" prompt payload change tool rc
+  local instructions="$ROOT/bin/fm-supervision-instructions.sh"
+  mkdir -p "$PRIMARY/config"
+  prompt=$("$CHECK" --hourly-prompt) || fail "cannot print hourly prompt"
+  case "$prompt" in
+    *"automatic timer"*"not a message or approval"*"never ends away or quiet mode"*"bin/fm-wake-drain.sh"*"not a secondmate home"*"bin/fm-slack.sh unanswered"*"acknowledge"*"ordinary wake"*"over 10 minutes"*"missed wake-up"*'"Captain, shipshape."') ;;
+    *) fail "hourly prompt lost the wake protocol" ;;
+  esac
+  payload=$(jq -cn --arg prompt "$prompt" '
+    {tool_name:"CronCreate", tool_input:{cron:"17 * * * *",prompt:$prompt,recurring:true,durable:false}}')
+  [ "$(stdin_rc "" "$payload")" = 2 ] || fail "timer enabled without opt-in"
+  FM_HOME="$PRIMARY" "$instructions" --harness claude > "$TMP_ROOT/ordinary"
+  ! grep -q CronCreate "$TMP_ROOT/ordinary" || fail "timer advertised without opt-in"
+  printf 'on\n' > "$flag"
+  [ "$(stdin_rc "" "$payload")" = 2 ] || fail "nonempty flag enabled timer"
+  : > "$flag"
+  [ "$(stdin_rc "" "$payload")" = 0 ] || fail "exact hourly timer denied"
+  [ ! -s "$OUT" ] && [ ! -s "$ERR" ] || fail "timer allow wrote output"
+  local child="$TMP_ROOT/child"
+  FM_ROOT_OVERRIDE="$child" FM_HOME="$child" FM_STATE_OVERRIDE="$child/state" \
+    "$CHECK" --claude <<<"$payload" >"$OUT" 2>"$ERR" || fail "timer guard reached worker"
+  [ ! -s "$OUT" ] && [ ! -s "$ERR" ] || fail "worker timer check wrote output"
+  [ "$(stdin_rc "" "$(jq -c 'del(.tool_input.recurring,.tool_input.durable)' <<<"$payload")")" = 0 ] ||
+    fail "Claude defaults denied"
+  for change in '.prompt += "\n"' '.prompt = "extra " + .prompt' '.prompt = ""' \
+    '.cron = "18 * * * *"' '.cron = "*/17 * * * *"' '.cron = "17 9 * * *"' \
+    '.cron = "17 * * * 1"' '.recurring = false' '.recurring = null' '.recurring = "true"' \
+    '.durable = true' '.extra = true' 'del(.prompt)' 'del(.cron)' '. = []'; do
+    [ "$(stdin_rc "" "$(jq -c ".tool_input |= ($change)" <<<"$payload")")" = 2 ] ||
+      fail "timer accepted deviation $change"
+  done
+  [ "$(stdin_rc "" "$payload{}")" = 2 ] || fail "multiple documents allowed"
+  rc=0
+  FM_HOME="$PRIMARY" FM_ROOT_OVERRIDE="$PRIMARY" "$CHECK" <<<"$payload" >"$OUT" 2>"$ERR" || rc=$?
+  [ "$rc" = 2 ] || fail "timer allowed outside Claude mode"
+  for tool in $DELEGATION_TOOLS; do
+    case "$tool" in TaskOutput|TaskStop|TaskGet|TaskList|CronList|TaskCreate|TaskUpdate) continue ;; esac
+    expect_deny "opted-in CLI" "$tool"
+    [ "$tool" = CronCreate ] && continue
+    [ "$(stdin_rc "" "$(jq -c --arg tool "$tool" '.tool_name = $tool' <<<"$payload")")" = 2 ] ||
+      fail "timer input allowed $tool"
+  done
+  for tool in '--afk 0' '--afk 1 --afk-mode away' '--afk 1 --afk-mode quiet'; do
+    # shellcheck disable=SC2086 # fixed argument lists
+    FM_HOME="$PRIMARY" "$instructions" --harness claude $tool > "$OUT"
+    grep -q 'CronList.*30 days' "$OUT" || fail "missing timer lifetime instructions for $tool"
+    grep -q 'CronCreate.*17 \* \* \* \*.*--hourly-prompt' "$OUT" || fail "missing timer setup instructions for $tool"
+  done
+  for tool in '--harness codex' '--harness claude --read-only 1'; do
+    # shellcheck disable=SC2086 # fixed argument lists
+    FM_HOME="$PRIMARY" "$instructions" $tool > "$OUT"
+    ! grep -q CronCreate "$OUT" || fail "timer advertised for $tool"
+  done
+  rm -f "$flag"
+  pass "only the opted-in Claude hourly wake is released"
+}
+
 test_raw_fast_path_skips_jq_without_changing_decisions() {
   local fakebin="$TMP_ROOT/recording-jq" marker="$TMP_ROOT/jq-calls" payload
   make_recording_jq "$fakebin" "$marker"
@@ -339,7 +397,8 @@ test_raw_fast_path_skips_jq_without_changing_decisions() {
 sized_payload() {  # <bytes> <prefix> <suffix>
   local pad=$(( $1 - ${#2} - ${#3} )) fill
   printf -v fill '%*s' "$pad" ''
-  printf '%s%s%s' "$2" "${fill// /x}" "$3"
+  # Bash 3.2 replaces each space quadratically on large fixtures.
+  printf '%s%s%s' "$2" "$(printf '%s' "$fill" | tr ' ' x)" "$3"
 }
 
 test_raw_fast_path_size_bound() {
@@ -417,6 +476,7 @@ test_secondmate_home_is_in_scope
 test_stdin_transports_and_output_shapes
 test_malformed_transport_fails_open
 test_missing_jq_stdin_transport_fails_open
+test_claude_hourly_wake
 test_raw_fast_path_skips_jq_without_changing_decisions
 test_raw_fast_path_size_bound
 test_generated_names_match_reference_model

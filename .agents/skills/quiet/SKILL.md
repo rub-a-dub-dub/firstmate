@@ -63,6 +63,9 @@ point of this mode (AGENTS.md section 8's away-mode stub, quiet branch).
 - A marked daemon escalation, or a message beginning `/quiet` while already
   in quiet mode (refresh, not exit) -> stay in quiet mode and process it, the
   same two carve-outs `/afk` documents for away mode.
+- A message that is exactly the text `bin/fm-subagent-pretool-check.sh --hourly-prompt`
+  prints is the Claude hourly wake timer, not the captain -> stay in quiet mode;
+  waiting work stays with the daemon or host that owns it.
 - Every other message while in quiet mode is simply answered as ordinary
   work; the flag and daemon are left untouched.
 

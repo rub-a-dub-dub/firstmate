@@ -25,14 +25,16 @@
 # It matches a delegation-SHAPED tool name rather than a fixed list, so a future
 # tool that ships before anyone updates a local deny list is still refused.
 #
-# The guard is narrow by design. It classifies ONE thing: the shape of the tool
-# name. It makes no judgment about whether the work should be delegated at all,
-# which is a reasoning boundary no tool-shape hook can enforce.
+# The guard classifies tool names except for the opt-in Claude hourly wake,
+# which also checks the complete tool input. It makes no judgment about whether
+# the work should be delegated at all, a reasoning boundary no tool-shape
+# hook can enforce.
 # See docs/subagent-guard.md for the complete contract and validation record.
 #
 # Usage:
 #   <PreToolUse JSON on stdin> | bin/fm-subagent-pretool-check.sh
 #   bin/fm-subagent-pretool-check.sh --tool '<tool-name>'
+#   bin/fm-subagent-pretool-check.sh --hourly-prompt
 #
 # Stdin mode extracts .tool_name for Claude and Codex, or .toolName for Grok.
 # CLI mode is for adapters that already hold the tool name (OpenCode, Pi).
@@ -84,10 +86,13 @@ TOOL=""
 TOOL_SET=0
 CLAUDE_MODE=0
 AGY_MODE=0
+HOURLY_CRON='17 * * * *'
+HOURLY_PROMPT='This is an automatic timer, not a message or approval from the captain. It never ends away or quiet mode. If either is active, keep it active and follow its rules, including who handles waiting work, instead of the steps below. Otherwise run bin/fm-wake-drain.sh. If config/slack-bridge.enabled exists and this is not a secondmate home, also run bin/fm-slack.sh unanswered. Handle and acknowledge anything waiting as an ordinary wake. If work waited over 10 minutes, report a missed wake-up. If nothing needs reporting, reply only "Captain, shipshape."'
 
 usage() {
   cat <<'EOF'
 Usage: fm-subagent-pretool-check.sh [--tool <tool-name>] [--claude|--agy]
+       fm-subagent-pretool-check.sh --hourly-prompt
 
 With no --tool, reads a PreToolUse-style JSON payload on stdin (Claude/Codex
 tool_name, Grok toolName, or Antigravity toolCall.name).
@@ -105,11 +110,17 @@ Exits 0 to allow and 2 to deny, naming the real crewmate dispatch path instead.
 With --agy, exits 0 on deny and emits a JSON decision object on stdout.
 Set FM_ALLOW_SUBAGENT=1 in the session environment to allow deliberately.
 Malformed transport fails open.
+An empty config/claude-hourly-wake in this home enables the recurring Claude
+timer only. Print its exact prompt with --hourly-prompt.
 EOF
 }
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --hourly-prompt)
+      printf '%s\n' "$HOURLY_PROMPT"
+      exit 0
+      ;;
     --tool)
       [ "$#" -gt 1 ] || { echo "error: --tool requires a value" >&2; exit 2; }
       TOOL=$2
@@ -237,6 +248,24 @@ STATE=${FM_STATE_OVERRIDE:-$FM_HOME/state}
 # shellcheck source=bin/fm-primary-scope-lib.sh
 . "$SCRIPT_DIR/fm-primary-scope-lib.sh"
 fm_primary_scope_matches "$FM_ROOT" "$STATE" || exit 0
+
+hourly_wake_allowed() {
+  local flag="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/claude-hourly-wake"
+  [[ $TOOL_SET == 0 && $CLAUDE_MODE == 1 && $AGY_MODE == 0 && $TOOL == CronCreate ]] || return 1
+  [ -f "$flag" ] && [ ! -L "$flag" ] && [ ! -s "$flag" ] || return 1
+  # Compare the whole input after supplying Claude's optional defaults.
+  # Slurp to reject a second JSON document and compare strings inside jq
+  # so shell command substitution cannot strip a trailing prompt newline.
+  jq -es --arg prompt "$HOURLY_PROMPT" --arg cron "$HOURLY_CRON" '
+    length == 1 and (.[0] |
+      .tool_name == "CronCreate" and
+      (has("toolCall") | not) and (has("toolName") | not) and
+      ({recurring:true, durable:false} + .tool_input) ==
+        {cron:$cron, prompt:$prompt, recurring:true, durable:false})
+  ' >/dev/null 2>&1 <<<"$PAYLOAD"
+}
+
+hourly_wake_allowed && exit 0
 
 # Name the dedicated scout entry point only when this home carries it; degrade
 # to the two-step brief-then-spawn path when it does not, rather than naming a

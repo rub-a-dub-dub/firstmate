@@ -346,6 +346,12 @@ if [ "$READ_ONLY" -eq 0 ] && [ -f "$CONFIG/slack-bridge.enabled" ] &&
   printf '%s\n' '- Slack bridge: before making or closing an owner ask, or on `check: slack-message`, follow the owner ask and reply protocol in `docs/configuration.md` under Slack bridge.'
 fi
 ordinary_wake_line
+if [ "$HARNESS" = claude ] && [ "$READ_ONLY" -eq 0 ] &&
+  [ -f "$CONFIG/claude-hourly-wake" ] && [ ! -L "$CONFIG/claude-hourly-wake" ] && [ ! -s "$CONFIG/claude-hourly-wake" ]; then
+  printf '%s\n' \
+    '- Check CronList for the hourly wake timer, which ends with this session and expires after 30 days.' \
+    '  If missing, use CronCreate with cron "17 * * * *", recurring true and the exact prompt printed by bin/fm-subagent-pretool-check.sh --hourly-prompt.'
+fi
 if [ "$READ_ONLY" -eq 0 ] && [ -f "$CONFIG/slack-bridge.enabled" ]; then
   # shellcheck disable=SC2016  # backticks are literal markdown
   printf '%s\n' \

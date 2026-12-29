@@ -21,7 +21,8 @@
 # with the wrapper a harness puts around a turn it started itself: Claude
 # submits its Stop-hook rewake inside <task-notification>, with no other field
 # to tell it from a typed prompt (tests/fm-host-mirror-live-e2e.test.sh proves
-# it).
+# it). The exact Claude hourly wake prompt
+# (bin/fm-subagent-pretool-check.sh --hourly-prompt) is dropped too.
 # Every writer is a silent no-op unless this home runs the supervision host
 # for the writer's primary (fm_supervision_host_enabled, checked before
 # anything else runs: by default on Claude, never with an `off` file), the
@@ -170,6 +171,7 @@ append_entry() {  # <captain|main> <text> [<id>]
       '<task-notification>'*) return 0 ;;
     esac
     ! operational "$text" || return 0
+    [ "$text" != "$("$SCRIPT_DIR/fm-subagent-pretool-check.sh" --hourly-prompt)" ] || return 0
   fi
   key=$(fm_supervision_host_main_key "$STATE") || return 1
   # Keep dialog off process argument lists and refuse an unavailable digest
