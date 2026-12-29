@@ -305,7 +305,7 @@ test_claude_hourly_wake() {
   mkdir -p "$PRIMARY/config"
   prompt=$("$CHECK" --hourly-prompt) || fail "cannot print hourly prompt"
   case "$prompt" in
-    *"automatic timer"*"not a message or approval"*"bin/fm-wake-drain.sh"*"bin/fm-slack.sh unanswered"*"acknowledge"*"ordinary wake"*"over 10 minutes"*"missed wake-up"*'"Captain, shipshape."') ;;
+    *"automatic timer"*"not a message or approval"*"never ends away or quiet mode"*"bin/fm-wake-drain.sh"*"not a secondmate home"*"bin/fm-slack.sh unanswered"*"acknowledge"*"ordinary wake"*"over 10 minutes"*"missed wake-up"*'"Captain, shipshape."') ;;
     *) fail "hourly prompt lost the wake protocol" ;;
   esac
   payload=$(jq -cn --arg prompt "$prompt" '
@@ -318,17 +318,9 @@ test_claude_hourly_wake() {
   : > "$flag"
   [ "$(stdin_rc "" "$payload")" = 0 ] || fail "exact hourly timer denied"
   [ ! -s "$OUT" ] && [ ! -s "$ERR" ] || fail "timer allow wrote output"
-  local fakebin="$TMP_ROOT/no-jq-bin"
-  for tool in git dirname sed tr; do
-    ln -sf "$(command -v "$tool")" "$fakebin/$tool"
-  done
-  rc=0
-  env PATH="$fakebin" FM_ROOT_OVERRIDE="$PRIMARY" FM_HOME="$PRIMARY" "$CHECK" --claude \
-    <<<"$payload" >"$OUT" 2>"$ERR" || rc=$?
-  [ "$rc" = 2 ] && [ ! -s "$OUT" ] || fail "missing jq allowed timer"
   local child="$TMP_ROOT/child"
   FM_ROOT_OVERRIDE="$child" FM_HOME="$child" FM_STATE_OVERRIDE="$child/state" \
-    "$CHECK" --claude <<<"${payload%?}" >"$OUT" 2>"$ERR" || fail "timer guard reached worker"
+    "$CHECK" --claude <<<"$payload" >"$OUT" 2>"$ERR" || fail "timer guard reached worker"
   [ ! -s "$OUT" ] && [ ! -s "$ERR" ] || fail "worker timer check wrote output"
   [ "$(stdin_rc "" "$(jq -c 'del(.tool_input.recurring,.tool_input.durable)' <<<"$payload")")" = 0 ] ||
     fail "Claude defaults denied"
@@ -339,7 +331,6 @@ test_claude_hourly_wake() {
     [ "$(stdin_rc "" "$(jq -c ".tool_input |= ($change)" <<<"$payload")")" = 2 ] ||
       fail "timer accepted deviation $change"
   done
-  [ "$(stdin_rc "" "${payload%?}")" = 2 ] || fail "truncated timer allowed"
   [ "$(stdin_rc "" "$payload{}")" = 2 ] || fail "multiple documents allowed"
   rc=0
   FM_HOME="$PRIMARY" FM_ROOT_OVERRIDE="$PRIMARY" "$CHECK" <<<"$payload" >"$OUT" 2>"$ERR" || rc=$?

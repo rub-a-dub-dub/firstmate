@@ -45,8 +45,7 @@
 #   INERT - not a genuine primary home (a crewmate/scout task worktree or a
 #           non-firstmate repo): exit 0 with no output, exactly like ALLOW.
 #   ESCAPE - FM_ALLOW_SUBAGENT=1 in the environment allows deliberately.
-#   FAIL OPEN - malformed or empty stdin, or missing jq, except identifiable
-#               Claude CronCreate calls.
+#   FAIL OPEN - malformed or empty stdin, or missing jq for stdin transport.
 #
 # Claude requires stdout to remain empty on deny.
 # Codex blocks on exit 2 and displays stderr.
@@ -87,7 +86,7 @@ TOOL_SET=0
 CLAUDE_MODE=0
 AGY_MODE=0
 HOURLY_CRON='17 * * * *'
-HOURLY_PROMPT='This is an automatic timer, not a message or approval from the captain. Run bin/fm-wake-drain.sh and bin/fm-slack.sh unanswered. Handle and acknowledge anything waiting as an ordinary wake. If work waited over 10 minutes, report a missed wake-up. Otherwise reply only "Captain, shipshape."'
+HOURLY_PROMPT='This is an automatic timer, not a message or approval from the captain. It never ends away or quiet mode. If either is active, keep it active and follow its rules, including who handles waiting work, instead of the steps below. Otherwise run bin/fm-wake-drain.sh. If config/slack-bridge.enabled exists and this is not a secondmate home, also run bin/fm-slack.sh unanswered. Handle and acknowledge anything waiting as an ordinary wake. If work waited over 10 minutes, report a missed wake-up. If nothing needs reporting, reply only "Captain, shipshape."'
 
 usage() {
   cat <<'EOF'
@@ -109,7 +108,7 @@ delegation tools is legitimate.
 Exits 0 to allow and 2 to deny, naming the real crewmate dispatch path instead.
 With --agy, exits 0 on deny and emits a JSON decision object on stdout.
 Set FM_ALLOW_SUBAGENT=1 in the session environment to allow deliberately.
-Malformed transport fails open except for identifiable Claude CronCreate calls.
+Malformed transport fails open.
 An empty config/claude-hourly-wake in this home enables the recurring Claude
 timer only. Print its exact prompt with --hourly-prompt.
 EOF
@@ -185,12 +184,8 @@ if [ "$TOOL_SET" -eq 0 ]; then
   PAYLOAD=$(cat 2>/dev/null || true)
   [ -n "$PAYLOAD" ] || exit 0
   raw_may_name_delegation "$PAYLOAD" || exit 0
-  if ! TOOL=$(jq -r '(.toolCall.name // .tool_name // .toolName // empty)' 2>/dev/null <<<"$PAYLOAD"); then
-    # Without a successful parse, never grant a recognizable timer request.
-    timer_name='"tool_name"[[:space:]]*:[[:space:]]*"CronCreate"'
-    [[ $CLAUDE_MODE == 1 && $PAYLOAD =~ $timer_name ]] || exit 0
-    TOOL=CronCreate
-  fi
+  command -v jq >/dev/null 2>&1 || exit 0
+  TOOL=$(jq -r '(.toolCall.name // .tool_name // .toolName // empty)' 2>/dev/null <<<"$PAYLOAD") || exit 0
 fi
 
 [ -n "$TOOL" ] || exit 0

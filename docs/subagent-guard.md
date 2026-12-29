@@ -68,7 +68,8 @@ On the stdin path the guard first searches a raw JSON payload of at most 64 KiB 
 The [home-local opt-in](configuration.md#claude-hourly-wake-configclaude-hourly-wake) permits one specific kind of Claude stdin call after the usual primary scope check.
 Only exact `CronCreate` with cron `17 * * * *` and the exact prompt printed by `bin/fm-subagent-pretool-check.sh --hourly-prompt` qualifies.
 The input may omit `recurring` and `durable` or explicitly set them to true and false respectively.
-Other input fields, malformed inputs and identifiable timer requests without jq stay denied.
+Any other field or value stays denied; unparseable transport fails open as for every other tool.
+The fired prompt is internal input: it is not mirrored as captain dialog and never ends away or quiet mode.
 The session checks `CronList` before registering the timer to avoid duplicates.
 The hook validates each call independently and keeps no timer state.
 For an opted-in home, omit `CronCreate` and `CronList` from the local deny list below so Claude can use them.
@@ -175,7 +176,7 @@ A tool removed from the schema stays removed, so a genuinely intended use of a l
 - `--claude` suppresses stdout completely, because Claude Code ignores a PreToolUse deny when stdout is nonempty.
   This is the same verified quirk recorded in [`arm-pretool-check.md`](arm-pretool-check.md), and the tracked Claude hook therefore passes `--claude`.
 - `--agy` reads the tool name from `.toolCall.name`, `.tool_name`, or `.toolName` in stdin JSON, suppresses stderr, and emits `{"decision":"deny","reason":"[subagent-dispatch] ..."}` on stdout with exit 0 when denied.
-- Malformed or empty stdin, invalid JSON, a payload with no tool name, and missing `jq` for stdin transport fail open with exit 0 and no output except for recognizable Claude timer requests.
+- Malformed or empty stdin, invalid JSON, a payload with no tool name, and missing `jq` for stdin transport all fail open with exit 0 and no output.
 
 The deny message names the real dispatch path.
 When `bin/fm-scout.sh` exists in the home the message first defers to the `AGENTS.md` intake classification, then routes work already classified as a scout there and authorized ship work with its bounded research to `bin/fm-brief.sh` then `bin/fm-spawn.sh`.

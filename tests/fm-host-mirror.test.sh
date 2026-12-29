@@ -154,6 +154,21 @@ test_writers_are_inert_on_a_home_that_opted_out() {
   pass "mirror: writers stay silent and write nothing on a home that opted out or has no state"
 }
 
+test_hourly_timer_prompt_is_not_captain_dialog() {
+  local home prompt
+  home=$(make_home hourly)
+  prompt=$("$ROOT/bin/fm-subagent-pretool-check.sh" --hourly-prompt) || fail "cannot print hourly prompt"
+  HOURLY="$prompt" as_session "$home" "$SAY"'
+    say captain "$HOURLY" t1
+    say main "timer reply" t1
+    say captain "About this: $HOURLY" c1
+  ' || fail "a writer failed"
+  assert_equals "main|timer reply
+captain|About this: $prompt" "$(entries "$home")" \
+    "only the exact timer prompt must be left out of captain dialog"
+  pass "mirror: the exact hourly timer prompt is never recorded as the captain"
+}
+
 test_operational_foreign_and_unowned_input_is_dropped() {
   local home other
   home=$(make_home dropped)
@@ -521,6 +536,7 @@ test_only_proven_writers_are_verified
 test_home_that_opted_out_is_untouched
 test_home_without_the_file_mirrors_only_claude
 test_operational_foreign_and_unowned_input_is_dropped
+test_hourly_timer_prompt_is_not_captain_dialog
 test_internal_whitespace_is_recorded_verbatim
 test_entries_are_deduplicated_and_capped
 test_a_different_reply_under_the_same_id_is_recorded
