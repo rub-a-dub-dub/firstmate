@@ -1,0 +1,35 @@
+Plans printed by the real 'Plan behavior lanes' step from .github/workflows/ci.yml, run on simulated PRs in a disposable clone (GitHub-style merge checkout).
+
+small      affected-only files=2 lanes=portable-parallel-1,portable-serial-1
+docs       affected-only files=3 lanes=herdr,portable-serial-1
+teardown   affected-only files=48 lanes=hc,herdr,portable-parallel-1,portable-parallel-2,portable-serial-1,portable-serial-2,portable-serial-3,portable-serial-4,portable-serial-5
+pr95       affected-only files=107 lanes=portable-parallel-1,portable-parallel-2,portable-serial-1,portable-serial-10,portable-serial-2,portable-serial-3,portable-serial-4,portable-serial-5,portable-serial-6,portable-serial-7,portable-serial-8,portable-serial-9
+pr97       affected-only files=106 lanes=hc,herdr,portable-parallel-1,portable-parallel-2,portable-serial-1,portable-serial-2,portable-serial-3,portable-serial-4,portable-serial-5,portable-serial-6,portable-serial-7
+pr98       affected-only files=71 lanes=portable-parallel-1,portable-parallel-2,portable-serial-1,portable-serial-2,portable-serial-3,portable-serial-4
+pr100      affected-only files=31 lanes=portable-serial-1,portable-serial-2,portable-serial-3,portable-serial-4
+behind     affected-only files=2 lanes=portable-parallel-1,portable-serial-1
+upstream   full files=368 lanes=hc,herdr,portable-parallel-1,portable-parallel-2,portable-serial-1,portable-serial-10,portable-serial-11,portable-serial-12,portable-serial-13,portable-serial-14,portable-serial-15,portable-serial-16,portable-serial-17,portable-serial-18,portable-serial-19,portable-serial-2,portable-serial-20,portable-serial-3,portable-serial-4,portable-serial-5,portable-serial-6,portable-serial-7,portable-serial-8,portable-serial-9
+             reason: Using full suite: merge in PR history
+unknown    full files=368 lanes=hc,herdr,portable-parallel-1,portable-parallel-2,portable-serial-1,portable-serial-10,portable-serial-11,portable-serial-12,portable-serial-13,portable-serial-14,portable-serial-15,portable-serial-16,portable-serial-17,portable-serial-18,portable-serial-19,portable-serial-2,portable-serial-20,portable-serial-3,portable-serial-4,portable-serial-5,portable-serial-6,portable-serial-7,portable-serial-8,portable-serial-9
+             reason: Using full suite: Command '('/var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T/fm-ciplan.d09Ssd/pr-unknown/bin/fm-test-ru
+deleted    full files=368 lanes=hc,herdr,portable-parallel-1,portable-parallel-2,portable-serial-1,portable-serial-10,portable-serial-11,portable-serial-12,portable-serial-13,portable-serial-14,portable-serial-15,portable-serial-16,portable-serial-17,portable-serial-18,portable-serial-19,portable-serial-2,portable-serial-20,portable-serial-3,portable-serial-4,portable-serial-5,portable-serial-6,portable-serial-7,portable-serial-8,portable-serial-9
+             reason: Using full suite: removed path
+workflow   full files=368 lanes=hc,herdr,portable-parallel-1,portable-parallel-2,portable-serial-1,portable-serial-10,portable-serial-11,portable-serial-12,portable-serial-13,portable-serial-14,portable-serial-15,portable-serial-16,portable-serial-17,portable-serial-18,portable-serial-19,portable-serial-2,portable-serial-20,portable-serial-3,portable-serial-4,portable-serial-5,portable-serial-6,portable-serial-7,portable-serial-8,portable-serial-9
+             reason: Using full suite: shared CI input changed: .github/workflows/ci.yml
+runner     full files=368 lanes=hc,herdr,portable-parallel-1,portable-parallel-2,portable-serial-1,portable-serial-10,portable-serial-11,portable-serial-12,portable-serial-13,portable-serial-14,portable-serial-15,portable-serial-16,portable-serial-17,portable-serial-18,portable-serial-19,portable-serial-2,portable-serial-20,portable-serial-3,portable-serial-4,portable-serial-5,portable-serial-6,portable-serial-7,portable-serial-8,portable-serial-9
+             reason: Using full suite: shared CI input changed: bin/fm-test-run.sh
+switchoff  full files=368 lanes=hc,herdr,portable-parallel-1,portable-parallel-2,portable-serial-1,portable-serial-10,portable-serial-11,portable-serial-12,portable-serial-13,portable-serial-14,portable-serial-15,portable-serial-16,portable-serial-17,portable-serial-18,portable-serial-19,portable-serial-2,portable-serial-20,portable-serial-3,portable-serial-4,portable-serial-5,portable-serial-6,portable-serial-7,portable-serial-8,portable-serial-9
+nightly    full files=368 lanes=hc,herdr,portable-parallel-1,portable-parallel-2,portable-serial-1,portable-serial-10,portable-serial-11,portable-serial-12,portable-serial-13,portable-serial-14,portable-serial-15,portable-serial-16,portable-serial-17,portable-serial-18,portable-serial-19,portable-serial-2,portable-serial-20,portable-serial-3,portable-serial-4,portable-serial-5,portable-serial-6,portable-serial-7,portable-serial-8,portable-serial-9
+dispatch   full files=368 lanes=hc,herdr,portable-parallel-1,portable-parallel-2,portable-serial-1,portable-serial-10,portable-serial-11,portable-serial-12,portable-serial-13,portable-serial-14,portable-serial-15,portable-serial-16,portable-serial-17,portable-serial-18,portable-serial-19,portable-serial-2,portable-serial-20,portable-serial-3,portable-serial-4,portable-serial-5,portable-serial-6,portable-serial-7,portable-serial-8,portable-serial-9
+
+pr95/97/98/100 touch the same files as those real merged PRs. behind: main also changed tests/lib.sh and bin/fm-spawn.sh after the PR branched.
+
+Test files changed by the replayed PRs:
+pr95 has tests/fm-slack-listener.test.sh
+pr95 has tests/fm-slack-post.test.sh
+pr98 has tests/fm-bearings-snapshot.test.sh
+pr100 has tests/fm-remote-job-process-start.test.sh
+pr100 has tests/fm-remote-job.test.sh
+pr97 has tests/fm-teardown.test.sh
+
+Estimated machine minutes from tests/fm-test-ci-timings.tsv: full 362; small 9; docs 1; teardown 116; pr95 167; pr97 156; pr98 86; pr100 52

@@ -1,0 +1,321 @@
+=== e2egood
+{"mode":"affected-only","files":2,"shards":[1],"lanes":{"portable-serial-1":["tests/fm-claude-account-quota.test.sh","tests/fm-codex-account-quota.test.sh"]}}
+FM_TEST_BEGIN 2026-12-29T07:42:52Z tests/fm-claude-account-quota.test.sh family=standalone expected_gate_skip=none
+ok - each declared account prints its own quota row, read under its own root
+ok - a model-specific scope is printed only for that model
+ok - exhausted, 0%, and unreadable accounts print facts and uncertainty without a verdict
+ok - FM_CLAUDE_ACCOUNT_QUOTA_SECONDS bounds a Claude read unless FM_ACCOUNT_QUOTA_SECONDS overrides it
+ok - a projected exhaustion prints each account's own runway seconds and confidence without a verdict
+ok - a rate-limited account names the vendor's reason
+ok - ordinary is measured from the default ~/.claude root
+ok - an absent or malformed list refuses before any quota read
+# all fm-claude-account-quota tests passed
+FM_TEST_END 2026-12-29T07:42:59Z tests/fm-claude-account-quota.test.sh exit=0 duration_ms=6280 gate_skip=false
+FM_TEST_BEGIN 2026-12-29T07:42:59Z tests/fm-codex-account-quota.test.sh family=standalone expected_gate_skip=none
+ok - each declared Codex home prints its own quota rows, read under its own CODEX_HOME
+ok - ordinary, unreadable, and rate-limited Codex accounts print facts and uncertainty
+ok - an absent or malformed Codex list refuses before any quota read
+# all fm-codex-account-quota tests passed
+FM_TEST_END 2026-12-29T07:43:00Z tests/fm-codex-account-quota.test.sh exit=0 duration_ms=1072 gate_skip=false
+FM_TEST_SUMMARY total=2 failed=0 skipped_gate=0 duration_ms=7464
+FM_TEST_SUMMARY_FAMILY family=standalone count=2 duration_ms=7352 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-claude-account-quota.test.sh duration_ms=6280
+FM_TEST_SLOWEST rank=2 script=tests/fm-codex-account-quota.test.sh duration_ms=1072
+fm-test-run: wrote timing artifact: /var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T//fm-ciplan.d09Ssd/run-e2egood/fm-test/fm-test-timing-portable-serial-1.json
+rc-portable-serial-1 0
+verify rc=0
+Full suite passed (affected-only, 2 distinct test files).
+Full suite rc=0
+=== e2ebad
+{"mode":"affected-only","files":1,"shards":[1],"lanes":{"portable-serial-1":["tests/fm-ask-freshness.test.sh"]}}
+FM_TEST_BEGIN 2026-12-29T07:42:54Z tests/fm-ask-freshness.test.sh family=unclassified expected_gate_skip=none
+1..20
+not ok - rows within the default 2h must pass
+: expected exit 0, got 7
+FM_TEST_END 2026-12-29T07:42:55Z tests/fm-ask-freshness.test.sh exit=1 duration_ms=508 gate_skip=false
+FM_TEST_SUMMARY total=1 failed=1 skipped_gate=0 duration_ms=581
+FM_TEST_SUMMARY_FAMILY family=unclassified count=1 duration_ms=508 failed=1
+FM_TEST_SLOWEST rank=1 script=tests/fm-ask-freshness.test.sh duration_ms=508
+fm-test-run: wrote timing artifact: /var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T//fm-ciplan.d09Ssd/run-e2ebad/fm-test/fm-test-timing-portable-serial-1.json
+rc-portable-serial-1 1
+Invalid timing evidence for portable-serial-1
+verify rc=1
+::error::A full-suite job failed or was cancelled; see the failed jobs in this run.
+Full suite rc=1
+=== small (two lanes: portable-parallel-1 + portable-serial-1)
+FM_TEST_BEGIN 2026-12-29T07:33:44Z tests/fm-test-run.test.sh family=pure-contract-unit expected_gate_skip=none
+ok - exact suite coverage: --all lists every tests/*.test.sh once
+ok - family selection returns a proper subset of the suite
+ok - single-script selection lists exactly that path
+ok - changed-file selection stays conservative (never silent full suite)
+ok - a task marker refuses execution in the primary checkout and leaves worktrees and inspection alone
+ok - runner and its documentation surfaces select their curated family, not just their contract owners
+ok - shell line-ending policy selects runner coverage
+ok - changed inheritance sender, receiver and counter select the focused generation contract
+fm-test-run: no tests selected for changes vs HEAD (map is conservative; use --all for the complete suite)
+ok - changed selection covers dependents, fails closed for live unmapped source, and accepts retired unconsumed source
+ok - a bin reference selects the referencing scripts, and consumers still select their curated families
+ok - changed defaults to bounded automatic scheduling with serial override
+ok - Windows emulation exempts only synthetic POSIX modes
+ok - a plain script list defaults to bounded automatic concurrency without an automatic timeout
+ok - family proofs run concurrently only within separate family phases
+ok - changed tracked text and tool settings select the suites that read them
+ok - a changed tracked file selects tests that name it or read its directory, not fixtures that reuse the name
+ok - a changed script or shared helper with a map entry also selects the suites that use it directly
+ok - empty changed selection emits deterministic text and JSON summaries
+ok - timing markers and JSON artifact are valid
+ok - aggregate exit reflects any script failure
+ok - gate-skip accounting is honest and non-failing
+ok - a gate skip records why it skipped
+ok - a script that actually ran records no skip reason
+ok - live guards are recorded as a capability class, not a bare env opt-in
+ok - fail-on-gate-skip converts herdr-not-found into a hard failure
+ok - exclude-family drops the named primary family after selection
+ok - fm-test-run: family tern selects the tern suite and smoke test, and the lane coverage guard accepts them
+ok - proven-isolated scheduling uses committed CI duration weights
+ok - family, all, changed, and script selections ignore parallel hints
+ok - portable shard union, disjointness, and coverage guard hold
+ok - portable parallel lanes are fully hinted and packed within 5% of each other
+ok - portable serial shards are a deterministic disjoint cover of the serial lane
+ok - coverage guard bounds the unmeasured share and serial packing within fifteen minutes
+ok - serial packing accepts the exact budget, allows a singleton only up to the hard ceiling, and refuses a multi-script overflow
+ok - portable serial shard lanes refuse mismatched, out-of-range, and countless names
+ok - --jobs refuses non-proven / stateful selections
+ok - --jobs 2 is accepted on a portable parallel lane
+ok - --jobs admits and schedules a family with a recorded concurrent proof
+ok - an unclassified new test stays serial while the proven residual family runs concurrently
+ok - a changed shared test fixture selects its readers while an unread tests/ path still refuses
+ok - a changed T3 fake or adapter selects the suites that read it beyond backend-dispatch
+ok - a concurrent run starts the longest-hint script first
+ok - --per-script-timeout-secs turns a hung script into a bounded failure
+ok - the automatic --changed bound gives the slow watcher suite at least 1800s
+ok - --max-wall-ms fails an over-budget run and refuses a malformed budget
+ok - jobs scheduler runs proven scripts; failure propagates; non-proven refused
+ok - Herdr CI family-run step times out at 20 min under a 75 min job backstop
+ok - aggregate-json merges lane timing artifacts
+ok - budget warn annotates 20-minute overruns and never fails the job
+FM_TEST_END 2026-12-29T07:44:17Z tests/fm-test-run.test.sh exit=0 duration_ms=633167 gate_skip=false
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=633283
+FM_TEST_SUMMARY_FAMILY family=pure-contract-unit count=1 duration_ms=633167 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-test-run.test.sh duration_ms=633167
+fm-test-run: wrote timing artifact: /var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T//fm-ciplan.d09Ssd/run-small/fm-test/fm-test-timing-portable-parallel-1.json
+FM_TEST_BEGIN 2026-12-29T07:41:03Z tests/fm-ci-workflow.test.sh family=unclassified expected_gate_skip=none
+FM_TEST_BEGIN 2026-12-29T07:41:04Z tests/a.test.sh family=unclassified expected_gate_skip=none
+FM_TEST_END 2026-12-29T07:41:04Z tests/a.test.sh exit=0 duration_ms=20 gate_skip=false
+FM_TEST_BEGIN 2026-12-29T07:41:04Z tests/b.test.sh family=unclassified expected_gate_skip=none
+FM_TEST_END 2026-12-29T07:41:04Z tests/b.test.sh exit=0 duration_ms=18 gate_skip=false
+FM_TEST_SUMMARY total=2 failed=0 skipped_gate=0 duration_ms=145
+FM_TEST_SUMMARY_FAMILY family=unclassified count=2 duration_ms=38 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/a.test.sh duration_ms=20
+FM_TEST_SLOWEST rank=2 script=tests/b.test.sh duration_ms=18
+fm-test-run: wrote timing artifact: /private/var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T/fm-ci-plan.M2fZYB/fm-test-aggregate/fm-test-timing-portable-serial-1.json
+FM_TEST_BEGIN 2026-12-29T07:41:05Z tests/c.test.sh family=unclassified expected_gate_skip=none
+FM_TEST_END 2026-12-29T07:41:05Z tests/c.test.sh exit=0 duration_ms=16 gate_skip=false
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=88
+FM_TEST_SUMMARY_FAMILY family=unclassified count=1 duration_ms=16 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/c.test.sh duration_ms=16
+fm-test-run: wrote timing artifact: /private/var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T/fm-ci-plan.M2fZYB/fm-test-aggregate/fm-test-timing-portable-serial-2.json
+Using full suite: merge in PR history
+Using full suite: missing PR revisions
+Using full suite: list index out of range
+Using full suite: shared CI input changed: .github/workflows/ci.yml
+Using full suite: shared CI input changed: .github/ci-npm/package.json
+Using full suite: shared CI input changed: .github/ci-npm/package-lock.json
+Using full suite: shared CI input changed: bin/fm-install-ci-npm.sh
+Using full suite: shared CI input changed: bin/fm-install-shellcheck.sh
+Using full suite: shared CI input changed: bin/fm-install-actionlint.sh
+Using full suite: shared CI input changed: bin/fm-install-herdr.sh
+Using full suite: shared CI input changed: bin/fm-install-treehouse.sh
+Using full suite: shared CI input changed: bin/fm-install-hc.sh
+Using full suite: shared CI input changed: bin/fm-lint.sh
+Using full suite: shared CI input changed: bin/fm-lint-workflows.sh
+Using full suite: shared CI input changed: bin/fm-herdr-ci-cleanup.sh
+Using full suite: shared CI input changed: bin/fm-hc-ci-cleanup.sh
+Using full suite: shared CI input changed: bin/fm-test-run.sh
+Using full suite: shared CI input changed: bin/fm-test-isolation-proof.sh
+Using full suite: shared CI input changed: bin/fm-timeout-lib.sh
+Using full suite: shared CI input changed: tests/fm-test-ci-timings.tsv
+Using full suite: shared CI input changed: tests/lib.sh
+Using full suite: shared CI input changed: tests/fixtures.sh
+Using full suite: shared CI input changed: tests/git-config-helpers.sh
+fm-test-run: no changed-test mapping for source path: tests/unmapped.txt
+Using full suite: Command '('/private/var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T/fm-ci-plan.M2fZYB/repo/bin/fm-test-run.sh', '--list', '--changed', '--base', 'ec9e418f04d5f0c3a21cb84f151e2c8d7bfc92a1')' returned non-zero exit status 2.
+fm-test-run: no tests selected for changes vs 9ffd1aa792b7ceffd3166850f2d7008bfb60d0fd (map is conservative; use --all for the complete suite)
+Using full suite: empty selection
+Using full suite: removed path
+ok - CI packs affected tests, verifies each shard and falls back on uncertain selections
+ok - nightly opt-in and manual full runs ignore the push skip
+ok - CI and the local command run the shared stock Bash entrypoint and forks are refused
+ok - an interrupted local check stops its job first and never blocks a rerun
+ok - CI matrices cover every executable serial lane and canonical lint root exactly once
+ok - CI keeps the 15-minute packing layout, timeout tiers, lint cache, and warning-only budget check
+ok - a newer push to one PR supersedes that PR's in-flight CI
+ok - distinct PRs get distinct concurrency groups
+ok - every main push keeps its own group and is never cancelled
+ok - only the full-ci label joins and supersedes the PR's group; other labels cancel nothing
+ok - an unlabelled outside PR runs only the quick checks and a failing Full suite naming full-ci
+ok - the full-ci label and later pushes run every job, and the verdict follows the lanes
+ok - main pushes, own branches and write-access authors still run every job and pass the verdict
+ok - an unrelated label runs no job on a waiting, labelled or owner PR
+ok - a late-finishing unrelated label run leaves a full-ci pass visible
+ok - an unrelated label after a failed or waiting suite leaves every earlier check as it was
+ok - the fork skip variables change nothing unless set, and each skips only its own run or job
+ok - the timing aggregate still runs after a failed lane unless the push run is skipped
+ok - every ci.yml job carries a finite timeout
+ok - every ci.yml job belongs to one of the four timeout tiers
+ok - fast tier jobs share one 5 minute tripwire
+ok - normal tier jobs share one 30 minute budget
+ok - serial shard jobs share one 45 minute tripwire
+ok - the 45 minute serial shard cap covers the runner's 2100000ms packing ceiling and its 1005249ms worst modeled shard
+ok - each heavy lane keeps a 20 minute step tripwire under a 75 minute job backstop
+FM_TEST_END 2026-12-29T07:42:36Z tests/fm-ci-workflow.test.sh exit=0 duration_ms=93515 gate_skip=false
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=93597
+FM_TEST_SUMMARY_FAMILY family=unclassified count=1 duration_ms=93515 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-ci-workflow.test.sh duration_ms=93515
+fm-test-run: wrote timing artifact: /var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T//fm-ciplan.d09Ssd/run-small/fm-test/fm-test-timing-portable-serial-1.json
+rc-portable-parallel-1 0
+rc-portable-serial-1 0
+verify rc=0
+Full suite passed (affected-only, 2 distinct test files).
+Full suite rc=0
+$L/lanes.sh $L $n  359.14s user 509.14s system 136% cpu 10:34.17 total
+=== broken (two lanes: portable-parallel-1 + portable-serial-1)
+FM_TEST_BEGIN 2026-12-29T07:33:44Z tests/fm-test-run.test.sh family=pure-contract-unit expected_gate_skip=none
+ok - exact suite coverage: --all lists every tests/*.test.sh once
+ok - family selection returns a proper subset of the suite
+ok - single-script selection lists exactly that path
+ok - changed-file selection stays conservative (never silent full suite)
+ok - a task marker refuses execution in the primary checkout and leaves worktrees and inspection alone
+ok - runner and its documentation surfaces select their curated family, not just their contract owners
+ok - shell line-ending policy selects runner coverage
+ok - changed inheritance sender, receiver and counter select the focused generation contract
+fm-test-run: no tests selected for changes vs HEAD (map is conservative; use --all for the complete suite)
+ok - changed selection covers dependents, fails closed for live unmapped source, and accepts retired unconsumed source
+ok - a bin reference selects the referencing scripts, and consumers still select their curated families
+ok - changed defaults to bounded automatic scheduling with serial override
+ok - Windows emulation exempts only synthetic POSIX modes
+ok - a plain script list defaults to bounded automatic concurrency without an automatic timeout
+ok - family proofs run concurrently only within separate family phases
+ok - changed tracked text and tool settings select the suites that read them
+ok - a changed tracked file selects tests that name it or read its directory, not fixtures that reuse the name
+ok - a changed script or shared helper with a map entry also selects the suites that use it directly
+ok - empty changed selection emits deterministic text and JSON summaries
+ok - timing markers and JSON artifact are valid
+ok - aggregate exit reflects any script failure
+ok - gate-skip accounting is honest and non-failing
+ok - a gate skip records why it skipped
+ok - a script that actually ran records no skip reason
+ok - live guards are recorded as a capability class, not a bare env opt-in
+ok - fail-on-gate-skip converts herdr-not-found into a hard failure
+ok - exclude-family drops the named primary family after selection
+ok - fm-test-run: family tern selects the tern suite and smoke test, and the lane coverage guard accepts them
+ok - proven-isolated scheduling uses committed CI duration weights
+ok - family, all, changed, and script selections ignore parallel hints
+ok - portable shard union, disjointness, and coverage guard hold
+ok - portable parallel lanes are fully hinted and packed within 5% of each other
+ok - portable serial shards are a deterministic disjoint cover of the serial lane
+ok - coverage guard bounds the unmeasured share and serial packing within fifteen minutes
+ok - serial packing accepts the exact budget, allows a singleton only up to the hard ceiling, and refuses a multi-script overflow
+ok - portable serial shard lanes refuse mismatched, out-of-range, and countless names
+ok - --jobs refuses non-proven / stateful selections
+ok - --jobs 2 is accepted on a portable parallel lane
+ok - --jobs admits and schedules a family with a recorded concurrent proof
+ok - an unclassified new test stays serial while the proven residual family runs concurrently
+ok - a changed shared test fixture selects its readers while an unread tests/ path still refuses
+ok - a changed T3 fake or adapter selects the suites that read it beyond backend-dispatch
+ok - a concurrent run starts the longest-hint script first
+ok - --per-script-timeout-secs turns a hung script into a bounded failure
+ok - the automatic --changed bound gives the slow watcher suite at least 1800s
+ok - --max-wall-ms fails an over-budget run and refuses a malformed budget
+ok - jobs scheduler runs proven scripts; failure propagates; non-proven refused
+ok - Herdr CI family-run step times out at 20 min under a 75 min job backstop
+ok - aggregate-json merges lane timing artifacts
+not ok - budget warn must not fail, got 7
+
+
+FM_TEST_END 2026-12-29T07:44:17Z tests/fm-test-run.test.sh exit=1 duration_ms=633541 gate_skip=false
+FM_TEST_SUMMARY total=1 failed=1 skipped_gate=0 duration_ms=633650
+FM_TEST_SUMMARY_FAMILY family=pure-contract-unit count=1 duration_ms=633541 failed=1
+FM_TEST_SLOWEST rank=1 script=tests/fm-test-run.test.sh duration_ms=633541
+fm-test-run: wrote timing artifact: /var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T//fm-ciplan.d09Ssd/run-broken/fm-test/fm-test-timing-portable-parallel-1.json
+FM_TEST_BEGIN 2026-12-29T07:41:03Z tests/fm-ci-workflow.test.sh family=unclassified expected_gate_skip=none
+FM_TEST_BEGIN 2026-12-29T07:41:04Z tests/a.test.sh family=unclassified expected_gate_skip=none
+FM_TEST_END 2026-12-29T07:41:04Z tests/a.test.sh exit=0 duration_ms=17 gate_skip=false
+FM_TEST_BEGIN 2026-12-29T07:41:04Z tests/b.test.sh family=unclassified expected_gate_skip=none
+FM_TEST_END 2026-12-29T07:41:04Z tests/b.test.sh exit=0 duration_ms=18 gate_skip=false
+FM_TEST_SUMMARY total=2 failed=0 skipped_gate=0 duration_ms=146
+FM_TEST_SUMMARY_FAMILY family=unclassified count=2 duration_ms=35 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/b.test.sh duration_ms=18
+FM_TEST_SLOWEST rank=2 script=tests/a.test.sh duration_ms=17
+fm-test-run: wrote timing artifact: /private/var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T/fm-ci-plan.01gqIq/fm-test-aggregate/fm-test-timing-portable-serial-1.json
+FM_TEST_BEGIN 2026-12-29T07:41:05Z tests/c.test.sh family=unclassified expected_gate_skip=none
+FM_TEST_END 2026-12-29T07:41:05Z tests/c.test.sh exit=0 duration_ms=17 gate_skip=false
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=88
+FM_TEST_SUMMARY_FAMILY family=unclassified count=1 duration_ms=17 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/c.test.sh duration_ms=17
+fm-test-run: wrote timing artifact: /private/var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T/fm-ci-plan.01gqIq/fm-test-aggregate/fm-test-timing-portable-serial-2.json
+Using full suite: merge in PR history
+Using full suite: missing PR revisions
+Using full suite: list index out of range
+Using full suite: shared CI input changed: .github/workflows/ci.yml
+Using full suite: shared CI input changed: .github/ci-npm/package.json
+Using full suite: shared CI input changed: .github/ci-npm/package-lock.json
+Using full suite: shared CI input changed: bin/fm-install-ci-npm.sh
+Using full suite: shared CI input changed: bin/fm-install-shellcheck.sh
+Using full suite: shared CI input changed: bin/fm-install-actionlint.sh
+Using full suite: shared CI input changed: bin/fm-install-herdr.sh
+Using full suite: shared CI input changed: bin/fm-install-treehouse.sh
+Using full suite: shared CI input changed: bin/fm-install-hc.sh
+Using full suite: shared CI input changed: bin/fm-lint.sh
+Using full suite: shared CI input changed: bin/fm-lint-workflows.sh
+Using full suite: shared CI input changed: bin/fm-herdr-ci-cleanup.sh
+Using full suite: shared CI input changed: bin/fm-hc-ci-cleanup.sh
+Using full suite: shared CI input changed: bin/fm-test-run.sh
+Using full suite: shared CI input changed: bin/fm-test-isolation-proof.sh
+Using full suite: shared CI input changed: bin/fm-timeout-lib.sh
+Using full suite: shared CI input changed: tests/fm-test-ci-timings.tsv
+Using full suite: shared CI input changed: tests/lib.sh
+Using full suite: shared CI input changed: tests/fixtures.sh
+Using full suite: shared CI input changed: tests/git-config-helpers.sh
+fm-test-run: no changed-test mapping for source path: tests/unmapped.txt
+Using full suite: Command '('/private/var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T/fm-ci-plan.01gqIq/repo/bin/fm-test-run.sh', '--list', '--changed', '--base', 'ec9e418f04d5f0c3a21cb84f151e2c8d7bfc92a1')' returned non-zero exit status 2.
+fm-test-run: no tests selected for changes vs 9ffd1aa792b7ceffd3166850f2d7008bfb60d0fd (map is conservative; use --all for the complete suite)
+Using full suite: empty selection
+Using full suite: removed path
+ok - CI packs affected tests, verifies each shard and falls back on uncertain selections
+ok - nightly opt-in and manual full runs ignore the push skip
+ok - CI and the local command run the shared stock Bash entrypoint and forks are refused
+ok - an interrupted local check stops its job first and never blocks a rerun
+ok - CI matrices cover every executable serial lane and canonical lint root exactly once
+ok - CI keeps the 15-minute packing layout, timeout tiers, lint cache, and warning-only budget check
+ok - a newer push to one PR supersedes that PR's in-flight CI
+ok - distinct PRs get distinct concurrency groups
+ok - every main push keeps its own group and is never cancelled
+ok - only the full-ci label joins and supersedes the PR's group; other labels cancel nothing
+ok - an unlabelled outside PR runs only the quick checks and a failing Full suite naming full-ci
+ok - the full-ci label and later pushes run every job, and the verdict follows the lanes
+ok - main pushes, own branches and write-access authors still run every job and pass the verdict
+ok - an unrelated label runs no job on a waiting, labelled or owner PR
+ok - a late-finishing unrelated label run leaves a full-ci pass visible
+ok - an unrelated label after a failed or waiting suite leaves every earlier check as it was
+ok - the fork skip variables change nothing unless set, and each skips only its own run or job
+ok - the timing aggregate still runs after a failed lane unless the push run is skipped
+ok - every ci.yml job carries a finite timeout
+ok - every ci.yml job belongs to one of the four timeout tiers
+ok - fast tier jobs share one 5 minute tripwire
+ok - normal tier jobs share one 30 minute budget
+ok - serial shard jobs share one 45 minute tripwire
+ok - the 45 minute serial shard cap covers the runner's 2100000ms packing ceiling and its 1005249ms worst modeled shard
+ok - each heavy lane keeps a 20 minute step tripwire under a 75 minute job backstop
+FM_TEST_END 2026-12-29T07:42:36Z tests/fm-ci-workflow.test.sh exit=0 duration_ms=93467 gate_skip=false
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=93544
+FM_TEST_SUMMARY_FAMILY family=unclassified count=1 duration_ms=93467 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-ci-workflow.test.sh duration_ms=93467
+fm-test-run: wrote timing artifact: /var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T//fm-ciplan.d09Ssd/run-broken/fm-test/fm-test-timing-portable-serial-1.json
+rc-portable-parallel-1 1
+rc-portable-serial-1 0
+Invalid timing evidence for portable-parallel-1
+verify rc=1
+Missing verified behavior timing evidence
+Full suite rc=1
+$L/lanes.sh $L $n  359.71s user 508.47s system 136% cpu 10:34.48 total

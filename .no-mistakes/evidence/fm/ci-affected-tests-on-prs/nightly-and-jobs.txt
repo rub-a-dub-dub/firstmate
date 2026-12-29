@@ -1,0 +1,24 @@
+-- nightly, switch on: jobs
+lint test-coverage tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-serial tests-herdr tests-hc tests-timing-aggregate invariants full-suite 
+-- nightly, switch off: jobs
+
+-- nightly all green
+Full suite passed (full, 368 distinct test files).
+rc=0
+-- nightly with failed lanes
+::error::A full-suite job failed or was cancelled; see the failed jobs in this run.
+rc=1
+-- nightly one serial shard failed
+::error::A full-suite job failed or was cancelled; see the failed jobs in this run.
+rc=1
+-- nightly lane evidence missing
+Expected one timing artifact for herdr, found 0
+rc=1
+-- PR small jobs run
+Lint 1; Lint 2; Lint 3; Lint 4; Test coverage guard; Behavior portable parallel 1; Behavior portable serial 1; Behavior timing aggregate; Repo invariants; Full suite; 
+-- PR docs jobs run
+Lint 1; Lint 2; Lint 3; Lint 4; Test coverage guard; Behavior portable serial 1; Behavior tests (Herdr); Behavior timing aggregate; Repo invariants; Full suite; 
+-- PR pr95 jobs run
+Lint 1; Lint 2; Lint 3; Lint 4; Test coverage guard; Behavior portable parallel 1; Behavior portable parallel 2; Behavior portable serial 1; Behavior portable serial 2; Behavior portable serial 3; Behavior portable serial 4; Behavior portable serial 5; Behavior portable serial 6; Behavior portable serial 7; Behavior portable serial 8; Behavior portable serial 9; Behavior portable serial 10; Behavior timing aggregate; Repo invariants; Full suite; 
+-- PR switch unset: job count
+      32
