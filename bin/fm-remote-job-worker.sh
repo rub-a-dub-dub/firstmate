@@ -136,13 +136,10 @@ worker_start_heartbeat() { # <account-home>
   WORKER_HEARTBEAT_PID=$!
 }
 
-# KILL, not TERM: a just-forked bash child still runs the inherited trap handler
-# and can swallow a TERM before installing its own trap. The heartbeat outlives
-# a swallowed TERM for as long as this process waits on it, so both would hang.
 worker_stop_heartbeat() {
   local pid=${WORKER_HEARTBEAT_PID:-}
   [ -n "$pid" ] || return 0
-  kill -KILL "$pid" 2>/dev/null || true
+  kill -TERM "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
   WORKER_HEARTBEAT_PID=
 }
@@ -1288,9 +1285,7 @@ worker_supervisor_shutdown() {
   local pid=${WORKER_SUPERVISED_PID:-}
   trap - HUP INT TERM
   if [ -n "$pid" ]; then
-    # A child signalled between fork and exec can swallow the TERM, so repeat it
-    # until the child is gone. A shutdown already under way ignores repeats.
-    while kill -TERM "$pid"; do sleep 0.1; done 2>/dev/null
+    kill -TERM "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
   fi
   exit 0
