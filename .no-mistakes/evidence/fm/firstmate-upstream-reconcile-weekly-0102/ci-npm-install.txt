@@ -1,0 +1,25 @@
+npm warn deprecated node-domexception@1.0.0: Use your platform's native DOMException instead
+
+added 124 packages, and audited 125 packages in 2s
+
+9 packages are looking for funding
+  run `npm fund` for details
+
+3 vulnerabilities (1 low, 2 moderate)
+
+To address all issues, run:
+  npm audit fix --force
+
+Run `npm audit` for details.
+npm warn install-scripts 1 package has install scripts not yet covered by allowScripts:
+npm warn install-scripts   protobufjs@7.6.6 (postinstall: node scripts/postinstall)
+npm warn install-scripts
+npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.
+exit=0
+1.10.0
+0.2.6
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "tasks-axi": "0.2.6"
+  }
+}

@@ -1,0 +1,7 @@
+Real Claude Code 2.1.358 (Claude Code), normal login, plain lab checkout of the merged tree, print mode with a host that never answers the permission request. Prompt: run 'touch lab-proof.txt'.
+case=on (on: opt-in file present; off: absent; worker: present with FM_TASK_ID set) permission_requests=1 file_created=no alerts:
+20:13:24 ALERT: Claude primary is waiting on a permission prompt
+case=off (on: opt-in file present; off: absent; worker: present with FM_TASK_ID set) permission_requests=1 file_created=no alerts:
+  (none)
+case=worker (on: opt-in file present; off: absent; worker: present with FM_TASK_ID set) permission_requests=1 file_created=no alerts:
+  (none)

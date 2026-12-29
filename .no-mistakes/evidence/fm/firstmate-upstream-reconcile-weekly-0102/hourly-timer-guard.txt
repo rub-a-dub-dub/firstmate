@@ -1,0 +1,4 @@
+no opt-in, exact hourly timer -> exit 2  (0 allow, 2 deny)
+opted in, exact hourly timer -> exit 0  (0 allow, 2 deny)
+opted in, other schedule -> exit 2  (0 allow, 2 deny)
+opted in, altered prompt -> exit 2  (0 allow, 2 deny)

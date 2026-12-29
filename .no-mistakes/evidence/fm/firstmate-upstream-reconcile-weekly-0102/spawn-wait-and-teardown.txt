@@ -1,0 +1,45 @@
+## config/worktree-wait='0'
+fm-gate-refuse: gate agent lifecycle permitted only against lab home <lab>/two/fleet
+error: config/worktree-wait must be a positive integer of seconds (at most 9 digits), got '0'
+meta exists: no; treehouse pool exists: no
+## config/worktree-wait='-5'
+fm-gate-refuse: gate agent lifecycle permitted only against lab home <lab>/two/fleet
+error: config/worktree-wait must be a positive integer of seconds (at most 9 digits), got '-5'
+meta exists: no; treehouse pool exists: no
+## config/worktree-wait='abc'
+fm-gate-refuse: gate agent lifecycle permitted only against lab home <lab>/two/fleet
+error: config/worktree-wait must be a positive integer of seconds (at most 9 digits), got 'abc'
+meta exists: no; treehouse pool exists: no
+## config/worktree-wait=30
+fm-gate-refuse: gate agent lifecycle permitted only against lab home <lab>/two/fleet
+spawned labv20942-scout harness=sh kind=scout window=firstmate:fm-labv20942-scout worktree=<lab>/two/treehouse/.treehouse/notes-cd2b0c/1/notes
+worktree=<lab>/two/treehouse/.treehouse/notes-cd2b0c/1/notes
+kind=scout
+## teardown refused while a decision is open
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+fm-captain-hold: origin labv20942-scout has no completed captain-call inventory
+REFUSED: scout task labv20942-scout has not passed the captain-call completion gate.
+Open captain decisions block it (1):
+  colour: Should the banner be red or blue?
+Answer one with the captain's words: bin/fm-send.sh labv20942-scout --resolve-key <key> "<captain's answer>"
+Or hold each for the captain and record the inventory:
+  bin/fm-captain-hold.sh hold <call-id> --title "<title>" --reason "<question>" --origin labv20942-scout
+  bin/fm-captain-hold.sh complete labv20942-scout <call-id>...
+No captain-call inventory is recorded for labv20942-scout yet.
+meta kept: yes
+## follow the printed commands
+lab-colour
+complete: labv20942-scout captain-call inventory reviewed (lab-colour)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home <lab>/two/fleet
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+teardown: reaping leaked worktree process(es) for labv20942-scout: 36523 50927
+teardown: force-killing leaked worktree process(es) for labv20942-scout: 36523
+disk cleanup labv20942-scout: freed 8.0 KiB from 2 cache path(s); skipped 0
+🌳 Worktree returned to pool.
+teardown labv20942-scout complete (window firstmate:fm-labv20942-scout, worktree <lab>/two/treehouse/.treehouse/notes-cd2b0c/1/notes)
+Backlog: labv20942-scout is closed in <lab>/two/fleet/data/backlog.md. Run bin/fm-tasks-axi.sh ready for dependency-cleared candidates, check date gates, and dispatch only work whose blockers are gone and date is due.
+meta kept: no

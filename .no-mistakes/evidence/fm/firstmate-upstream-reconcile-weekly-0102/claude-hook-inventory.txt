@@ -1,0 +1,1 @@
+ok - tracked .claude/settings.json entries: 11 inert under grok, the documented subagent exception still armed, all live under Claude

@@ -1,0 +1,25 @@
+upstream tip ancestor of HEAD:
+yes
+fork base ancestor of HEAD:
+yes
+upstream commits after ed7ea46a:
+15
+9fdf7b98 fix(bin): word the rejected state-check wake as untrusted (#7815)
+7b7e0765 feat(bin): make the fm-spawn isolated-worktree wait configurable (#9274)
+91dc7650 fix(bin): wait for the supervision arm to close without starting processes (#8562)
+707711ae test: hold the inactive scan lock while the fast-wake test ages its sibling (#9269)
+ce284666 feat(bin): alert when a Claude primary waits on a permission prompt (#8998)
+c5faba7e fix(bin): name blocking decisions and clearing commands in the scout teardown refusal (#9270)
+614dc0e8 fix(rex): keep a renamed per-home session found by recording its id (#8845)
+573c73df fix(omp): re-arm the watcher after a session_shutdown the session keeps running past (#8878)
+9c912dc4 feat(herdr): report a task's launcher workspace as the fm_lead token (#9245)
+ae82ee62 test: stop leaked fixture processes by their recorded pids (#9099)
+edd45d85 fix(tests): skip Pi's one-time Radius sign-up intro in the live Pi tests (#9126)
+3f57236b fix(bin): count supervision outcomes on the wake acknowledgement line (#9133)
+04c33bba fix: avoid per-line subshell in pending-reply correlation matching (#8208)
+0d954fbe fix(supervision): cap wake grant lock wait during exit cleanup (#9216)
+45411fdd fix(ci): install Pi and tasks-axi from a lockfile (#9206)
+c6e38b5a feat(bin): allow an opt-in hourly Claude timer to catch missed wakes (#99)
+c5371b3f fix(bin): prevent remote job worker shutdown from hanging on a lost TERM (#100)
+2bc7ade4 fix(bin): stop teardown hanging after return and recognize merged task output (#97)
+3a18f550 fix(bin): replace Slack suggestion buttons as soon as a click is saved (#95)
