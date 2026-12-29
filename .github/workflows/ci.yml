@@ -1,6 +1,10 @@
 name: CI
 
 on:
+  schedule:
+    # 02:00 Pacific standard time, 03:00 during daylight saving time.
+    - cron: '0 10 * * *'
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
@@ -22,7 +26,7 @@ permissions:
 # The compliance workflow deliberately keeps its own event-specific groups; do
 # not collapse it onto this simpler shape.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ (github.event_name == 'push' && github.run_id) || (github.event.action == 'labeled' && github.event.label.name != 'full-ci' && github.run_id) || github.event.pull_request.number }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ (github.event_name != 'pull_request' && github.run_id) || (github.event.action == 'labeled' && github.event.label.name != 'full-ci' && github.run_id) || github.event.pull_request.number }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') }}
 
 # Timeout policy: docs/fm-test-portable-shards.md "Timeouts" owns the four
@@ -56,7 +60,7 @@ jobs:
   lint:
     name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && 'Not run for label - ' || '' }}Lint ${{ matrix.partition }}
     runs-on: ubuntu-24.04
-    if: ${{ !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
+    if: ${{ !(github.event_name == 'schedule' && vars.FM_CI_AFFECTED_TESTS != '1') && !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
     # Normal tier (see the timeout policy above).
     timeout-minutes: 30
     strategy:
@@ -125,20 +129,51 @@ jobs:
   test-coverage:
     name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && 'Not run for label - ' || '' }}Test coverage guard
     runs-on: ubuntu-24.04
-    if: ${{ !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') }}
+    if: ${{ !(github.event_name == 'schedule' && vars.FM_CI_AFFECTED_TESTS != '1') && !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') }}
     # Fast tier: the coverage guard is a seconds-long local computation.
     timeout-minutes: 5
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+      shards: ${{ steps.plan.outputs.shards }}
+      parallel1: ${{ steps.plan.outputs.parallel1 }}
+      parallel2: ${{ steps.plan.outputs.parallel2 }}
+      herdr: ${{ steps.plan.outputs.herdr }}
+      hc: ${{ steps.plan.outputs.hc }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
       - name: Prove complete regression partition
         run: bin/fm-test-run.sh --check-coverage
+      - name: Plan behavior lanes
+        id: plan
+        env:
+          AFFECTED: ${{ github.event_name == 'pull_request' && vars.FM_CI_AFFECTED_TESTS == '1' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          if [ "$AFFECTED" = true ]; then
+            plan=$(bin/fm-test-run.sh --ci-plan "$BASE_SHA" "$HEAD_SHA")
+          else
+            plan=$(bin/fm-test-run.sh --ci-plan)
+          fi
+          echo "plan=$plan" >> "$GITHUB_OUTPUT"
+          jq -r '"shards=\(.shards|tojson)",
+                 "parallel1=\(.lanes["portable-parallel-1"] != null)",
+                 "parallel2=\(.lanes["portable-parallel-2"] != null)",
+                 "herdr=\(.lanes.herdr != null)",
+                 "hc=\(.lanes.hc != null)"' <<< "$plan" >> "$GITHUB_OUTPUT"
 
-  # Two duration-balanced portable parallel shards of the Phase 2 proven-isolated
+  # Up to two duration-balanced portable parallel shards of the Phase 2 proven-isolated
   # set only. Composition owner: bin/fm-test-run.sh (docs/fm-test-portable-shards.md).
   tests-portable-parallel-1:
     name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && 'Not run for label - ' || '' }}Behavior portable parallel 1
     runs-on: ubuntu-24.04
-    if: ${{ !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
+    needs: test-coverage
+    env:
+      FM_CI_PLAN: ${{ needs.test-coverage.outputs.plan }}
+    if: ${{ needs.test-coverage.outputs.parallel1 == 'true' && !(github.event_name == 'schedule' && vars.FM_CI_AFFECTED_TESTS != '1') && !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
     # Normal tier (see the timeout policy above).
     timeout-minutes: 30
     steps:
@@ -172,7 +207,7 @@ jobs:
         run: |
           set -eu
           mkdir -p "$RUNNER_TEMP/fm-test"
-          bin/fm-test-run.sh --lane portable-parallel-1 --jobs 2 \
+          bin/fm-test-run.sh --ci-lane portable-parallel-1 --lane portable-parallel-1 --jobs 2 \
             --fail-on-gate-skip 'Pi extension typecheck prerequisite not found' \
             --json "$RUNNER_TEMP/fm-test/fm-test-timing-portable-parallel-1.json"
       - name: Upload shard 1 timing artifact
@@ -186,7 +221,10 @@ jobs:
   tests-portable-parallel-2:
     name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && 'Not run for label - ' || '' }}Behavior portable parallel 2
     runs-on: ubuntu-24.04
-    if: ${{ !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
+    needs: test-coverage
+    env:
+      FM_CI_PLAN: ${{ needs.test-coverage.outputs.plan }}
+    if: ${{ needs.test-coverage.outputs.parallel2 == 'true' && !(github.event_name == 'schedule' && vars.FM_CI_AFFECTED_TESTS != '1') && !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
     # Normal tier (see the timeout policy above).
     timeout-minutes: 30
     steps:
@@ -220,7 +258,7 @@ jobs:
         run: |
           set -eu
           mkdir -p "$RUNNER_TEMP/fm-test"
-          bin/fm-test-run.sh --lane portable-parallel-2 --jobs 2 \
+          bin/fm-test-run.sh --ci-lane portable-parallel-2 --lane portable-parallel-2 --jobs 2 \
             --fail-on-gate-skip 'Pi extension typecheck prerequisite not found' \
             --json "$RUNNER_TEMP/fm-test/fm-test-timing-portable-parallel-2.json"
       - name: Upload shard 2 timing artifact
@@ -233,14 +271,15 @@ jobs:
 
   # Required portable serial remainder: watcher, lock, AFK, tmux, daemon,
   # ambiguous, and other stateful tests. Real Herdr stays in tests-herdr.
-  # Split across separate runners so no two of these stateful scripts ever share
-  # a machine: each shard is still strictly serial in itself. Shard membership
-  # and the shard count both belong to bin/fm-test-run.sh, which refuses a lane
-  # whose "ofN" disagrees with it (docs/fm-test-portable-shards.md).
+  # The coverage job supplies only occupied shards. Each machine runs its
+  # stateful scripts strictly serially, including on a reduced matrix.
   tests-portable-serial:
     name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && 'Not run for label - ' || '' }}Behavior portable serial ${{ matrix.shard }}
     runs-on: ubuntu-24.04
-    if: ${{ !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
+    needs: test-coverage
+    env:
+      FM_CI_PLAN: ${{ needs.test-coverage.outputs.plan }}
+    if: ${{ needs.test-coverage.outputs.shards != '[]' && !(github.event_name == 'schedule' && vars.FM_CI_AFFECTED_TESTS != '1') && !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
     # Serial shard tier (see the timeout policy above):
     # the former monolithic host suite ran 1711444 ms on run 39644788352.
     # Retain loaded-run headroom until CI measures the new split members.
@@ -249,7 +288,7 @@ jobs:
       # Every shard reports so one failure never hides another shard's result.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+        shard: ${{ fromJSON(needs.test-coverage.outputs.shards) }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -290,15 +329,14 @@ jobs:
           npm ls --prefix "$RUNNER_TEMP/fm-ci-npm" --depth 0 @earendil-works/pi-coding-agent
       - name: Run portable serial shard ${{ matrix.shard }}
         env:
-          # job-total rather than a literal, so shrinking or growing the matrix
-          # without matching bin/fm-test-run.sh is refused instead of quietly
-          # leaving a shard of the required lane unrun.
+          # Full runs still check job-total against the configured shard count.
+          # Affected runs use the explicit list in FM_CI_PLAN instead.
           FM_SERIAL_LANE: portable-serial-${{ matrix.shard }}of${{ strategy.job-total }}
           FM_SERIAL_SHARD: ${{ matrix.shard }}
         run: |
           set -eu
           mkdir -p "$RUNNER_TEMP/fm-test"
-          bin/fm-test-run.sh --lane "$FM_SERIAL_LANE" \
+          bin/fm-test-run.sh --ci-lane portable-serial-${{ matrix.shard }} --lane "$FM_SERIAL_LANE" \
             --fail-on-gate-skip 'Pi extension typecheck prerequisite not found' \
             --json "$RUNNER_TEMP/fm-test/fm-test-timing-portable-serial-${FM_SERIAL_SHARD}.json"
       - name: Upload portable serial shard ${{ matrix.shard }} timing artifact
@@ -316,7 +354,10 @@ jobs:
   tests-herdr:
     name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && 'Not run for label - ' || '' }}Behavior tests (Herdr)
     runs-on: ubuntu-24.04
-    if: ${{ !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
+    needs: test-coverage
+    env:
+      FM_CI_PLAN: ${{ needs.test-coverage.outputs.plan }}
+    if: ${{ needs.test-coverage.outputs.herdr == 'true' && !(github.event_name == 'schedule' && vars.FM_CI_AFFECTED_TESTS != '1') && !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
     # Heavy tier (see the timeout policy above): the last-resort job backstop.
     # The family-run step below owns the hang tripwire, so a wedged suite fails
     # there with the always() cleanup and timing upload still running.
@@ -409,7 +450,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/fm-test"
           # Serial only. Fail if any script reports herdr not found. Live
           # harness credential tests stay outside this family (opt-in env only).
-          bin/fm-test-run.sh --family real-herdr-gated \
+          bin/fm-test-run.sh --ci-lane herdr --family real-herdr-gated \
             --fail-on-gate-skip 'herdr not found' \
             --json "$RUNNER_TEMP/fm-test/fm-test-timing-herdr.json"
       - name: Cleanup job-owned Herdr lab sessions
@@ -441,7 +482,10 @@ jobs:
   tests-hc:
     name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && 'Not run for label - ' || '' }}Behavior tests (herdr-core)
     runs-on: ubuntu-24.04
-    if: ${{ !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
+    needs: test-coverage
+    env:
+      FM_CI_PLAN: ${{ needs.test-coverage.outputs.plan }}
+    if: ${{ needs.test-coverage.outputs.hc == 'true' && !(github.event_name == 'schedule' && vars.FM_CI_AFFECTED_TESTS != '1') && !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
     # Heavy tier (see the timeout policy above): the last-resort job backstop.
     # The family-run step below owns the hang tripwire, so a wedged suite fails
     # there with the always() cleanup and timing upload still running.
@@ -498,7 +542,7 @@ jobs:
           FM_HC_BIN=$(command -v herdr-core)
           # Serial only. Fail if any script reports hc not found. Live
           # harness credential tests stay outside this family (opt-in env only).
-          bin/fm-test-run.sh --family hc \
+          bin/fm-test-run.sh --ci-lane hc --family hc \
             --fail-on-gate-skip 'hc not found' \
             --json "$RUNNER_TEMP/fm-test/fm-test-timing-hc.json"
       - name: Cleanup job-owned hc lab sessions
@@ -528,14 +572,17 @@ jobs:
     runs-on: ubuntu-24.04
     # Fast tier: aggregation is seconds of work over lane artifacts.
     timeout-minutes: 5
+    outputs:
+      files: ${{ steps.verify.outputs.files }}
     needs:
+      - test-coverage
       - lint
       - tests-portable-parallel-1
       - tests-portable-parallel-2
       - tests-portable-serial
       - tests-herdr
       - tests-hc
-    if: ${{ always() && !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
+    if: ${{ always() && !(github.event_name == 'schedule' && vars.FM_CI_AFFECTED_TESTS != '1') && !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
     steps:
       - uses: actions/checkout@v6
       - name: Download lane timing artifacts
@@ -554,8 +601,9 @@ jobs:
         run: |
           set -eu
           mkdir -p "$RUNNER_TEMP/fm-test"
-          shopt -s nullglob
-          inputs=("$RUNNER_TEMP"/fm-test-aggregate/fm-test-timing-*.json)
+          # Herdr and hc bundle diagnostics alongside a nested fm-test directory.
+          shopt -s nullglob globstar
+          inputs=("$RUNNER_TEMP"/fm-test-aggregate/**/fm-test-timing-*.json)
           if [ "${#inputs[@]}" -eq 0 ]; then
             echo "::warning::no per-lane timing JSON found to aggregate"
             exit 0
@@ -563,6 +611,34 @@ jobs:
           bin/fm-test-run.sh --aggregate-json \
             "$RUNNER_TEMP/fm-test/fm-test-timing-aggregate.json" \
             "${inputs[@]}"
+      - name: Verify planned timing evidence
+        id: verify
+        env:
+          PLAN: ${{ needs.test-coverage.outputs.plan }}
+        run: |
+          set -eu
+          python3 - "$RUNNER_TEMP/fm-test-aggregate" <<'PY'
+          import json, os, sys
+          from pathlib import Path
+
+          plan = json.loads(os.environ["PLAN"])
+          files = set()
+          for lane, expected in plan["lanes"].items():
+              paths = list(Path(sys.argv[1]).rglob(f"fm-test-timing-{lane}.json"))
+              if len(paths) != 1:
+                  sys.exit(f"Expected one timing artifact for {lane}, found {len(paths)}")
+              doc = json.loads(paths[0].read_text())
+              actual = [script["path"] for script in doc["scripts"]]
+              if not actual or len(actual) != doc["summary"]["total"] or doc["summary"]["failed"]:
+                  sys.exit(f"Invalid timing evidence for {lane}")
+              if expected is not True and sorted(actual) != sorted(expected):
+                  sys.exit(f"Unexpected files for {lane}")
+              files.update(actual)
+          if len(files) != plan["files"]:
+              sys.exit("Incomplete behavior coverage")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"files={len(files)}", file=output)
+          PY
       - name: Warn when a lane exceeds the healthy 20-minute budget
         if: always()
         run: |
@@ -581,7 +657,7 @@ jobs:
   macos-stock-bash:
     name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && 'Not run for label - ' || '' }}Stock macOS Bash snapshot compatibility
     runs-on: macos-latest
-    if: ${{ !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && vars.FM_CI_SKIP_MACOS != '1' && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
+    if: ${{ !(github.event_name == 'schedule' && vars.FM_CI_AFFECTED_TESTS != '1') && !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && vars.FM_CI_SKIP_MACOS != '1' && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
     # Normal tier (see the timeout policy above).
     timeout-minutes: 30
     steps:
@@ -595,7 +671,7 @@ jobs:
   invariants:
     name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && 'Not run for label - ' || '' }}Repo invariants
     runs-on: ubuntu-24.04
-    if: ${{ !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') }}
+    if: ${{ !(github.event_name == 'schedule' && vars.FM_CI_AFFECTED_TESTS != '1') && !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') }}
     # Fast tier: the invariant checks are seconds-long file comparisons.
     timeout-minutes: 5
     steps:
@@ -641,12 +717,17 @@ jobs:
       - tests-herdr
       - tests-hc
       - macos-stock-bash
+      - tests-timing-aggregate
       - invariants
-    if: ${{ always() && !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') }}
+    if: ${{ always() && !(github.event_name == 'schedule' && vars.FM_CI_AFFECTED_TESTS != '1') && !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') }}
     steps:
       - name: Require the full-ci go-ahead and passing lanes
         env:
-          FM_CI_FULL: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
+          FM_CI_FULL: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
+          PLAN: ${{ needs.test-coverage.outputs.plan }}
+          FILES: ${{ needs.tests-timing-aggregate.outputs.files }}
+          RESULTS: ${{ toJSON(needs) }}
+          SKIP_MACOS: ${{ vars.FM_CI_SKIP_MACOS }}
           FM_CI_LANES_FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
         run: |
           set -eu
@@ -658,4 +739,25 @@ jobs:
             echo "::error::A full-suite job failed or was cancelled; see the failed jobs in this run."
             exit 1
           fi
-          echo "Full suite passed."
+          python3 - <<'PY'
+          import json, os, sys
+
+          plan = json.loads(os.environ["PLAN"])
+          results = json.loads(os.environ["RESULTS"])
+          lanes = plan["lanes"]
+          optional = {
+              "tests-portable-parallel-1": "portable-parallel-1" not in lanes,
+              "tests-portable-parallel-2": "portable-parallel-2" not in lanes,
+              "tests-portable-serial": not plan["shards"],
+              "tests-herdr": "herdr" not in lanes,
+              "tests-hc": "hc" not in lanes,
+              "macos-stock-bash": os.environ["SKIP_MACOS"] == "1",
+          }
+          for job, result in results.items():
+              expected = "skipped" if optional.get(job) else "success"
+              if result["result"] != expected:
+                  sys.exit(f"{job} did not report {expected}")
+          if os.environ["FILES"] != str(plan["files"]):
+              sys.exit("Missing verified behavior timing evidence")
+          print(f"Full suite passed ({plan['mode']}, {plan['files']} distinct test files).")
+          PY

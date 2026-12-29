@@ -4,6 +4,29 @@
 `bin/fm-test-isolation-proof.sh` owns the proven-isolated candidate set.
 `tests/fm-test-ci-timings.tsv` holds the committed per-script CI duration hints the packer reads.
 
+## Affected pull requests
+
+With `FM_CI_AFFECTED_TESTS=1`, eligible pull requests use the runner's existing `--changed` selection against the PR merge base.
+The coverage guard still checks the complete inventory and supplies the plan to the behavior jobs.
+The planner checks the PR head's history for merges and uses the checkout's tree for selection, so GitHub's synthetic merge with the base does not itself trigger a full run.
+Any merge in the PR history since the merge base forces a full run, including upstream reconciliations.
+The same fallback applies to missing or ambiguous merge bases, unexpected or dirty checkouts, selection errors, unknown tests, and a selection that cannot fit within the serial shard limit.
+An empty selection requires a full run unless all changed paths are under `docs/` or match the root README Markdown names.
+Changes to `.github/workflows/`, `bin/fm-test-run.sh` (including the change map), `bin/fm-test-isolation-proof.sh`, `bin/fm-timeout-lib.sh`, `tests/fm-test-ci-timings.tsv`, `tests/lib.sh`, `tests/fixtures.sh`, or `tests/git-config-helpers.sh` force a full run, including deletions and renames.
+
+The serial matrix uses first-fit decreasing packing with the same 15-minute target, default hint and singleton exception as the [full layout](#portable-serial-ci-shards).
+Only occupied shards start, and each runs one script at a time.
+Small proven-isolated selections share one parallel job, while selections above the target use the existing two-way split.
+The Herdr and hc jobs run only when their families have selected members.
+The hc family also runs in the portable inventory, so the verdict counts distinct test files once.
+The aggregate checks timing evidence for every planned lane and matches affected files to their exact lists.
+The `Full suite` verdict requires verified evidence and successful selected jobs, and reports the scope and distinct file count.
+
+The nightly full run uses the default branch at 10:00 UTC (02:00 or 03:00 Pacific) when the switch is on.
+Manual dispatch always runs the full layout.
+Neither trigger uses the push skip, and both respect the macOS skip.
+Main pushes retain their existing full-run policy.
+
 ## Verification inputs
 
 Balance hints come from successful Ubuntu CI samples, not from local runs.
@@ -78,7 +101,7 @@ Its hint-coverage and modeled-budget checks are described in [Portable serial CI
 
 ## Timing artifacts
 
-Portable shards, each portable serial shard, and the Herdr lane upload runner-generated timing JSON.
+Portable shards, each portable serial shard, and the Herdr and hc lanes upload runner-generated timing JSON.
 `bin/fm-test-run.sh --aggregate-json` creates the combined summary artifact.
 The timing-aggregate job then runs `bin/fm-ci-budget-warn.sh`, which emits a GitHub warning annotation (never a failure) when any lane or lint partition's measured command time is at or above 20 minutes.
 `.github/workflows/ci.yml` owns the exact artifact names and aggregation wiring.

@@ -152,6 +152,11 @@ class Expression
       status = @context.fetch("needs.status", "success")
       return value == "always()" || value == "#{status}()"
     end
+    if %w[toJSON fromJSON].include?(value) && take?("(")
+      arg = parse_or
+      raise "expected closing parenthesis" unless take?(")")
+      return value == "toJSON" ? arg.to_json : JSON.parse(arg)
+    end
     if value == "contains" && take?("(")
       haystack = parse_or
       raise "contains() takes two arguments" unless take?(",")
@@ -175,14 +180,19 @@ end
 # conditions and the Full suite verdict read), outcome (how every job that runs
 # concludes, read only by published_checks). A push event clears the PR fields,
 # which GitHub leaves empty there. Each resolver prepends this.
+FULL_PLAN=$(bash "$ROOT/bin/fm-test-run.sh" --ci-plan) || fail "cannot plan full CI"
+export FULL_PLAN
 # shellcheck disable=SC2016  # Ruby text, not shell expansions
 CONTEXT_RUBY='
+require "json"
 def simulated_context(workflow_name, overrides)
   o = {
     "event" => "pull_request", "action" => "synchronize", "label" => "",
     "labels" => "", "association" => "NONE", "head" => "contributor/firstmate",
     "number" => "108", "run_id" => "900001", "skip_push" => "", "skip_macos" => "",
-    "needs" => "success", "outcome" => "success",
+    "needs" => "success", "outcome" => "success", "affected" => "",
+    "plan" => ENV.fetch("FULL_PLAN"), "files" => nil, "serial" => nil,
+    "base" => "", "sha" => "",
   }
   if overrides.any? { |pair| pair == "event=push" }
     o.merge!("action" => "", "association" => "", "head" => "", "number" => "")
@@ -192,8 +202,29 @@ def simulated_context(workflow_name, overrides)
     raise "unknown context key #{key}" unless o.key?(key)
     o[key] = value.to_s
   end
+  plan = JSON.parse(o["plan"])
+  lanes = plan.fetch("lanes")
+  results = %w[lint test-coverage tests-portable-parallel-1 tests-portable-parallel-2
+               tests-portable-serial tests-herdr tests-hc macos-stock-bash
+               tests-timing-aggregate invariants].to_h { |id| [id, {"result" => o["needs"]}] }
+  %w[portable-parallel-1 portable-parallel-2 herdr hc].each do |key|
+    results["tests-#{key}"]["result"] = "skipped" unless lanes.key?(key)
+  end
+  results["tests-portable-serial"]["result"] = o["serial"] || (plan["shards"].empty? ? "skipped" : o["needs"])
+  results["macos-stock-bash"]["result"] = "skipped" if o["skip_macos"] == "1"
   {
     "github.workflow" => workflow_name,
+    "vars.FM_CI_AFFECTED_TESTS" => o["affected"],
+    "github.event.pull_request.base.sha" => o["base"],
+    "github.event.pull_request.head.sha" => o["sha"],
+    "needs.test-coverage.outputs.plan" => o["plan"],
+    "needs.test-coverage.outputs.shards" => plan["shards"].to_json,
+    "needs.test-coverage.outputs.parallel1" => lanes.key?("portable-parallel-1").to_s,
+    "needs.test-coverage.outputs.parallel2" => lanes.key?("portable-parallel-2").to_s,
+    "needs.test-coverage.outputs.herdr" => lanes.key?("herdr").to_s,
+    "needs.test-coverage.outputs.hc" => lanes.key?("hc").to_s,
+    "needs.tests-timing-aggregate.outputs.files" => o["files"] || plan["files"].to_s,
+    "needs" => results,
     "github.repository" => "kunchenguid/firstmate",
     "github.event_name" => o["event"],
     "github.event.action" => o["action"],
@@ -206,7 +237,7 @@ def simulated_context(workflow_name, overrides)
     "vars.FM_CI_SKIP_PUSH" => o["skip_push"],
     "vars.FM_CI_SKIP_MACOS" => o["skip_macos"],
     "needs.status" => o["needs"],
-    "needs.*.result" => [o["needs"]],
+    "needs.*.result" => results.values.map { |job| job["result"] },
     "simulated.outcome" => o["outcome"],
   }
 end
@@ -289,6 +320,9 @@ exit unless triggered?(doc, context)
 doc.fetch("jobs").each do |id, job|
   runs = Expression.condition(job["if"], context)
   matrix = job.dig("strategy", "matrix") || {}
+  if matrix["shard"]
+    matrix["shard"] = JSON.parse(interpolate(matrix["shard"], context))
+  end
   expansions = matrix.empty? ? [{}] : matrix.flat_map { |k, values| values.map { |v| { "matrix.#{k}" => v.to_s } } }
   expansions.each do |extra|
     name = interpolate(job.fetch("name", id), context.merge(extra))
@@ -738,14 +772,14 @@ TABLE
 }
 
 test_ci_matrices_match_executable_partitions() {
-  ruby -ryaml -ropen3 - "$CI_WORKFLOW" "$ROOT" <<'RUBY' || fail "CI partition contract"
+  ruby -ryaml -ropen3 -e "$EXPRESSION_RUBY" -e "$CONTEXT_RUBY" -e "$(cat <<'RUBY'
 jobs = YAML.load_file(ARGV[0]).fetch("jobs")
 root = ARGV[1]
 serial = jobs.fetch("tests-portable-serial").fetch("strategy")
 raise "serial failures must not cancel other shards" unless serial.fetch("fail-fast") == false
 matrix = serial.fetch("matrix")
 raise "unexpected serial dimensions" unless matrix.keys == ["shard"]
-shards = matrix.fetch("shard")
+shards = JSON.parse(interpolate(matrix.fetch("shard"), simulated_context("CI", [])))
 lanes, status = Open3.capture2(File.join(root, "bin/fm-test-run.sh"), "--list-lanes")
 raise "cannot list runner lanes" unless status.success?
 actual = lanes.lines.map(&:strip).select { |l| l.match?(/\Aportable-serial-\d+of\d+\z/) }
@@ -764,11 +798,12 @@ end
 canonical, result = Open3.capture2({"CI" => "true"}, File.join(root, "bin/fm-lint.sh"), "--list-files")
 raise "lint matrix loses or duplicates canonical roots" unless result.success? && roots.sort == canonical.lines.map(&:strip).sort
 RUBY
+)" "$CI_WORKFLOW" "$ROOT" || fail "CI partition contract"
   pass "CI matrices cover every executable serial lane and canonical lint root exactly once"
 }
 
 test_ci_keeps_the_timecap_safeguards() {
-  ruby -ryaml - "$CI_WORKFLOW" <<'RUBY' || fail "CI timecap safeguards"
+  ruby -rjson -ryaml - "$CI_WORKFLOW" <<'RUBY' || fail "CI timecap safeguards"
 doc = YAML.load_file(ARGV[0])
 jobs = doc.fetch("jobs")
 lint = jobs.fetch("lint")
@@ -791,8 +826,7 @@ raise "lint must keep FM_LINT_JOBS=1" unless lint_run.dig("env", "FM_LINT_JOBS")
 
 serial = jobs.fetch("tests-portable-serial")
 raise "serial timeout-minutes must stay 45" unless serial.fetch("timeout-minutes") == 45
-shards = serial.fetch("strategy").fetch("matrix").fetch("shard")
-raise "serial matrix must be 20 shards" unless shards == (1..20).to_a
+raise "serial matrix must be 20 shards" unless JSON.parse(ENV.fetch("FULL_PLAN")).fetch("shards") == (1..20).to_a
 
 %w[tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-serial].each do |name|
   job = jobs.fetch(name)
@@ -808,7 +842,7 @@ end
 
 %w[tests-portable-parallel-1 tests-portable-parallel-2].each do |name|
   job = jobs.fetch(name)
-  run = job.fetch("steps").find { |s| s["run"].to_s.include?("fm-test-run.sh --lane") } or raise "#{name} run step missing"
+  run = job.fetch("steps").find { |s| s["run"].to_s.include?("fm-test-run.sh --ci-lane") } or raise "#{name} run step missing"
   raise "#{name} must run with --jobs 2" unless run.fetch("run").include?("--jobs 2")
 end
 
@@ -829,6 +863,119 @@ jobs.each do |name, job|
 end
 RUBY
   pass "CI keeps the 15-minute packing layout, timeout tiers, lint cache, and warning-only budget check"
+}
+
+# Run a real planning or evidence step with the workflow expressions resolved.
+run_ci_step() {
+  local job=$1 id=$2 script
+  shift 2
+  script=$(ruby -ryaml -rshellwords -e "$EXPRESSION_RUBY" -e "$CONTEXT_RUBY" -e '
+doc = YAML.load_file(ARGV.shift)
+job, id = ARGV.shift(2)
+context = simulated_context(doc.fetch("name"), ARGV)
+step = doc.fetch("jobs").fetch(job).fetch("steps").find { |s| s["id"] == id }
+env = step.fetch("env").map { |k, v| "#{k}=#{interpolate(v, context).shellescape}" }.join(" ")
+puts "#{env} bash -c #{step.fetch("run").shellescape}"
+' "$CI_WORKFLOW" "$job" "$id" "$@") || fail "could not resolve $id"
+  bash -c "$script"
+}
+
+test_ci_planning() {
+  local dir base head path plan out expected result tree merge
+  dir=$(fm_test_tmproot fm-ci-plan)/repo
+  fm_git_identity
+  fm_git_init_commit "$dir"
+  mkdir -p "$dir/bin" "$dir/tests" "$dir/docs" "$dir/.github/workflows"
+  cp "$ROOT/bin/fm-test-run.sh" "$dir/bin/"
+  cp "$ROOT/tests/git-config-helpers.sh" "$dir/tests/"
+  printf 'tests/a.test.sh\t450000\ntests/b.test.sh\t450000\ntests/c.test.sh\t1\n' > "$dir/tests/fm-test-ci-timings.tsv"
+  for path in a b c unrelated; do
+    printf '#!/bin/bash\nexit 0\n' > "$dir/tests/$path.test.sh"
+  done
+  git -C "$dir" add .
+  git -C "$dir" commit -qm fixture
+  base=$(git -C "$dir" rev-parse HEAD)
+  for path in a b c; do
+    echo '# changed' >> "$dir/tests/$path.test.sh"
+  done
+  git -C "$dir" commit -qam tests
+  head=$(git -C "$dir" rev-parse HEAD)
+  local -x GITHUB_OUTPUT="${dir%/*}/output" RUNNER_TEMP="${dir%/*}"
+  : > "$GITHUB_OUTPUT"
+  (cd "$dir" && run_ci_step test-coverage plan affected=1 base="$base" sha="$head") || fail "planning failed"
+  plan=$(sed -n 's/^plan=//p' "$GITHUB_OUTPUT")
+  jq -e '.mode == "affected-only" and .files == 3 and .shards == [1,2] and
+    .lanes == {"portable-serial-1":["tests/a.test.sh","tests/b.test.sh"],"portable-serial-2":["tests/c.test.sh"]}' \
+    <<<"$plan" >/dev/null || fail "wrong packed selection: $plan"
+  assert_grep 'shards=[1,2]' "$GITHUB_OUTPUT" "matrix did not shrink"
+  expected=$(published_checks association=OWNER "plan=$plan") || fail "cannot resolve selected checks"
+  assert_contains "$expected" "Behavior portable serial 2" "missing selected shard"
+  case "$expected" in *"Behavior portable serial 3"*) fail "empty shard scheduled" ;; esac
+  out=$(run_full_suite_verdict association=OWNER "plan=$plan") || fail "affected verdict failed"
+  assert_contains "$out" "affected-only, 3 distinct test files" "verdict omitted scope"
+  for result in failure cancelled skipped; do
+    if run_full_suite_verdict association=OWNER "plan=$plan" serial="$result" >/dev/null; then
+      fail "verdict accepted $result serial lane"
+    fi
+  done
+  if run_full_suite_verdict association=OWNER "plan=$plan" files= >/dev/null; then
+    fail "verdict accepted missing evidence"
+  fi
+  mkdir "$RUNNER_TEMP/fm-test-aggregate"
+  for path in 1 2; do
+    FM_CI_PLAN="$plan" bash "$dir/bin/fm-test-run.sh" --ci-lane "portable-serial-$path" \
+      --lane "portable-serial-${path}of2" --json "$RUNNER_TEMP/fm-test-aggregate/fm-test-timing-portable-serial-$path.json" \
+      || fail "affected shard execution failed"
+  done
+  run_ci_step tests-timing-aggregate verify "plan=$plan" || fail "complete timing evidence refused"
+  rm "$RUNNER_TEMP/fm-test-aggregate/fm-test-timing-portable-serial-2.json"
+  if run_ci_step tests-timing-aggregate verify "plan=$plan" >/dev/null 2>&1; then
+    fail "missing selected shard passed"
+  fi
+  for result in '' 1; do
+    : > "$GITHUB_OUTPUT"
+    (cd "$dir" && run_ci_step test-coverage plan event=push affected="$result" base="$base" sha="$head") || fail "push plan"
+    assert_grep '"mode":"full"' "$GITHUB_OUTPUT" "push reduced"
+  done
+  : > "$GITHUB_OUTPUT"
+  (cd "$dir" && run_ci_step test-coverage plan base="$base" sha="$head") || fail "default plan"
+  assert_grep '"mode":"full"' "$GITHUB_OUTPUT" "unset switch reduced PR"
+  tree=$(git -C "$dir" rev-parse 'HEAD^{tree}')
+  merge=$(git -C "$dir" commit-tree "$tree" -p "$base" -p "$head" -m synthetic)
+  git -C "$dir" update-ref HEAD "$merge"
+  "$dir/bin/fm-test-run.sh" --ci-plan "$base" "$head" | jq -e '.mode == "affected-only"' >/dev/null || fail "synthetic merge forced full"
+  "$dir/bin/fm-test-run.sh" --ci-plan "$base" "$merge" | jq -e '.mode == "full"' >/dev/null || fail "PR merge reduced"
+  "$dir/bin/fm-test-run.sh" --ci-plan missing "$merge" | jq -e '.mode == "full"' >/dev/null || fail "missing base reduced"
+  for path in .github/workflows/ci.yml bin/fm-test-run.sh bin/fm-test-isolation-proof.sh bin/fm-timeout-lib.sh \
+    tests/fm-test-ci-timings.tsv tests/lib.sh tests/fixtures.sh tests/git-config-helpers.sh tests/unmapped.txt; do
+    echo '# changed' >> "$dir/$path"
+    git -C "$dir" add "$path"
+    git -C "$dir" commit -qm "$path"
+    "$dir/bin/fm-test-run.sh" --ci-plan "$(git -C "$dir" rev-parse HEAD^)" "$(git -C "$dir" rev-parse HEAD)" \
+      | jq -e '.mode == "full"' >/dev/null || fail "$path reduced"
+  done
+  for path in docs/guide.md .gitignore; do
+    echo '# changed' >> "$dir/$path"
+    git -C "$dir" add "$path"
+    git -C "$dir" commit -qm "$path"
+    plan=$("$dir/bin/fm-test-run.sh" --ci-plan "$(git -C "$dir" rev-parse HEAD^)" "$(git -C "$dir" rev-parse HEAD)")
+    if [ "$path" = docs/guide.md ]; then
+      jq -e '.mode == "affected-only" and .files == 0 and .shards == []' <<<"$plan" >/dev/null || fail "docs-only plan"
+      run_full_suite_verdict association=OWNER "plan=$plan" >/dev/null || fail "docs-only verdict"
+    else
+      jq -e '.mode == "full"' <<<"$plan" >/dev/null || fail "empty non-doc selection reduced"
+    fi
+  done
+  pass "CI packs affected tests, verifies each shard and falls back on uncertain selections"
+}
+
+test_ci_nightly() {
+  local all
+  all=$(workflow_jobs)
+  [ -z "$(jobs_running_under event=schedule)" ] || fail "nightly enabled by default"
+  [ "$(jobs_running_under event=schedule affected=1 skip_push=1)" = "$all" ] || fail "nightly suppressed"
+  [ "$(jobs_running_under event=workflow_dispatch skip_push=1)" = "$all" ] || fail "manual run suppressed"
+  pass "nightly opt-in and manual full runs ignore the push skip"
 }
 
 test_macos_shared_check() {
@@ -949,6 +1096,8 @@ PROBE
   pass "an interrupted local check stops its job first and never blocks a rerun"
 }
 
+test_ci_planning
+test_ci_nightly
 test_macos_shared_check
 test_ci_matrices_match_executable_partitions
 test_ci_keeps_the_timecap_safeguards

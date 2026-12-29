@@ -11,6 +11,8 @@
 #   fm-test-run.sh --lane portable-parallel-1|portable-parallel-2|portable-serial
 #   fm-test-run.sh --lane portable-serial-<k>of<n>   (one CI serial shard)
 #   fm-test-run.sh --proven-isolated
+#   FM_CI_PLAN=<json> fm-test-run.sh --ci-lane <artifact-key> --lane <lane>
+#     Use the plan subset for this artifact, or the normal lane/family on full runs.
 #   fm-test-run.sh tests/<name>.test.sh [more scripts...]
 #
 # Inspection (no execution):
@@ -24,6 +26,10 @@
 #   fm-test-run.sh --concurrent-safe-family-jobs-max <name>
 #   fm-test-run.sh --list-lanes
 #   fm-test-run.sh --check-coverage
+#   fm-test-run.sh --ci-plan [<base-sha> <head-sha>]
+#     Print the GitHub behavior plan as JSON. Without both PR revisions,
+#     or when the changed selection is uncertain, use the full layout.
+#     The checkout must be the PR head or its synthetic merge with base.
 #
 # Aggregation (no suite execution):
 #   fm-test-run.sh --aggregate-json <out.json> <lane.json> [more lane.json...]
@@ -168,6 +174,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT" || exit 1
 
 MODE=
+CI_LANE=
 LIST_ONLY=0
 LIST_SCHEDULED=0
 LIST_FAMILIES=0
@@ -1922,8 +1929,117 @@ with open(out, "w", encoding="utf-8") as fh:
 PY
 }
 
+# CI plans against the checked-out tree, but inspects the PR head's own
+# history so GitHub's synthetic merge does not itself force a full run.
+ci_plan() {
+  local path family
+  {
+    while IFS= read -r path; do
+      family=$(family_for_basename "${path##*/}")
+      printf '%s %s\n' "$path" "$family"
+    done < <(all_repo_tests)
+    printf '%s\n' ---
+    list_proven_isolated
+    printf '%s\n' ---
+    portable_ci_weight_hints
+  } | python3 -c '
+import json, re, subprocess, sys
+
+limit, target, default = map(int, sys.argv[1:4])
+runner = sys.argv[4]
+inventory, isolated, hints = sys.stdin.read().split("---\n")
+families = dict(line.split() for line in inventory.splitlines())
+parallel = set(isolated.splitlines())
+weights = {path: int(ms) for path, ms in map(str.split, hints.splitlines())}
+
+def run(*args):
+    return subprocess.check_output(args).decode().strip()
+
+def select(base, head):
+    if not all(re.fullmatch("[0-9a-f]{40}", rev) for rev in (base, head)):
+        raise ValueError("missing PR revisions")
+    common = run("git", "merge-base", "--all", base, head)
+    if not re.fullmatch("[0-9a-f]{40}", common):
+        raise ValueError("ambiguous merge base")
+    parents = run("git", "rev-list", "--parents", "-1", "HEAD").split()
+    if parents[0] != head and parents[1:] != [base, head]:
+        raise ValueError("unexpected checkout")
+    if run("git", "rev-list", "--merges", common + ".." + head):
+        raise ValueError("merge in PR history")
+    changes = run("git", "diff", "--no-renames", "--name-only", common, "HEAD").splitlines()
+    if run("git", "status", "--porcelain"):
+        raise ValueError("dirty checkout")
+    for path in changes:
+        if (path.startswith(".github/workflows/") or path in {
+                "bin/fm-test-run.sh", "bin/fm-test-isolation-proof.sh",
+                "bin/fm-timeout-lib.sh", "tests/fm-test-ci-timings.tsv",
+                "tests/lib.sh", "tests/fixtures.sh", "tests/git-config-helpers.sh"}):
+            raise ValueError("shared CI input changed: " + path)
+    selected = set(run(runner, "--list", "--changed", "--base", common).splitlines())
+    if not selected and not all(p.startswith("docs/") or re.fullmatch("README(.*)?[.]md", p) for p in changes):
+        raise ValueError("empty selection outside documentation")
+    if not selected <= families.keys():
+        raise ValueError("unknown test")
+    return selected
+
+def pack(selected):
+    lanes = {}
+    # Keep the proven parallel split for large selections. The two fixed
+    # lanes already balance the full inventory, so subsets cannot grow.
+    parallel_lanes = {}
+    if sum(weights[p] for p in selected & parallel) > target:
+        for row in run(runner, "--list", "--lane", "portable-parallel-2").splitlines():
+            parallel_lanes[row] = "portable-parallel-2"
+    serial, loads = [], []
+    for path in sorted(selected, key=lambda p: (-weights.get(p, default), p)):
+        if families[path] == "real-herdr-gated":
+            lanes.setdefault("herdr", []).append(path)
+        elif path in parallel:
+            lanes.setdefault(parallel_lanes.get(path, "portable-parallel-1"), []).append(path)
+        else:
+            weight = weights.get(path, default)
+            index = next((i for i, load in enumerate(loads) if load + weight <= target), len(loads))
+            if index == len(loads):
+                loads.append(0)
+                serial.append(index + 1)
+            loads[index] += weight
+            lanes.setdefault("portable-serial-" + str(index + 1), []).append(path)
+        if families[path] == "hc":
+            lanes.setdefault("hc", []).append(path)
+    if len(serial) > limit:
+        raise ValueError("selection exceeds serial shard limit")
+    return dict(mode="affected-only", files=len(selected), shards=serial, lanes=lanes)
+
+def full():
+    shards = list(range(1, limit + 1))
+    lanes = dict.fromkeys(["herdr", "hc", "portable-parallel-1", "portable-parallel-2"] +
+                          ["portable-serial-" + str(i) for i in shards], True)
+    return dict(mode="full", files=len(families), shards=shards, lanes=lanes)
+
+plan = full()
+if len(sys.argv) > 5:
+    try:
+        plan = pack(select(*sys.argv[5:]))
+    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+        print("Using full suite:", error, file=sys.stderr)
+print(json.dumps(plan, separators=(",", ":")))
+' "$PORTABLE_SERIAL_SHARDS" "$PORTABLE_SERIAL_MAX_WEIGHT_MS" "$PORTABLE_SERIAL_DEFAULT_WEIGHT_MS" \
+    "$ROOT/bin/fm-test-run.sh" "$@"
+}
+
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --ci-lane)
+      [ "$#" -gt 1 ] || die "--ci-lane requires an artifact key"
+      CI_LANE=$2
+      shift 2
+      ;;
+    --ci-plan)
+      shift
+      [ "$#" -eq 0 ] || [ "$#" -eq 2 ] || die "--ci-plan expects both PR revisions or neither"
+      ci_plan "$@"
+      exit $?
+      ;;
     --all)
       [ -z "$MODE" ] || die "only one selection mode is allowed"
       MODE=all
@@ -2154,6 +2270,34 @@ esac
 # who named no selection mode is told that rather than this.
 if [ -n "${MODE:-}" ] && [ "$LIST_ONLY" -eq 0 ] && [ "$LIST_SCHEDULED" -eq 0 ]; then
   refuse_primary_checkout_for_task
+fi
+
+if [ -n "$CI_LANE" ]; then
+  case "$MODE" in lane|family) ;; *) die "--ci-lane requires --lane or --family" ;; esac
+  selection=$(python3 -c '
+import json, os, sys
+plan = json.loads(os.environ["FM_CI_PLAN"])
+lane = plan["lanes"][sys.argv[1]]
+if plan["mode"] == "full" and lane is True:
+    print("full")
+elif plan["mode"] == "affected-only" and isinstance(lane, list) and lane:
+    print(*lane, sep="\n")
+else:
+    sys.exit("invalid CI lane")
+' "$CI_LANE")
+  if [ "$selection" != full ]; then
+    MODE=scripts
+    while IFS= read -r path; do
+      [ -f "$path" ] || die "planned test missing: $path"
+      SCRIPTS+=("$path")
+    done <<<"$selection"
+    if [ "$JOBS" -gt 1 ]; then
+      for path in "${SCRIPTS[@]}"; do
+        is_proven_isolated_script "$path" || die "unproven parallel CI script: $path"
+      done
+    fi
+    JOBS_EXPLICIT=1
+  fi
 fi
 
 case "${MODE:-}" in
