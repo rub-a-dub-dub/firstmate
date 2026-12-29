@@ -543,9 +543,9 @@ worker_exit_lost_lock() {
 
 # Ignore, rather than restore the default disposition for, the signals this
 # handler answers. A replacement stops a Linux worker by signalling its whole
-# isolated group, and the supervisor in that group forwards a second stop signal
+# isolated group, and the supervisor in that group repeats its own stop signal
 # to this same serving child, so a repeat is the normal case and not an
-# exception. Restoring the default let that second signal kill the shutdown part
+# exception. Restoring the default let a repeated signal kill the shutdown part
 # way through, which left the ownership lock behind holding a half-written temp
 # file that no later worker could clear, so every replacement then failed to
 # report ready. A shutdown that hangs is still stopped: the caller escalates to
