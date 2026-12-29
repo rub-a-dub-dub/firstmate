@@ -342,10 +342,13 @@ test_claude_hourly_wake() {
     [ "$(stdin_rc "" "$(jq -c --arg tool "$tool" '.tool_name = $tool' <<<"$payload")")" = 2 ] ||
       fail "timer input allowed $tool"
   done
-  FM_HOME="$PRIMARY" "$instructions" --harness claude > "$OUT"
-  grep -q 'CronList.*30 days' "$OUT" || fail "missing timer lifetime instructions"
-  grep -q 'CronCreate.*17 \* \* \* \*.*--hourly-prompt' "$OUT" || fail "missing timer setup instructions"
-  for tool in '--harness codex' '--harness claude --read-only 1' '--harness claude --afk 1'; do
+  for tool in '--afk 0' '--afk 1 --afk-mode away' '--afk 1 --afk-mode quiet'; do
+    # shellcheck disable=SC2086 # fixed argument lists
+    FM_HOME="$PRIMARY" "$instructions" --harness claude $tool > "$OUT"
+    grep -q 'CronList.*30 days' "$OUT" || fail "missing timer lifetime instructions for $tool"
+    grep -q 'CronCreate.*17 \* \* \* \*.*--hourly-prompt' "$OUT" || fail "missing timer setup instructions for $tool"
+  done
+  for tool in '--harness codex' '--harness claude --read-only 1'; do
     # shellcheck disable=SC2086 # fixed argument lists
     FM_HOME="$PRIMARY" "$instructions" $tool > "$OUT"
     ! grep -q CronCreate "$OUT" || fail "timer advertised for $tool"
