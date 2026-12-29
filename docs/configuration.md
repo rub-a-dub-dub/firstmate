@@ -3849,10 +3849,14 @@ An entry marked `reply queued` already has a reply waiting on a Slack retry, so 
 When a reply or task/decision update of Firstmate's proposes an exact wording for you to send back in that thread, it attaches that wording to the message with `--suggest-reply "merge 66"` and keeps the same wording typed in the text for an owner who would rather type it.
 Each click submits the suggested text as the paired owner's reply in the same thread, and the collected record carries `"source": "button"` so a click is auditable as one.
 The normal turn and reaction rules apply, with reactions placed on the Slack message that carried the button.
-The first click a session collects spends the whole offer: the original message is updated to replace all its buttons with `✅ merge 66 — sent by you`, and a later click on it is ignored with a private note.
-An unconfirmed message update is retried by the outbox while the offer stays spent.
-A click made while an earlier one is still being handled is held off with its own note, and stays available if that earlier click is not accepted.
-A click no session collects, because none is running or because the listener restarted before the turn was read, leaves the buttons clickable, so the same suggestion can be sent again once a session is ready.
+When the listener saves the first click, it queues an update to replace all the buttons on that message with the chosen text, such as `merge 66 — clicked`.
+Another click on the same offer while the first is pending gets a private note and submits no reply.
+Once the session reads the click, the offer stays spent and the line changes to `✅ merge 66 — sent by you`.
+Later clicks on a spent offer get a private note.
+If the bridge refuses the saved click, loses it on restart before handing it to a session, or the collection window expires, the outbox restores the original buttons so you can choose again.
+The outbox retries unconfirmed updates under its normal retry limits.
+After a Slack outage that outlasts those limits, or when the bridge is turned off and on while a click is still waiting, a click that was never submitted can leave the message saying `clicked` without its buttons.
+In that case, type the reply instead.
 An offer expires with that same 30-day cleanup, or when the bridge switches enable generations; a click on an expired or unknown offer gets a private explanation in the DM, while a click from any other identity or channel is dropped without one.
 A click the listener never admitted - one that reached it while the Mac was asleep or the listener was offline - gets that same private explanation instead of a refused turn, so it carries no warning reaction and no missed-messages line, and its buttons stay clickable.
 Use `--confirm-reply` instead for wording that moves money, including a review approval that releases a payment, which asks the owner to confirm before it is sent; merges and ordinary review approvals stay one click.
@@ -3897,7 +3901,7 @@ A record that is unreadable, omits either integer, or spells either one as a fra
 Status adds a `retention:` line whenever a cleanup could not run: one for the listener's last hourly cleanup when `retention_swept` is false, and one for the last `enable` or `disable` cleanup, which the switch records for status alone in `state/slack/sweep.json`.
 A cleanup that fails never blocks the switch or the listener; the records and images it would have removed wait for the next cleanup.
 Once `bin/fm-slack-post.py` is installed, status also runs its `status` entry, which stays quiet while posting, the [owner asks](#owner-asks-and-slack-replies), and the Bearings canvas are all clear and otherwise reports the recorded posting failure, each undelivered owner ask, the current canvas failure, or any combination of them.
-The posting line skips the bookkeeping sends behind suggested replies - replacing a spent offer's buttons, and the private note about a click the bridge cannot run - because neither carries owner text, so neither a failure nor a success there changes what it reports; the click's own reply and reactions report as usual.
+The posting line skips the bookkeeping sends behind suggested replies - updating an offer's buttons, and the private note about a click the bridge cannot run - because neither carries owner text, so neither a failure nor a success there changes what it reports; the click's own reply and reactions report as usual.
 That entry exits 0 whenever it ran, whether it printed a failure or stayed quiet, so any nonzero exit means the helper itself is broken.
 That entry is an addition and never invalidates the lines above it: if it cannot be reached, does not return, or exits nonzero, status reports `posting: status unavailable` and still succeeds.
 

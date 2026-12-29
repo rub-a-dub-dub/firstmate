@@ -606,10 +606,17 @@ class Inbox:
         write_json(pending / name, {"generation": enable[0], "pairing": pairing.fields(),
                                     "channel": pairing.dm, **job})
 
-    def consume_offer(self, record, enable, pairing):
-        number = record["n"]
-        self.stage(f"button-{number:024d}.json", enable, pairing,
-                   {"button_record": number, "target": f"button:{number}"})
+    def transition(self, record, enable, pairing=None):
+        # Publish each transition under its own name before committing the
+        # record. The sender snapshots it under the same short inbox lock.
+        # A retry can never overwrite a newer transition's job.
+        if "button" in record and enable and record["generation"] == enable[0]:
+            number = record["n"]
+            state = record["state"]
+            suffix = "" if state == "read" else f"-{state}"
+            self.stage(f"button-{number:024d}{suffix}.json", enable, pairing or Pairing.load(self.pair_path),
+                       {"button_record": number, "button_state": state, "target": f"button:{number}"})
+        self.put(record)
 
     def note(self, text, enable, pairing):
         self.stage(f"note-{time.time_ns():024d}.json", enable, pairing,
@@ -649,7 +656,7 @@ class Inbox:
                 record["ask_ids"] = sorted(match[1] for match in matches)
             if queued and not reason:
                 record["wake_due"] = 0
-            self.put(record)
+            self.transition(record, enable, button_pairing)
             if reason == "offline-unreported":
                 self.mark(number, "unreported")
             return record
@@ -671,7 +678,7 @@ class Inbox:
             if not record or record["state"] != expected:
                 return False
             record.update(state=state, refuse_reason=reason)
-            self.put(record)
+            self.transition(record, self.enabled())
             return True
 
     @staticmethod
@@ -781,17 +788,13 @@ class Inbox:
             if self.enabled() != enabled:
                 raise Refused("Slack switched off during collection.")
             record.update(state="refused" if reason else "read", refuse_reason=reason)
-            self.put(record)
+            self.transition(record, enabled)
             if reason:
                 if reason != "previous-enable":
                     self.mark(number, "unreported")
                 raise Refused(f"Slack message refused ({reason}).")
             if self.enabled() != enabled:
                 raise Refused("Slack switched off during collection.")
-            if "button" in record:
-                # The session now owns the click, so its offer is spent.
-                with suppress(OSError, Refused):
-                    self.consume_offer(record, enabled, Pairing.load(self.pair_path))
             return self.presented(record)
 
     def presented(self, record):
@@ -1013,6 +1016,7 @@ class Bridge:
         self.event_ids = set()
         self.message_ids = set()
         self.pending_slashes = {}
+        self.post_ready = asyncio.Event()
         self.image_downloads = set()
         self.image_slots = asyncio.Semaphore(IMAGE_DOWNLOADS)
         for record in inbox.records():
@@ -1054,6 +1058,11 @@ class Bridge:
                 # A sweep that cannot run is reported through status rather
                 # than left to keep expired DMs silently.
                 try:
+                    # Waked clicks leave the delivery queue, but their
+                    # collection window still closes even without a reader.
+                    for record in self.uncollected():
+                        if "button" in record and self.inbox.delivery_expired(record):
+                            self.defer(record["n"])
                     self.inbox.expire(time.time() - LOCAL_RETENTION)
                     swept = await self.call("fm-slack-post.py", "sweep-asks") is not None
                 except BlockingIOError:
@@ -1201,12 +1210,6 @@ class Bridge:
         with suppress(OSError, Refused):
             self.inbox.note(text, self.enable, self.pairing)
 
-    def consume(self, record):
-        # Only an accepted turn spends the offer that suggested it.
-        if "button" in record:
-            with suppress(OSError, Refused):
-                self.inbox.consume_offer(record, self.enable, self.pairing)
-
     async def admit(self, socket, envelope, queue):
         envelope_id = envelope.get("envelope_id")
         if not isinstance(envelope_id, str) or not envelope_id:
@@ -1225,6 +1228,7 @@ class Bridge:
                     message, note = None, CLICK_GONE
                 record = self.save(message) if message else None
                 if record:
+                    self.post_ready.set()
                     queue.put_nowait(record)
                 elif note:
                     self.note(note)
@@ -1344,13 +1348,16 @@ class Bridge:
         if bridge_command(record):
             if not self.inbox.change(number, "saved", "read"):
                 return
-            self.consume(record)
+            if "button" in record:
+                self.post_ready.set()
             await self.effects("react", number, "eyes")
             await self.effects("post", "reply", number,
                                body=await self.local_reply(record["text"].strip(), ready))
             return
         if ready == "no-session":
             if self.inbox.change(number, "saved", "refused", ready):
+                if "button" in record:
+                    self.post_ready.set()
                 await self.effects("post", "reply", number, "--notice",
                                    body="No Firstmate session is running. Start Firstmate and send this again.")
                 await self.effects("react", number, "warning")
@@ -1497,11 +1504,13 @@ class Bridge:
 
     async def drain_outbox(self):
         while self.enabled():
+            self.post_ready.clear()
             try:
                 await self.call("fm-slack-post.py", "drain")
             except (OSError, asyncio.TimeoutError):
                 pass
-            await asyncio.sleep(5)
+            with suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(self.post_ready.wait(), 5)
 
     def restore(self, queue):
         # A turn admitted but not yet handed to the session is taken up again

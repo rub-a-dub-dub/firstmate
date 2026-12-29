@@ -38,7 +38,8 @@ Post and ask-open text is read from standard input.
 When a post proposes an exact reply, attach that wording with --suggest-reply
 <text> (one line, up to 75 characters, at most 25 buttons per post) and keep it
 typed in the message too. Cross-thread copies offer buttons in the primary thread.
-The first click a session collects replaces all options with a checked acknowledgement.
+A saved click replaces all options with the selected reply; collecting it adds a
+checked acknowledgement, and a refusal restores the options.
 Use --confirm-reply <text> instead when sending that wording would move money,
 including a review approval that releases a payment; merges and ordinary review
 approvals stay one click.
