@@ -139,7 +139,12 @@ worker_start_heartbeat() { # <account-home>
 worker_stop_heartbeat() {
   local pid=${WORKER_HEARTBEAT_PID:-}
   [ -n "$pid" ] || return 0
+  # Give the heartbeat time to reap its one-second sleep. A TERM lost between
+  # fork and trap installation would otherwise leave it waiting for us to exit.
   kill -TERM "$pid" 2>/dev/null || true
+  if ! fm_remote_job_wait_for_stop "$pid" 20; then
+    kill -KILL "$pid" 2>/dev/null || true
+  fi
   wait "$pid" 2>/dev/null || true
   WORKER_HEARTBEAT_PID=
 }
@@ -538,9 +543,9 @@ worker_exit_lost_lock() {
 
 # Ignore, rather than restore the default disposition for, the signals this
 # handler answers. A replacement stops a Linux worker by signalling its whole
-# isolated group, and the supervisor in that group forwards a second stop signal
+# isolated group, and the supervisor in that group repeats its own stop signal
 # to this same serving child, so a repeat is the normal case and not an
-# exception. Restoring the default let that second signal kill the shutdown part
+# exception. Restoring the default let a repeated signal kill the shutdown part
 # way through, which left the ownership lock behind holding a half-written temp
 # file that no later worker could clear, so every replacement then failed to
 # report ready. A shutdown that hangs is still stopped: the caller escalates to
@@ -1282,10 +1287,15 @@ worker_supervisor_cleanup_dead_child() { # <account-home> <pid>
 }
 
 worker_supervisor_shutdown() {
-  local pid=${WORKER_SUPERVISED_PID:-}
-  trap - HUP INT TERM
+  local pid=${WORKER_SUPERVISED_PID:-} i=0
+  trap '' HUP INT TERM
   if [ -n "$pid" ]; then
-    kill -TERM "$pid" 2>/dev/null || true
+    # A TERM between fork and exec can be lost. Retry during startup, then
+    # wait for the child to finish draining commands and releasing ownership.
+    while [ "$i" -lt 50 ] && kill -TERM "$pid" 2>/dev/null; do
+      i=$((i + 1))
+      sleep 0.1
+    done
     wait "$pid" 2>/dev/null || true
   fi
   exit 0

@@ -246,6 +246,36 @@ test_repeated_ensure_never_piles_supervisors() {
   pass "repeated ensure against a healthy worker keeps exactly one supervisor"
 }
 
+test_stop_waits_for_supervisor_after_child_exit() {
+  local supervisor child i
+  stop_fixture_worker
+  # The serving child exits on the group TERM while the supervisor is still
+  # finishing shutdown. A premature group KILL skips the completion marker.
+  cat > "$WORKER" <<'SH'
+#!/bin/bash
+trap 'wait "$child" 2>/dev/null; sleep 1; touch "$1/stopped"; exit 0' TERM
+sleep 30 &
+child=$!
+printf '%s\n' "$child" > "$1/child"
+wait "$child"
+SH
+  set -m
+  "$WORKER" "$TMP_ROOT" &
+  supervisor=$!
+  set +m
+  for i in $(seq 1 100); do
+    [ -s "$TMP_ROOT/child" ] && break
+    sleep 0.05
+  done
+  child=$(cat "$TMP_ROOT/child") || fail "the fixture child did not start"
+  [ "$(fm_remote_job_worker_process_group "$child")" = "$supervisor" ] \
+    || fail "the fixture child did not join its supervisor's group"
+  fm_remote_job_stop_worker_tree "$child" || fail "the supervisor group did not stop safely"
+  wait "$supervisor" || fail "the supervisor was killed before finishing shutdown"
+  assert_present "$TMP_ROOT/stopped" "the supervisor did not finish shutdown"
+  pass "the group stop waits for the supervisor after the serving child exits"
+}
+
 test_fake_proc_token_is_stable_and_parses_comm
 test_token_changes_with_starttime
 test_malformed_proc_stat_and_pid_are_rejected
@@ -255,5 +285,6 @@ test_c_locale_cookie_verifies_under_localized_ps
 test_dead_owner_with_stale_ready_gets_one_replacement
 test_pre_update_worker_lock_verifies_then_code_identity_replaces
 test_repeated_ensure_never_piles_supervisors
+test_stop_waits_for_supervisor_after_child_exit
 
 echo "ALL TESTS PASSED"

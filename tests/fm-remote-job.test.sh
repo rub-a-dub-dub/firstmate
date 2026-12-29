@@ -19,6 +19,7 @@ REAL_GIT=$(command -v git)
 OTHER_PID=
 RECOVERY_WORKER_PID=
 REPEAT_WORKER_PID=
+FROZEN_HEARTBEAT_PID=
 RESTART_SUPERVISOR_PID=
 LOST_TERM_PID=
 REPLACEMENT_OWNER_PID=
@@ -35,6 +36,7 @@ cleanup_remote_job_fixture() {
   [ -z "$OTHER_PID" ] || kill "$OTHER_PID" 2>/dev/null || true
   [ -z "$RECOVERY_WORKER_PID" ] || kill "$RECOVERY_WORKER_PID" 2>/dev/null || true
   [ -z "$REPEAT_WORKER_PID" ] || kill "$REPEAT_WORKER_PID" 2>/dev/null || true
+  [ -z "$FROZEN_HEARTBEAT_PID" ] || kill -KILL "$FROZEN_HEARTBEAT_PID" 2>/dev/null || true
   [ -z "$RESTART_SUPERVISOR_PID" ] || kill -KILL "$RESTART_SUPERVISOR_PID" 2>/dev/null || true
   [ -z "$LOST_TERM_PID" ] || kill -KILL "$LOST_TERM_PID" 2>/dev/null || true
   [ -z "$REPLACEMENT_OWNER_PID" ] || kill -KILL "$REPLACEMENT_OWNER_PID" 2>/dev/null || true
@@ -881,10 +883,32 @@ for _ in $(seq 1 600); do
 done
 assert_present "$REPEAT_STATE/worker.ready" \
   "the worker after a repeatedly signalled shutdown never reported ready"
+# Freeze the heartbeat to make a lost TERM deterministic. Identify it by its
+# own sleeper so a transient child of the serving worker cannot satisfy this.
+for _ in $(seq 1 300); do
+  FROZEN_HEARTBEAT_PID=$(/bin/ps -A -o pid=,ppid=,args= | awk -v worker="$REPEAT_WORKER_PID" '
+    $2 == worker { child[$1] = 1 }
+    $3 == "/bin/sleep" && $4 == "1" { sleeper[$2] = 1 }
+    END { for (pid in child) if (pid in sleeper) { print pid; exit } }')
+  [ -n "$FROZEN_HEARTBEAT_PID" ] && break
+  sleep 0.05
+done
+[ -n "$FROZEN_HEARTBEAT_PID" ] || fail "the replacement never started its heartbeat"
+kill -STOP "$FROZEN_HEARTBEAT_PID" || fail "could not freeze the heartbeat"
 kill -TERM "$REPEAT_WORKER_PID"
+for _ in $(seq 1 200); do
+  kill -0 "$REPEAT_WORKER_PID" 2>/dev/null || break
+  sleep 0.05
+done
+if kill -0 "$REPEAT_WORKER_PID" 2>/dev/null; then
+  fail "shutdown hung on a heartbeat that did not act on TERM"
+fi
 wait "$REPEAT_WORKER_PID" 2>/dev/null || true
 REPEAT_WORKER_PID=
-pass "a repeatedly signalled shutdown still releases ownership for the next worker"
+! kill -0 "$FROZEN_HEARTBEAT_PID" 2>/dev/null || fail "the heartbeat outlived its worker"
+FROZEN_HEARTBEAT_PID=
+assert_absent "$REPEAT_STATE/worker.lock" "shutdown left the replacement's lock behind"
+pass "shutdown reaps an unresponsive heartbeat and releases ownership"
 
 cat > "$REMOTE_ROOT/bin/fm-hold-job.sh" <<'SH'
 #!/bin/bash
