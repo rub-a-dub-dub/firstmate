@@ -150,9 +150,10 @@ init_changed_fixture_repo() {
   # watcher script. This is the shape that made a one-line helper change select
   # every real-Herdr E2E.
   : >"$repo/bin/shared-probe-lib.sh"
-  printf '# shared-probe-lib.sh\n' >>"$repo/tests/fm-backend-herdr-smoke.test.sh"
   # shellcheck disable=SC2016  # literal fixture text: the reference must reach
   # the file verbatim so the changed-file scan can find it, not expand here.
+  printf '. "$ROOT/bin/shared-probe-lib.sh"\n' >>"$repo/tests/fm-backend-herdr-smoke.test.sh"
+  # shellcheck disable=SC2016  # literal fixture text, as above
   printf '. "$ROOT/bin/shared-probe-lib.sh"\n' >"$repo/bin/fm-watch-probe.sh"
   printf '# .claude/settings.json\n# .pi/extensions/fm-primary-turnend-guard.ts\n' \
     >>"$repo/tests/fm-cd-pretool-check.test.sh"
@@ -752,15 +753,112 @@ PY
   pass "family proofs run concurrently only within separate family phases"
 }
 
+test_changed_tracked_text_selects_its_readers() {
+  local tmp repo path readers reader listed
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-text.XXXXXX")
+  repo="$tmp/repo"
+  init_changed_fixture_repo "$repo"
+  while IFS='|' read -r path readers; do
+    for reader in $readers; do
+      printf '#!/usr/bin/env bash\n' >"$repo/tests/$reader.test.sh"
+    done
+    git -C "$repo" add .
+    git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -q --allow-empty -m readers
+    mkdir -p "$repo/$(dirname "$path")"
+    printf '\n' >>"$repo/$path"
+    listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) || fail "$path selection failed"
+    for reader in $readers; do
+      assert_contains "$listed" "tests/$reader.test.sh" "$path selects $reader"
+    done
+    git -C "$repo" add .
+    git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm "$path"
+  done <<'EOF'
+README.zh-CN.md|fm-documentation-audiences
+docs/new.md|fm-documentation-audiences
+docs/supervision-protocols/codex.md|fm-documentation-audiences fm-supervision-instructions fm-guard-stale-banner fm-session-start
+AGENTS.md|fm-documentation-audiences fm-task-delivery
+.agents/skills/scout-completion/SKILL.md|fm-documentation-audiences fm-pi-branch-extension fm-slack-control fm-slack-post
+.agents/skills/bearings/assets/board-template.html|fm-bearings-board fm-bearings-board-render
+.tasks.toml|fm-tasks-axi
+EOF
+  rm -rf "$tmp"
+  pass "changed tracked text and tool settings select the suites that read them"
+}
+
+test_changed_tracked_path_selects_direct_and_directory_readers() {
+  local tmp repo path reader line listed
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-readers.XXXXXX")
+  repo="$tmp/repo"
+  init_changed_fixture_repo "$repo"
+  while IFS='|' read -r reader line; do
+    printf '%s\n' "$line" >>"$repo/tests/$reader"
+  done <<'EOF'
+fm-backend-tern.test.sh|  cp "$ROOT/.opencode/plugins/one.js" "$dir/"
+fm-backend-tern.test.sh|  cp "$ROOT/.gitignore" "$dir/"
+variable.test.sh|  PLUGIN="$ROOT/.opencode/plugins/$plugin" node
+glob.test.sh|  cp "$ROOT"/.opencode/plugins/*.js "$dir/"
+copied.test.sh|  cp -R "$ROOT/.opencode" "$dir/"
+probe-helpers.sh|  ln -s "$ROOT/.opencode/plugins" "$dir/plugins"
+helped.test.sh|. "$ROOT/tests/probe-helpers.sh"
+loop-a-helpers.sh|. "$ROOT/tests/loop-b-helpers.sh"
+loop-b-helpers.sh|. "$ROOT/tests/loop-a-helpers.sh"
+loop-b-helpers.sh|. "$ROOT/bin/loop-probe.sh"
+looped.test.sh|. "$ROOT/tests/loop-a-helpers.sh"
+unrelated.test.sh|# loop-a-helpers.sh and loop-probe.sh are not used here
+unrelated.test.sh|  mkdir -p "$home/.opencode" && cp "$home/.gitignore" "$dir/"
+unrelated.test.sh|# cp "$ROOT/.opencode/plugins/$plugin" "$dir/"
+unrelated.test.sh|  cp "$ROOT/.opencode/pluginsX/$plugin" "$dir/"
+EOF
+  git -C "$repo" add .
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm readers
+  while IFS='|' read -r path line; do
+    mkdir -p "$repo/$(dirname "$path")"
+    printf '\n' >"$repo/$path"
+    listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD | LC_ALL=C sort | tr '\n' ' ')
+    [ "$listed" = "$line" ] || fail "$path selected '$listed', expected '$line'"
+    rm "$repo/$path"
+  done <<'EOF'
+.opencode/plugins/one.js|tests/copied.test.sh tests/fm-backend-tern.test.sh tests/glob.test.sh tests/helped.test.sh tests/variable.test.sh 
+.gitignore|tests/fm-backend-tern.test.sh 
+bin/loop-probe.sh|tests/looped.test.sh 
+EOF
+  rm -rf "$tmp"
+  pass "a changed tracked file selects tests that name it or read its directory, not fixtures that reuse the name"
+}
+
+test_changed_mapped_script_selects_the_suites_that_run_it() {
+  local tmp repo path readers reader listed
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-direct.XXXXXX")
+  repo="$tmp/repo"
+  mkdir "$repo"
+  cp -R "$ROOT/bin" "$ROOT/tests" "$repo/"
+  git -C "$repo" init -q
+  git -C "$repo" add .
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm baseline
+  while IFS='|' read -r path readers; do
+    printf '\n' >>"$repo/$path"
+    listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) || fail "$path selection failed"
+    for reader in $readers; do
+      assert_contains "$listed" "tests/$reader.test.sh" "$path selects $reader"
+    done
+    git -C "$repo" checkout -q -- "$path"
+  done <<'EOF'
+bin/fm-teardown.sh|fm-teardown fm-teardown-endpoint-safety fm-captain-hold-teardown fm-backlog-atomicity fm-gate-refuse
+bin/fm-wake-drain.sh|fm-wake-queue fm-wake-drain-open-decisions fm-wake-drain-open-decisions-cursor fm-wake-drain-outcome-backstop
+tests/wake-helpers.sh|fm-wake-queue fm-supervision-host fm-supervision-host-drain fm-supervision-host-hook fm-supervision-host-park
+EOF
+  rm -rf "$tmp"
+  pass "a changed script or shared helper with a map entry also selects the suites that use it directly"
+}
+
 test_empty_selection_emits_summary() {
   local tmp repo out json rc fake_bin real_git
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-empty.XXXXXX")
   repo="$tmp/repo"
   init_changed_fixture_repo "$repo"
-  # Another README language changes the public documentation, not the runnable suite.
-  cp "$ROOT/README.md" "$ROOT/README.zh-CN.md" "$repo/"
+  printf 'license\n' >"$repo/LICENSE"
   out=$(cd "$repo" && bin/fm-test-run.sh --changed --base HEAD --json "$tmp/artifacts/timing.json" 2>"$tmp/err") \
-    || fail "README-only changes must select no behavior tests: $(cat "$tmp/err")"
+    || fail "LICENSE-only changes must select no behavior tests: $(cat "$tmp/err")"
   printf '%s\n' "$out" | grep -Eq \
     '^FM_TEST_SUMMARY total=0 failed=0 skipped_gate=0 duration_ms=[0-9]+$' \
     || fail "empty selection summary is missing or malformed: $out"
@@ -2043,6 +2141,9 @@ test_changed_uses_bounded_automatic_concurrency
 test_windows_posix_mode_emulation_does_not_fail_parallel_runs
 test_script_list_uses_bounded_automatic_concurrency
 test_family_proofs_run_in_separate_concurrent_phases
+test_changed_tracked_text_selects_its_readers
+test_changed_tracked_path_selects_direct_and_directory_readers
+test_changed_mapped_script_selects_the_suites_that_run_it
 test_empty_selection_emits_summary
 test_timing_markers_and_json
 test_aggregate_exit_behavior

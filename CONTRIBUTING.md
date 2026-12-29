@@ -35,9 +35,9 @@ GitHub Actions and Dependabot are exempt so their automation keeps working, but 
 CI on a pull request from an author without write access runs only the quick checks at first: `Test coverage guard`, `Repo invariants`, and the no-mistakes body check.
 Lint and the behavior suites wait for a maintainer, or the maintainer's fleet, to add the `full-ci` label when the pull request is picked up for review.
 Until then the `Full suite` check fails with a message naming the label; that is expected and needs no action from you.
-Adding the label runs the full suite, and every later push to that pull request runs it again.
+Adding the label enables the behavior tests, and every later push to that pull request runs them again.
 This keeps the repository's public CI within GitHub's limit on jobs running at once, while no-mistakes already reviews, tests, and lints your change locally.
-Pull requests from this repository's own branches or from authors with write access run the full suite without the label.
+Pull requests from this repository's own branches or from authors with write access run those tests without the label.
 
 See the [no-mistakes quick start](https://kunchenguid.github.io/no-mistakes/start-here/quick-start/) for the full first-run walkthrough.
 
@@ -55,7 +55,7 @@ No new app installation or manual runner setup is needed for that setting.
 
 Require the actual job contexts: `Full suite`, `Lint 1`, `Lint 2`, `Lint 3`, `Lint 4`, `Test coverage guard`, `Repo invariants`, `Stock macOS Bash snapshot compatibility`, `Behavior portable parallel 1`, `Behavior portable parallel 2`, `Behavior portable serial 1` through `Behavior portable serial 20`, `Behavior tests (Herdr)`, `Behavior timing aggregate`, and `PR must be raised via no-mistakes`.
 The last name is the compliance job context, not its workflow title; its existing automation exceptions remain unchanged.
-The timing aggregate is not a substitute for individual jobs because it can succeed while collecting evidence from a failed run.
+The timing aggregate is not a substitute for individual jobs because it checks only behavior timing evidence, not the lint, invariant, or macOS results.
 The individual lanes skip on an outside pull request until it has the `full-ci` label, and a skipped job satisfies a required check, so `Full suite` must be required too: it fails until the label is on and whenever a lane failed or was cancelled.
 
 Apply the approved rule change only after the corresponding workflow is green and landed, confirming exact names and the Actions integration id from real checks first.
@@ -148,7 +148,10 @@ Family selection is the ordinary local path; `--all` is deliberate full regressi
 CI owns broad regression across required portable parallel shards, the portable serial lane's separate-runner shards, the Herdr lane, lint, invariants, the coverage guard, and stock macOS Bash compatibility in [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 Pushing a new head to a pull request cancels that pull request's still-running CI so only the current head is validated, while main pushes are never cancelled; the workflow owns that contract, the `full-ci` gate described under [The `full-ci` label](#the-full-ci-label), and their rationale.
 A fork can set the repository variable `FM_CI_SKIP_PUSH` to `1` to skip the push run of `CI`, and `FM_CI_SKIP_MACOS` to `1` to skip the stock macOS Bash job, without a tracked edit that drifts from upstream.
-Each skip is a job-level condition, so a skipped job reports success rather than leaving the pull request pending, and with neither variable set every job runs on upstream and on every fork exactly as before.
+Each skip is a job-level condition, so a skipped job reports success rather than leaving the pull request pending.
+A fork can set `FM_CI_AFFECTED_TESTS=1` to enable [affected PR tests and a nightly full run](docs/fm-test-portable-shards.md#affected-pull-requests).
+Keep `Full suite` required and remove individual behavior lanes from the fork's required contexts before opting in, since an empty matrix shard publishes no check of its own.
+With the variable unset, PRs retain the full layout and scheduled jobs skip.
 Before setting `FM_CI_SKIP_MACOS=1` on a repository that Firstmate merges, follow the [local macOS Bash check setup](docs/configuration.md#local-macos-bash-check-configpr-macos) in every home that merges it, including secondmate homes.
 Use `bin/fm-test-run.sh --list-lanes` for exact lane names and `--help` for `--jobs` rules and required gate-skip flags when reproducing a lane locally.
 Leave the `sleep 0.1` cadence in the suites' bounded condition waits alone.

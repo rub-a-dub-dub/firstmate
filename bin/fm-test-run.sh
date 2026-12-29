@@ -11,6 +11,8 @@
 #   fm-test-run.sh --lane portable-parallel-1|portable-parallel-2|portable-serial
 #   fm-test-run.sh --lane portable-serial-<k>of<n>   (one CI serial shard)
 #   fm-test-run.sh --proven-isolated
+#   FM_CI_PLAN=<json> fm-test-run.sh --ci-lane <artifact-key> --lane <lane>
+#     Use the plan subset for this artifact, or the normal lane/family on full runs.
 #   fm-test-run.sh tests/<name>.test.sh [more scripts...]
 #
 # Inspection (no execution):
@@ -24,6 +26,10 @@
 #   fm-test-run.sh --concurrent-safe-family-jobs-max <name>
 #   fm-test-run.sh --list-lanes
 #   fm-test-run.sh --check-coverage
+#   fm-test-run.sh --ci-plan [<base-sha> <head-sha>]
+#     Print the GitHub behavior plan as JSON. Without both PR revisions,
+#     or when the changed selection is uncertain, use the full layout.
+#     The checkout must be the PR head or its synthetic merge with base.
 #
 # Aggregation (no suite execution):
 #   fm-test-run.sh --aggregate-json <out.json> <lane.json> [more lane.json...]
@@ -141,11 +147,12 @@
 # suite, and serial_hard_budget_ms (the 35-minute ceiling for any shard).
 # Neither budget is an execution timeout or proof of observed headroom.
 # --changed is conservative: it over-selects related families rather than
-# under-selecting, and never expands to the complete suite unless --all. The one
-# place it is deliberately narrow is a bin/ path with no curated family: a test
-# that names it is selected as that SCRIPT, because the reference is per-script
-# evidence. Consumer bin/ scripts still resolve through the curated map, so
-# recorded family-level coupling still expands to the whole family.
+# under-selecting, and never expands to the complete suite unless --all. Every
+# changed path also selects the tests that read it, each as a SCRIPT rather than
+# its family, because the reference is per-script evidence. A bin/ path with no
+# curated family relies on those references. Consumer bin/ scripts still resolve
+# through the curated map, so recorded family-level coupling still expands to
+# the whole family.
 # tests/lib.sh, tests/fixtures.sh, tests/*-helpers.sh and tests/*-fixture.sh are
 # shared files that map to the suites naming them; a fixture under
 # tests/fixtures/<dir>/ or a recorded capture under tests/captures/<dir>/ is
@@ -168,6 +175,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT" || exit 1
 
 MODE=
+CI_LANE=
 LIST_ONLY=0
 LIST_SCHEDULED=0
 LIST_FAMILIES=0
@@ -1206,16 +1214,37 @@ families_for_test_reference() {  # <needle>...
 # evidence, so it selects per script: one real-Herdr E2E sourcing a shared
 # helper must not drag in every other script of that expensive family.
 scripts_for_test_reference() {
-  local needle=$1 s
-  local found=0
-  while IFS= read -r s; do
-    [ -n "$s" ] || continue
-    if grep -Fq "$needle" "$s"; then
-      printf '__script__:%s\n' "$(basename "$s")"
-      found=1
-    fi
-  done < <(all_repo_tests)
-  [ "$found" -eq 1 ]
+  local out
+  out=$(tests_matching "$NAME_START$(quote_ere "$1")")
+  [ -n "$out" ] && printf '%s\n' "$out"
+}
+
+# Tests whose code matches <pattern>, following shared helpers that match to
+# the tests and helpers that load them. Each helper is followed once, so
+# helpers that load each other end. Comments are ignored: tests/lib.sh mentions
+# many scripts that it never runs.
+NAME_START='(^|[^[:alnum:]_.-])'
+tests_matching() {
+  local pattern=$1 next file seen='|'
+  while [ -n "$pattern" ]; do
+    next=
+    while IFS= read -r file; do
+      case "$file" in
+        *.test.sh) printf '__script__:%s\n' "${file##*/}" ;;
+        *)
+          case "$seen" in *"|$file|"*) continue ;; esac
+          seen="$seen$file|"
+          next="${next:+$next|}$NAME_START$(quote_ere "${file##*/}")"
+          ;;
+      esac
+    done < <(grep -rlE --include='*.sh' --include='*.py' --include='*.mjs' \
+      "^[[:space:]]*([^#[:space:]].*)?($pattern)" tests)
+    pattern=$next
+  done
+}
+
+quote_ere() {
+  printf '%s\n' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g'
 }
 
 # bin/ scripts other than <needle> itself that name <needle>.
@@ -1256,6 +1285,37 @@ families_for_unmapped_bin() {
   [ "$found" -eq 1 ]
 }
 
+# Tests that read a tracked file outside bin/ and tests/, by its own path or
+# through a directory they copy, glob, or join to a variable. Single-component
+# names need the repo-root prefix, since fixtures reuse them.
+scripts_reading_tracked_path() {
+  local path=$1 dir=$1 quoted pattern
+  local root='\$\{?(ROOT|REPO|REPO_ROOT)\}?"?/'
+  quoted=$(quote_ere "$path")
+  pattern="$root$quoted"
+  case "$path" in */*) pattern="$pattern|$quoted" ;; esac
+  while [ "$dir" != "${dir%/*}" ]; do
+    dir=${dir%/*}
+    quoted=$(quote_ere "$dir")
+    pattern="$pattern|$root$quoted/?([\"'[:space:];)]|\$)"
+    case "$dir" in
+      */*) quoted="$NAME_START$quoted" ;;
+      *) quoted="$root$quoted" ;;
+    esac
+    pattern="$pattern|${quoted}[\"']?/[^/[:space:]\"']*[\"']?[\$*{]"
+  done
+  tests_matching "$pattern"
+}
+
+# Only the changed file itself is scanned. The map below follows some bin/
+# scripts to their bin/ consumers, and scanning those too selects nearly all.
+tests_reading_changed_path() {
+  case "$1" in
+    bin/*|tests/*) scripts_for_test_reference "${1##*/}" || true ;;
+    *) scripts_reading_tracked_path "$1" ;;
+  esac
+}
+
 # Conservative path → family map. Over-selects rather than under-selects.
 # Never expands to the complete suite.
 families_for_changed_path() {
@@ -1263,6 +1323,15 @@ families_for_changed_path() {
   case "$path" in
     bin/fm-remote*|bin/fm-secondmate*)
       printf '%s\n' "__script__:fm-remote-inherit-generation.test.sh"
+      ;;
+    .agents/skills/*/SKILL.md)
+      # bin/fm_slack_commands.py builds the Slack command list from every skill.
+      printf '%s\n' "__script__:fm-documentation-audiences.test.sh"
+      printf '%s\n' "__script__:fm-slack-control.test.sh"
+      printf '%s\n' "__script__:fm-slack-post.test.sh"
+      ;;
+    *.md|*.mdx|*.rst|*.txt|docs/*|assets/*)
+      printf '%s\n' "__script__:fm-documentation-audiences.test.sh"
       ;;
   esac
   case "$path" in
@@ -1498,6 +1567,7 @@ families_for_changed_path() {
     .pi/extensions/lib/fm-operational-input.ts)
       # The same rule for the operational-input library, whose reach is wider:
       # every Pi extension that classifies or encodes operational text.
+      printf '%s\n' __script__:fm-omp-harness.test.sh
       printf '%s\n' __script__:fm-pi-windows-shell-invocation.test.sh
       printf '%s\n' __script__:fm-pi-branch-extension.test.sh
       printf '%s\n' __script__:fm-pi-watch-extension.test.sh
@@ -1657,12 +1727,31 @@ families_for_changed_path() {
       # The layers bin/fm-lavish-url.sh injects into every snapshot.
       printf '%s\n' "__script__:fm-lavish-url.test.sh"
       ;;
+    .agents/skills/bearings/assets/*)
+      printf '%s\n' snapshot-bearings
+      printf '%s\n' "__script__:fm-bearings-board.test.sh"
+      ;;
+    .agents/skills/ask-user-authority/SKILL.md|.agents/skills/captain-hold-lifecycle/SKILL.md|\
+    .agents/skills/scout-completion/SKILL.md|.agents/skills/stuck-crewmate-recovery/SKILL.md)
+      printf '%s\n' pure-contract-unit
+      printf '%s\n' "__script__:fm-branch-supervision.test.sh"
+      printf '%s\n' "__script__:fm-pi-branch-extension.test.sh"
+      ;;
     .agents/skills/*/SKILL.md)
       printf '%s\n' pure-contract-unit
       ;;
     .github/workflows/ci.yml|.no-mistakes.yaml)
       printf '%s\n' pure-contract-unit
       printf '%s\n' real-herdr-gated
+      ;;
+    .tasks.toml)
+      printf '%s\n' pure-contract-unit
+      printf '%s\n' "__script__:fm-tasks-axi.test.sh"
+      ;;
+    docs/supervision-protocols/*)
+      printf '%s\n' pure-contract-unit
+      printf '%s\n' "__script__:fm-guard-stale-banner.test.sh"
+      printf '%s\n' "__script__:fm-session-start.test.sh"
       ;;
     docs/fm-test-portable-shards.md|docs/fm-test-isolation-proof.md|\
     docs/fm-test-isolation-proof.json|tests/fm-test-ci-timings.tsv)
@@ -1673,8 +1762,7 @@ families_for_changed_path() {
       printf '%s\n' __script__:fm-ci-workflow.test.sh
       printf '%s\n' __script__:fm-test-run.test.sh
       ;;
-    .github/*|.gitattributes|.tasks.toml|AGENTS.md|CLAUDE.md|CONTRIBUTING.md|\
-    docs/configuration.md|docs/supervision-protocols/*)
+    .github/*|.gitattributes|AGENTS.md|CLAUDE.md|CONTRIBUTING.md|docs/configuration.md)
       printf '%s\n' pure-contract-unit
       ;;
     tests/git-config-helpers.sh)
@@ -1767,7 +1855,7 @@ select_changed() {
           wanted_families+=("$entry")
           ;;
       esac
-    done < <(families_for_changed_path "$path")
+    done < <(tests_reading_changed_path "$path"; families_for_changed_path "$path")
   done < <(git -C "$ROOT" diff --name-only "${base}...HEAD" 2>/dev/null; \
            git -C "$ROOT" diff --name-only HEAD 2>/dev/null; \
            git -C "$ROOT" ls-files --others --exclude-standard 2>/dev/null)
@@ -1922,8 +2010,126 @@ with open(out, "w", encoding="utf-8") as fh:
 PY
 }
 
+# CI plans against the checked-out tree, but inspects the PR head's own
+# history so GitHub's synthetic merge does not itself force a full run. That
+# merge is compared with its own base parent, so main's changes stay out.
+ci_plan() {
+  local path family
+  {
+    while IFS= read -r path; do
+      family=$(family_for_basename "${path##*/}")
+      printf '%s %s\n' "$path" "$family"
+    done < <(all_repo_tests)
+    printf '%s\n' ---
+    list_proven_isolated
+    printf '%s\n' ---
+    portable_ci_weight_hints
+  } | python3 -c '
+import json, re, subprocess, sys
+
+limit, target, default = map(int, sys.argv[1:4])
+runner = sys.argv[4]
+inventory, isolated, hints = sys.stdin.read().split("---\n")
+families = dict(line.split() for line in inventory.splitlines())
+
+def run(*args):
+    return subprocess.check_output(args).decode().strip()
+
+def select(base, head):
+    if not all(re.fullmatch("[0-9a-f]{40}", rev) for rev in (base, head)):
+        raise ValueError("missing PR revisions")
+    parents = run("git", "rev-list", "--parents", "-1", "HEAD").split()
+    synthetic = parents[0] != head
+    if synthetic:
+        if len(parents) != 3 or parents[2] != head:
+            raise ValueError("unexpected checkout")
+        base = parents[1]
+    common = run("git", "merge-base", "--all", base, head)
+    if not re.fullmatch("[0-9a-f]{40}", common):
+        raise ValueError("ambiguous merge base")
+    if run("git", "rev-list", "--merges", common + ".." + head):
+        raise ValueError("merge in PR history")
+    compare = base if synthetic else common
+    changes = run("git", "diff", "--no-renames", "--name-only", compare, "HEAD").splitlines()
+    if run("git", "status", "--porcelain"):
+        raise ValueError("dirty checkout")
+    if run("git", "diff", "--no-renames", "--diff-filter=D", "--name-only", compare, "HEAD"):
+        raise ValueError("removed path")
+    for path in changes:
+        if (path.startswith((".github/workflows/", ".github/ci-npm/", "bin/fm-install-")) or path in {
+                "bin/fm-lint.sh", "bin/fm-lint-workflows.sh",
+                "bin/fm-herdr-ci-cleanup.sh", "bin/fm-hc-ci-cleanup.sh",
+                "bin/fm-test-run.sh", "bin/fm-test-isolation-proof.sh",
+                "bin/fm-timeout-lib.sh", "tests/fm-test-ci-timings.tsv",
+                "tests/lib.sh", "tests/fixtures.sh", "tests/git-config-helpers.sh"}):
+            raise ValueError("shared CI input changed: " + path)
+    selected = set(run(runner, "--list", "--changed", "--base", compare).splitlines())
+    if not selected:
+        raise ValueError("empty selection")
+    if not selected <= families.keys():
+        raise ValueError("unknown test")
+    return selected
+
+def pack(selected):
+    parallel = set(isolated.splitlines())
+    weights = {path: int(ms) for path, ms in map(str.split, hints.splitlines())}
+    lanes = {}
+    # Keep the proven parallel split for large selections. The two fixed
+    # lanes already balance the full inventory, so subsets cannot grow.
+    parallel_lanes = {}
+    if sum(weights.get(p, default) for p in selected & parallel) > target:
+        for row in run(runner, "--list", "--lane", "portable-parallel-2").splitlines():
+            parallel_lanes[row] = "portable-parallel-2"
+    serial, loads = [], []
+    for path in sorted(selected, key=lambda p: (-weights.get(p, default), p)):
+        if families[path] == "real-herdr-gated":
+            lanes.setdefault("herdr", []).append(path)
+        elif path in parallel:
+            lanes.setdefault(parallel_lanes.get(path, "portable-parallel-1"), []).append(path)
+        else:
+            weight = weights.get(path, default)
+            index = next((i for i, load in enumerate(loads) if load + weight <= target), len(loads))
+            if index == len(loads):
+                loads.append(0)
+                serial.append(index + 1)
+            loads[index] += weight
+            lanes.setdefault("portable-serial-" + str(index + 1), []).append(path)
+        if families[path] == "hc":
+            lanes.setdefault("hc", []).append(path)
+    if len(serial) > limit:
+        raise ValueError("selection exceeds serial shard limit")
+    return dict(mode="affected-only", files=len(selected), shards=serial, lanes=lanes)
+
+def full():
+    shards = list(range(1, limit + 1))
+    lanes = dict.fromkeys(["herdr", "hc", "portable-parallel-1", "portable-parallel-2"] +
+                          ["portable-serial-" + str(i) for i in shards], True)
+    return dict(mode="full", files=len(families), shards=shards, lanes=lanes)
+
+plan = full()
+if len(sys.argv) > 5:
+    try:
+        plan = pack(select(*sys.argv[5:]))
+    except Exception as error:
+        print("Using full suite:", error, file=sys.stderr)
+print(json.dumps(plan, separators=(",", ":")))
+' "$PORTABLE_SERIAL_SHARDS" "$PORTABLE_SERIAL_MAX_WEIGHT_MS" "$PORTABLE_SERIAL_DEFAULT_WEIGHT_MS" \
+    "$ROOT/bin/fm-test-run.sh" "$@"
+}
+
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --ci-lane)
+      [ "$#" -gt 1 ] || die "--ci-lane requires an artifact key"
+      CI_LANE=$2
+      shift 2
+      ;;
+    --ci-plan)
+      shift
+      [ "$#" -eq 0 ] || [ "$#" -eq 2 ] || die "--ci-plan expects both PR revisions or neither"
+      ci_plan "$@"
+      exit $?
+      ;;
     --all)
       [ -z "$MODE" ] || die "only one selection mode is allowed"
       MODE=all
@@ -2154,6 +2360,34 @@ esac
 # who named no selection mode is told that rather than this.
 if [ -n "${MODE:-}" ] && [ "$LIST_ONLY" -eq 0 ] && [ "$LIST_SCHEDULED" -eq 0 ]; then
   refuse_primary_checkout_for_task
+fi
+
+if [ -n "$CI_LANE" ]; then
+  case "$MODE" in lane|family) ;; *) die "--ci-lane requires --lane or --family" ;; esac
+  selection=$(python3 -c '
+import json, os, sys
+plan = json.loads(os.environ["FM_CI_PLAN"])
+lane = plan["lanes"][sys.argv[1]]
+if plan["mode"] == "full" and lane is True:
+    print("full")
+elif plan["mode"] == "affected-only" and isinstance(lane, list) and lane:
+    print(*lane, sep="\n")
+else:
+    sys.exit("invalid CI lane")
+' "$CI_LANE")
+  if [ "$selection" != full ]; then
+    MODE=scripts
+    while IFS= read -r path; do
+      [ -f "$path" ] || die "planned test missing: $path"
+      SCRIPTS+=("$path")
+    done <<<"$selection"
+    if [ "$JOBS" -gt 1 ]; then
+      for path in "${SCRIPTS[@]}"; do
+        is_proven_isolated_script "$path" || die "unproven parallel CI script: $path"
+      done
+    fi
+    JOBS_EXPLICIT=1
+  fi
 fi
 
 case "${MODE:-}" in
