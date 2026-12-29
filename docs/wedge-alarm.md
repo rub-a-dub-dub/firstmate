@@ -25,6 +25,7 @@ An absent `config/wedge-alarm` behaves as `auto`, which is default-on on macOS.
 This is deliberate because the alarm fires only after a genuine max-defer wedge and is rate-limited to at most once per max-defer window.
 The same directives deliver the opt-in primary permission-prompt alert.
 [Configuration](configuration.md#primary-permission-prompt-alert-configprimary-prompt-alert) owns when that alert fires.
+On the `rex` channel, answering that prompt does not remove the alert's `id=fm-wedge` record: the hook's one-shot sender exits without clearing it, so the record stays until Rex drops it or a later wedge alarm's delivered digest clears it.
 
 Append the preference without opening an editor with `printf '\nsound:off\n' >> "${FM_CONFIG_OVERRIDE:-${FM_HOME:-.}/config}/wedge-alarm"`; delete that line to restore sound.
 
