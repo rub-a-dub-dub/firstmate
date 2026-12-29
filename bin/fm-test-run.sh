@@ -1213,16 +1213,37 @@ families_for_test_reference() {  # <needle>...
 # evidence, so it selects per script: one real-Herdr E2E sourcing a shared
 # helper must not drag in every other script of that expensive family.
 scripts_for_test_reference() {
-  local needle=$1 s
-  local found=0
-  while IFS= read -r s; do
-    [ -n "$s" ] || continue
-    if grep -Fq "$needle" "$s"; then
-      printf '__script__:%s\n' "$(basename "$s")"
-      found=1
-    fi
-  done < <(all_repo_tests)
-  [ "$found" -eq 1 ]
+  local out
+  out=$(tests_matching "$NAME_START$(quote_ere "$1")")
+  [ -n "$out" ] && printf '%s\n' "$out"
+}
+
+# Tests whose code matches <pattern>, following shared helpers that match to
+# the tests and helpers that load them. Each helper is followed once, so
+# helpers that load each other end. Comments are ignored: tests/lib.sh mentions
+# many scripts that it never runs.
+NAME_START='(^|[^[:alnum:]_.-])'
+tests_matching() {
+  local pattern=$1 next file seen='|'
+  while [ -n "$pattern" ]; do
+    next=
+    while IFS= read -r file; do
+      case "$file" in
+        *.test.sh) printf '__script__:%s\n' "${file##*/}" ;;
+        *)
+          case "$seen" in *"|$file|"*) continue ;; esac
+          seen="$seen$file|"
+          next="${next:+$next|}$NAME_START$(quote_ere "${file##*/}")"
+          ;;
+      esac
+    done < <(grep -rlE --include='*.sh' --include='*.py' --include='*.mjs' \
+      "^[[:space:]]*([^#[:space:]].*)?($pattern)" tests)
+    pattern=$next
+  done
+}
+
+quote_ere() {
+  printf '%s\n' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g'
 }
 
 # bin/ scripts other than <needle> itself that name <needle>.
@@ -1264,11 +1285,10 @@ families_for_unmapped_bin() {
 }
 
 # Tests that read a tracked file outside bin/ and tests/, by its own path or
-# through a directory they copy, glob, or join to a variable. A shared helper's
-# read counts for every test that sources it. Single-component names need the
-# repo-root prefix, since fixtures reuse them.
+# through a directory they copy, glob, or join to a variable. Single-component
+# names need the repo-root prefix, since fixtures reuse them.
 scripts_reading_tracked_path() {
-  local path=$1 dir=$1 quoted pattern file
+  local path=$1 dir=$1 quoted pattern
   local root='\$\{?(ROOT|REPO|REPO_ROOT)\}?"?/'
   quoted=$(quote_ere "$path")
   pattern="$root$quoted"
@@ -1278,31 +1298,27 @@ scripts_reading_tracked_path() {
     quoted=$(quote_ere "$dir")
     pattern="$pattern|$root$quoted/?([\"'[:space:];)]|\$)"
     case "$dir" in
-      */*) quoted="(^|[^[:alnum:]_.-])$quoted" ;;
+      */*) quoted="$NAME_START$quoted" ;;
       *) quoted="$root$quoted" ;;
     esac
     pattern="$pattern|${quoted}[\"']?/[^/[:space:]\"']*[\"']?[\$*{]"
   done
-  while IFS= read -r file; do
-    case "$file" in
-      *.test.sh) printf '__script__:%s\n' "${file##*/}" ;;
-      *) scripts_for_test_reference "${file##*/}" || true ;;
-    esac
-  done < <(grep -lE "^[[:space:]]*([^#[:space:]].*)?($pattern)" tests/*.sh)
+  tests_matching "$pattern"
 }
 
-quote_ere() {
-  printf '%s\n' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g'
+# Only the changed file itself is scanned. The map below follows some bin/
+# scripts to their bin/ consumers, and scanning those too selects nearly all.
+tests_reading_changed_path() {
+  case "$1" in
+    bin/*|tests/*) scripts_for_test_reference "${1##*/}" || true ;;
+    *) scripts_reading_tracked_path "$1" ;;
+  esac
 }
 
 # Conservative path → family map. Over-selects rather than under-selects.
 # Never expands to the complete suite.
 families_for_changed_path() {
   local path=$1 fixture_ref capture_ref
-  case "$path" in
-    bin/*|tests/*) ;;
-    *) scripts_reading_tracked_path "$path" ;;
-  esac
   case "$path" in
     bin/fm-remote*|bin/fm-secondmate*)
       printf '%s\n' "__script__:fm-remote-inherit-generation.test.sh"
@@ -1838,7 +1854,7 @@ select_changed() {
           wanted_families+=("$entry")
           ;;
       esac
-    done < <(families_for_changed_path "$path")
+    done < <(tests_reading_changed_path "$path"; families_for_changed_path "$path")
   done < <(git -C "$ROOT" diff --name-only "${base}...HEAD" 2>/dev/null; \
            git -C "$ROOT" diff --name-only HEAD 2>/dev/null; \
            git -C "$ROOT" ls-files --others --exclude-standard 2>/dev/null)

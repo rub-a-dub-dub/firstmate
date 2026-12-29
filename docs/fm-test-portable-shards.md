@@ -15,8 +15,12 @@ Any merge in the PR history since the merge base forces a full run, including up
 The same fallback applies to missing or ambiguous merge bases, unexpected or dirty checkouts, any planner error, unknown tests, and a selection that cannot fit within the serial shard limit.
 An empty selection, a changed path the map does not know, or any removed or renamed path also forces a full run.
 Documentation changes run the documentation audience suite plus any suite that reads the changed file.
-For files outside `bin/` and `tests/`, the change map finds readers by scanning the tests for the file's path, or for a parent directory that a test copies, globs, or joins to a variable.
-Only suites that reach a file through a `bin/` script need an entry in the map.
+Every changed file selects its change map entry plus the tests that read it.
+For files in `bin/` and `tests/`, those are the tests whose code names the file.
+For other files, they are the tests that name its path, or a parent directory that they copy, glob, or join to a variable.
+The scan follows shared test helpers, including helpers that load other helpers, to the tests that load them.
+It does not follow a test through one `bin/` script to another `bin/` script or file, because that would select nearly every test.
+The map entries cover the known cases, and the nightly full run covers the rest.
 Changes to the files that set up a behavior lane force a full run: `.github/workflows/`, `.github/ci-npm/`, the `bin/fm-install-*` installers, `bin/fm-lint.sh` and `bin/fm-lint-workflows.sh` (which own the installed linter versions), `bin/fm-herdr-ci-cleanup.sh`, and `bin/fm-hc-ci-cleanup.sh`.
 So do changes to `bin/fm-test-run.sh` (including the change map), `bin/fm-test-isolation-proof.sh`, `bin/fm-timeout-lib.sh`, `tests/fm-test-ci-timings.tsv`, `tests/lib.sh`, `tests/fixtures.sh`, or `tests/git-config-helpers.sh`.
 
