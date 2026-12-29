@@ -139,7 +139,12 @@ worker_start_heartbeat() { # <account-home>
 worker_stop_heartbeat() {
   local pid=${WORKER_HEARTBEAT_PID:-}
   [ -n "$pid" ] || return 0
+  # Give the heartbeat time to reap its one-second sleep. A TERM lost between
+  # fork and trap installation would otherwise leave it waiting for us to exit.
   kill -TERM "$pid" 2>/dev/null || true
+  if ! fm_remote_job_wait_for_stop "$pid" 20; then
+    kill -KILL "$pid" 2>/dev/null || true
+  fi
   wait "$pid" 2>/dev/null || true
   WORKER_HEARTBEAT_PID=
 }
@@ -1282,10 +1287,15 @@ worker_supervisor_cleanup_dead_child() { # <account-home> <pid>
 }
 
 worker_supervisor_shutdown() {
-  local pid=${WORKER_SUPERVISED_PID:-}
-  trap - HUP INT TERM
+  local pid=${WORKER_SUPERVISED_PID:-} i=0
+  trap '' HUP INT TERM
   if [ -n "$pid" ]; then
-    kill -TERM "$pid" 2>/dev/null || true
+    # A TERM between fork and exec can be lost. Retry during startup, then
+    # wait for the child to finish draining commands and releasing ownership.
+    while [ "$i" -lt 50 ] && kill -TERM "$pid" 2>/dev/null; do
+      i=$((i + 1))
+      sleep 0.1
+    done
     wait "$pid" 2>/dev/null || true
   fi
   exit 0
