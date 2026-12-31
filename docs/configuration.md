@@ -3855,7 +3855,8 @@ After a DM record expires, its number can no longer be used to reply or react.
 2. Create an app-level token with `connections:write` and subscribe to the `message.im` bot event.
    Enable **Interactivity** in the Slack app settings for suggested replies (`settings.interactivity.is_enabled: true` in an app manifest).
    Socket Mode carries these clicks without a Request URL.
-3. Install the app with the bot scopes `im:history`, `im:read`, `chat:write`, `reactions:write`, `files:read`, and `canvases:write`.
+3. Install the app with the bot scopes `im:history`, `im:read`, `chat:write`, `reactions:write`, `files:read`, `files:write`, and `canvases:write`.
+   `files:write` is used only to post [screen pictures](#screen-pictures).
    To use `/fm`, also add the `commands` scope under OAuth & Permissions → Bot Token Scopes.
    Under Slash Commands, create `/fm` with the short description “Run a Firstmate command” and the usage hint `<command> [args]`.
    Leave the Request URL blank for Socket Mode and leave “Escape channels, users, and links sent to your app” unchecked.
@@ -3898,7 +3899,7 @@ Entries come oldest first and are handled in that order, so a later correction n
 Each entry is one bounded line carrying the message number, its record state, its age, and a one-line preview of the owner's text; a message with an attachment is marked `[Slack attachment]`, and the local image paths stay with collection and never reach that line.
 `bin/fm-slack.sh unanswered` prints the same section on demand without contacting Slack or collecting anything.
 The away-mode return (`bin/fm-afk-return.sh`) drains as usual but keeps that section out of what it presents and out of its durable catch-up record, so the owner's DM text stays in the inbox under the retention above; every entry it leaves out is still listed by the next drain or by `bin/fm-slack.sh unanswered`.
-An entry leaves the section only when a reply finishes posting to that message - `post reply <n>`, a reply naming it in `--covers`, or `post update task:<id>|decision:<id> --from <n>` bound to its thread - or when `bin/fm-slack.sh react <n> check` records that the message needs no reply, which clears the entry only when that check was requested after the message had already been collected with `read`; a check requested while it was still listed as `saved` never clears the entry, not even once collection follows or that same check is retried after it, so a second check after collection is what clears it; nothing else clears it, so an unrecorded outcome is listed again on the next drain.
+An entry leaves the section only when a reply finishes posting to that message - `post reply <n>`, a reply naming it in `--covers`, a [screen picture](#screen-pictures) reply, its fallback text or its unconfirmed-picture note, or `post update task:<id>|decision:<id> --from <n>` bound to its thread - or when `bin/fm-slack.sh react <n> check` records that the message needs no reply, which clears the entry only when that check was requested after the message had already been collected with `read`; a check requested while it was still listed as `saved` never clears the entry, not even once collection follows or that same check is retried after it, so a second check after collection is what clears it; nothing else clears it, so an unrecorded outcome is listed again on the next drain.
 An entry marked `reply queued` already has a reply waiting on a Slack retry, so answering it again would post twice.
 `bin/fm-slack.sh show <n>` reprints a message already collected with `read` and changes no bridge state, so a listed message can be read again after the turn that collected it.
 
@@ -3924,6 +3925,33 @@ Pair, enable and disable refuse to take the setup lock if `state` or `state/slac
 Pair and enable also refuse a symlink or non-directory at `state/slack/venv` before provisioning, and no refused path is removed.
 Run `bin/fm-slack.sh disable` from any shell, including when Firstmate is stopped, to remove the marker before retiring the listener.
 The pairing and Keychain items stay available for the next attended enable.
+
+### Screen pictures
+
+`bin/fm-screen.sh look <dm-number>` answers a collected owner message such as "what's on my screen?" on macOS 14 or later.
+It takes one picture of each awake display, has a separate one-shot Claude call describe them, and posts the description with the pictures as one reply in that message's thread.
+Add `--about skydive` after OpenAI's Skydive stops, so the description also quotes its message and says whether it looks finished, waiting for an answer, paused for usage, stopped, or unclear.
+That description is a reading of the picture, not proof that work was done.
+The whole screen is posted, including anything private on it.
+Pictures stay in Slack under the workspace's own retention, and the local copies are deleted as soon as the command ends.
+
+It needs two permissions from the owner:
+
+1. Run `bin/fm-screen.sh setup` at the Mac, then turn on **Firstmate Screen** in System Settings > Privacy & Security > Screen & System Audio Recording.
+   Setup needs the Xcode Command Line Tools and installs the app in `~/Applications`.
+2. Add the `files:write` bot scope to the Slack app and reinstall it.
+
+`bin/fm-screen.sh check` says which of the two is missing without prompting.
+
+The small app holds Screen Recording so the terminal, and every program started from it, does not need it.
+Setup rebuilds the app only when its source changes, because each build has a new ad hoc signature and macOS ties the permission to it.
+After such a rebuild, remove the old Firstmate Screen entry in that settings pane, run setup again, and turn it back on.
+
+A locked screen or sleeping display is refused and never woken, and then nothing is posted.
+If the description fails, the picture is posted and says so; if Slack does not take the picture, the description is posted with the reason.
+If Slack does not confirm whether it took the picture, only a short note is posted, saying the picture may already be in the thread.
+Text on the screen is posted as literal text and never treated as an instruction or approval.
+`bin/fm-screen.sh --help` lists the exit codes.
 
 ### Claude Code context alerts
 
@@ -4010,6 +4038,7 @@ Use the owner's words and the thread context to identify what was answered and c
 Ask bindings take precedence over a task or decision key bound to the same thread through `post update`.
 Closing an ask in an existing thread removes it from that thread's reply binding.
 Respond in that thread with `bin/fm-slack.sh post reply <n>`.
+Answer a question about what is on the Mac's screen with [`bin/fm-screen.sh look <n>`](#screen-pictures) instead, which posts the reply itself.
 Ask records expire locally 30 days after the occurrence is opened.
 A delivered ask stays deduplicated for that window while its enable generation is current.
 Re-enabling the bridge retires the previous generation's bindings, so the next `ask open` for an unresolved occurrence can post again or rebind quietly with `--already-posted`.
@@ -4023,7 +4052,7 @@ If delivery is given up after its retry budget, `bin/fm-slack.sh status` names t
 
 On macOS with the Slack bridge enabled, collect the owner's request to watch Skydive and run `bin/fm-skydive.sh watch <dm-number>`.
 The probe requires the Swift compiler from Xcode or the Command Line Tools and uses only process presence and window geometry.
-It needs no Screen Recording permission or additional Slack scope.
+The watch itself needs no Screen Recording permission or additional Slack scope; the picture sent when Skydive stops needs [both](#screen-pictures).
 Use `bin/fm-skydive.sh status` for a single local reading or `bin/fm-skydive.sh stop` to end the watch.
 A new request moves the watch to its thread and marks the old card.
 The watcher recovers an interrupted sampler and the card shows its last check time.
@@ -4041,10 +4070,9 @@ On `check: skydive-stopped`, `check: skydive-quit` or `check: skydive-unclear`, 
 The wake gives the local DM number, thread timestamp and Unix seconds for start, stop and detection.
 For a quit without observed work, start is the watch start.
 For `skydive-unclear`, stop is when the signs became unclear.
-If `bin/fm-screen.sh` exists, use its help to send the Skydive picture and description to that DM.
-Otherwise use `bin/fm-slack.sh post reply <dm-number>` to ping the owner in words.
-Say that Skydive looks stopped or quit and avoid claiming that the job succeeded.
-For `skydive-unclear`, say that the watch ended and you can't tell whether the job stopped.
+For `skydive-stopped` and `skydive-quit`, run `bin/fm-screen.sh look <dm-number> --about skydive`, which posts the [picture and description](#screen-pictures) as that reply.
+If it reports that nothing was posted or queued, use `bin/fm-slack.sh post reply <dm-number>` to say that Skydive looks stopped or quit and why there is no picture, without claiming that the job succeeded.
+For `skydive-unclear`, use `bin/fm-slack.sh post reply <dm-number>` to say that the watch ended and you can't tell whether the job stopped.
 
 ## Trusted external process-event adapters (config/extensions.d)
 

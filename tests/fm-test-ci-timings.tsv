@@ -273,6 +273,7 @@ tests/fm-review-check.test.sh	1957
 tests/fm-review-diff.test.sh	28704
 tests/fm-rovo-harness.test.sh	19298
 tests/fm-rovo-signals-live-e2e.test.sh	188
+tests/fm-screen.test.sh	21000
 tests/fm-secondmate-busy-contract-live-e2e.test.sh	90000
 tests/fm-secondmate-harness.test.sh	254330
 tests/fm-secondmate-lifecycle-e2e.test.sh	16339

@@ -72,6 +72,6 @@ case "$1" in
     ;;
   read|show|unanswered) exec python3 -B "$SCRIPT_DIR/fm-slack-listen.py" "$@" ;;
   skydive) shift; exec python3 -B "$SCRIPT_DIR/fm-skydive.py" "$@" ;;
-  post|react|mirror|ask|slash-root) exec python3 -B "$SCRIPT_DIR/fm-slack-post.py" "$@" ;;
+  post|react|mirror|ask|slash-root|picture|picture-access) exec python3 -B "$SCRIPT_DIR/fm-slack-post.py" "$@" ;;
   *) usage >&2; exit 2 ;;
 esac

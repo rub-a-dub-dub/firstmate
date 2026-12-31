@@ -28,6 +28,15 @@ slash-root <generation> <dm>
     listener's notice about one whose receipt it lost, from stdin to the
     paired DM, and print its confirmed root timestamp. Do not retry an
     unconfirmed post: the listener requires a receipt to admit the turn.
+picture <n> --check | picture <n> --image PATH... | picture-access
+    Private fm-screen.sh entry points. Reply to a collected owner DM with the
+    literal text on stdin and 1 to 20 PNG files, in one message. If Slack does
+    not take the pictures, post the text through the ordinary outbox with the
+    reason, and exit 3. If Slack may have shared them without confirming it,
+    post only a short note saying so, and exit 4.
+    --check validates the DM without contacting Slack.
+    picture-access exits 0 when the bot credential has files:write and 3 when
+    it does not.
 ask open <hold|review|decision|credential|blocker>:<occurrence>
     (--slack-thread <root-ts> [--already-posted] | --top-level)
 ask close <hold|review|decision|credential|blocker>:<occurrence>
@@ -168,6 +177,11 @@ BEARINGS_ENABLE_ERRORS = {"missing_scope", "not_attached", "not_ours"}
 CANVAS_GONE_ERRORS = {"canvas_not_found", "file_not_found"}
 CANVAS_TITLE = "Bearings"
 CANVAS_PENDING = "Bearings will appear here."
+FILE_ID = re.compile(r"F[A-Z0-9]+")
+PICTURE_LIMIT = 20
+PNG = b"\x89PNG\r\n\x1a\n"
+UNKNOWN_OUTCOMES = {"unconfirmed_response", "invalid_response", "api_refused",
+                    "internal_error", "fatal_error"}
 CANVAS_ID = re.compile(r"F[A-Z0-9]+")
 # Slack refuses a second channel canvas while the DM already carries one.
 CANVAS_EXISTS_ERRORS = {"channel_canvas_already_exists", "free_team_canvas_tab_already_exists"}
@@ -184,6 +198,10 @@ class DeliveryError(Exception):
         super().__init__(reason)
         self.retry_after = retry_after
         self.queued = True
+
+
+class UnknownOutcome(DeliveryError):
+    """Slack may have completed the operation without confirming it."""
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -276,6 +294,7 @@ class Slack:
         self.context = self.state / "claude-context.json"
         self.epoch = self.state / "claude-context.epoch"
         self.token = None
+        self.scopes = None
 
     def enabled(self):
         return (self.config / "slack-bridge.enabled").is_file()
@@ -447,6 +466,7 @@ class Slack:
             raise Refusal("Slack pairing changed")
         try:
             with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=10) as response:
+                self.scopes = response.headers.get("X-OAuth-Scopes")
                 result = json.load(response)
         except HTTPError as error:
             raise DeliveryError(f"http_{error.code}", retry_delay(error.headers)) from None
@@ -461,6 +481,115 @@ class Slack:
             return {}
         safe = isinstance(error, str) and re.fullmatch(r"[a-z_]{1,40}", error)
         raise DeliveryError(error if safe else "api_refused")
+
+    def picture_access(self):
+        self.api("auth.test", {}, {"generation": self.generation()})
+        if self.scopes is None:
+            raise DeliveryError("scopes_unavailable")
+        return "files:write" in re.split(r"[,\s]+", self.scopes)
+
+    def picture_job(self, n):
+        generation, pairing = self.generation(), self.pairing()
+        state, ts, parent = self.message(n, generation, pairing)
+        if state != "read":
+            raise Refusal("the Slack message must be collected with read first")
+        return {"generation": generation, "pairing": pairing, "channel": pairing["SLACK_DM_CHANNEL_ID"],
+                "target": f"msg:{n}", "thread_ts": parent, "parts": [], "sent": 0, "plain": True,
+                "reaction": "check", "reaction_ts": ts, "answers": [ts]}
+
+    def upload(self, path, job):
+        """Slack's first two upload steps. Nothing is shared until completion."""
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
+            data = stream.read()
+        if not data.startswith(PNG):
+            raise Refusal("only PNG pictures can be posted")
+        slot = self.api("files.getUploadURLExternal", {"filename": path.name, "length": len(data)},
+                        job, get=True)
+        url, file_id = slot.get("upload_url"), slot.get("file_id")
+        fixture = os.environ.get("FM_SLACK_TEST_API")
+        origin = re.escape(fixture) if fixture else r"https://files\.slack\.com"
+        if (not isinstance(url, str) or not re.fullmatch(origin + r"/[!-~]+", url)
+                or not isinstance(file_id, str) or not FILE_ID.fullmatch(file_id)):
+            raise DeliveryError("invalid_upload_receipt")
+        # The one-use URL is the credential here; the bot token is not sent.
+        request = Request(url, data, {"Content-Type": "application/octet-stream"})
+        try:
+            with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=60) as response:
+                response.read()
+        except HTTPError as error:
+            raise DeliveryError(f"http_{error.code}") from None
+        except (URLError, HTTPException, OSError):
+            raise DeliveryError("unconfirmed_upload") from None
+        return {"id": file_id, "title": path.stem.replace("-", " ").capitalize()}
+
+    def share_pictures(self, images, text, job):
+        files = [self.upload(path, job) for path in images]
+        # plain_text keeps words read off the screen from becoming Slack
+        # formatting, links or mentions; initial_comment would format them.
+        try:
+            result = self.api("files.completeUploadExternal", {
+                "files": files, "channel_id": job["channel"], "thread_ts": job["thread_ts"],
+                "blocks": json.dumps([{"type": "section", "text": {**plain_text(text), "emoji": False}}]),
+            }, job)
+        except DeliveryError as error:
+            reason = str(error)
+            if reason in UNKNOWN_OUTCOMES or re.fullmatch(r"http_[^4].*", reason):
+                raise UnknownOutcome(reason) from None
+            raise
+        shared = result.get("files")
+        if (not isinstance(shared, list) or not all(isinstance(item, dict) for item in shared)
+                or {item.get("id") for item in shared} != {item["id"] for item in files}):
+            raise UnknownOutcome("invalid_upload_receipt")
+
+    def picture(self, n, images):
+        text = sys.stdin.read().strip()
+        if not text or len(text) > BLOCK_LIMIT:
+            raise Refusal("picture text must be 1 to 3000 characters")
+        # Uploads can be slow, so they never hold the posting lock.
+        job = self.picture_job(n)
+        failure, code = None, 0
+        try:
+            self.share_pictures(images, text, job)
+        except UnknownOutcome as error:
+            failure, code = str(error), 4
+            text = ("Slack did not confirm the picture and its description. They may already be in this"
+                    " thread. If they are not, ask me again.")
+        except DeliveryError as error:
+            failure, code = str(error), 3
+            reason = ("The Firstmate Slack app needs the files:write scope and a reinstall."
+                      if failure == "missing_scope" else f"Slack did not accept it ({failure}).")
+            text += f"\n\nThe picture is not attached. {reason}"
+        if failure:
+            job["parts"] = list(split_at_breaks(escape(text), LIMIT))
+        try:
+            self.finish_picture(job, failure)
+        except (DeliveryError, Refusal, OSError, ValueError) as error:
+            if code == 3 and job["sent"] < len(job["parts"]):
+                raise
+            print(f"fm-slack-post: follow-up not finished: {error}", file=sys.stderr)
+        if failure:
+            print(f"fm-slack-post: picture not confirmed: {failure}", file=sys.stderr)
+        return code
+
+    def finish_picture(self, job, failure):
+        self.pending.mkdir(parents=True, exist_ok=True)
+        with (self.state / "posting.lock").open("a", encoding="utf-8") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            if failure:
+                self.record({"kind": "picture", "target": job["target"],
+                             "time": int(time.time()), "error": failure})
+            else:
+                # Slack returns no message timestamp for a shared file, so the
+                # receipt that marks this DM answered carries the DM's own.
+                self.record({"kind": "post", "target": job["target"], "thread_ts": job["thread_ts"],
+                             "time": int(time.time()), "reply_to": job["answers"], "ts": job["reaction_ts"]})
+            path = self.pending / f"{time.time_ns():024d}-{uuid4().hex}.json"
+            replace_json(path, job)
+            try:
+                self.deliver(path, job)
+            except DeliveryError as error:
+                self.defer(path, job, error)
+                raise
 
     def record(self, log):
         with (self.state / "outbox.jsonl").open("a", encoding="utf-8") as stream:
@@ -523,7 +652,7 @@ class Slack:
         if parent is not None and (not isinstance(parent, str) or not TIMESTAMP.fullmatch(parent)):
             raise Refusal("Slack thread binding is invalid")
         for part in job["parts"][job["sent"]:]:
-            payload = {"channel": job["channel"], "text": part, "mrkdwn": True,
+            payload = {"channel": job["channel"], "text": part, "mrkdwn": not job.get("plain"),
                        "unfurl_links": False, "unfurl_media": False, "link_names": False}
             if parent:
                 payload["thread_ts"] = parent
@@ -1342,6 +1471,11 @@ def parse_args():
     react = commands.add_parser("react")
     react.add_argument("message", type=message_number)
     react.add_argument("reaction", choices=REACTIONS)
+    picture = commands.add_parser("picture")
+    picture.add_argument("message", type=message_number)
+    picture.add_argument("--check", action="store_true")
+    picture.add_argument("--image", dest="images", type=Path, action="append", default=[])
+    commands.add_parser("picture-access")
     slash_root = commands.add_parser("slash-root")
     slash_root.add_argument("generation", type=message_number)
     slash_root.add_argument("dm")
@@ -1364,6 +1498,8 @@ def parse_args():
         context.add_argument("home", type=Path)
         context.add_argument("chain", nargs=argparse.REMAINDER)
     args = parser.parse_args()
+    if args.command == "picture" and not args.check and not 1 <= len(args.images) <= PICTURE_LIMIT:
+        parser.error("a post needs 1 to 20 pictures")
     if args.message is not None:
         args.target = f"msg:{args.message}"
     elif args.command == "post":
@@ -1429,6 +1565,13 @@ def main():
         if args.command == "bearings":
             bridge.refresh_bearings()
             return 0
+        if args.command == "picture-access":
+            return 0 if bridge.picture_access() else 3
+        if args.command == "picture":
+            if args.check:
+                bridge.picture_job(args.message)
+                return 0
+            return bridge.picture(args.message, args.images)
         if args.command == "slash-root":
             bridge.slash_root(args.generation, args.dm, sys.stdin.read())
             return 0
