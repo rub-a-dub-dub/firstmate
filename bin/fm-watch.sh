@@ -5255,7 +5255,7 @@ while :; do
     # A check a routine runs is not also run below.
     routines_reason=
     routine_checks=$'\n'
-    if [ -e "$CONFIG/routines.json" ]; then
+    if [ -e "$CONFIG/routines.json" ] || [ -e "$STATE/routines/runs.json" ]; then
       watcher_checkpoint
       routine_check_timeout=$CHECK_TIMEOUT
       FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="$CONFIG" \

@@ -5,9 +5,10 @@
 # records in state/routines/, and every message's wording.
 #
 # sweep is the watcher's private entry point, run by bin/fm-watch.sh in each
-# check sweep while the list exists. It works out what is due or late, runs at
-# most one due check script, and queues the resulting wakes. Each queued wake is
-# printed as one `check:` line, preceded by one `claimed<TAB><id>` line for each
+# check sweep while the list or its run records exist. Without the list it only
+# records that the routines are off. With it, it works out what is due or late,
+# runs at most one due check script, and queues the resulting wakes. Each queued
+# wake is printed as one `check:` line, preceded by one `claimed<TAB><id>` line for each
 # check script a routine runs in place of the ordinary sweep. A wake is queued
 # before it is recorded as queued, so a crash can only repeat it. A sweep that
 # cannot work says so in one wake per distinct error, kept in
@@ -25,7 +26,6 @@ usage() {
 Usage: fm-routines.sh list
        fm-routines.sh start <id>
        fm-routines.sh finish <id> ok|needs-you|failed   (result on standard input)
-       fm-routines.sh skip <id> <reason>
 
 list shows each routine, its state, and any mistake in config/routines.json.
 start begins the due run and prints what to do. A working routine's DM is
@@ -33,7 +33,8 @@ posted for you, and its thread is remembered.
 finish records the result, in plain English the owner can read. It is posted in
 that thread; a quiet routine posts only when the result is needs-you or the
 owner was already told it was late.
-skip closes the due or running run without a result.
+Work that will not be done is recorded as failed, with the reason; that is the
+one result a due run takes without start.
 Repeating any of them changes nothing and posts nothing.
 EOF
 }
@@ -82,7 +83,10 @@ run_due_check() {  # <routine-id> <day> <check-id>
 
 sweep() {
   local plan wakes error key payload id day check keys=()
-  [ -e "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/routines.json" ] || return 0
+  if [ ! -e "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/routines.json" ]; then
+    [ ! -e "$STATE/routines/runs.json" ] || routines tick
+    return
+  fi
   load_libraries
   trap 'fm_custom_check_snapshot_cleanup' EXIT
   trap 'exit 143' HUP INT TERM
@@ -117,10 +121,6 @@ case "${1:-}:$#" in
       ok|needs-you|failed) routines finish "$2" "$3" ;;
       *) usage >&2; exit 2 ;;
     esac
-    ;;
-  skip:3)
-    [ -n "$3" ] || { usage >&2; exit 2; }
-    routines skip "$2" "$3"
     ;;
   sweep:1) sweep ;;
   *) usage >&2; exit 2 ;;

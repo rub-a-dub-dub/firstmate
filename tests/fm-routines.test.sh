@@ -155,9 +155,9 @@ class RoutinesTest(unittest.TestCase):
                       self.routine("monthly", every="monthly", day=31, at="09:00"), added="2027-01-31 10:00")
         self.assertEqual(self.sweep("2027-01-31 12:00"), [])
         self.assertIn("weekly", self.sweep("2027-02-01 09:01")[0])
-        self.run_at("2027-02-01 09:02", "skip", "weekly", "Holiday.")
+        self.run_at("2027-02-01 09:02", "finish", "weekly", "failed", body="Holiday.")
         self.assertEqual(self.sweep("2027-02-07 23:00"), [])
-        self.run_at("2027-02-08 09:01", "skip", "weekly", "Holiday.")
+        self.run_at("2027-02-08 09:01", "finish", "weekly", "failed", body="Holiday.")
         self.assertIn("monthly", "".join(self.sweep("2027-02-28 09:01")))
         self.assertEqual(self.runs("monthly"), [("2027-02-28", "due")])
 
@@ -169,6 +169,62 @@ class RoutinesTest(unittest.TestCase):
         self.set_list(self.routine(at="17:00"))
         self.assertEqual(self.sweep("2026-12-29 17:01"), [])
         self.assertEqual(len(self.sweep("2026-12-30 17:01")), 1)
+
+    def finish_board(self, day, moment="09:02"):
+        self.sweep(f"{day} 09:01")
+        self.run_at(f"{day} {moment}", "start", "board")
+        self.run_at(f"{day} {moment}", "finish", "board", "ok", body="Fine.")
+
+    def test_a_changed_schedule_does_not_reach_back(self):
+        weekly = {"every": "weekly", "day": "monday", "at": "09:00"}
+        for change, due, next_run in (
+            ({"every": "daily", "day": None}, "2027-01-01 09:01", "Fri Jan 1 at 9:00 AM"),
+            ({"day": "wednesday"}, "2027-01-06 09:01", "Wed Jan 6 at 9:00 AM"),
+        ):
+            with self.subTest(change=change):
+                self.set_list(self.routine(**weekly), added="2026-12-27 12:00")
+                self.finish_board("2026-12-28")
+                self.set_list(self.routine(**{**weekly, **change}), added="2026-12-31 11:58")
+                self.assertEqual(self.sweep("2026-12-31 12:00"), [])
+                listed = self.run_at("2026-12-31 12:01", "list").stdout
+                self.assertIn("now: OK: Fine.\n", listed)
+                self.assertIn(f"next: {next_run}\n", listed)
+                self.assertIn("routine-due board", "".join(self.sweep(due)))
+                self.assertEqual(self.runs(), [("2026-12-28", "ok"), (due[:10], "due")])
+                (self.state / "routines" / "runs.json").unlink()
+
+    def test_changing_only_the_wording_keeps_missed_days(self):
+        self.set_list(self.routine(at="09:00"), added="2026-12-27 12:00")
+        self.finish_board("2026-12-28")
+        self.set_list(self.routine(at="09:00", title="New", what="Other.", minutes=5), added="2026-12-31 11:58")
+        self.sweep("2026-12-31 12:00")
+        self.assertEqual(self.runs(), [("2026-12-28", "ok"), ("2026-12-29", "missed"),
+                                       ("2026-12-30", "missed"), ("2026-12-31", "due")])
+
+    def test_a_list_removed_and_restored_starts_afresh(self):
+        # Saved again, or moved back with the save time it had before.
+        for added in ("2027-01-05 11:58", "2026-12-27 12:00"):
+            with self.subTest(added=added):
+                self.set_list(self.routine(at="09:00"), added="2026-12-27 12:00")
+                self.finish_board("2026-12-28")
+                self.list.unlink()
+                self.assertEqual(self.sweep("2026-12-28 12:00"), [])
+                self.set_list(self.routine(at="09:00"), added=added)
+                self.assertEqual(self.sweep("2027-01-05 12:00"), [])
+                self.assertEqual(self.runs(), [("2026-12-28", "ok")])
+                self.assertEqual(len(self.sweep("2027-01-06 09:01")), 1)
+                self.assertEqual(self.runs(), [("2026-12-28", "ok"), ("2027-01-06", "due")])
+                (self.state / "routines" / "runs.json").unlink()
+
+    def test_the_next_run_is_never_a_day_already_used(self):
+        self.set_list(self.routine(at="09:00"), added="2026-12-30 12:00")
+        self.finish_board("2026-12-31")
+        self.set_list(self.routine(at="20:00"), added="2026-12-31 17:58")
+        self.assertEqual(self.sweep("2026-12-31 18:00"), [])
+        self.assertIn("next: Fri Jan 1 at 8:00 PM", self.run_at("2026-12-31 18:00", "list").stdout)
+        self.assertIn("next due Fri Jan 1 at 8:00 PM", self.run_at("2026-12-31 18:00", "start", "board").stdout)
+        self.assertEqual(self.sweep("2026-12-31 20:01"), [])
+        self.assertEqual(len(self.sweep("2027-01-01 20:01")), 1)
 
     def test_late_reminders_stop_after_two(self):
         self.set_list(self.routine())
@@ -255,6 +311,20 @@ class RoutinesTest(unittest.TestCase):
         # Left alone, it is late like any other run.
         self.assertIn("routine-late brew", "".join(self.sweep("2026-12-30 09:35")))
         self.run_at("2026-12-30 09:36", "finish", "brew", "ok", body="Noted.")
+
+    def test_undecodable_check_output_does_not_hold_up_the_others(self):
+        self.set_list(self.routine("broken", kind="quiet", check="broken", at="09:00"),
+                      self.routine("healthy", kind="quiet", check="healthy", at="09:00"))
+        self.check("broken", r"printf 'cut \342\202'")
+        self.check("healthy", "exit 0")
+        for locale in ("C", "en_US.UTF-8"):
+            with self.subTest(locale=locale):
+                wake, = self.sweep("2026-12-29 09:01", LC_ALL=locale)
+                self.assertIn("broken needs a look. cut", wake)
+                self.assertEqual(self.sweep("2026-12-29 09:06", LC_ALL=locale), [])
+                self.assertEqual(self.runs("healthy"), [("2026-12-29", "ok")])
+                (self.state / "routines" / "runs.json").unlink()
+                self.queue.unlink()
 
     def test_a_check_that_cannot_run_needs_a_look(self):
         self.set_list(self.routine("slow", kind="quiet", check="slow", at="09:00"),

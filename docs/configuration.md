@@ -4056,9 +4056,9 @@ The posting line skips the bookkeeping sends behind suggested replies - updating
 That entry exits 0 whenever it ran, whether it printed a failure or stayed quiet, so any nonzero exit means the helper itself is broken.
 That entry is an addition and never invalidates the lines above it: if it cannot be reached, does not return, or exits nonzero, status reports `posting: status unavailable` and still succeeds.
 
-The enabled bridge maintains a **Bearings** canvas tab in the paired direct message under the Firstmate bot identity.
-In a home with a [routines list](#routines-configroutinesjson) the same canvas is named **Firstmate** and gains a **Routines** table after the current work.
-Adding or removing the list renames the canvas in place, so its link and its identity as Firstmate's own canvas do not change.
+The enabled bridge maintains a **Firstmate** canvas tab in the paired direct message under the Firstmate bot identity.
+In a home with a [routines list](#routines-configroutinesjson) it also has a **Routines** table after the current work.
+A canvas made under its earlier name, **Bearings**, is renamed in place once, so its link and its identity as Firstmate's own canvas do not change.
 If Slack refuses the new name, the content still updates, `bin/fm-slack.sh status` says so, and each later check tries the name again.
 **Running Workers** at the top counts this home's running ships and scouts by tier, busiest tier first, and lists each task under that same tier order with its recorded model and effort.
 A structured captain hold or positive stop evidence leaves a lane out of both the counts and the rows.
@@ -4076,7 +4076,7 @@ Its owner-facing wording lives in `bin/fm_slack_commands.py`, so skill descripti
 Task status, backlog, routine and bundled skill changes prompt a fresh check, with a 30-minute check as a backstop.
 The bridge refreshes the canvas at most once every five minutes when the rendered content changes.
 Refreshing an existing canvas briefly replaces its body with a single paragraph to clear the previous sections before publishing the full Markdown.
-When that paragraph lands but the Markdown behind it does not, the next Bearings check republishes immediately rather than waiting out the cadence, so the tab is never left holding only the placeholder.
+When that paragraph lands but the Markdown behind it does not, the next check republishes immediately rather than waiting out the cadence, so the tab is never left holding only the placeholder.
 If Slack reports a missing scope, refreshes pause and `bin/fm-slack.sh status` reports which scopes to add.
 After adding them and reinstalling the app, run `bin/fm-slack.sh enable` again to resume checks.
 When Slack creates the canvas without attaching it to the direct message, Firstmate keeps that canvas and reuses it as soon as Slack names it on the direct message, and creates another only on the next `bin/fm-slack.sh enable` that still finds none there.
@@ -4206,6 +4206,8 @@ The list holds up to 50 routines.
 
 - A new entry starts with the first scheduled time after the file was last saved.
 - Due times follow the Mac's local time zone. A time the clocks skip runs just after the change, and a repeated one runs once.
+- A changed `every`, `day` or `at` starts afresh in the same way, so the new schedule never applies to earlier dates. Changing other fields does not.
+- An entry or a whole list that returns after being removed for at least one check sweep also starts afresh. If the file comes back with an old save time, it starts when a sweep sees it.
 - A run belongs to its date, so changing `at` never runs the same day twice.
 - After a gap, such as a closed session or a sleeping Mac, only the latest date is due and the earlier ones are recorded as missed.
 - A due wake arrives within one check sweep, five minutes by default.
@@ -4214,7 +4216,7 @@ The list holds up to 50 routines.
 **Doing the work**
 
 Firstmate runs `start`, does the work, and records the result with `finish`; a routine is not done before that.
-`skip` closes a run with a reason instead.
+Work that will not be done, started or not, is recorded with `finish <id> failed` and the reason.
 A run not started within 30 minutes of its due wake, or not finished within its `minutes`, raises one `check: routine-late` wake and another 30 minutes later.
 After another 30 minutes the owner gets one direct message about that run, and nothing more until it is closed.
 
@@ -4223,7 +4225,7 @@ After another 30 minutes the owner gets one direct message about that run, and n
 The sweep runs a routine's `check` script at its due time, one script per sweep, and the ordinary sweep stops running it.
 Success without output is recorded as OK without waking firstmate.
 Output, a failure, a timeout (`FM_CHECK_TIMEOUT`), or a script that is not registered raises the due wake with what the script said, and firstmate finishes the run.
-A script with its own once-a-day limit needs that limit shortened below a day, or a run a few seconds early would do nothing.
+A check with its own fixed daily limit, such as `bin/fm-startup-growth-check.sh`, must stay off the list, because a run inside that limit would be recorded as OK without checking.
 
 **Records and messages**
 

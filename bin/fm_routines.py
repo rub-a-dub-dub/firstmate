@@ -4,17 +4,20 @@ bin/fm-routines.sh is the command surface, and docs/configuration.md "Routines"
 owns the list's schema and the behavior an operator sees. This module owns
 state/routines/runs.json, written only under state/routines/lock:
 
-  routines  {id: {since, runs: [run, ...]}}, oldest run first, bounded
+  routines  {id: {since, schedule, runs: [run, ...]}}, oldest run first,
+            bounded; schedule is the [every, day, at] in force from since on,
+            and is absent while the routine is off the list
   wakes     {queue key: payload} not yet handed to the durable wake queue
   messages  DMs not yet handed to the Slack outbox
   problem   the list errors firstmate was last woken for
 
 A run is named by the local date it was due, so no clock change, restart, or
 edited time can make one day due twice. Its state is due, running, ok,
-needs-you, failed, skipped, missed (never started), or unfinished (started,
-then overtaken by the next one). A transition and the wake or DM it calls for
-are one atomic write, so a crash can neither lose the message nor record it
-twice; bin/fm-slack-post.py moves messages to its outbox under its own lock.
+needs-you, failed, skipped (taken off the list while open), missed (never
+started), or unfinished (started, then overtaken by the next one). A
+transition and the wake or DM it calls for are one atomic write, so a crash can
+neither lose the message nor record it twice; bin/fm-slack-post.py moves
+messages to its outbox under its own lock.
 
 FM_ROUTINES_NOW replaces the clock in tests.
 """
@@ -171,7 +174,8 @@ def passed(routine, now, since, after):
     return found
 
 
-def next_due(routine, now, after=""):
+def next_due(routine, now, runs):
+    after = runs[-1]["day"] if runs else ""
     day = datetime.fromtimestamp(now).date()
     while not (runs_on(routine, day) and day.isoformat() > after and due_at(routine, day) > now):
         day += timedelta(days=1)
@@ -235,16 +239,21 @@ def deadline(routine, run, *, noticed=True):
 def advance(data, routines, ids, added, now):
     """Turn every date that has passed into a due or a missed run."""
     for name, entry in data["routines"].items():
-        if ids is not None and name not in ids and "since" in entry:
-            del entry["since"]
+        if ids is not None and name not in ids and "schedule" in entry:
+            del entry["schedule"]
+            entry["since"] = now
             last = entry["runs"][-1] if entry["runs"] else {}
             if last.get("state") in ("due", "running"):
                 last.update(state="skipped", finished=now, text="Taken off the list.")
     for routine in routines:
         entry = data["routines"].setdefault(routine["id"], {"runs": []})
-        # A routine starts with the first date after it joined the list, which
-        # can be before anything looked at the list.
-        entry.setdefault("since", min(now, added))
+        # A schedule starts with the first date after the list was saved with it,
+        # which can be before anything looked at the list. A list put back with
+        # an older save time starts now.
+        timing = [routine["every"], routine.get("day"), routine["at"]]
+        if entry.get("schedule") != timing:
+            entry.update(since=min(now, added) if added > entry.get("since", float("-inf")) else now,
+                         schedule=timing)
         runs = entry["runs"]
         current = open_run(data, routine)
         dates = passed(routine, now, entry["since"], runs[-1]["day"] if runs else "")
@@ -307,10 +316,8 @@ def settle_wakes(data, routine):
 def conclude(data, home, routine, run, state, text, now):
     settle_wakes(data, routine)
     run.update(state=state, finished=now, text=text)
-    working = routine["kind"] == "working" and "started" in run
-    if working or state == "needs-you" or run.get("told"):
-        label = RESULTS.get(state, "Skipped")
-        tell(data, home, routine, run, f"**{label}: {routine['title']}**\n\n{text}")
+    if routine["kind"] == "working" or state == "needs-you" or run.get("told"):
+        tell(data, home, routine, run, f"**{RESULTS[state]}: {routine['title']}**\n\n{text}")
 
 
 # --- Wording ----------------------------------------------------------------
@@ -388,7 +395,7 @@ def render(config, state):
             started = [run["started"] for run in runs if "started" in run]
             rows.append(" | ".join(["", cell(routine["title"]), schedule(routine),
                                     when(started[-1]) if started else "Not yet", outcome(routine, runs, now),
-                                    when(next_due(routine, now)), ""]).strip())
+                                    when(next_due(routine, now, runs)), ""]).strip())
     except (Problem, KeyError, AttributeError, TypeError, ValueError):
         return "## Routines\n\nThe record of past runs can't be read right now.\n"
     parts = ["## Routines"]
@@ -419,6 +426,9 @@ def main(arguments):
     now = now_seconds()
     loaded = load_list(home["config"])
     if loaded is None:
+        if runs_path(home["state"]).exists():
+            with records(home["state"]) as data:
+                advance(data, [], set(), now, now)
         if command == "tick":
             return 0
         raise Problem("no routines are set up: config/routines.json is absent")
@@ -431,7 +441,7 @@ def main(arguments):
             runs = data["routines"][routine["id"]]["runs"]
             print(f"{routine['id']} - {routine['title']} ({routine['kind']})\n"
                   f"  {schedule(routine)}, up to {routine['minutes']} minutes. {routine['what']}\n"
-                  f"  now: {outcome(routine, runs, now)}\n  next: {when(next_due(routine, now))}")
+                  f"  now: {outcome(routine, runs, now)}\n  next: {when(next_due(routine, now, runs))}")
         for error in errors:
             print(f"error: {error}", file=sys.stderr)
         return 1 if errors else 0
@@ -452,7 +462,7 @@ def main(arguments):
         routine = next((routine for routine in routines if routine["id"] == rest[0]), None)
         if routine is None:
             raise Problem(f"no usable routine named {rest[0]}; run fm-routines.sh list")
-        return {"start": start, "finish": finish, "skip": skip, "checked": checked}[command](
+        return {"start": start, "finish": finish, "checked": checked}[command](
             data, home, routine, rest[1:], now)
 
 
@@ -481,7 +491,7 @@ def start(data, home, routine, _, now):
     run = open_run(data, routine)
     runs = data["routines"][routine["id"]]["runs"]
     if run is None:
-        print(f"Nothing to start: {routine['title']} is next due {when(next_due(routine, now))}.")
+        print(f"Nothing to start: {routine['title']} is next due {when(next_due(routine, now, runs))}.")
         return 0 if runs and "started" in runs[-1] else 1
     if run["state"] == "due" and "check" in routine:
         raise Problem("this check runs by itself within a few minutes; wait for its wake")
@@ -514,23 +524,10 @@ def finish(data, home, routine, arguments, now):
     if run is None and runs and runs[-1]["state"] in RESULTS:
         print(f"Already finished: {routine['title']}, {runs[-1]['state']}. This result was not recorded.")
         return 0
-    if run is None or run["state"] == "due":
+    if run is None or (run["state"] == "due" and arguments[0] != "failed"):
         raise Problem(f"{routine['title']} is not running; start it first")
     conclude(data, home, routine, run, arguments[0], text, now)
-    print(f"Finished: {routine['title']}, {arguments[0]}. Next due {when(next_due(routine, now))}.")
-    return 0
-
-
-def skip(data, home, routine, arguments, now):
-    run = open_run(data, routine)
-    runs = data["routines"][routine["id"]]["runs"]
-    if run is None:
-        if runs and runs[-1]["state"] == "skipped":
-            print(f"Already skipped: {routine['title']}")
-            return 0
-        raise Problem(f"{routine['title']} is not due or running")
-    conclude(data, home, routine, run, "skipped", arguments[0], now)
-    print(f"Skipped: {routine['title']}. Next due {when(next_due(routine, now))}.")
+    print(f"Finished: {routine['title']}, {arguments[0]}. Next due {when(next_due(routine, now, runs))}.")
     return 0
 
 
@@ -557,6 +554,8 @@ def checked(data, home, routine, arguments, now):
 
 
 if __name__ == "__main__":
+    sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+    sys.stdout.reconfigure(encoding="utf-8")
     try:
         sys.exit(main(sys.argv[1:]))
     except (Problem, OSError) as error:

@@ -2236,6 +2236,17 @@ class PostingTest(unittest.TestCase):
         self.assertEqual((result["thread_ts"], result["text"]),
                          (root, "*Done: Skill board review*\n\nTwo fixes accepted."))
 
+    def test_work_that_will_not_be_done_is_posted_without_a_start(self):
+        self.enable()
+        self.set_routines({}, added=self.MONDAY - 3600)
+        self.routines("sweep", moment=self.MONDAY)
+        self.routines("finish", "board", "failed", moment=self.MONDAY + 60, body="The board is offline.")
+        self.routines("finish", "board", "failed", moment=self.MONDAY + 65, body="Again.")
+        self.command("drain")
+        self.command("drain")
+        post, = self.posts()
+        self.assertEqual(post["text"], "*Failed: Skill board review*\n\nThe board is offline.")
+
     def test_a_result_waits_for_a_start_slack_has_not_taken(self):
         self.enable()
         self.set_routines({}, added=self.MONDAY - 3600)
@@ -2336,12 +2347,12 @@ class PostingTest(unittest.TestCase):
         self.env["TZ"] = "UTC"
         self.env["FM_ROUTINES_NOW"] = str(self.MONDAY)
         self.command("bearings")
-        self.assertEqual(self.calls[0][1]["title"], "Bearings")
+        self.assertEqual(self.calls[0][1]["title"], "Firstmate")
         before = self.canvas_body()
         self.assertNotIn("Routines", before)
         # A receipt from an earlier version records no title.
         receipt = json.loads(self.canvas.read_text())
-        self.assertEqual(receipt.pop("title"), "Bearings")
+        self.assertEqual(receipt.pop("title"), "Firstmate")
         self.canvas.write_text(json.dumps(receipt))
         self.calls.clear()
 
@@ -2377,17 +2388,21 @@ class PostingTest(unittest.TestCase):
                       self.canvas_body())
         self.assertNotIn("Details", self.canvas_body())
 
-        # Without the list the canvas is what it was before.
+        # Without the list the content is what it was before, under the same name.
         (self.config / "routines.json").unlink()
+        self.calls.clear()
         self.elapse_canvas_check()
         self.command("bearings")
-        self.assertEqual(self.canvas_titles, {"FBEARINGS": "Bearings"})
+        self.assertEqual(self.canvas_edits(), ["replace", "replace"])
         self.assertEqual("".join(self.canvas_sections["FBEARINGS"]), before)
 
     def test_a_refused_rename_still_updates_the_content_and_is_tried_again(self):
         self.enable(canvas=True)
         self.set_snapshot()
         self.command("bearings")
+        receipt = json.loads(self.canvas.read_text())
+        receipt.pop("title")
+        self.canvas.write_text(json.dumps(receipt))
         self.set_routines({}, added=time.time())
         self.behaviors = {5: (200, {"ok": False, "error": "canvas_editing_failed"})}
         self.elapse_canvas_check()
@@ -2459,7 +2474,7 @@ class PostingTest(unittest.TestCase):
         create, edit = self.calls
         self.assertEqual(create[0], "/api/conversations.canvases.create")
         self.assertEqual(create[1]["channel_id"], "DTEST")
-        self.assertEqual(create[1]["title"], "Bearings")
+        self.assertEqual(create[1]["title"], "Firstmate")
         self.assertNotIn(merge, create[1]["document_content"]["markdown"])
         self.assertEqual(edit[0], "/api/canvases.edit")
         self.assertEqual(edit[1]["canvas_id"], "FBEARINGS")

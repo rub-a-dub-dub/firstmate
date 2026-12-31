@@ -81,10 +81,10 @@ bearings
     Private drain entry point. Coalesce status changes, including a change to
     the bundled skill files, with a five-minute floor and check periodically
     as a 30-minute backstop. A home with config/routines.json also gets a
-    Routines part, refreshed when a routine changes state, and its canvas is
-    named Firstmate instead of Bearings. A canvas made under the other name is
-    renamed in place; a refused rename is named by status and tried again at
-    the next check, and never holds back the content.
+    Routines part, refreshed when a routine changes state. The canvas is named
+    Firstmate. One made under its earlier name, Bearings, is renamed in place
+    once; a refused rename is named by status and tried again at the next
+    check, and never holds back the content.
     Create the paired DM's canvas once
     and replace its body only when its rendered content (including the
     Firstmate command reference) differs from the last confirmed write.
@@ -104,7 +104,7 @@ bearings
 status
     Private read-only diagnostic, safe to poll while the bridge is off. Print
     "posting failing: <error>" when a job was last given up, and any current
-    Bearings canvas failure.
+    canvas failure.
 context-sample [--epoch <mark>] <home> [-- command [args...]] | context-reset <home>
     Private entry points for fm-claude-context.sh. Record the status-line
     sample or reset its thresholds after compaction. The listener moves
@@ -192,8 +192,8 @@ BEARINGS_ERRORS = {
 BEARINGS_ENABLE_ERRORS = {"missing_scope", "not_attached", "not_ours"}
 # A canvas that no longer resolves is dropped so the next check makes a new one.
 CANVAS_GONE_ERRORS = {"canvas_not_found", "file_not_found"}
-CANVAS_TITLE = "Bearings"
-ROUTINES_CANVAS_TITLE = "Firstmate"
+CANVAS_TITLE = "Firstmate"
+CANVAS_PENDING = "Firstmate will appear here."
 FILE_ID = re.compile(r"F[A-Z0-9]+")
 PICTURE_LIMIT = 20
 PICTURE_AGE = 60 * 60
@@ -1263,12 +1263,6 @@ class Slack:
         if current != bindings:
             replace_json(self.threads, current)
 
-    def canvas_title(self):
-        return ROUTINES_CANVAS_TITLE if (self.config / "routines.json").exists() else CANVAS_TITLE
-
-    def canvas_pending(self):
-        return f"{self.canvas_title()} will appear here."
-
     def bearings_state(self, pairing):
         receipt = read_json(self.bearings_record, {})
         return receipt if receipt.get("pairing") == pairing else {"pairing": pairing}
@@ -1385,11 +1379,10 @@ class Slack:
                 return canvas_id
             if receipt.get("created_generation") == receipt.get("generation"):
                 return None
-        title = self.canvas_title()
         try:
             result = self.api("conversations.canvases.create", {
-                "channel_id": pairing["SLACK_DM_CHANNEL_ID"], "title": title,
-                "document_content": {"type": "markdown", "markdown": self.canvas_pending()},
+                "channel_id": pairing["SLACK_DM_CHANNEL_ID"], "title": CANVAS_TITLE,
+                "document_content": {"type": "markdown", "markdown": CANVAS_PENDING},
             }, receipt)
         except DeliveryError as error:
             if str(error) not in CANVAS_EXISTS_ERRORS:
@@ -1400,7 +1393,7 @@ class Slack:
                 raise DeliveryError("invalid_canvas_receipt")
             receipt["created"] = canvas_id
             receipt["created_generation"] = receipt.get("generation")
-            receipt["title"] = title
+            receipt["title"] = CANVAS_TITLE
             receipt.pop("title_error", None)
             replace_json(self.bearings_record, receipt)
             warnings = (result.get("response_metadata") or {}).get("warnings") or []
@@ -1436,16 +1429,15 @@ class Slack:
 
     def rename_canvas(self, receipt, canvas_id):
         # A receipt from before titles were recorded names a Bearings canvas.
-        title = self.canvas_title()
-        if receipt.get("title", CANVAS_TITLE) != title:
+        if receipt.get("title") != CANVAS_TITLE:
             try:
                 self.api("canvases.edit", {"canvas_id": canvas_id, "changes": [{
-                    "operation": "rename", "title_content": {"type": "markdown", "markdown": title},
+                    "operation": "rename", "title_content": {"type": "markdown", "markdown": CANVAS_TITLE},
                 }]}, receipt)
             except (DeliveryError, Refusal):
                 receipt["title_error"] = True
                 return
-            receipt["title"] = title
+            receipt["title"] = CANVAS_TITLE
         receipt.pop("title_error", None)
 
     def write_bearings(self, receipt, markdown):
@@ -1490,7 +1482,7 @@ class Slack:
             try:
                 # Reset existing bodies to one paragraph before publishing to avoid
                 # carrying stale headings across structured revisions.
-                bodies = (self.canvas_pending(), markdown) if canvas_id == previous_canvas else (markdown,)
+                bodies = (CANVAS_PENDING, markdown) if canvas_id == previous_canvas else (markdown,)
                 for body in bodies:
                     self.api("canvases.edit", {"canvas_id": canvas_id, "changes": [{
                         "operation": "replace",
@@ -1524,13 +1516,13 @@ class Slack:
             receipt = self.bearings_state(self.pairing())
             error = receipt.get("error")
             if receipt.get("title_error"):
-                print(f"{self.canvas_title()} canvas: Slack did not accept its new name; its content is still updated")
+                print(f"{CANVAS_TITLE} canvas: Slack did not accept its new name; its content is still updated")
             if error in BEARINGS_ENABLE_ERRORS and receipt.get("generation") != self.generation():
                 return
             if error in BEARINGS_ERRORS:
-                print(f"{self.canvas_title()} canvas: {BEARINGS_ERRORS[error]}")
+                print(f"{CANVAS_TITLE} canvas: {BEARINGS_ERRORS[error]}")
         except (OSError, Refusal, ValueError, AttributeError, TypeError):
-            print(f"{self.canvas_title()} canvas: status unavailable")
+            print(f"{CANVAS_TITLE} canvas: status unavailable")
 
     def asks_status(self):
         if not self.enabled() or self.asks.is_symlink() or not self.asks.is_dir():
