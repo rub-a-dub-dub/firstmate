@@ -1,0 +1,23 @@
+### case=delete code=01MB525MJD0WJGV1VXEJV5KZYR id=out-delete-95512
+config/task-output-cleanup: delete
+before: slot HEAD=refs/heads/fm/out-delete-95512 tip=72c3392
+$ fm-teardown.sh out-delete-95512
+fm-gate-refuse: gate agent lifecycle permitted only against lab home LAB/home
+teardown: reaping leaked worktree process(es) for out-delete-95512: 6214 19017 99814
+teardown: force-killing leaked worktree process(es) for out-delete-95512: 6214 99814
+task output kept for out-delete-95512: checkout is no longer on task branch fm/out-delete-95512, so it cannot prove the work merged
+disk cleanup out-delete-95512: freed 8.0 KiB from 2 cache path(s); skipped 0
+🌳 Worktree returned to pool.
+teardown out-delete-95512 complete (window firstmate:fm-out-delete-95512, worktree LAB/treehouse/.treehouse/notes-55efe7/1/notes)
+Backlog: out-delete-95512 is closed in LAB/home/data/backlog.md. Run bin/fm-tasks-axi.sh ready for dependency-cleared candidates, check date gates, and dispatch only work whose blockers are gone and date is due.
+exit=0
+after: slot HEAD=detached task-branch=72c3392
+--- state/disk-sweep.log
+1798687739	mode=cleanup-task	removed=recorded task temp root	bytes=0 B	path=/tmp/fm-out-delete-95512
+1798687740	mode=cleanup-task	removed=task launch temp root	bytes=8.0 KiB	path=/private/tmp/fm-out-delete-95512+1c7125ffb32aa6056d1f55c52ce6d03da12faeb0baddbbf85e3c2685c43b3c59
+1798687740	mode=task-output	kept=out-delete-95512	reason=checkout is no longer on task branch fm/out-delete-95512, so it cannot prove the work merged
+1798687740	mode=cleanup-task	apply=1	candidates=2	removed=2	skipped=0	freed_bytes=8192	unsized=0
+leftover env present: yes
+--- stale 'list' proof handed to the background step while config says delete
+exit=0
+leftover env present: yes

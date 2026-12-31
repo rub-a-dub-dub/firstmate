@@ -1,0 +1,14 @@
+### case=unmerged code=01MB525MJD0WJGV1VXEJV5KZYR id=out-unmerged-33412
+config/task-output-cleanup: list
+before: slot HEAD=refs/heads/fm/out-unmerged-33412 tip=6476885
+$ fm-teardown.sh out-unmerged-33412
+fm-gate-refuse: gate agent lifecycle permitted only against lab home LAB/home
+REFUSED: local-only worktree LAB/treehouse/.treehouse/notes-660011/1/notes has work not yet merged into main and not on any remote.
+commits not yet on main:
+6476885 feature
+Merge the branch into local main first (bin/fm-merge-local.sh after the captain approves), or push to a fork/remote, or get the captain's explicit OK to discard, then --force.
+exit=1
+after: slot HEAD=refs/heads/fm/out-unmerged-33412 task-branch=6476885
+--- state/disk-sweep.log
+(none)
+leftover env present: yes

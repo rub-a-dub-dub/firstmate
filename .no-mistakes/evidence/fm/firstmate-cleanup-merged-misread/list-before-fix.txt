@@ -1,0 +1,20 @@
+### case=list code=.lab-base id=out-list-95508
+config/task-output-cleanup: list
+before: slot HEAD=refs/heads/fm/out-list-95508 tip=72c3392
+$ fm-teardown.sh out-list-95508
+fm-gate-refuse: gate agent lifecycle permitted only against lab home LAB/home
+teardown: reaping leaked worktree process(es) for out-list-95508: 7048 19286 99906
+teardown: force-killing leaked worktree process(es) for out-list-95508: 7048 99906
+task output kept for out-list-95508: checkout is no longer on task branch fm/out-list-95508, so it cannot prove the work merged
+disk cleanup out-list-95508: freed 8.0 KiB from 2 cache path(s); skipped 0
+🌳 Worktree returned to pool.
+teardown out-list-95508 complete (window firstmate:fm-out-list-95508, worktree LAB/treehouse/.treehouse/notes-ac33ed/1/notes)
+Backlog: out-list-95508 is closed in LAB/home/data/backlog.md. Run bin/fm-tasks-axi.sh ready for dependency-cleared candidates, check date gates, and dispatch only work whose blockers are gone and date is due.
+exit=0
+after: slot HEAD=detached task-branch=72c3392
+--- state/disk-sweep.log
+1798687739	mode=cleanup-task	removed=recorded task temp root	bytes=0 B	path=/tmp/fm-out-list-95508
+1798687739	mode=cleanup-task	removed=task launch temp root	bytes=8.0 KiB	path=/private/tmp/fm-out-list-95508+a61187fcfd8079f70a248788f6283d4a389285cd5a124c79a5dab6c10ac31422
+1798687739	mode=task-output	kept=out-list-95508	reason=checkout is no longer on task branch fm/out-list-95508, so it cannot prove the work merged
+1798687739	mode=cleanup-task	apply=1	candidates=2	removed=2	skipped=0	freed_bytes=8192	unsized=0
+leftover env present: yes

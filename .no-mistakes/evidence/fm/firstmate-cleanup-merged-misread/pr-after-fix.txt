@@ -1,0 +1,21 @@
+### case=pr code=01MB525MJD0WJGV1VXEJV5KZYR id=out-pr-33409
+config/task-output-cleanup: list
+before: slot HEAD=refs/heads/fm/out-pr-33409 tip=3fd991cf
+$ fm-teardown.sh out-pr-33409
+fm-gate-refuse: gate agent lifecycle permitted only against lab home LAB/home
+teardown: reaping leaked worktree process(es) for out-pr-33409: 37112 45950
+teardown: force-killing leaked worktree process(es) for out-pr-33409: 37112 45950
+disk cleanup out-pr-33409: freed 8.0 KiB from 2 cache path(s); skipped 0
+🌳 Worktree returned to pool.
+teardown out-pr-33409 complete (window firstmate:fm-out-pr-33409, worktree LAB/treehouse/.treehouse/notes-cdae9f/1/notes)
+Backlog: out-pr-33409 is closed in LAB/home/data/backlog.md. Run bin/fm-tasks-axi.sh ready for dependency-cleared candidates, check date gates, and dispatch only work whose blockers are gone and date is due.
+task output step for out-pr-33409 started in the background; results go to LAB/home/state/disk-sweep.log
+exit=0
+after: slot HEAD=detached task-branch=3fd991cf
+--- state/disk-sweep.log
+1798687840	mode=cleanup-task	removed=recorded task temp root	bytes=0 B	path=/tmp/fm-out-pr-33409
+1798687840	mode=cleanup-task	removed=task launch temp root	bytes=8.0 KiB	path=/private/tmp/fm-out-pr-33409+eb0c66857cda8446ada948044b08980ae3a3ab0d19ea44aac7ec3cd702f480d6
+1798687840	mode=cleanup-task	apply=1	candidates=2	removed=2	skipped=0	freed_bytes=8192	unsized=0
+1798687841	mode=task-output	would remove=Python virtual environment	bytes=28.0 KiB	path=LAB/home/data/out-pr-33409/env	reason=
+1798687841	mode=clean-task-output	apply=0	candidates=1	removed=0	skipped=0	freed_bytes=0	unsized=0
+leftover env present: yes

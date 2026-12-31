@@ -1,0 +1,21 @@
+### case=moved code=01MB525MJD0WJGV1VXEJV5KZYR id=out-moved-61900
+config/task-output-cleanup: list
+before: slot HEAD=refs/heads/fm/out-moved-61900 tip=9a6bafd
+$ fm-teardown.sh out-moved-61900
+fm-gate-refuse: gate agent lifecycle permitted only against lab home LAB/home
+teardown: reaping leaked worktree process(es) for out-moved-61900: 65235 71776
+teardown: force-killing leaked worktree process(es) for out-moved-61900: 65235
+task output kept for out-moved-61900: checkout is no longer on task branch fm/out-moved-61900, so it cannot prove the work merged
+disk cleanup out-moved-61900: freed 8.0 KiB from 2 cache path(s); skipped 0
+🌳 Worktree returned to pool.
+teardown out-moved-61900 complete (window firstmate:fm-out-moved-61900, worktree LAB/treehouse/.treehouse/notes-27f2ab/1/notes)
+Backlog: out-moved-61900 is closed in LAB/home/data/backlog.md. Run bin/fm-tasks-axi.sh ready for dependency-cleared candidates, check date gates, and dispatch only work whose blockers are gone and date is due.
+exit=0
+after: slot HEAD=detached task-branch=551757c
+worker moved its branch during reap: yes
+--- state/disk-sweep.log
+1798687780	mode=cleanup-task	removed=recorded task temp root	bytes=0 B	path=/tmp/fm-out-moved-61900
+1798687780	mode=cleanup-task	removed=task launch temp root	bytes=8.0 KiB	path=/private/tmp/fm-out-moved-61900+90653e8b30b483891556be93b2e7626053fdc05a5975d9c5e1dfe938d9bea063
+1798687780	mode=task-output	kept=out-moved-61900	reason=checkout is no longer on task branch fm/out-moved-61900, so it cannot prove the work merged
+1798687780	mode=cleanup-task	apply=1	candidates=2	removed=2	skipped=0	freed_bytes=8192	unsized=0
+leftover env present: yes
