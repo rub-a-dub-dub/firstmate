@@ -481,6 +481,14 @@ async def scenario():
     await until(lambda: len(wakes()) == 9)
     inbox.binding.write_text(json.dumps({"task:example": old_root}))
 
+    # A reply in a routine's thread names the run it answers.
+    routine_root = message("a routine's first message")["ts"]
+    inbox.binding.write_text(json.dumps({"task:example": old_root, "routine:board:2026-12-31": routine_root}))
+    records = await send(socket, event("routineReply", message("take the second one", thread_ts=routine_root)))
+    answer = next(record for record in records if record["slack_event_id"] == "EvroutineReply")
+    assert (answer["bound_kind"], answer["bound_id"]) == ("routine", "board:2026-12-31")
+    await until(lambda: len(wakes()) == 10)
+
     # Any other refused owner DM is answered with the warning reaction.
     refusals = (("joined", "refuse me", {"subtype": "channel_join"}),
                 ("blank", "   ", {}),
@@ -490,7 +498,7 @@ async def scenario():
         refused = next(record for record in records if record["slack_event_id"] == "Ev" + name)
         assert refused["state"] == "refused" and refused["text"] == ""
         await until(lambda number=str(refused["n"]): (number, "warning") in reactions())
-    assert len(wakes()) == 9
+    assert len(wakes()) == 10
     assert {method for method, _ in slack.queries} <= {"conversations.history", "conversations.replies"}
 
     await socket.frames.put({"type": "disconnect"})

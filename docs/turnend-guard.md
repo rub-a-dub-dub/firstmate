@@ -80,6 +80,7 @@ These sources also count toward supervision need:
 - Registered `state/procevent/*.source` records require supervision even though they have no task metadata.
 - Every mode treats `state/x-watch.check.sh` as supervision need, so Relay polling remains guarded without an in-flight task.
 - A custom check registered with `bin/fm-check-register.sh` counts the same way, so an operator's home-level poll keeps running after the last task is torn down.
+- A [routines list](configuration.md#routines-configroutinesjson) counts as one more registered check, because only the watcher can find a routine due.
 
 The default cross-harness mode exits silently with no supervision need.
 

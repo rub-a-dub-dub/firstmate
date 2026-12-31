@@ -271,6 +271,7 @@ tests/fm-remote-secondmate-trace-context.test.sh	170444
 tests/fm-remote-transport-lanes.test.sh	75789
 tests/fm-review-check.test.sh	1957
 tests/fm-review-diff.test.sh	28704
+tests/fm-routines.test.sh	15000
 tests/fm-rovo-harness.test.sh	19298
 tests/fm-rovo-signals-live-e2e.test.sh	188
 tests/fm-screen.test.sh	21000

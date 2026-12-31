@@ -346,6 +346,14 @@ if [ "$READ_ONLY" -eq 0 ] && [ -f "$CONFIG/slack-bridge.enabled" ] &&
   printf '%s\n' '- Slack bridge: before making or closing an owner ask, or on `check: slack-message`, follow the owner ask and reply protocol in `docs/configuration.md` under Slack bridge.'
   printf '%s\n' "- On \`check: skydive-stopped\`, \`check: skydive-quit\` or \`check: skydive-unclear\`, follow the Skydive watch instructions under Slack bridge in \`docs/configuration.md\`."
 fi
+if [ "$READ_ONLY" -eq 0 ] && [ -e "$CONFIG/routines.json" ]; then
+  # shellcheck disable=SC2016  # backticks are literal markdown
+  printf '%s\n' \
+    '- Routines: on `check: routine-due <id>` or `check: routine-late <id>`, run `bin/fm-routines.sh start <id>`, do the work it prints, then pipe the result, in plain English for the owner, to `bin/fm-routines.sh finish <id> ok|needs-you|failed`.' \
+    '  A routine is not done until its result is recorded; if it cannot run, use `bin/fm-routines.sh skip <id> "<reason>"`.' \
+    '  These commands send the direct messages and update the canvas, so post nothing else about the run.' \
+    '  On `check: routines-list`, fix the named mistake in `config/routines.json` and confirm with `bin/fm-routines.sh list`; on `check: routines-error`, repair what it names.'
+fi
 ordinary_wake_line
 if [ "$HARNESS" = claude ] && [ "$READ_ONLY" -eq 0 ] &&
   [ -f "$CONFIG/claude-hourly-wake" ] && [ ! -L "$CONFIG/claude-hourly-wake" ] && [ ! -s "$CONFIG/claude-hourly-wake" ]; then

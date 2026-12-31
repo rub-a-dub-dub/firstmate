@@ -59,6 +59,7 @@ class PostingTest(unittest.TestCase):
         self.calls = []
         self.behaviors = {}
         self.canvas_sections = {}
+        self.canvas_titles = {}
         self.partial_canvas_replace = False
         fixture = self
 
@@ -109,6 +110,9 @@ class PostingTest(unittest.TestCase):
                     if self.path == "/api/conversations.canvases.create":
                         canvas_id = result["canvas_id"]
                         fixture.canvas_sections[canvas_id] = [payload["document_content"]["markdown"]]
+                    elif payload.get("changes", [{}])[0].get("operation") == "rename":
+                        fixture.canvas_titles[payload["canvas_id"]] = \
+                            payload["changes"][0]["title_content"]["markdown"]
                     elif self.path == "/api/canvases.edit":
                         canvas_id = payload["canvas_id"]
                         markdown = payload["changes"][0]["document_content"]["markdown"]
@@ -1917,6 +1921,224 @@ class PostingTest(unittest.TestCase):
         self.command("bearings")
         self.assertEqual(self.calls[-1][0], "/api/files.info")
         self.assertEqual("".join(self.canvas_sections["FBEARINGS"]), markdown)
+
+    def routines(self, *args, moment, body=""):
+        result = subprocess.run(["bash", str(BIN / "fm-routines.sh"), *args], input=body, text=True,
+                                capture_output=True, timeout=30,
+                                env={**self.env, "TZ": "UTC", "FM_ROUTINES_NOW": str(moment)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def set_routines(self, *entries, added=0):
+        path = self.config / "routines.json"
+        path.write_text(json.dumps([{
+            "id": "board", "title": "Skill board review", "what": "Look over the skill board.",
+            "every": "daily", "at": "17:40", "minutes": 30, "kind": "working", **entry} for entry in entries]))
+        os.utime(path, (added, added))
+
+    # 2026-12-28 is a Monday; 17:41 UTC is one minute after the board is due.
+    MONDAY = 1798479660
+    DAY = 86400
+
+    def test_a_working_routine_posts_its_start_and_result_in_one_thread(self):
+        self.enable()
+        self.set_routines({}, added=self.MONDAY - 3600)
+        self.routines("sweep", moment=self.MONDAY)
+        self.command("drain")
+        self.assertEqual(self.posts(), [])
+        self.routines("start", "board", moment=self.MONDAY)
+        self.routines("start", "board", moment=self.MONDAY + 5)
+        self.command("drain")
+        self.command("drain")
+        start, = self.posts()
+        self.assertNotIn("thread_ts", start)
+        self.assertEqual(start["text"], "*Running now: Skill board review*\n\nLook over the skill board.\n\n"
+                                        "It can take up to 30 minutes. I'll post the result in this thread.")
+        root = json.loads((self.state / "threads.json").read_text())["routine:board:2026-12-28"]
+        self.routines("finish", "board", "ok", moment=self.MONDAY + 60, body="Two fixes accepted.\n")
+        self.routines("finish", "board", "failed", moment=self.MONDAY + 65, body="Again.")
+        self.command("drain")
+        self.command("drain")
+        _, result = self.posts()
+        self.assertEqual((result["thread_ts"], result["text"]),
+                         (root, "*Done: Skill board review*\n\nTwo fixes accepted."))
+
+    def test_a_result_waits_for_a_start_slack_has_not_taken(self):
+        self.enable()
+        self.set_routines({}, added=self.MONDAY - 3600)
+        self.behaviors = {1: (500, {})}
+        self.routines("start", "board", moment=self.MONDAY)
+        self.routines("finish", "board", "needs-you", moment=self.MONDAY + 60, body="Pick one.")
+        self.command("drain", success=False)
+        self.command("drain")
+        self.assertEqual(len(self.calls), 1)
+        job = min(self.spool.glob("*.json"))
+        job.write_text(json.dumps({**json.loads(job.read_text()), "not_before": 0}))
+        self.command("drain")
+        _, start, result = self.posts()
+        self.assertIn("Running now", start["text"])
+        self.assertIn("Needs you", result["text"])
+        self.assertEqual(result["thread_ts"], "2000.000002")
+
+    def test_an_interrupted_handover_never_posts_a_routine_twice(self):
+        self.enable()
+        self.set_routines({}, added=self.MONDAY - 3600)
+        self.routines("start", "board", moment=self.MONDAY)
+        records = self.state.parent / "routines" / "runs.json"
+        recorded = records.read_text()
+        sys.path.insert(0, str(BIN))
+        self.addCleanup(sys.path.remove, str(BIN))
+        with patch.dict(os.environ, self.env, clear=True):
+            module = runpy.run_path(HELPER)
+            bridge = module["Slack"](self.home)
+            self.spool.mkdir()
+            # Fail after the job is written but before the message is cleared.
+            with patch.object(Path, "replace", autospec=True, side_effect=self.stop_at(records)):
+                with self.assertRaises(module["Refusal"]):
+                    bridge.drain()
+        self.assertEqual(self.posts(), [])
+        self.assertEqual(records.read_text(), recorded)
+        self.assertEqual(len(list(self.spool.glob("*.json"))), 1)
+        self.command("drain")
+        self.command("drain")
+        self.assertEqual(len(self.posts()), 1)
+
+    @staticmethod
+    def stop_at(target, replace=Path.replace):
+        def interrupted(source, destination):
+            if Path(destination) == target:
+                raise InterruptedError
+            return replace(source, destination)
+        return interrupted
+
+    def test_a_quiet_routine_messages_only_when_the_owner_is_needed(self):
+        self.enable()
+        self.set_routines({"kind": "quiet"}, added=self.MONDAY - 3600)
+        for day, result in enumerate(("ok", "failed", "needs-you")):
+            moment = self.MONDAY + day * self.DAY
+            self.routines("start", "board", moment=moment)
+            self.routines("finish", "board", result, moment=moment + 60, body=f"Result {day}.")
+            self.command("drain")
+        post, = self.posts()
+        self.assertEqual(post["text"], "*Needs you: Skill board review*\n\nResult 2.")
+        self.assertNotIn("thread_ts", post)
+
+    def test_a_late_routine_tells_the_owner_once_in_its_own_thread(self):
+        self.enable()
+        self.set_routines({"kind": "quiet"}, added=self.MONDAY - 3600)
+        for minutes in (0, 31, 62):
+            self.routines("sweep", moment=self.MONDAY + minutes * 60)
+        self.command("drain")
+        self.assertEqual(self.posts(), [])
+        for minutes in (93, 130, 300):
+            self.routines("sweep", moment=self.MONDAY + minutes * 60)
+        self.command("drain")
+        late, = self.posts()
+        self.assertEqual(late["text"], "*Late: Skill board review*\n\nThis was due Mon Dec 28 at 5:40 PM and has not"
+                                       " started. I'll post here when it's done.")
+        self.routines("start", "board", moment=self.MONDAY + 301 * 60)
+        self.routines("finish", "board", "ok", moment=self.MONDAY + 302 * 60, body="Caught up.")
+        self.command("drain")
+        self.assertEqual(self.posts()[1]["thread_ts"], "2000.000001")
+
+    def test_routine_messages_follow_the_switch(self):
+        self.enable()
+        self.set_routines({}, added=self.MONDAY - 3600)
+        self.routines("start", "board", moment=self.MONDAY)
+        self.enable(2)
+        self.command("drain")
+        self.marker.unlink()
+        self.routines("finish", "board", "ok", moment=self.MONDAY + 60, body="Fine.")
+        self.enable(3)
+        self.command("drain")
+        self.assertEqual(self.calls, [])
+
+    def canvas_edits(self):
+        return [payload["changes"][0]["operation"] for path, payload, _ in self.calls
+                if path == "/api/canvases.edit"]
+
+    def test_the_canvas_is_renamed_in_place_and_gains_the_routines(self):
+        self.enable(canvas=True)
+        self.set_snapshot()
+        self.env["TZ"] = "UTC"
+        self.env["FM_ROUTINES_NOW"] = str(self.MONDAY)
+        self.command("bearings")
+        self.assertEqual(self.calls[0][1]["title"], "Bearings")
+        before = self.canvas_body()
+        self.assertNotIn("Routines", before)
+        # A receipt from an earlier version records no title.
+        receipt = json.loads(self.canvas.read_text())
+        self.assertEqual(receipt.pop("title"), "Bearings")
+        self.canvas.write_text(json.dumps(receipt))
+        self.calls.clear()
+
+        self.set_routines({"title": "Board | review"}, {"id": "brew", "title": "App updates", "kind": "quiet",
+                          "every": "weekly", "day": "sunday", "at": "09:00"}, added=self.MONDAY - 3 * self.DAY)
+        self.elapse_canvas_check()
+        self.command("bearings")
+        self.assertEqual(self.canvas_edits(), ["replace", "replace", "rename"])
+        self.assertEqual({payload["canvas_id"] for _, payload, _ in self.calls}, {"FBEARINGS"})
+        self.assertEqual(self.canvas_titles, {"FBEARINGS": "Firstmate"})
+        body = "".join(self.canvas_sections["FBEARINGS"])
+        current, commands = before.split("## Firstmate commands")
+        self.assertTrue(body.startswith(current))
+        self.assertTrue(body.endswith(commands))
+        # Nothing has run a sweep: the canvas works out the missed days itself.
+        self.assertIn(
+            "| Routine | When it runs | Last run | How it went | Next run |\n| --- | --- | --- | --- | --- |\n"
+            "| Board / review | Every day at 5:40 PM | Not yet | Due now. **Missed 2 before that**, latest"
+            " Sun Dec 27 at 5:40 PM | Tue Dec 29 at 5:40 PM |\n"
+            "| App updates | Every Sunday at 9:00 AM | Not yet | **Late**: due Sun Dec 27 at 9:00 AM, not started"
+            " | Sun Jan 3 at 9:00 AM |\n", body)
+        self.assertFalse((self.state.parent / "routines").exists())
+
+        # A result is a change of state, so the next check publishes it.
+        self.routines("start", "board", moment=self.MONDAY)
+        self.routines("finish", "board", "needs-you", moment=self.MONDAY + 60,
+                      body="**Pick** a fix: https://example.com/a token=abc\nDetails.")
+        self.calls.clear()
+        self.elapse_canvas_check()
+        self.command("bearings")
+        self.assertEqual(self.canvas_edits(), ["replace", "replace"])
+        self.assertIn("| Mon Dec 28 at 5:41 PM | **Needs you**: Pick a fix\\: (link) \\[private\\]. ",
+                      self.canvas_body())
+        self.assertNotIn("Details", self.canvas_body())
+
+        # Without the list the canvas is what it was before.
+        (self.config / "routines.json").unlink()
+        self.elapse_canvas_check()
+        self.command("bearings")
+        self.assertEqual(self.canvas_titles, {"FBEARINGS": "Bearings"})
+        self.assertEqual("".join(self.canvas_sections["FBEARINGS"]), before)
+
+    def test_a_refused_rename_still_updates_the_content_and_is_tried_again(self):
+        self.enable(canvas=True)
+        self.set_snapshot()
+        self.command("bearings")
+        self.set_routines({}, added=time.time())
+        self.behaviors = {5: (200, {"ok": False, "error": "canvas_editing_failed"})}
+        self.elapse_canvas_check()
+        self.command("bearings")
+        self.assertEqual(self.canvas_edits()[1:], ["replace", "replace", "rename"])
+        self.assertIn("## Routines", "".join(self.canvas_sections["FBEARINGS"]))
+        self.assertIn("did not accept its new name", self.command("status").stdout)
+        self.elapse_canvas_check(periodic=True)
+        self.command("bearings")
+        self.assertEqual(self.canvas_titles, {"FBEARINGS": "Firstmate"})
+        self.assertEqual([path for path, _, _ in self.calls[5:]], ["/api/files.info", "/api/canvases.edit"])
+        self.assertEqual(self.command("status").stdout, "")
+
+    def test_unreadable_routine_records_leave_the_rest_of_the_canvas(self):
+        self.enable(canvas=True)
+        self.set_snapshot()
+        self.set_routines({}, added=time.time())
+        records = self.state.parent / "routines" / "runs.json"
+        records.parent.mkdir()
+        records.write_text("{")
+        self.command("bearings")
+        self.assertEqual(self.calls[0][1]["title"], "Firstmate")
+        self.assertIn("can't be read right now", self.canvas_body())
+        self.assertIn("## Captain's Call", self.canvas_body())
 
     def wait_for_canvas_receipt(self):
         for _ in range(150):

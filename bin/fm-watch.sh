@@ -184,6 +184,15 @@
 #                          fm-pr-check.sh scan could not record, or whose
 #                          merge watch it could not arm in time; the line
 #                          names the task, the PR, and the refusal or timeout
+#   check: routine-due <id>: <title> ...
+#   check: routine-late <id>: <title> ...
+#   check: routines-list: <mistakes>
+#   check: routines-error: <error>
+#                          with config/routines.json present, a routine is due
+#                          or its check found something, has not started or
+#                          finished in time, or the list or its records cannot
+#                          be used (bin/fm-routines.sh sweep owns all four, and
+#                          docs/configuration.md "Routines" what to do)
 #   check: record hygiene: <lines>
 #                          with config/record-hygiene present, the heartbeat's
 #                          background record-hygiene scan found a new set of
@@ -5241,9 +5250,34 @@ while :; do
       [ -z "$FM_CHECK_RESULT" ] || pr_register_reason="check: pr-register: $FM_CHECK_RESULT"
       [ -z "$FM_CHECK_CUT" ] || fm_wake_append check pr-register "check: pr-register: $FM_CHECK_CUT" || exit 1
     fi
+    # The sweep queues each wake itself, before recording it, and runs at most
+    # one check script, so its bound is that script's plus its own bookkeeping.
+    # A check a routine runs is not also run below.
+    routines_reason=
+    routine_checks=$'\n'
+    if [ -e "$CONFIG/routines.json" ]; then
+      watcher_checkpoint
+      routine_check_timeout=$CHECK_TIMEOUT
+      FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="$CONFIG" \
+        FM_CHECK_TIMEOUT="$routine_check_timeout" CHECK_TIMEOUT=$((routine_check_timeout + 20)) \
+        run_check_capture "$SCRIPT_DIR/fm-routines.sh" sweep || exit 1
+      while IFS= read -r routine_line; do
+        case "$routine_line" in
+          claimed$'\t'*) routine_checks="$routine_checks${routine_line#*$'\t'}"$'\n' ;;
+          'check: '*) routines_reason="${routines_reason:+$routines_reason$'\n'}$routine_line" ;;
+        esac
+      done <<EOF
+$FM_CHECK_RESULT
+EOF
+      if [ -n "$FM_CHECK_CUT" ]; then
+        routines_reason="${routines_reason:+$routines_reason$'\n'}check: routines-error: the sweep $FM_CHECK_CUT"
+        fm_wake_append check routines-error "check: routines-error: the sweep $FM_CHECK_CUT" || exit 1
+      fi
+    fi
     for c in "$STATE"/*.check.sh; do
       watcher_checkpoint
       [ -e "$c" ] || continue
+      case "$routine_checks" in *$'\n'"$(basename "$c" .check.sh)"$'\n'*) continue ;; esac
       is_pr_poll=0
       if [ "$(basename "$c")" = x-watch.check.sh ]; then
         if fmx_poll_shim_valid "$c" "$FM_HOME" "$FM_ROOT" \
@@ -5469,6 +5503,7 @@ EOF
     fi
     touch "$STATE/.last-check"
     [ -z "$pr_register_reason" ] || wake "$pr_register_reason"
+    [ -z "$routines_reason" ] || wake "$routines_reason"
     if [ -n "$contribution_check_output" ]; then
       wake "$contribution_check_output"
     fi
