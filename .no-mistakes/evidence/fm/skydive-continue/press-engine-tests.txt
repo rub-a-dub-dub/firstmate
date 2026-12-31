@@ -1,0 +1,6 @@
+test_continue_makes_one_attempt_and_reports_only_what_is_known (__main__.ScreenTest.test_continue_makes_one_attempt_and_reports_only_what_is_known) ... ok
+test_typing_engine_against_a_scripted_box_and_a_throwaway_window (__main__.ScreenTest.test_typing_engine_against_a_scripted_box_and_a_throwaway_window) ... ok
+test_continue_is_pressed_only_on_a_paused_stand_in (__main__.ScreenTest.test_continue_is_pressed_only_on_a_paused_stand_in) ... ok
+Ran 3 tests in 7.546s
+OK
+exit 0

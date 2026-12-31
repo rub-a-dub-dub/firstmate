@@ -1,0 +1,42 @@
+.
+----------------------------------------------------------------------
+Ran 1 test in 29.543s
+
+OK
+--- job 3 running, then paused; owner's next message: press-confirmed
+t+ 0.0s  Skydive window looks working
+t+ 5.2s  Skydive window looks quiet
+t+ 9.3s  Skydive window looks working
+t+14.6s  after message 4: wakes=[] watched job=dm 3 start kept=True
+t+14.6s  Skydive window looks quiet
+t+26.2s  job over: wakes=['skydive-stopped dm=3 thread=1000.000003'] watch ended=True
+threads with a Slack status card: ['1000.000003']
+exit 0
+.
+----------------------------------------------------------------------
+Ran 1 test in 29.618s
+
+OK
+--- job 3 running, then paused; owner's next message: press-unconfirmed
+t+ 0.0s  Skydive window looks working
+t+ 5.2s  Skydive window looks quiet
+t+ 9.4s  Skydive window looks working
+t+14.6s  after message 4: wakes=[] watched job=dm 3 start kept=True
+t+14.6s  Skydive window looks quiet
+t+26.1s  job over: wakes=['skydive-stopped dm=3 thread=1000.000003'] watch ended=True
+threads with a Slack status card: ['1000.000003']
+exit 0
+.
+----------------------------------------------------------------------
+Ran 1 test in 29.542s
+
+OK
+--- job 3 running, then paused; owner's next message: text
+t+ 0.0s  Skydive window looks working
+t+ 5.2s  Skydive window looks quiet
+t+ 9.4s  Skydive window looks working
+t+14.7s  after message 4: wakes=['skydive-stopped dm=3 thread=1000.000003'] watched job=dm 4 start kept=False
+t+14.7s  Skydive window looks quiet
+t+26.4s  job over: wakes=['skydive-stopped dm=3 thread=1000.000003', 'skydive-stopped dm=4 thread=1000.000004'] watch ended=True
+threads with a Slack status card: ['1000.000003', '1000.000004']
+exit 0

@@ -1,0 +1,87 @@
+PASS  switch off: nothing is pressed
+      Slack DM : '!skydive-continue'
+      bot reply: 'Continue was not pressed: typing into Skydive is switched off.'
+      buttons pressed on the panel: []
+      saved record: {"continue": true, "outcome": "not-sent", "state": "replied", "watched": null, "detail": null}
+
+PASS  paused for usage: pressed once and confirmed
+      Slack DM : '!skydive-continue'
+      bot reply: 'Skydive continued.'
+      buttons pressed on the panel: ['Continue']
+      saved record: {"continue": true, "outcome": "sent", "state": "replied", "watched": true, "detail": {"panel": {"boxes": 1, "buttons": [{"continue": "own", "enabled": true, "press": true, "subrole": "none"}], "complete": true, "elsewhere": [], "limit_texts": 1, "panels": 1, "paused": true, "paused_texts": 1, "roles": {"AXButton": 1, "AXStaticText": 2, "AXTextArea": 1, "AXWindow": 1}, "unread": {}}, "press": -25200, "working": false}}
+
+      watch started by listener: [('skydive', 'watch', '2', '--sent')] 
+
+PASS  Slack redelivers the same message: no second press
+      Slack DM : '!skydive-continue'
+      bot reply: None
+      buttons pressed on the panel: ['Continue']
+
+PASS  sent again once running: pause gone, no second press
+      Slack DM : '!skydive-continue'
+      bot reply: "Continue was not pressed: Skydive doesn't say that it paused for usage."
+      buttons pressed on the panel: ['Continue']
+      saved record: {"continue": true, "outcome": "not-sent", "state": "replied", "watched": null, "detail": {"check": "not_paused", "left": false, "panel": {"boxes": 1, "buttons": [{"continue": "no", "enabled": true, "press": true, "subrole": "none"}], "complete": true, "elsewhere": [], "limit_texts": 0, "panels": 1, "paused": false, "paused_texts": 0, "roles": {"AXButton": 1, "AXStaticText": 2, "AXTextArea": 1, "AXWindow": 1}, "unread": {}}, "working": true}}
+
+PASS  paused but no Continue button
+      Slack DM : '!skydive-continue'
+      bot reply: "Continue was not pressed: Skydive's panel has no Continue button that is switched on."
+      buttons pressed on the panel: []
+      saved record: {"continue": true, "outcome": "not-sent", "state": "replied", "watched": null, "detail": {"check": "no_button", "left": false, "panel": {"boxes": 1, "buttons": [{"continue": "no", "enabled": true, "press": true, "subrole": "none"}], "complete": true, "elsewhere": [], "limit_texts": 1, "panels": 1, "paused": true, "paused_texts": 1, "roles": {"AXButton": 1, "AXStaticText": 2, "AXTextArea": 1, "AXWindow": 1}, "unread": {}}, "working": false}}
+
+PASS  Continue on an approval question is left alone
+      Slack DM : '!skydive-continue'
+      bot reply: "Continue was not pressed: Skydive doesn't say that it paused for usage."
+      buttons pressed on the panel: []
+      saved record: {"continue": true, "outcome": "not-sent", "state": "replied", "watched": null, "detail": {"check": "not_paused", "left": false, "panel": {"boxes": 1, "buttons": [{"continue": "own", "enabled": true, "press": true, "subrole": "none"}], "complete": true, "elsewhere": [], "limit_texts": 0, "panels": 1, "paused": false, "paused_texts": 0, "roles": {"AXButton": 1, "AXStaticText": 2, "AXTextArea": 1, "AXWindow": 1}, "unread": {}}, "working": false}}
+
+PASS  pause line typed in the box does not count
+      Slack DM : '!skydive-continue'
+      bot reply: "Continue was not pressed: Skydive doesn't say that it paused for usage."
+      buttons pressed on the panel: []
+      saved record: {"continue": true, "outcome": "not-sent", "state": "replied", "watched": null, "detail": {"check": "not_paused", "left": false, "panel": {"boxes": 1, "buttons": [{"continue": "own", "enabled": true, "press": true, "subrole": "none"}], "complete": true, "elsewhere": [], "limit_texts": 0, "panels": 1, "paused": false, "paused_texts": 0, "roles": {"AXButton": 1, "AXStaticText": 1, "AXTextArea": 1, "AXWindow": 1}, "unread": {}}, "working": false}}
+
+PASS  two Continue buttons
+      Slack DM : '!skydive-continue'
+      bot reply: "Continue was not pressed: Skydive's panel has more than one Continue button."
+      buttons pressed on the panel: []
+      saved record: {"continue": true, "outcome": "not-sent", "state": "replied", "watched": null, "detail": {"check": "several_buttons", "left": false, "panel": {"boxes": 1, "buttons": [{"continue": "own", "enabled": true, "press": true, "subrole": "none"}, {"continue": "own", "enabled": true, "press": true, "subrole": "none"}], "complete": true, "elsewhere": [], "limit_texts": 1, "panels": 1, "paused": true, "paused_texts": 1, "roles": {"AXButton": 2, "AXStaticText": 3, "AXTextArea": 1, "AXWindow": 1}, "unread": {}}, "working": false}}
+
+PASS  someone other than the owner
+      Slack DM : '!skydive-continue'
+      bot reply: None
+      buttons pressed on the panel: []
+
+PASS  a bot
+      Slack DM : '!skydive-continue'
+      bot reply: None
+      buttons pressed on the panel: []
+
+PASS  extra words after the command
+      Slack DM : '!skydive-continue yes'
+      bot reply: 'Continue was not pressed: !skydive-continue takes nothing after it. To type words into Skydive, use !skydive.'
+      buttons pressed on the panel: []
+      saved record: {"continue": true, "outcome": "not-sent", "state": "replied", "watched": null, "detail": null}
+
+PASS  press has no visible effect: unconfirmed, never retried
+      Slack DM : '!skydive-continue'
+      bot reply: "I couldn't confirm that Skydive continued. Look at Skydive before you send this again."
+      buttons pressed on the panel: ['Continue']
+      saved record: {"continue": true, "outcome": "unconfirmed", "state": "replied", "watched": true, "detail": {"check": "unconfirmed", "left": false, "after": {"panel": {"boxes": 1, "buttons": [{"continue": "own", "enabled": true, "press": true, "subrole": "none"}], "complete": true, "elsewhere": [], "limit_texts": 1, "panels": 1, "paused": true, "paused_texts": 1, "roles": {"AXButton": 1, "AXStaticText": 2, "AXTextArea": 1, "AXWindow": 1}, "unread": {}}, "working": false}, "panel": {"boxes": 1, "buttons": [{"continue": "own", "enabled": true, "press": true, "subrole": "none"}], "complete": true, "elsewhere": [], "limit_texts": 1, "panels": 1, "paused": true, "paused_texts": 1, "roles": {"AXButton": 1, "AXStaticText": 2, "AXTextArea": 1, "AXWindow": 1}, "unread": {}}, "press": 0, "working": false}}
+
+PASS  app built from the base commit
+      Slack DM : '!skydive-continue'
+      bot reply: "Continue was not pressed: the Firstmate Screen app isn't installed or needs an update. Run fm-screen.sh setup at the Mac."
+      buttons pressed on the panel: []
+      saved record: {"continue": true, "outcome": "not-sent", "state": "replied", "watched": null, "detail": {"check": "app"}}
+
+PASS  unmodified new app without the Accessibility grant
+      Slack DM : '!skydive-continue'
+      bot reply: 'Continue was not pressed: Accessibility is off for Firstmate Screen. Run fm-screen.sh setup at the Mac.'
+      buttons pressed on the panel: []
+      saved record: {"continue": true, "outcome": "not-sent", "state": "replied", "watched": null, "detail": {"check": "accessibility", "left": false}}
+
+request files left behind: []
+no panel text in any saved detail
+no agent session was woken
+all passed

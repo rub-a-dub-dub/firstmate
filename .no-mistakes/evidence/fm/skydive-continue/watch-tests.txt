@@ -1,0 +1,10 @@
+test_skydive_confirmed_continue_carries_on_the_watched_job (__main__.PostingTest.test_skydive_confirmed_continue_carries_on_the_watched_job) ... ok
+test_skydive_continue_without_an_unreported_job_starts_its_own_watch (__main__.PostingTest.test_skydive_continue_without_an_unreported_job_starts_its_own_watch) ... ok
+test_skydive_new_request_in_the_thread_reports_an_unreadable_job (__main__.PostingTest.test_skydive_new_request_in_the_thread_reports_an_unreadable_job) ... ok
+test_skydive_sent_message_pings_for_a_job_no_sample_saw (__main__.PostingTest.test_skydive_sent_message_pings_for_a_job_no_sample_saw) ... ok
+test_skydive_sent_watch_ends_after_an_interrupted_wake (__main__.PostingTest.test_skydive_sent_watch_ends_after_an_interrupted_wake) ... ok
+test_skydive_sent_watch_reports_a_quit (__main__.PostingTest.test_skydive_sent_watch_reports_a_quit) ... ok
+test_skydive_unconfirmed_continue_carries_on_the_watched_job (__main__.PostingTest.test_skydive_unconfirmed_continue_carries_on_the_watched_job) ... ok
+Ran 7 tests in 7.960s
+OK
+exit 0
