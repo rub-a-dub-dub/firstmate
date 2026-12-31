@@ -129,6 +129,51 @@ class RoutinesTest(unittest.TestCase):
         self.assertIn("routine-due", self.sweep("2026-12-29 18:21")[0])
         self.assertEqual(self.runs(), [("2026-12-28", "unfinished"), ("2026-12-29", "due")])
 
+    def test_a_late_result_never_lands_on_the_next_run(self):
+        self.set_list(self.routine())
+        self.sweep("2026-12-28 17:41")
+        self.run_at("2026-12-29 17:20", "start", "board")
+        # The finish itself can be what overtakes the run, or a sweep before it,
+        # or a gap that also leaves missed days between the two.
+        for swept, moment, due in ((None, "2026-12-29 18:22", "Tue Dec 29"),
+                                   ("2026-12-29 18:21", "2026-12-29 18:25", "Tue Dec 29"),
+                                   (None, "2027-01-01 08:00", "Thu Dec 31")):
+            if swept:
+                before = (self.state / "routines" / "runs.json").read_text()
+                self.sweep(swept)
+            for result in ("failed", "ok", "needs-you"):
+                with self.subTest(moment=moment, result=result):
+                    error = self.run_at(moment, "finish", "board", result, body="Monday.", code=1).stderr
+                    self.assertIn("due Mon Dec 28 at 5:40 PM", error)
+                    self.assertIn(f"due {due} at 5:40 PM", error)
+                    self.assertIn("start that one first", error)
+            if swept:
+                self.assertEqual(self.runs(), [("2026-12-28", "unfinished"), ("2026-12-29", "due")])
+                (self.state / "routines" / "runs.json").write_text(before)
+        self.sweep("2026-12-29 18:21")
+        self.run_at("2026-12-29 18:26", "start", "board")
+        self.run_at("2026-12-29 18:27", "finish", "board", "failed", body="Offline.")
+        self.assertEqual(self.runs(), [("2026-12-28", "unfinished"), ("2026-12-29", "failed")])
+        self.sweep("2026-12-30 17:41")
+        self.run_at("2026-12-30 17:42", "finish", "board", "failed", body="Still offline.")
+        self.assertEqual(self.runs()[-1], ("2026-12-30", "failed"))
+
+    def test_the_next_run_can_be_one_already_waiting(self):
+        self.set_list(self.routine())
+        self.sweep("2026-12-28 17:41")
+        self.run_at("2026-12-29 17:20", "start", "board")
+        self.assertIn("next: Tue Dec 29 at 5:40 PM", self.run_at("2026-12-29 17:45", "list").stdout)
+        rendered = subprocess.run(
+            [sys.executable, "-B", "-c", "import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path;"
+             " import fm_routines; print(fm_routines.render(Path(sys.argv[2]), Path(sys.argv[3])))",
+             str(BIN), str(self.config), str(self.state)], text=True, capture_output=True, check=True,
+            env={**self.env, "FM_ROUTINES_NOW": str(at("2026-12-29 17:45"))}).stdout
+        self.assertIn("| Running now | Tue Dec 29 at 5:40 PM |", rendered)
+        finished = self.run_at("2026-12-29 17:50", "finish", "board", "ok", body="Fine.").stdout
+        self.assertIn("Next due Tue Dec 29 at 5:40 PM.", finished)
+        self.assertIn("routine-due board", self.sweep("2026-12-29 17:51")[0])
+        self.assertIn("next: Wed Dec 30 at 5:40 PM", self.run_at("2026-12-29 17:52", "list").stdout)
+
     def test_clock_changes_run_each_day_once(self):
         for start, moments in (
             # 02:30 does not exist on 14 March 2027.

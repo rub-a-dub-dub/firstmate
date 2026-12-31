@@ -4217,6 +4217,7 @@ The list holds up to 50 routines.
 
 Firstmate runs `start`, does the work, and records the result with `finish`; a routine is not done before that.
 Work that will not be done, started or not, is recorded with `finish <id> failed` and the reason.
+When the run before it was closed as not finished, the next run needs `start` before any result, so a late result cannot be recorded against the wrong date.
 A run not started within 30 minutes of its due wake, or not finished within its `minutes`, raises one `check: routine-late` wake and another 30 minutes later.
 After another 30 minutes the owner gets one direct message about that run, and nothing more until it is closed.
 

@@ -182,6 +182,13 @@ def next_due(routine, now, runs):
     return due_at(routine, day)
 
 
+def next_run(routine, now, entry):
+    """The next date to run, which can be one waiting for the open run to close."""
+    runs = entry["runs"]
+    waiting = passed(routine, now, entry["since"], runs[-1]["day"] if runs else "")
+    return waiting[0][1] if waiting else next_due(routine, now, runs)
+
+
 # --- The records ------------------------------------------------------------
 
 def runs_path(state):
@@ -395,7 +402,7 @@ def render(config, state):
             started = [run["started"] for run in runs if "started" in run]
             rows.append(" | ".join(["", cell(routine["title"]), schedule(routine),
                                     when(started[-1]) if started else "Not yet", outcome(routine, runs, now),
-                                    when(next_due(routine, now, runs)), ""]).strip())
+                                    when(next_run(routine, now, data["routines"][routine["id"]])), ""]).strip())
     except (Problem, KeyError, AttributeError, TypeError, ValueError):
         return "## Routines\n\nThe record of past runs can't be read right now.\n"
     parts = ["## Routines"]
@@ -441,7 +448,7 @@ def main(arguments):
             runs = data["routines"][routine["id"]]["runs"]
             print(f"{routine['id']} - {routine['title']} ({routine['kind']})\n"
                   f"  {schedule(routine)}, up to {routine['minutes']} minutes. {routine['what']}\n"
-                  f"  now: {outcome(routine, runs, now)}\n  next: {when(next_due(routine, now, runs))}")
+                  f"  now: {outcome(routine, runs, now)}\n  next: {when(next_run(routine, now, data['routines'][routine['id']]))}")
         for error in errors:
             print(f"error: {error}", file=sys.stderr)
         return 1 if errors else 0
@@ -524,10 +531,15 @@ def finish(data, home, routine, arguments, now):
     if run is None and runs and runs[-1]["state"] in RESULTS:
         print(f"Already finished: {routine['title']}, {runs[-1]['state']}. This result was not recorded.")
         return 0
+    if run and run["state"] == "due":
+        told = next((earlier for earlier in reversed(runs[:-1]) if "noticed" in earlier), None)
+        if told and told["state"] == "unfinished":
+            raise Problem(f"the run due {when(told['due'])} ran out of time and is closed as not finished;"
+                          f" this result would go to the run due {when(run['due'])}, so start that one first")
     if run is None or (run["state"] == "due" and arguments[0] != "failed"):
         raise Problem(f"{routine['title']} is not running; start it first")
     conclude(data, home, routine, run, arguments[0], text, now)
-    print(f"Finished: {routine['title']}, {arguments[0]}. Next due {when(next_due(routine, now, runs))}.")
+    print(f"Finished: {routine['title']}, {arguments[0]}. Next due {when(next_run(routine, now, data['routines'][routine['id']]))}.")
     return 0
 
 

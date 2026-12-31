@@ -34,7 +34,8 @@ finish records the result, in plain English the owner can read. It is posted in
 that thread; a quiet routine posts only when the result is needs-you or the
 owner was already told it was late.
 Work that will not be done is recorded as failed, with the reason; that is the
-one result a due run takes without start.
+one result a due run takes without start. After a run that was closed as not
+finished, the next one needs start first, so a late result cannot land on it.
 Repeating any of them changes nothing and posts nothing.
 EOF
 }
