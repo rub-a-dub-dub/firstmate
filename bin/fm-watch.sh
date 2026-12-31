@@ -3984,7 +3984,7 @@ FM_SLEEP_PID=
 _FM_DOORBELL_TRAP_FIRED=0
 
 # Sleep up to <seconds>, returning early with FM_DOORBELL_RUNG=1 when
-# config/watch-fast-wake is enabled and state/.watch-doorbell advances or
+# fast wake is enabled and state/.watch-doorbell advances or
 # SIGUSR1 interrupts `wait`. Sleep is forked before the USR1 trap and second
 # token check, and the trap terminates FM_SLEEP_PID directly so a signal between
 # the second check and `wait` cannot strand `wait` for the full interval. Zero
@@ -5171,6 +5171,12 @@ while :; do
   # Then deliver any queued-but-unsurfaced result, including one a runner
   # published while this watcher was between cycles.
   procevent_surface_queued
+
+  # Recover a requested watch after a runner crash or reboot. The runner owns
+  # its lifetime lock, so a healthy watch needs no new sampler or Slack post.
+  if [ "$STATE" = "$FM_HOME/state" ] && [ -f "$STATE/slack/skydive.json" ]; then
+    FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-skydive.sh" reconcile </dev/null >/dev/null 2>&1 || true
+  fi
 
   # A process-event result carries richer adapter-owned wake context than the
   # generic recovery reason, so give that owner first refusal.

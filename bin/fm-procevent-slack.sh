@@ -9,6 +9,8 @@
 # network.
 # Usage: fm-procevent-slack.sh arm|retire
 # Internal: listen <source-id> (only inside the owning runner)
+#           wake <n> (from the listener)
+#           skydive <event-id> <payload> <generation> (from fm-skydive.py)
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -53,6 +55,30 @@ case "${1-}:$#" in
     [ "${FM_PROCEVENT_IN_RUNNER:-0}" = 1 ] || exit 75
     venv_required
     exec "$venv_python" -I "$listener" listen "$2"
+    ;;
+  skydive:4)
+    # The watch saves its pending transition before publication. Keep the last
+    # receipt under the queue lock so a restarted runner can finish that same
+    # transition even after the supervisor has drained the row.
+    [[ $2 =~ ^[a-f0-9]{32}$ && $4 =~ ^[1-9][0-9]*$ ]] || exit 2
+    [[ $3 =~ ^check:\ skydive-(quit|stopped|unclear)\ dm=[0-9]+\ thread=[0-9]+\.[0-9]+\ start=[0-9]+\ stop=[0-9]+\ detected=[0-9]+$ ]] || exit 2
+    # shellcheck source=bin/fm-wake-lib.sh
+    . "$SCRIPT_DIR/fm-wake-lib.sh"
+    receipt="$state/slack/skydive.receipt"
+    fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || exit 1
+    result=0
+    if [ ! -f "$FM_HOME/config/slack-bridge.enabled" ] || [ "$(cat "$state/slack/generation")" != "$4" ]; then
+      result=3
+    elif [ "$(cat "$receipt" 2>/dev/null)" != "$2" ]; then
+      if ! fm_wake_queued_carries_locked check slack-push "$3"; then
+        fm_wake_append_locked check slack-push "$3" || result=$?
+      fi
+      if [ "$result" -eq 0 ]; then
+        printf '%s\n' "$2" > "$receipt" || result=$?
+      fi
+    fi
+    fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+    exit "$result"
     ;;
   wake:2)
     # The listener sends a numeric id only. Check the switch again after

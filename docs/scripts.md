@@ -200,7 +200,8 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-buzz-reply.sh`       | Send, dry-run, or dismiss a Buzz-bound Relay reply in the original thread            |
 | `fm-buzz-verify.py`      | Filter Buzz events, verify their ids and BIP-340 signatures, and qualify unaddressed thread replies |
 | `fm-procevent-buzz.sh`   | Built-in process-event source for the Buzz bridge: arm, retire, or report the listener, and own the helper that pushes new mentions to a poll |
-| `fm-procevent-slack.sh`  | Built-in primary-home process-event source for the Slack bridge: arm or retire the Socket Mode listener in its private venv, and push one numeric Slack wake |
+| `fm-procevent-slack.sh`  | Built-in primary-home process-event source for the Slack bridge: arm or retire the Socket Mode listener in its private venv, and push Slack message and Skydive watch wakes |
+| `fm-skydive.sh`          | Watch Skydive from a paired owner DM thread, stop the watch, or print one local reading ([contract](configuration.md#skydive-watch)) |
 | `fm-slack-listen.py`     | The Socket Mode listener and read-once private inbox behind the Slack bridge: admit the owner's DMs, `/fm` slash commands, and suggested-reply clicks, wake the session, print one saved record, reprint a collected one, list the retained DMs with no recorded answer, and expire saved records, suggested-reply offers, and downloaded images after 30 days |
 | `fm-public-followup-lib.sh` | Shared Relay gate, mirrored deliverable validation, open-loop state, locking, and private transport paths |
 | `fm-public-followup.sh`  | Brief, reconcile, and deliver typed public commitments, surface refusals, then rechain or retire retained loops |
