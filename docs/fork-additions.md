@@ -1,0 +1,180 @@
+# What this fork adds
+
+This is a fork of [Firstmate](https://github.com/kunchenguid/firstmate) by [kunchenguid](https://github.com/kunchenguid), who made the project and deserves the credit for it.
+Firstmate lets you talk to one AI agent that hands work to a crew of other agents; the [README](../README.md) explains it.
+This page covers what this copy adds: ways to reach Firstmate from Slack, see your Mac's screen from there, and work with OpenAI's Skydive, an app that operates a Mac for you.
+
+It is shared as is, under the same [MIT license](../LICENSE), with no promise of support, fixes or updates.
+Please don't take problems with these additions to the original project.
+
+| Addition | What it does | What it needs |
+| --- | --- | --- |
+| [Slack direct message](#slack-direct-message) | Talk to Firstmate from Slack, with reply buttons and a live status page | A Mac and your own Slack app |
+| [Screen pictures and questions](#screen-pictures-and-questions) | Ask what is on your Mac's screen | The Slack setup and macOS 14 or later |
+| [Skydive watch](#skydive-watch) | Get a message when Skydive stops | The Slack setup and Skydive |
+| [Typing with `!skydive`](#typing-with-skydive) | Send text to Skydive from Slack | The screen picture setup and Skydive |
+
+All four are off until you turn them on.
+
+## Before you start
+
+- **You need a Mac.**
+  The Slack part keeps its passwords in the macOS Keychain, and the screen and Skydive parts use macOS features.
+- **You need your own Slack app.**
+  There is no shared one to install, so you need a workspace where you are allowed to create an app.
+- **Your Slack account becomes a way in.**
+  Firstmate treats a message from your account like something you typed at its terminal, including "merge it".
+  Protect that account with two-factor sign-in.
+
+Get this copy, not the original, and start your agent in it:
+
+```sh
+git clone https://github.com/rub-a-dub-dub/firstmate && cd firstmate && claude
+```
+
+The [README](../README.md#start) lists the other agents you can use and what they need.
+Run the commands below from that `firstmate` folder, in your own terminal window on the Mac.
+
+## Slack direct message
+
+**What it does.**
+You send a direct message to a Slack bot, and the Firstmate session running on your Mac reads it and answers in the thread.
+
+- **Messages:** write in plain language, attach images, or use a command such as `!bearings` for a status report.
+  `!help` explains the commands.
+- **Buttons:** when Firstmate suggests an exact reply, such as `merge 66`, it can add a button that sends those words for you.
+- **Canvas:** a **Bearings** tab in the same conversation shows what is running, what needs you, what finished and what is next.
+  It appears on its own once Slack is on.
+
+**What you need.**
+Python 3 on the Mac, a Slack app of your own, and a running Firstmate session.
+It works only in your main Firstmate folder, not in a second mate's.
+
+**How to turn it on.**
+
+1. Create a Slack app and give it the settings and permissions in steps 1 to 3 of the [Slack bridge reference](configuration.md#slack-bridge).
+   Install it in your workspace.
+   Keep its two tokens and your own Slack member ID at hand.
+2. Run `bin/fm-slack.sh pair`.
+   Enter the member ID and the tokens, send the bot the code it shows you within two minutes, then type `pair` to confirm.
+3. Run `bin/fm-slack.sh enable` and type `enable` to confirm.
+4. Run `bin/fm-slack.sh status`.
+   It should say the bridge is enabled and the listener is running and connected.
+5. Send the bot `!help`.
+
+To turn it off, run `bin/fm-slack.sh disable`.
+
+**What to watch out for.**
+
+- Anyone who can send messages as you in Slack can give Firstmate instructions and approvals.
+- Your messages, Firstmate's answers and the canvas are stored in Slack, where your workspace's own rules apply.
+- The Mac must be awake and online.
+  Messages sent while it was asleep are not run later; the bot asks you to send them again.
+- Saved messages and images on the Mac are deleted after 30 days while the bridge is on.
+
+Reference: [Slack bridge](configuration.md#slack-bridge), and [status and canvas](configuration.md#bridge-status-and-delivery).
+
+## Screen pictures and questions
+
+**What it does.**
+Ask the bot "what's on my screen?" and it replies with a picture of each display and a short description.
+You can also ask something specific, such as "do you see a 4, and where?", and follow up on the last picture.
+
+**What you need.**
+The Slack setup above, macOS 14 or later, Apple's Command Line Tools (`xcode-select --install`), and Claude Code installed and signed in, because a separate Claude call reads the picture.
+
+**How to turn it on.**
+
+1. Check that your Slack app has the `files:write` permission.
+   If you add it now, reinstall the app in your workspace.
+2. Run `bin/fm-screen.sh setup` at the Mac.
+   It builds a small app called **Firstmate Screen**.
+   If macOS asks whether `codesign` may use a key, enter your login password and choose **Always Allow**.
+3. In System Settings > Privacy & Security > Screen & System Audio Recording, turn on **Firstmate Screen**.
+4. Run `bin/fm-screen.sh check`.
+   It names anything still missing.
+5. Ask the bot what is on your screen.
+
+If Firstmate doesn't know how, tell it to read "Screen pictures" in `docs/configuration.md`.
+
+**What to watch out for.**
+
+- **The whole screen is sent**, including anything private on it.
+  It goes to Slack and to Claude.
+- The pictures stay in Slack until you or your workspace's rules delete them.
+  The copies on the Mac are deleted right away.
+- It doesn't work while the screen is locked or asleep.
+- The description is an AI's reading of a picture, so it can be wrong.
+- Another program running under your Mac account could misuse the signing key that setup creates to get the same permissions.
+
+To turn it off, switch off **Firstmate Screen** in the same settings pane.
+
+Reference: [Screen pictures](configuration.md#screen-pictures).
+
+## Skydive watch
+
+**What it does.**
+Tell the bot "watch Skydive" and it keeps one status message up to date in that thread.
+When Skydive stops or quits, Firstmate replies there, with a screen picture and description if you set those up.
+
+**What you need.**
+The Slack setup above, Skydive, and Apple's Command Line Tools.
+The watch itself needs no extra permission.
+
+**How to turn it on.**
+There is nothing to switch on: ask in the Slack message.
+If Firstmate doesn't know how, tell it to read "Skydive watch" in `docs/configuration.md`.
+To stop early, ask it to stop watching or run `bin/fm-skydive.sh stop`.
+
+**What to watch out for.**
+
+- It judges by Skydive's windows, so a slow page or a pause can look like a stop.
+- "Stopped" does not mean the job was done.
+  Check the result yourself.
+- A watch ends after four hours, or once a job still running then has finished.
+- The picture sent at the end shows your whole screen, as described above.
+
+Reference: [Skydive watch](configuration.md#skydive-watch).
+
+## Typing with `!skydive`
+
+> **Anyone who gets into your Slack account can approve things as you.**
+> Skydive gets the words as if you had typed them at the Mac, with no sign that they came from Slack.
+> That includes "yes, send the payment".
+> Leave this off unless you accept that risk.
+
+**What it does.**
+Send the bot `!skydive` followed by your text, and it types that text into Skydive's box and presses Return once.
+Your words go in exactly as written; no AI reads or changes them first.
+The bot then says whether they were sent and starts a [watch](#skydive-watch) in that thread.
+
+**What you need.**
+The Slack and screen picture setups above, and Skydive running on the same Mac.
+
+**How to turn it on.**
+
+1. Run `touch config/skydive-typing`.
+2. Run `bin/fm-screen.sh setup` at the Mac.
+3. In System Settings > Privacy & Security > Accessibility, turn on **Firstmate Screen**.
+4. Run `bin/fm-screen.sh check`.
+5. Try something harmless, such as `!skydive What is 2+2?`
+
+To turn it off, run `rm config/skydive-typing`.
+It stops at once.
+
+**What to watch out for.**
+
+- Accessibility is a strong permission: it lets the Firstmate Screen app control other apps.
+- Nothing is sent while the Mac is locked, while Skydive is working, or when its box already holds text.
+- Send plain text.
+  Bold, lists, code and emoji are refused.
+- If the bot can't confirm a send, look at Skydive before you try again, or it may get the same request twice.
+- Skydive may blink and come to the front while the text goes in.
+
+Reference: [Typing into Skydive](configuration.md#typing-into-skydive).
+
+## Smaller additions
+
+- [Context alerts](configuration.md#claude-code-context-alerts): a Slack message when a Claude Code session is nearly full.
+- [Buzz bridge](configuration.md#buzz-bridge-configbuzz-bridgeenv): a way to message Firstmate from a Buzz server you run yourself.
+- [Size alerts and cleanup](configuration.md#size-alerts-and-task-output-cleanup): a warning when Firstmate's folder gets large, and optional removal of finished tasks' leftover output.
