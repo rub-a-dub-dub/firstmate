@@ -1,0 +1,5 @@
+Command: the PANEL program from tests/fm-screen.test.sh, built with bin/fm-screen-typing.swift
+Output: "locked" (exit 0: it skips itself, nothing was exercised)
+ioreg: CGSSessionScreenIsLocked = true
+Accessibility, asked for this process's own windows while locked, returned only application
+elements and no panel, so SkydiveBox found no box. The base commit gave the same result.

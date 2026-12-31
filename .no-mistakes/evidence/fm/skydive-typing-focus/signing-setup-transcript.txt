@@ -1,0 +1,57 @@
+## 1. previous commit c520e359: fm-screen.sh setup
+Installed <lab>~/Firstmate Screen.app.
+Turn on Firstmate Screen in System Settings > Privacy & Security > Screen & System Audio Recording.
+If it is already listed as on after a rebuild, remove it there and run setup again: macOS ties each permission to the exact build.
+For pictures in Slack, also add the files:write bot scope and reinstall the Slack app.
+Then run fm-screen.sh check.
+exit 0
+Identifier=dev.firstmate.screen
+CDHash=a55dca06eb59b0c9dfa05e2ec1a74fb747966a25
+Signature=adhoc
+# designated => cdhash H"a55dca06eb59b0c9dfa05e2ec1a74fb747966a25"
+
+## 2. this change over it, same Swift source: setup
+Signing the app with "Firstmate Screen local signing" from your login keychain. If macOS asks whether codesign may use that key, enter your login password and choose Always Allow.
+Installed <lab>~/Firstmate Screen.app.
+Turn on Firstmate Screen in System Settings > Privacy & Security > Screen & System Audio Recording.
+If it is already listed as on, that entry is from a build with a different signature: remove it there and run setup again.
+For pictures in Slack, also add the files:write bot scope and reinstall the Slack app.
+Then run fm-screen.sh check.
+exit 0
+Identifier=dev.firstmate.screen
+CDHash=f788200c46d9d0a8ab38d964c732ecbd9be48ca6
+Signature size=1676
+Authority=Firstmate Screen local signing
+designated => identifier "dev.firstmate.screen" and certificate leaf = H"171727a0e11c037cbc7ad4fb27fef0ae96157e63"
+
+## 3. setup again
+<lab>~/Firstmate Screen.app is already up to date.
+Turn on Firstmate Screen in System Settings > Privacy & Security > Screen & System Audio Recording.
+If it is already listed as on, that entry is from a build with a different signature: remove it there and run setup again.
+For pictures in Slack, also add the files:write bot scope and reinstall the Slack app.
+Then run fm-screen.sh check.
+exit 0
+
+## 4. later release with changed source: setup
+Signing the app with "Firstmate Screen local signing" from your login keychain. If macOS asks whether codesign may use that key, enter your login password and choose Always Allow.
+Installed <lab>~/Firstmate Screen.app.
+Turn on Firstmate Screen in System Settings > Privacy & Security > Screen & System Audio Recording.
+If it is already listed as on, that entry is from a build with a different signature: remove it there and run setup again.
+For pictures in Slack, also add the files:write bot scope and reinstall the Slack app.
+Then run fm-screen.sh check.
+exit 0
+Identifier=dev.firstmate.screen
+CDHash=5a0b157a7057d2ae7cf4542bf3b376884974357f
+Signature size=1676
+Authority=Firstmate Screen local signing
+designated => identifier "dev.firstmate.screen" and certificate leaf = H"171727a0e11c037cbc7ad4fb27fef0ae96157e63"
+distinct certificates: 1
+new build meets the requirement of build 2: exit 0
+test-requirement: code failed to satisfy specified code requirement(s)
+ad hoc app claiming the same identifier: exit 3 (nonzero = rejected)
+
+## 5. a second certificate with the same name, then a rebuild
+Signing the app with "Firstmate Screen local signing" from your login keychain. If macOS asks whether codesign may use that key, enter your login password and choose Always Allow.
+fm-screen: there is more than one "Firstmate Screen local signing" certificate in the login keychain. Delete all but the one that signed the installed app. It was left alone.
+exit 1
+installed app unchanged
