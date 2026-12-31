@@ -11,11 +11,13 @@ set -eu
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 python3 - "$ROOT/bin" <<'PY'
+from importlib.util import module_from_spec, spec_from_file_location
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import signal
 import subprocess
@@ -86,7 +88,18 @@ if os.environ.get("FAKE_BUILD_FAILS"):
     sys.exit("no compiler")
 pathlib.Path(sys.argv[sys.argv.index("-o") + 1]).write_text("binary")
 """,
-    "codesign": "#!/bin/sh\nexit 0\n",
+    "codesign": """#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write(json.dumps({"codesign": sys.argv[1:]}) + "\\n")
+sys.exit("errSecInternalComponent" if os.environ.get("FAKE_SIGNING_FAILS") else 0)
+""",
+    "security": """#!/usr/bin/env python3
+import os, sys
+assert sys.argv[1] == "find-identity", "setup must reuse a certificate it finds"
+for n in range(int(os.environ.get("FAKE_CERTIFICATES", 1))):
+    print(f'  {n + 1}) {str(n) * 40} "Firstmate Screen local signing" (CSSMERR_TP_NOT_TRUSTED)')
+""",
 }
 
 ENGINE = r"""
@@ -705,9 +718,76 @@ class ScreenTest(unittest.TestCase):
         self.assertIn("Command Line Tools", self.screen("setup", code=1).stderr)
         self.assertEqual("binary", (self.app / "Contents/MacOS/firstmate-screen").read_text())
         del self.env["FAKE_BUILD_FAILS"]
-        self.screen("setup")
-        self.assertEqual(3, len(self.logged("build")))
+        # So does a failed signature, or a choice of certificates.
+        (self.app / "Contents/MacOS/firstmate-screen").write_text("installed")
+        for name, value, why in (("FAKE_SIGNING_FAILS", "1", "could not sign"), ("FAKE_CERTIFICATES", "2", "more than one")):
+            self.env[name] = value
+            self.assertIn(why, self.screen("setup", code=1).stderr)
+            self.assertEqual("installed", (self.app / "Contents/MacOS/firstmate-screen").read_text())
+            del self.env[name]
+        self.assertIn("Always Allow", self.screen("setup").stdout)
+        self.assertEqual("binary", (self.app / "Contents/MacOS/firstmate-screen").read_text())
+        self.assertEqual(5, len(self.logged("build")))
+        # Never ad hoc, and never a requirement that names only the identifier.
+        for row in self.logged("codesign"):
+            wanted, = (part for part in row["codesign"] if part.startswith("="))
+            self.assertIn(f'identifier "dev.firstmate.screen" and certificate leaf = H"{"0" * 40}"', wanted)
+            self.assertNotIn("-", row["codesign"])
         self.assertEqual([self.app], list(self.app.parent.iterdir()))
+
+    @unittest.skipUnless(sys.platform == "darwin" and shutil.which("cc"), "needs macOS and cc")
+    def test_two_builds_meet_one_signing_requirement_and_another_certificate_does_not(self):
+        spec = spec_from_file_location("fm_screen", BIN / "fm-screen.py")
+        screen = module_from_spec(spec)
+        spec.loader.exec_module(screen)
+
+        def tool(*args):
+            return subprocess.run(list(map(str, args)), capture_output=True, text=True, check=True, timeout=60).stdout
+
+        def settings():
+            return tool("security", "list-keychains") + tool("security", "default-keychain")
+
+        def certificate(name):
+            # A throwaway file, never the owner's keychain or search list. Its
+            # known password lets codesign use the key without a prompt.
+            screen.KEYCHAIN = self.home / f"{name}.keychain-db"
+            tool("security", "create-keychain", "-p", "test", screen.KEYCHAIN)
+            self.addCleanup(tool, "security", "delete-keychain", screen.KEYCHAIN)
+            found = screen.identity()
+            tool("security", "set-key-partition-list", "-S", "apple-tool:,apple:", "-s", "-k", "test", screen.KEYCHAIN)
+            self.assertEqual(found, screen.identity())
+            return found
+
+        def app(name, code):
+            made = self.home / f"{name}.app"
+            (made / "Contents/MacOS").mkdir(parents=True)
+            shutil.copyfile(BIN / "fm-screen-helper.plist", made / "Contents/Info.plist")
+            (self.home / "main.c").write_text(f"int main(void) {{ return {code}; }}")
+            tool("cc", "-o", made / "Contents/MacOS/firstmate-screen", self.home / "main.c")
+            return made
+
+        def described(made):
+            result = subprocess.run(["codesign", "-d", "-vvv", "-r-", str(made)], capture_output=True, text=True,
+                                    check=True)
+            text = result.stdout + result.stderr
+            return re.search(r"^CDHash=(.+)", text, re.M)[1], re.search(r"^designated => (.+)", text, re.M)[1]
+
+        def meets(made, requirement):
+            return subprocess.run(["codesign", "--verify", "--strict", "-R", f"={requirement}", str(made)],
+                                  capture_output=True, check=False).returncode == 0
+
+        before = settings()
+        ours = certificate("ours")
+        one, two, other, adhoc = (app(name, code) for code, name in enumerate(("one", "two", "other", "adhoc")))
+        screen.sign(one, ours)
+        screen.sign(two, ours)
+        screen.sign(other, certificate("other"))
+        tool("codesign", "--force", "--sign", "-", adhoc)
+        (first, requirement), (second, same) = described(one), described(two)
+        self.assertNotEqual(first, second)
+        self.assertEqual(requirement, same)
+        self.assertEqual([True, True, False, False], [meets(made, requirement) for made in (one, two, other, adhoc)])
+        self.assertEqual(before, settings())
 
     def test_setup_asks_for_accessibility_only_while_typing_is_on(self):
         self.screen("setup")

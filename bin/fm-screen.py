@@ -21,9 +21,12 @@ setup
 
 The helper app (fm-screen-helper.swift and fm-screen-typing.swift) holds these
 permissions so the terminal does not have to. It is started through
-LaunchServices, which makes macOS attribute the request to the app. Its ad hoc
-signature changes with every build and both grants go with it, so setup
-rebuilds only when its source did.
+LaunchServices, which makes macOS attribute the request to the app. macOS ties
+each grant to the app's signing requirement: this bundle identifier and one
+certificate that setup creates in the login keychain, so a rebuild still
+matches. The certificate is trusted for nothing else, and no system trust
+setting changes. A program running as the owner that can use its key could sign
+something with the same permissions.
 Only the Slack listener can ask it to type (fm_skydive_typing.py).
 
 Pictures live in a private directory under state/screen. A separate process
@@ -56,6 +59,22 @@ HOME = Path(os.environ.get("FM_HOME") or BIN.parent)
 SCRATCH = HOME / "state" / "screen"
 CONFIG = Path(os.environ.get("FM_CONFIG_OVERRIDE") or HOME / "config")
 SOURCES = (BIN / "fm-screen-helper.swift", BIN / "fm-screen-typing.swift", BIN / "fm-screen-helper.plist")
+IDENTIFIER = "dev.firstmate.screen"
+SIGNER = "Firstmate Screen local signing"
+KEYCHAIN = Path.home() / "Library" / "Keychains" / "login.keychain-db"
+# Its older key format is the one that security can import.
+OPENSSL = "/usr/bin/openssl"
+CERTIFICATE = f"""[req]
+distinguished_name = name
+prompt = no
+x509_extensions = use
+[name]
+CN = {SIGNER}
+[use]
+basicConstraints = critical,CA:false
+keyUsage = critical,digitalSignature
+extendedKeyUsage = critical,codeSigning
+"""
 TOOLS = Path("/Library/Developer/CommandLineTools")
 MODEL = "opus"
 TEXT_LIMIT = 2500
@@ -233,6 +252,60 @@ def check():
     return 1 if missing else 0
 
 
+def run(command, problem, env=None):
+    try:
+        result = subprocess.run(list(map(str, command)), env=env, stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, check=False)
+    except OSError as error:
+        raise Refused(f"could not run {command[0]}: {error.strerror}") from None
+    if result.returncode:
+        raise Refused(f"{problem}\n{result.stderr.strip()}")
+    return result.stdout
+
+
+def signer():
+    """The SHA-1 of the one signing certificate that has its key, or None."""
+    listed = run(["security", "find-identity", "-p", "codesigning", KEYCHAIN],
+                 f"could not read {KEYCHAIN}. The installed app was left alone.")
+    found = set(re.findall(rf'^\s*\d+\) ([0-9A-F]{{40}}) "{re.escape(SIGNER)}"', listed, re.MULTILINE))
+    if len(found) > 1:
+        # Choosing one could change the requirement, and with it lose the grants.
+        raise Refused(f'there is more than one "{SIGNER}" certificate in the login keychain. Delete all but the'
+                      " one that signed the installed app. It was left alone.")
+    return found.pop() if found else None
+
+
+def identity():
+    """The certificate every build is signed with, created only when there is none."""
+    found = signer()
+    if found:
+        return found
+    problem = "could not create the signing certificate. The installed app was left alone."
+    with tempfile.TemporaryDirectory(prefix="firstmate-signing-") as temp:
+        settings, key, plain, certificate = (Path(temp) / name for name in ("settings", "key", "rsa", "certificate"))
+        settings.write_text(CERTIFICATE)
+        run([OPENSSL, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-sha256", "-days", "7300",
+             "-config", settings, "-keyout", key, "-out", certificate], problem)
+        run([OPENSSL, "rsa", "-in", key, "-out", plain], problem)
+        # -x marks the key as not exportable. Only codesign is named as a user of it.
+        run(["security", "import", plain, "-k", KEYCHAIN, "-t", "priv", "-f", "openssl", "-x",
+             "-T", "/usr/bin/codesign"], problem)
+        run(["security", "import", certificate, "-k", KEYCHAIN, "-t", "cert"], problem)
+    found = signer()
+    if not found:
+        raise Refused(problem)
+    return found
+
+
+def sign(app, certificate):
+    # Never the identifier alone, which any program could claim.
+    requirement = f'identifier "{IDENTIFIER}" and certificate leaf = H"{certificate}"'
+    problem = "could not sign the app. The installed app was left alone."
+    run(["codesign", "--force", "--timestamp=none", "--keychain", KEYCHAIN, "--sign", certificate,
+         "--identifier", IDENTIFIER, "--requirements", f"=designated => {requirement}", app], problem)
+    run(["codesign", "--verify", "--strict", "-R", f"={requirement}", app], problem)
+
+
 def build():
     """Install the app unless this exact source is already installed."""
     digest = sha256(b"\0".join(source.read_bytes() for source in SOURCES)).hexdigest()
@@ -255,18 +328,12 @@ def build():
         main = Path(temp) / "main.swift"
         shutil.copyfile(SOURCES[0], main)
         (staged / stamp).write_text(digest + "\n")
-        for command in (
-            ["xcrun", "swiftc", "-O", "-swift-version", "5", "-o",
-             str(staged / "Contents" / "MacOS" / "firstmate-screen"), str(main), str(SOURCES[1])],
-            ["codesign", "--force", "--sign", "-", str(staged)],
-        ):
-            try:
-                result = subprocess.run(command, env=env, capture_output=True, text=True, check=False)
-            except OSError as error:
-                raise Refused(f"could not run {command[0]}: {error.strerror}") from None
-            if result.returncode:
-                raise Refused(f"building the app failed. Are the Command Line Tools installed"
-                              f" (xcode-select --install)?\n{result.stderr.strip()}")
+        run(["xcrun", "swiftc", "-O", "-swift-version", "5", "-o",
+             staged / "Contents" / "MacOS" / "firstmate-screen", main, SOURCES[1]],
+            "building the app failed. Are the Command Line Tools installed (xcode-select --install)?", env)
+        print(f'Signing the app with "{SIGNER}" from your login keychain. If macOS asks whether codesign may'
+              " use that key, enter your login password and choose Always Allow.", flush=True)
+        sign(staged, identity())
         if APP.exists():
             APP.rename(Path(temp) / "previous.app")
         staged.rename(APP)
@@ -285,8 +352,8 @@ def setup():
         off = off or not granted
         print(f"{name} is on for Firstmate Screen." if granted else f"Turn on Firstmate Screen in {pane}.")
     if off:
-        print("If it is already listed as on after a rebuild, remove it there and run setup again:"
-              " macOS ties each permission to the exact build.")
+        print("If it is already listed as on, that entry is from a build with a different signature:"
+              " remove it there and run setup again.")
     print("For pictures in Slack, also add the files:write bot scope and reinstall the Slack app.\n"
           "Then run fm-screen.sh check.")
     return 0

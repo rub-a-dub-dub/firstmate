@@ -3949,8 +3949,15 @@ It needs two permissions from the owner:
 `bin/fm-screen.sh check` says which permission is missing without prompting, and includes Accessibility while typing is switched on.
 
 The small app holds these permissions so the terminal, and every program started from it, does not need them.
-Setup rebuilds the app only when its source changes, because each build has a new ad hoc signature and macOS ties the permissions to it.
-After such a rebuild, both Screen Recording and Accessibility must be granted again: remove the old Firstmate Screen entry in each settings pane, run setup again, and turn it back on.
+macOS ties the permissions to the app's identifier and signing certificate, so they are meant to survive a rebuild.
+The first setup creates that certificate, `Firstmate Screen local signing`, in the login keychain, and every later build reuses it.
+It is self-signed, is not added as a trusted root, and changes no system trust setting; its key is marked as not exportable.
+macOS may ask whether `codesign` may use the key: enter the login password and choose **Always Allow**.
+Any program running as you that can use that key could sign something that gets the same permissions.
+If signing fails, setup says so and leaves the installed app alone.
+
+A build made before this certificate existed, or with a certificate since deleted, does not match.
+Moving on from one takes both permissions once more: remove the old Firstmate Screen entry in each settings pane, run setup again, and turn it back on.
 
 A locked screen or sleeping display is refused and never woken, and then nothing is posted.
 If the description fails, the picture is posted and says so; if Slack does not take the picture, the description is posted with the reason.
