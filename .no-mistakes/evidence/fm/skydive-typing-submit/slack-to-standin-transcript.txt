@@ -1,0 +1,66 @@
+[OK] this change | box: dead-until-reopened
+  owner's DM      : '!skydive Yes, approve A &amp; B.\n\n- line "two" -- é'
+  Slack reply     : ['Sent to Skydive.']
+  box submitted   : ['Yes, approve A & B.\n\n- line "two" -- é']
+  left in box     : ''
+  events          : insert > character(lost) > reopen > character > all > right > return
+  saved detail    : {"reopened": {"front": true, "shown": true, "hid": true}, "method": "insert", "probes": {"as_found": "no_character", "reopened": "passed"}}
+
+[OK] this change | box: has-keyboard
+  owner's DM      : '!skydive Yes, approve A &amp; B.\n\n- line "two" -- é'
+  Slack reply     : ['Sent to Skydive.']
+  box submitted   : ['Yes, approve A & B.\n\n- line "two" -- é']
+  left in box     : ''
+  events          : insert > character > all > right > return
+  saved detail    : {"method": "insert", "probes": {"as_found": "passed"}}
+
+[OK] this change | box: never
+  owner's DM      : '!skydive Yes, approve A &amp; B.\n\n- line "two" -- é'
+  Slack reply     : ["Not sent to Skydive: Skydive's box didn't keep the keyboard."]
+  box submitted   : []
+  left in box     : ''
+  events          : insert > character(lost) > reopen > character(lost) > clear
+  saved detail    : {"check": "focus", "left": false, "method": "insert", "step": "keyboard", "reopened": {"front": true, "shown": true, "hid": true}, "probes": {"reopened": "no_character", "as_found": "no_character"}, "words_length": 38, "box_length": 38}
+
+[OK] this change | box: password
+  owner's DM      : '!skydive Yes, approve A &amp; B.\n\n- line "two" -- é'
+  Slack reply     : ['Not sent to Skydive: another app is using secure keyboard entry, such as a password box.']
+  box submitted   : []
+  left in box     : ''
+  events          : insert > character(lost) > clear
+  saved detail    : {"check": "secure_elsewhere", "left": false, "words_length": 38, "box_length": 38, "method": "insert", "probes": {"as_found": "no_character"}, "step": "keyboard"}
+
+[OK] this change | box: password-but-keyboard
+  owner's DM      : '!skydive Yes, approve A &amp; B.\n\n- line "two" -- é'
+  Slack reply     : ['Sent to Skydive.']
+  box submitted   : ['Yes, approve A & B.\n\n- line "two" -- é']
+  left in box     : ''
+  events          : insert > character > all > right > return
+  saved detail    : {"method": "insert", "probes": {"as_found": "passed"}}
+
+[OK] this change | box: owner-types
+  owner's DM      : '!skydive Yes, approve A &amp; B.\n\n- line "two" -- é'
+  Slack reply     : ["Not sent to Skydive: the text in Skydive's box didn't match yours. Some of it may still be in the box."]
+  box submitted   : []
+  left in box     : 'Yes, approve A & B.\n\n- line "two" -- é OWNER'
+  events          : insert > character(lost) > reopen > character
+  saved detail    : {"check": "mismatch", "left": true, "box_length": 44, "step": "keyboard", "probes": {"reopened": "no_character", "as_found": "no_character"}, "reopened": {"hid": true, "shown": true, "front": true}, "method": "insert", "words_length": 38}
+
+[OK] this change | box: draft
+  owner's DM      : '!skydive Yes, approve A &amp; B.\n\n- line "two" -- é'
+  Slack reply     : ["Not sent to Skydive: Skydive's box already has text in it."]
+  box submitted   : []
+  left in box     : "owner's own draft"
+  events          : 
+  saved detail    : {"check": "draft", "left": false, "method": "none", "step": "start", "probes": {}, "box_length": 17, "words_length": 38}
+
+[OK] PR 109 engine | box: dead-until-reopened
+  owner's DM      : '!skydive Yes, approve A &amp; B.\n\n- line "two" -- é'
+  Slack reply     : ["Not sent to Skydive: Skydive's box didn't keep the keyboard."]
+  box submitted   : []
+  left in box     : ''
+  events          : bringForward > secure > insert > bringForward > clear > open
+  saved detail    : {"check": "focus", "left": false, "box_length": 38, "step": "return", "method": "insert", "words_length": 38}
+
+sessions woken by these messages: 0
+END-TO-END OK

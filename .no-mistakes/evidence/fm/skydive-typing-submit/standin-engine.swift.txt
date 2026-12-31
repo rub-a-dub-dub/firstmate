@@ -1,0 +1,84 @@
+// Stand-in for Skydive's box: a real NSTextView in a background window (never ordered front, takes no focus).
+// Usage: engine send <dir>   env STANDIN = behaviour, STANDIN_LOG = json lines, STANDIN_PNG = picture prefix
+import AppKit
+let env = ProcessInfo.processInfo.environment
+let mode = env["STANDIN"] ?? "dead-until-reopened"
+final class Field: NSTextView {
+    var onReturn: () -> Void = {}
+    override func doCommand(by s: Selector) {
+        if s == #selector(insertNewline(_:)) { onReturn() } else { super.doCommand(by: s) }
+    }
+}
+final class StandIn: EntryBox {
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 110), styleMask: [.titled], backing: .buffered, defer: false)
+    let field = Field(frame: NSRect(x: 10, y: 10, width: 500, height: 90))
+    var sent: [String] = [], keys: [String] = [], events: [String] = [], reopened = 0
+    var isWorking = false, keyboard: Bool
+    init() {
+        keyboard = mode == "has-keyboard" || mode == "password-but-keyboard"
+        window.isReleasedWhenClosed = false
+        window.title = "Stand-in for Skydive"
+        window.contentView!.addSubview(field); window.makeFirstResponder(field)
+        field.font = .systemFont(ofSize: 15)
+        if mode == "draft" { field.string = "owner's own draft" }
+        field.onReturn = { [unowned self] in sent.append(field.string); field.string = ""; isWorking = true }
+    }
+    func shot(_ name: String) {
+        guard let prefix = env["STANDIN_PNG"], let v = window.contentView else { return }
+        v.wantsLayer = false
+        let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds)!
+        v.cacheDisplay(in: v.bounds, to: rep)
+        try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "\(prefix)-\(name).png"))
+    }
+    func obstacle() -> String? { isWorking ? "working" : nil }
+    var text: String? { field.string }
+    var working: Bool? { isWorking }
+    var focused: Bool { keyboard }
+    var focusReport: [String: Any] { ["focused": keyboard] }
+    func insert(_ t: String) { field.setAccessibilitySelectedText(t); events.append("insert"); shot("1-text-in") }
+    func replace(with t: String) { field.string = t; events.append(t.isEmpty ? "clear" : "value") }
+    @discardableResult func key(_ name: String, _ chars: String, _ code: UInt16) -> Bool {
+        events.append(keyboard ? name : name + "(lost)")
+        guard keyboard else { return true }
+        field.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)!)
+        return true
+    }
+    func type(_ t: String) -> Bool {
+        key("character", t, 0)
+        if mode == "owner-types" && keyboard { field.insertText(" OWNER", replacementRange: NSRange(location: field.string.utf16.count, length: 0)) }
+        return true
+    }
+    func pressReturn() -> Bool { shot("2-before-return"); return key("return", "\r", 36) }
+    func pause() { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02)) }
+#if OLD
+    // PR 109's request: over Screen Sharing it did not give the box the keyboard.
+    func bringForward() { events.append("bringForward") }
+    func secureEntry(_ on: Bool) -> Bool { events.append(on ? "secure" : "open"); return true }
+#else
+    var focusedElsewhere: Bool { false }
+    var secureElsewhere: Bool { mode.hasPrefix("password") }
+    func reopen() -> [String: Bool] {
+        reopened += 1; events.append("reopen"); keyboard = mode != "never"
+        return ["hid": true, "front": true, "shown": true]
+    }
+    var selection: NSRange? { field.selectedRange() }
+    func select(_ r: NSRange) { field.setSelectedRange(r) }
+    func pressSelectAll() -> Bool { events.append(keyboard ? "all" : "all(lost)"); if keyboard { field.selectAll(nil) }; return true }
+    func pressRight() -> Bool { key("right", "\u{F703}", 124) }
+#endif
+}
+_ = NSApplication.shared
+NSApp.setActivationPolicy(.prohibited)
+let dir = URL(fileURLWithPath: CommandLine.arguments[2])
+let file = dir.appendingPathComponent("text")
+let words = try! String(contentsOf: file, encoding: .utf8)
+unlink(file.path)
+let box = StandIn()
+let result = deliver(words, to: box, confirm: 1.5)
+box.shot("3-after")
+let report: [String: Any] = ["status": result.status, "left": result.left, "detail": result.detail]
+try! JSONSerialization.data(withJSONObject: report).write(to: dir.appendingPathComponent("result.json"))
+let row: [String: Any] = ["behaviour": mode, "status": result.status, "submitted": box.sent, "box_after": box.field.string, "events": box.events]
+let line = String(decoding: try! JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]), as: UTF8.self) + "\n"
+if let log = env["STANDIN_LOG"], let h = fopen(log, "a") { fputs(line, h); fclose(h) }
