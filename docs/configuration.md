@@ -4007,6 +4007,7 @@ Send those as plain text instead.
 
 Nothing is sent when the Mac is locked, Skydive's voice is on, its box already holds text, more than one copy is running, or its signature is not OpenAI's.
 A message is also sent while Skydive is working, so it can answer a question that a running job stopped to ask.
+An installed Firstmate Screen app from before this was possible refuses then and says that it needs an update; run `bin/fm-screen.sh setup` at the Mac again.
 Whether the message joins a running job is decided by one reading of Skydive's "Stop Skydive" menu item, taken before any text goes in, because that item can turn on while text is being entered with no job running.
 In two rare cases that reading is out of date: a job that ends, or one that starts, between it and Return is still reported and watched by the early reading.
 The text is read back from the box and must match exactly before Return.
@@ -4163,8 +4164,9 @@ A new request moves the watch to its thread and marks the old card.
 A job still clearly working is then reported in the new thread.
 Any other unreported job is raised in the old thread first: as `skydive-stopped` if it has gone quiet, or `skydive-unclear` if its state can't be read.
 
-Each sent or unconfirmed `!skydive` message or `!skydive-continue` press starts the watch by itself unless it goes on with the watched job, with its job already counted as started, so a job that ends between two checks still raises `skydive-stopped`.
-In a thread that is already being watched, the message becomes the job and the card stays; a watch in another thread ends with "Watch moved" on its card.
+Each sent or unconfirmed `!skydive` message or `!skydive-continue` press starts the watch by itself, unless it goes on with the job already being watched as described below.
+The new watch counts its job as already started, so a job that ends between two checks still raises `skydive-stopped`.
+Unless it goes on with the job already being watched, a message in a thread that already has a watch becomes the watched job and the card stays; a watch in another thread ends with "Watch moved" on its card.
 A `!skydive-continue` press, or a `!skydive` message typed while Skydive was working, goes on with the job already being watched, confirmed or not: if that job has not been reported yet, its watch keeps the start time and thread, its four hours begin again, and no wake is raised.
 When new text is sent while Skydive is idle, an earlier job that has not been reported yet has ended and raises its own `skydive-stopped` first.
 After unconfirmed text that is not known to have joined a running job, an earlier job that had not gone quiet raises `skydive-unclear` instead.
