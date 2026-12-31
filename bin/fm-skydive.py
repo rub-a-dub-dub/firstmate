@@ -258,54 +258,53 @@ def command(bridge, args, binary):
                 raise posting.Refusal("collect the owner DM before starting a watch")
             now = int(time.time())
             same = old.get("thread_ts") == thread
+            watch = dict(generation=generation, pairing=pairing, thread_ts=thread,
+                         channel=pairing["SLACK_DM_CHANNEL_ID"], sent=0, dirty=True)
             if args.sent:
                 request = posting.read_json(bridge.state / "inbox" / f"{args.dm}.json").get("skydive") or {}
                 if request.get("outcome") not in ("sent", "unconfirmed"):
                     raise posting.Refusal("that message was not sent to Skydive")
-                if old.get("dm") != args.dm:
-                    start = int(request.get("attempted_at", now))
-                    if old:
-                        hand_over(old, path, now, start, ended=request["outcome"] == "sent",
-                                  kept=old.get("start", start) >= start)
-                    if same:
-                        watch = old
-                        if not old.get("once"):
-                            old.setdefault("asked", old["dm"])
-                    else:
-                        watch = dict(generation=generation, pairing=pairing, thread_ts=thread,
-                                     channel=pairing["SLACK_DM_CHANNEL_ID"], once=True, sent=0)
-                    begin(watch, request, args.dm, message_ts, start, now)
-                    # Save before contacting Slack, so a slow Slack cannot lose the job.
-                    posting.replace_json(path, watch)
-                start_runner(path)
-                if old and not same:
-                    close(bridge, old, "Watch moved")
-                return
-            if same and (old.get("once") or old.get("asked", old["dm"]) != old["dm"]):
-                # Keep the running job and its status message, and stay on after it.
-                old.pop("once", None)
-                old.update(asked=args.dm, opened=now)
-                posting.replace_json(path, old)
-                start_runner(path)
-                print("Already watching in this thread, and the watch will now continue after this job."
-                      " Reply to this message.")
-                return
-            if old.get("dm") == args.dm:
-                start_runner(path)
-                return
-            reading = sample(binary)
-            if old:
-                publish(old, path)
-                observe(old, reading, now)
-                hand_over(old, path, now, now, ended=False, kept=classify(reading) == "Working")
-        if old:
-            finish(bridge, old, path, "Watch moved" if args.action == "watch" else "Watch ended")
-        if args.action == "watch":
-            watch = dict(generation=generation, pairing=pairing, dm=args.dm, thread_ts=thread,
-                         message_ts=message_ts, channel=pairing["SLACK_DM_CHANNEL_ID"], opened=now)
-            observe(watch, reading, now)
-            deliver(bridge, watch, path)
+                if old.get("dm") == args.dm:
+                    start_runner(path)
+                    return
+                start = int(request.get("attempted_at", now))
+                if old:
+                    hand_over(old, path, now, start, ended=request["outcome"] == "sent",
+                              kept=old.get("start", start) >= start)
+                if same:
+                    watch = old
+                    if not old.get("once"):
+                        old.setdefault("asked", old["dm"])
+                else:
+                    watch["once"] = True
+                begin(watch, request, args.dm, message_ts, start, now)
+            else:
+                if same and (old.get("once") or old.get("asked", old["dm"]) != old["dm"]):
+                    # Keep the running job and its status message, and stay on after it.
+                    old.pop("once", None)
+                    old.update(asked=args.dm, opened=now)
+                    posting.replace_json(path, old)
+                    start_runner(path)
+                    print("Already watching in this thread, and the watch will now continue after this job."
+                          " Reply to this message.")
+                    return
+                if old.get("dm") == args.dm:
+                    start_runner(path)
+                    return
+                reading = sample(binary)
+                if old:
+                    publish(old, path)
+                    observe(old, reading, now)
+                    hand_over(old, path, now, now, ended=False, kept=classify(reading) == "Working")
+                watch.update(dm=args.dm, message_ts=message_ts, opened=now)
+                observe(watch, reading, now)
+            # Save before contacting Slack, so a slow Slack cannot lose the job.
+            posting.replace_json(path, watch)
             start_runner(path)
+            if old and old is not watch:
+                close(bridge, old, "Watch moved")
+        elif old:
+            finish(bridge, old, path, "Watch ended")
 
 
 def main():

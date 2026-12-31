@@ -225,6 +225,8 @@ class PostingTest(unittest.TestCase):
                 with patch.dict(module["command"].__globals__, sample=lambda _: idle,
                                 start_runner=lambda _: None), patch("time.time", return_value=1000):
                     module["command"](bridge, SimpleNamespace(action=action, dm=dm, sent=False), None)
+                if action == "watch":
+                    tick(1000, idle)
 
             def tick(now, sample):
                 watch = json.loads(path.read_text())
@@ -302,10 +304,13 @@ class PostingTest(unittest.TestCase):
 
         started = []
 
-        def command(action, dm=None, sent=False, now=1000, sample=idle):
+        def command(action, dm=None, sent=False, now=1000, sample=idle, runner=True):
             with patch.dict(module["command"].__globals__, sample=lambda _: sample,
                             start_runner=started.append), patch("time.time", return_value=now):
                 module["command"](bridge, SimpleNamespace(action=action, dm=dm, sent=sent), None)
+            # The runner's first check posts a requested watch's status message.
+            if runner and action == "watch" and not sent and "ts" not in json.loads(path.read_text()):
+                tick(now, sample)
 
         def tick(now, sample):
             return module["tick"](bridge, path, json.loads(path.read_text()), sample, now)
@@ -553,6 +558,37 @@ class PostingTest(unittest.TestCase):
                 self.assertEqual(1, len(sky.queue.read_text().splitlines()))
                 self.assertFalse(sky.path.exists())
 
+    def test_skydive_requested_watch_survives_a_failed_status_message(self):
+        for failure, posts in (((200, {"ok": False, "error": "internal_error"}), 1), ((429, {"ok": False}), 2)):
+            for moved in (False, True):
+                with self.subTest(posts=posts, moved=moved):
+                    self.calls.clear()
+                    self.behaviors.clear()
+                    sky = self.skydive()
+                    sky.path.unlink(missing_ok=True)
+                    sky.queue.unlink(missing_ok=True)
+                    if moved:
+                        self.sent_message(3)
+                        sky.command("watch", 3, sent=True)
+                        sky.tick(1002, sky.work)
+                    before = len(self.posts())
+                    sky.command("watch", 1, now=1006, sample=sky.work, runner=False)
+                    self.assertEqual((1, before), (json.loads(sky.path.read_text())["dm"], len(self.posts())))
+                    self.assertEqual(sky.path, sky.started[-1])
+                    self.behaviors[len(self.calls) + 1] = failure
+                    clock = iter(range(1008, 1100, 2))
+                    now = [1006]
+
+                    def step(_=None):
+                        now[0] = next(clock)
+                    with patch.dict(sky.module["run"].__globals__, sample=lambda _: sky.work if now[0] < 1050 else sky.idle), \
+                            patch("time.sleep", step), patch("time.time", lambda: now[0]):
+                        with self.assertRaises(StopIteration):
+                            sky.module["run"](sky.bridge, sky.path, None)
+                    wake, = sky.queue.read_text().splitlines()
+                    self.assertIn("skydive-stopped dm=1 thread=1000.000001 start=1006 stop=1050", wake)
+                    self.assertEqual(posts, len(self.posts()) - before)
+
     def test_skydive_final_edit_never_holds_the_watch(self):
         sky = self.skydive()
         refused = (200, {"ok": False, "error": "message_not_found"})
@@ -671,6 +707,7 @@ class PostingTest(unittest.TestCase):
             with patch.dict(module["command"].__globals__, sample=lambda _: None,
                             start_runner=lambda _: None):
                 module["command"](bridge, SimpleNamespace(action="watch", dm=1, sent=False), None)
+                module["tick"](bridge, path, json.loads(path.read_text()), None, int(time.time()))
                 self.enable(generation=2)
                 self.assertFalse(module["current"](bridge, path))
                 self.assertFalse(path.exists())

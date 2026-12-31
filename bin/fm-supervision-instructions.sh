@@ -344,7 +344,7 @@ if [ "$READ_ONLY" -eq 0 ] && [ -f "$CONFIG/slack-bridge.enabled" ] &&
   [ ! -e "$FM_HOME/.fm-secondmate-home" ] && [ ! -L "$FM_HOME/.fm-secondmate-home" ]; then
   # shellcheck disable=SC2016 # Backticks belong to the rendered Markdown.
   printf '%s\n' '- Slack bridge: before making or closing an owner ask, or on `check: slack-message`, follow the owner ask and reply protocol in `docs/configuration.md` under Slack bridge.'
-  printf '%s\n' "- On \`check: skydive-stopped\`, \`check: skydive-quit\` or \`check: skydive-unclear\`, follow the Skydive watch instructions under Slack bridge in \`docs/configuration.md\`; for a stop or quit that is \`bin/fm-screen.sh look <dm> --about skydive\`, which posts the reply itself, in words only when another message was sent to Skydive since."
+  printf '%s\n' "- On \`check: skydive-stopped\`, \`check: skydive-quit\` or \`check: skydive-unclear\`, follow the Skydive watch instructions under Slack bridge in \`docs/configuration.md\`; for a stop or quit that is \`bin/fm-screen.sh look <dm> --about skydive\`, which posts the reply itself, in words only for a stopped \`!skydive\` message when another was sent since."
   # shellcheck disable=SC2016 # Backticks belong to the rendered Markdown.
   printf '%s\n' '- For an owner DM about what is on the screen, give the question in their words on standard input to `bin/fm-screen.sh look <n> --question -`; add `--recent` for a follow-up about the last picture, and leave it out for "look again".'
 fi
