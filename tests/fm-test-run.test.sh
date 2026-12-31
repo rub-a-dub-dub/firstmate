@@ -455,6 +455,18 @@ test_changed_dependency_selection_and_unmapped_failure() {
   git -C "$repo" add bin/fm-check-rollup-lib.sh
   git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm check-rollup-lib-change
 
+  printf '#!/usr/bin/env bash\n' >"$repo/tests/fm-slack-post.test.sh"
+  chmod +x "$repo/tests/fm-slack-post.test.sh"
+  : >"$repo/bin/fm-skydive.swift"
+  git -C "$repo" add tests/fm-slack-post.test.sh bin/fm-skydive.swift
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm skydive-fixture
+  printf '\n' >>"$repo/bin/fm-skydive.swift"
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD)
+  [ "$listed" = "tests/fm-slack-post.test.sh" ] \
+    || fail "Skydive probe must select only the Slack posting suite: $listed"
+  git -C "$repo" add bin/fm-skydive.swift
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm skydive-probe-change
+
   printf '\n' >>"$repo/src/unmapped.ts"
   set +e
   (cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) >"$tmp/out" 2>"$tmp/err"

@@ -5,7 +5,7 @@ set -eu
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-python3 - "$ROOT/bin/fm-slack-post.py" <<'PY'
+python3 -B - "$ROOT/bin/fm-slack-post.py" <<'PY'
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import stat
 import subprocess
@@ -21,6 +22,8 @@ import tempfile
 from threading import Thread
 import time
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 
@@ -186,6 +189,258 @@ class PostingTest(unittest.TestCase):
         (self.home / "AGENTS.md").touch()
         (self.home / "bin").symlink_to(BIN)
         (self.config / "supervision-host-off").touch()
+
+    def test_skydive_watch(self):
+        sys.path.insert(0, str(BIN))
+        self.addCleanup(sys.path.remove, str(BIN))
+        self.enable()
+        self.message(1, thread_ts="1000.000010")
+        self.message(2)
+        self.message(3, user="UOTHER")
+        path = self.state / "skydive.json"
+        queue = self.state.parent / ".wake-queue"
+        display = [0, 0, 1920, 1080]
+        idle = [[display], [[104, 8, 9, 509, 116]]]
+        opening = [[display], [[104, 8, 9, 509, 150], [106, 1920, 0, 1920, 1080]]]
+        work = [[display], [[104, 8, 9, 509, 199], [106, *display]]]
+        tall = [[display], [[104, 8, 9, 509, 320], [106, *display]]]
+        flat = [[display], idle[1] + [[106, *display]]]
+        missing = [[display], []]
+        double = [[display], work[1] + idle[1]]
+        unknown = [[display], [[104, 8, 9, 510, 116]]]
+        with patch.dict(os.environ, self.env, clear=True):
+            def restart():
+                module = runpy.run_path(str(BIN / "fm-skydive.py"))
+                return module, module["posting"].Slack(self.home)
+
+            module, bridge = restart()
+            for sample, expected in [(idle, "Stopped"), (opening, "Can't tell"),
+                                     (work, "Working"), (tall, "Working"),
+                                     (flat, "Can't tell"), (missing, "Can't tell"),
+                                     (double, "Can't tell"), (False, "Can't tell"),
+                                     (unknown, "Can't tell"), (None, "Not running")]:
+                self.assertEqual(module["classify"](sample), expected)
+
+            def command(action, dm=None):
+                with patch.dict(module["command"].__globals__, sample=lambda _: idle,
+                                start_runner=lambda _: None), patch("time.time", return_value=1000):
+                    module["command"](bridge, SimpleNamespace(action=action, dm=dm), None)
+
+            def tick(now, sample):
+                watch = json.loads(path.read_text())
+                module["tick"](bridge, path, watch, sample, now)
+
+            command("watch", 1)
+            self.assertEqual(self.posts()[0]["thread_ts"], "1000.000010")
+            with self.assertRaises(module["posting"].Refusal):
+                command("watch", 3)
+            tick(1002, work)
+            tick(1004, idle)
+            tick(1006, work)
+            tick(1008, idle)
+            tick(1016, idle)
+            self.assertFalse(queue.exists())
+            module, bridge = restart()
+            # Lose the runner after publication but before it clears its
+            # pending transition, then drain the queue before recovery.
+            real_publish = module["publish"]
+            def interrupted(watch, path):
+                pending = dict(watch)
+                real_publish(watch, path)
+                if "pending" in pending:
+                    path.write_text(json.dumps(pending))
+                    raise InterruptedError
+
+            with patch.dict(module["tick"].__globals__, publish=interrupted):
+                with self.assertRaises(InterruptedError):
+                    tick(1018, idle)
+            first = queue.read_text()
+            queue.write_text("")
+            module, bridge = restart()
+            tick(1019, idle)
+            self.assertEqual(queue.read_text(), "")
+            tick(1020, idle)
+            self.assertEqual(len(self.calls), 3)
+            self.assertIn("looks stopped", self.calls[-1][1]["text"])
+            self.assertIn("dm=1 thread=1000.000010 start=1002 stop=1008 detected=1018",
+                          first)
+            self.assertTrue((self.state.parent / ".watch-doorbell").exists())
+            tick(1022, work)
+            tick(1024, unknown)
+            tick(1026, None)
+            tick(1028, None)
+            self.assertEqual(len(queue.read_text().splitlines()), 1)
+            self.assertIn("skydive-quit", queue.read_text())
+            self.assertEqual([call[1]["ts"] for call in self.calls[1:]], ["2000.000001"] * 4)
+            tick(1326, None)
+            self.assertEqual(len(self.calls), 6)
+            command("watch", 2)
+            self.assertIn("Watch moved", self.calls[-2][1]["text"])
+            self.assertEqual(self.posts()[-1]["thread_ts"], "1000.000002")
+            command("stop")
+            self.assertIn("Watch ended", self.calls[-1][1]["text"])
+            self.assertFalse(path.exists())
+            command("watch", 2)
+            tick(15400, idle)
+            self.assertIn("4 hours", self.calls[-1][1]["text"])
+            self.assertFalse(path.exists())
+
+    def skydive(self):
+        self.enable()
+        self.message(1)
+        self.message(2)
+        sys.path.insert(0, str(BIN))
+        self.addCleanup(sys.path.remove, str(BIN))
+        environment = patch.dict(os.environ, self.env, clear=True)
+        environment.start()
+        self.addCleanup(environment.stop)
+        module = runpy.run_path(str(BIN / "fm-skydive.py"))
+        bridge = module["posting"].Slack(self.home)
+        path = self.state / "skydive.json"
+        display = [0, 0, 1920, 1080]
+        idle = [[display], [[104, 8, 9, 509, 116]]]
+
+        def command(action, dm=None):
+            with patch.dict(module["command"].__globals__, sample=lambda _: idle,
+                            start_runner=lambda _: None), patch("time.time", return_value=1000):
+                module["command"](bridge, SimpleNamespace(action=action, dm=dm), None)
+
+        def tick(now, sample):
+            return module["tick"](bridge, path, json.loads(path.read_text()), sample, now)
+
+        return SimpleNamespace(
+            command=command, tick=tick, path=path, queue=self.state.parent / ".wake-queue",
+            idle=idle, missing=[[display], []],
+            opening=[[display], [[104, 8, 9, 509, 170]]],
+            flat=[[display], idle[1] + [[106, *display]]],
+            work=[[display], [[104, 8, 9, 509, 320], [106, *display]]],
+            double=[[display], idle[1] * 2],
+            cards=lambda: [call[1]["text"].split(" · ")[0] for call in self.calls])
+
+    def test_skydive_final_edit_never_holds_the_watch(self):
+        sky = self.skydive()
+        refused = (200, {"ok": False, "error": "message_not_found"})
+        sky.command("watch", 1)
+        self.behaviors[2] = refused
+        sky.command("watch", 2)
+        self.assertEqual(json.loads(sky.path.read_text())["dm"], 2)
+        self.assertEqual(len(self.posts()), 2)
+        self.behaviors[4] = refused
+        sky.command("stop")
+        self.assertFalse(sky.path.exists())
+        sky.command("watch", 1)
+        self.behaviors[6] = (429, {"ok": False})
+        self.assertFalse(sky.tick(15400, sky.idle))
+        self.assertFalse(sky.path.exists())
+        self.assertEqual(len(self.calls), 6)
+
+    def test_skydive_limit_waits_for_the_running_job(self):
+        sky = self.skydive()
+        sky.command("watch", 1)
+        self.assertTrue(sky.tick(15398, sky.opening))
+        self.assertTrue(sky.tick(15400, sky.opening))
+        self.assertTrue(sky.tick(15402, sky.work))
+        self.assertTrue(sky.tick(15500, sky.idle))
+        self.assertTrue(sky.tick(15508, sky.idle))
+        self.assertFalse(sky.queue.exists())
+        self.assertFalse(sky.tick(15510, sky.idle))
+        self.assertIn("skydive-stopped dm=1 thread=1000.000001 start=15402 stop=15500",
+                      sky.queue.read_text())
+        self.assertIn("Watch ended after 4 hours", self.calls[-1][1]["text"])
+        self.assertFalse(sky.path.exists())
+
+    def test_skydive_limit_applies_when_signs_stay_unclear(self):
+        for job_seen in (True, False):
+            with self.subTest(job_seen=job_seen):
+                self.calls.clear()
+                sky = self.skydive()
+                sky.queue.unlink(missing_ok=True)
+                sky.command("watch", 1)
+                if job_seen:
+                    self.assertTrue(sky.tick(1002, sky.work))
+                self.assertTrue(sky.tick(15000, sky.missing))
+                self.assertTrue(sky.tick(15006, sky.missing))
+                self.assertFalse(sky.queue.exists())
+                self.assertFalse(sky.tick(15400, sky.missing))
+                self.assertFalse(sky.path.exists())
+                self.assertIn("Watch ended after 4 hours", self.calls[-1][1]["text"])
+                if job_seen:
+                    wake, = sky.queue.read_text().splitlines()
+                    self.assertIn("skydive-unclear dm=1 thread=1000.000001 "
+                                  "start=1002 stop=15000 detected=15400", wake)
+                else:
+                    self.assertFalse(sky.queue.exists())
+
+    def test_skydive_idle_after_unclear_signs_is_not_working(self):
+        sky = self.skydive()
+        sky.command("watch", 1)
+        sky.tick(1002, sky.work)
+        sky.tick(15380, sky.missing)
+        before = len(self.calls)
+        sky.tick(15386, sky.missing)
+        self.assertTrue(sky.tick(15396, sky.idle))
+        self.assertTrue(sky.tick(15400, sky.idle))
+        self.assertFalse(sky.queue.exists())
+        self.assertFalse(sky.tick(15406, sky.idle))
+        self.assertEqual(sky.cards()[before:],
+                         ["Skydive: Can't tell", "Skydive: Stopped (looks stopped)"])
+        wake, = sky.queue.read_text().splitlines()
+        self.assertIn("skydive-stopped dm=1 thread=1000.000001 "
+                      "start=1002 stop=15396 detected=15406", wake)
+
+    def test_skydive_unclear_signs_get_a_short_grace(self):
+        sky = self.skydive()
+        sky.command("watch", 1)
+        sky.tick(1002, sky.opening)
+        sky.tick(1004, sky.opening)
+        sky.tick(1006, sky.work)
+        for now, sample in [(1008, sky.missing), (1010, sky.double), (1012, sky.flat)]:
+            sky.tick(now, sample)
+        sky.tick(1013, sky.work)
+        stopped = "Skydive: Stopped (looks stopped)"
+        self.assertEqual(sky.cards(), [stopped, "Skydive: Working"])
+        sky.tick(1020, sky.idle)
+        sky.tick(1024, sky.opening)
+        sky.tick(1026, sky.idle)
+        sky.tick(1030, sky.idle)
+        self.assertIn("start=1006 stop=1020 detected=1030", sky.queue.read_text())
+        self.assertEqual(sky.cards(), [stopped, "Skydive: Working", stopped])
+        for sample in (sky.flat, sky.missing, sky.double, sky.opening):
+            with self.subTest(sample=sample):
+                now = json.loads(sky.path.read_text())["checked"] + 2
+                sky.tick(now, sky.idle)
+                before = len(self.calls)
+                sky.tick(now + 2, sample)
+                sky.tick(now + 6, sample)
+                self.assertEqual(len(self.calls), before)
+                sky.tick(now + 8, sample)
+                self.assertEqual(sky.cards()[before:], ["Skydive: Can't tell"])
+        now += 10
+        sky.tick(now, None)
+        quits = sky.queue.read_text().count("skydive-quit")
+        self.assertEqual(quits, 1)
+        sky.tick(now + 2, sky.missing)
+        sky.tick(now + 4, sky.missing)
+        self.assertEqual(sky.queue.read_text().count("skydive-quit"), 1)
+
+    def test_skydive_disables_on_generation_change(self):
+        self.enable()
+        self.message()
+        path = self.state / "skydive.json"
+        sys.path.insert(0, str(BIN))
+        self.addCleanup(sys.path.remove, str(BIN))
+        with patch.dict(os.environ, self.env, clear=True):
+            module = runpy.run_path(str(BIN / "fm-skydive.py"))
+            bridge = module["posting"].Slack(self.home)
+            with patch.dict(module["command"].__globals__, sample=lambda _: None,
+                            start_runner=lambda _: None):
+                module["command"](bridge, SimpleNamespace(action="watch", dm=1), None)
+                self.enable(generation=2)
+                self.assertFalse(module["current"](bridge, path))
+                self.assertFalse(path.exists())
+                with self.assertRaises(module["posting"].Refusal):
+                    module["command"](bridge, SimpleNamespace(action="watch", dm=1), None)
+            self.assertEqual(len(self.calls), 1)
 
     def test_wake_ack_leaves_unanswered_messages_visible(self):
         self.enable()

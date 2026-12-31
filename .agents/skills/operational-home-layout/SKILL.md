@@ -208,7 +208,7 @@ state/               runtime records and signals; gitignored
   .afk               durable away/quiet-mode daemon flag on the harnesses that launch the daemon (never on Pi); present = sub-supervisor may inject escalations, first line `away` (default, set by /afk, cleared on user return) or `quiet` (set by /quiet, cleared only on explicit /quiet off) per the single owner fm_afk_mode() in bin/fm-wake-lib.sh
   .lock-session      trusted Claude session-lock sidecar; written only by bin/fm-lock.sh; never touch
   .watch.lock .wake-queue.lock watcher singleton and queue serialization locks
-  .watch-doorbell    atomic fast-wake token written by bin/fm-watch-doorbell.sh when config/watch-fast-wake is enabled; bin/fm-watch.sh compares it across USR1 wait windows so pre-wait rings are not lost
+  .watch-doorbell    atomic fast-wake token written by bin/fm-watch-doorbell.sh when fast wake is enabled; bin/fm-watch.sh compares it across USR1 wait windows so pre-wait rings are not lost
   .paseo-workspace.lock  Paseo backend lock serializing a spawn's workspace choice and tab creation against retiring an emptied workspace; bin/backends/paseo.sh owns it; never touch
   .rex-session.lock  Rex backend lock serializing a spawn's or reclaim's session choice and tab creation against killing an emptied per-home session; bin/backends/rex.sh owns it; never touch
   .home-rex-session   this home's per-home Rex session id, so a worker relabeling the session cannot orphan it; bin/backends/rex.sh owns it; see docs/rex-backend.md

@@ -1662,7 +1662,8 @@ Fast wake is off by default.
 Enable it by creating `watch-fast-wake` in the home's effective configuration directory with `touch "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/watch-fast-wake"`.
 The flag is gitignored and each secondmate home sets its own flag.
 `FM_WATCH_FAST_WAKE=1` forces fast wake on and `FM_WATCH_FAST_WAKE=0` forces it off for the process that receives the setting, so an environment-only opt-in must reach the watcher and the processes that publish its notifications.
-With the override unset, removing the flag restores the default polling and signal-grace behavior.
+With the override unset, a primary-home Skydive watch also enables fast wake for its lifetime.
+Removing the flag with no active watch restores the default polling and signal-grace behavior.
 
 When enabled, an inbox arrival from `fm-inbox.sh` or a crew completion from a status writer or turn-end hook that supports fast wake can interrupt an idle watcher in under a second.
 The watcher then checks its durable queue and local signals using the usual wake classification.
@@ -4046,6 +4047,32 @@ A later wake leaves an already published hold occurrence alone, so a reply in th
 A closed occurrence stays quiet across a re-enable.
 Turning the bridge off stops delivery, and pending asks from that enable are discarded on the next drain.
 If delivery is given up after its retry budget, `bin/fm-slack.sh status` names that occurrence as not delivered, and opening it again posts it afresh.
+
+### Skydive watch
+
+On macOS with the Slack bridge enabled, collect the owner's request to watch Skydive and run `bin/fm-skydive.sh watch <dm-number>`.
+The probe requires the Swift compiler from Xcode or the Command Line Tools and uses only process presence and window geometry.
+It needs no Screen Recording permission or additional Slack scope.
+Use `bin/fm-skydive.sh status` for a single local reading or `bin/fm-skydive.sh stop` to end the watch.
+A new request moves the watch to its thread and marks the old card.
+The watcher recovers an interrupted sampler and the card shows its last check time.
+The watch ends after four hours or when the bridge is disabled.
+A job still running at four hours finishes and raises its wake first.
+If the signs have settled at “Can't tell” by then, the watch ends and raises `skydive-unclear` when a job was seen but no stop was confirmed.
+The final card edit is tried once, so an old card can keep its last state if Slack refuses the edit.
+
+The sampler checks about every two seconds and edits the same card on a change or every five minutes.
+Unclear window signs keep the previous state for about six seconds, then yield “Can't tell”.
+Ten seconds of quiet after work looks like a stop, but a slow page or a pause can look the same.
+Resumed work restores “Working” without a ping.
+
+On `check: skydive-stopped`, `check: skydive-quit` or `check: skydive-unclear`, send one reply in the originating DM thread.
+The wake gives the local DM number, thread timestamp and Unix seconds for start, stop and detection.
+For a quit without observed work, start is the watch start.
+For `skydive-unclear`, stop is when the signs became unclear.
+For `skydive-stopped` and `skydive-quit`, run `bin/fm-screen.sh look <dm-number> --about skydive`, which posts the [picture and description](#screen-pictures) as that reply.
+If it reports that nothing was posted or queued, use `bin/fm-slack.sh post reply <dm-number>` to say that Skydive looks stopped or quit and why there is no picture, without claiming that the job succeeded.
+For `skydive-unclear`, use `bin/fm-slack.sh post reply <dm-number>` to say that the watch ended and you can't tell whether the job stopped.
 
 ## Trusted external process-event adapters (config/extensions.d)
 

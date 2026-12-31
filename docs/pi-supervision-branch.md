@@ -567,7 +567,7 @@ A leftover `state/.afk` flag declines nothing.
 
 ### While the record exists
 
-- A pending Slack check (a `slack-push` wake-queue row) is main-owned, whatever its payload says and whether or not the bridge is currently enabled: collection must read as the captain's return.
+- A pending Slack check (a `slack-push` wake-queue row) is main-owned, whatever its payload says and whether or not the bridge is currently enabled: collecting an owner message must read as the captain's return.
   The branch claims other check rows, decision-owned signal and stale rows, and heartbeat rows on whatever wake finds them unread.
   While a Slack check is pending, the dispatcher routes the close to main even when the watcher coalesces it with other rows.
   The fail-closed scope checks in [Decision-owned rows](#decision-owned-rows), including ambiguous metadata ownership, still apply, as does structural queue validation.

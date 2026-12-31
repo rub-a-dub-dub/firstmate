@@ -36,8 +36,8 @@ export const FM_BRANCH_DISPATCH_EVENT = "fm-branch-supervision:dispatch";
 // guarded scripts validate the record themselves (bin/fm-lease-lib.sh).
 export const AFK_CONTRACT_FILE = ".afk-contract";
 
-// The wake-queue key a Slack message row carries, exactly as the Slack
-// listener appends it. The key alone routes the row to main while away,
+// The wake-queue key a Slack message or Skydive watch row carries, exactly as
+// bin/fm-procevent-slack.sh appends it. The key alone routes the row to main while away,
 // whatever its payload says (bin/fm-watch.sh surfaces it by the same key).
 export const SLACK_PUSH_KEY = "slack-push";
 
