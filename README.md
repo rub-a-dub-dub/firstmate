@@ -71,6 +71,7 @@ You talk to the first mate, and it does the juggling.
 
 - **Project delivery** - choose [delivery modes and forge integrations](docs/configuration.md#project-modes-and-backlog-handoff).
 - **Optional second mates and Relay** - see [Architecture](docs/architecture.md) for isolated supervisors and public mention handling.
+- **Added in this fork** - [Slack, screen pictures and Skydive](docs/fork-additions.md), with setup and risks.
 
 ## What it may touch
 

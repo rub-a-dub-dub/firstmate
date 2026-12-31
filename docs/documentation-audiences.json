@@ -470,6 +470,10 @@
       "audience": "maintainer-verification"
     },
     {
+      "path": "docs/fork-additions.md",
+      "audience": "public-product"
+    },
+    {
       "path": "docs/gerrit-change-watch.md",
       "audience": "maintainer-verification"
     },
