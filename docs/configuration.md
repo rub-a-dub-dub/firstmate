@@ -3935,7 +3935,7 @@ The pairing and Keychain items stay available for the next attended enable.
 `bin/fm-screen.sh look <dm-number>` answers a collected owner message such as "what's on my screen?" on macOS 14 or later.
 It takes one picture of each awake display, has a separate one-shot Claude call describe them, and posts the description with the pictures as one reply in that message's thread.
 Add `--about skydive` after OpenAI's Skydive stops, so the description also quotes its message and says whether it looks finished, waiting for an answer, paused for usage, stopped, or unclear.
-When `<dm-number>` is a [`!skydive` message](#typing-into-skydive) that was sent, the command reads that message's words from its private record and compares the screen with them, so the reply can start with "Skydive answered 4".
+When `<dm-number>` is a [`!skydive` message](#typing-into-skydive) that was sent, or may have been, the command reads that message's words from its private record and compares the screen with them, so the reply can start with "Skydive answered 4".
 If a later `!skydive` message than that one was sent, or may have been, the screen may belong to the later one: the command posts only a line saying so, with no picture, and exits 3.
 Any other message, such as a request to watch Skydive, has no words to compare, so it always gets a picture and description of the current screen.
 That description is a reading of the picture, not proof that work was done.
@@ -3993,8 +3993,9 @@ While it is off, a `!skydive` message gets a reply saying so and still never rea
 Skydive receives the words exactly as typed, with no prefix or sign that they came from Slack, and they can say anything, including an approval.
 Only a new, unedited message the owner typed in the paired DM can start a send.
 A suggested-reply button, `/fm skydive`, and any message with a file or a forwarded message cannot.
-The listener passes the text straight to the Firstmate Screen app, so no model or session reads it, and no Firstmate command types on request.
+The listener passes the text straight to the Firstmate Screen app, so no model or session reads or changes it before it is typed, and no Firstmate command types on request.
 This is a rule about Firstmate's own surface, not a barrier against other programs running as the owner.
+After a sent or unconfirmed message, the [screen check](#screen-pictures) that follows a stop gives its words to the separate one-shot Claude call, to compare the screen with them.
 
 Slack's escaping, links and `@here`-style mentions are turned back into what was typed, and line breaks are kept.
 Bold, lists, code, emoji, renamed links, and mentions of a person or channel are refused, because Slack does not say what was typed.
