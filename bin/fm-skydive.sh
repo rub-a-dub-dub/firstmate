@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # macOS only. Watch one paired owner DM thread for four hours, plus any running job.
+# Internal: watch <dm-number> --sent (from the Slack listener) watches the job that
+# a !skydive message started, and ends when that job's stop has been reported.
 # The Slack bridge owns the home, generation and pairing checks.
 set -eu
 dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)

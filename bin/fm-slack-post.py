@@ -28,13 +28,21 @@ slash-root <generation> <dm>
     listener's notice about one whose receipt it lost, from stdin to the
     paired DM, and print its confirmed root timestamp. Do not retry an
     unconfirmed post: the listener requires a receipt to admit the turn.
-picture <n> --check | picture <n> --image PATH... | picture-access
+picture <n> --check | picture <n> [--close-up PATH] [--taken EPOCH] --image PATH...
+picture-last <n> --into DIR | picture-access
     Private fm-screen.sh entry points. Reply to a collected owner DM with the
     literal text on stdin and 1 to 20 PNG files, in one message. If Slack does
     not take the pictures, post the text through the ordinary outbox with the
     reason, and exit 3. If Slack may have shared them without confirming it,
     post only a short note saying so, and exit 4.
+    --close-up adds one more picture, shown first. --taken records the file
+    IDs of the --image pictures in state/slack/pictures.json for that thread,
+    or that the picture was refused or not confirmed, so an older one is not used for it.
     --check validates the DM without contacting Slack.
+    picture-last downloads the pictures last recorded for that DM's thread, or
+    else the newest recorded in the paired DM, when taken within the hour, as
+    DIR/display-<k>.png and prints when they were taken. Exit 3: there are none, or Slack did not give them back, with
+    a reason fit for the owner on stdout.
     picture-access exits 0 when the bot credential has files:write and 3 when
     it does not.
 ask open <hold|review|decision|credential|blocker>:<occurrence>
@@ -123,6 +131,7 @@ import argparse
 from contextlib import suppress
 import fcntl
 from hashlib import sha256
+import importlib.util
 from http.client import HTTPException
 import json
 import os
@@ -187,6 +196,7 @@ CANVAS_TITLE = "Bearings"
 ROUTINES_CANVAS_TITLE = "Firstmate"
 FILE_ID = re.compile(r"F[A-Z0-9]+")
 PICTURE_LIMIT = 20
+PICTURE_AGE = 60 * 60
 PNG = b"\x89PNG\r\n\x1a\n"
 UNKNOWN_OUTCOMES = {"unconfirmed_response", "invalid_response", "api_refused",
                     "internal_error", "fatal_error"}
@@ -210,6 +220,11 @@ class DeliveryError(Exception):
 
 class UnknownOutcome(DeliveryError):
     """Slack may have completed the operation without confirming it."""
+
+
+def unconfirmed(error):
+    """Whether Slack may have done it anyway."""
+    return str(error) in UNKNOWN_OUTCOMES or re.fullmatch(r"http_[^4].*", str(error)) is not None
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -540,24 +555,70 @@ class Slack:
                 "blocks": json.dumps([{"type": "section", "text": {**plain_text(text), "emoji": False}}]),
             }, job)
         except DeliveryError as error:
-            reason = str(error)
-            if reason in UNKNOWN_OUTCOMES or re.fullmatch(r"http_[^4].*", reason):
-                raise UnknownOutcome(reason) from None
+            if unconfirmed(error):
+                raise UnknownOutcome(str(error)) from None
             raise
         shared = result.get("files")
         if (not isinstance(shared, list) or not all(isinstance(item, dict) for item in shared)
                 or {item.get("id") for item in shared} != {item["id"] for item in files}):
             raise UnknownOutcome("invalid_upload_receipt")
+        return [item["id"] for item in files]
 
-    def picture(self, n, images):
+    def last_pictures(self, n, folder):
+        """(when taken, None), or (None, why not) without an owner-visible effect."""
+        job = self.picture_job(n)
+        known = {thread: last for thread, last in read_json(self.state / "pictures.json", {}).items()
+                 if last["generation"] == job["generation"] and last["channel"] == job["channel"]
+                 and 0 <= time.time() - last["taken"] < PICTURE_AGE}
+        last = known.get(job["thread_ts"])
+        if not last or not last["files"]:
+            last = max(known.values(), key=lambda item: (item["taken"], not item["files"]), default=None)
+        if not last:
+            return None, "there is no picture from the last hour in this DM"
+        if not last["files"]:
+            return None, "the last picture may not have reached Slack"
+        # The listener owns fetching a Slack image.
+        spec = importlib.util.spec_from_file_location("listener", Path(__file__).with_name("fm-slack-listen.py"))
+        listener = importlib.util.module_from_spec(spec)
+        sys.modules["listener"] = listener
+        spec.loader.exec_module(listener)
+        fixture = os.environ.get("FM_SLACK_TEST_API")
+        if fixture:
+            listener.slack_file_url = lambda url: url.startswith(fixture + "/")
+        try:
+            for index, file_id in enumerate(last["files"], 1):
+                found = self.api("files.info", {"file": file_id}, job, get=True).get("file") or {}
+                path = folder / f"display-{index}.png"
+                listener.Slack(None, self.token).download_image(found.get("url_private_download") or "", path)
+                if not path.read_bytes().startswith(PNG):
+                    return None, "Slack returned something else for the last picture"
+        except DeliveryError as error:
+            return None, f"Slack did not give the last picture back ({error})"
+        except listener.ImageRefused as error:
+            return None, f"Slack did not give the last picture back ({error})"
+        return last["taken"], None
+
+    def remember_pictures(self, job, files, taken):
+        path = self.state / "pictures.json"
+        try:
+            known = read_json(path, {})
+        except ValueError:
+            known = {}
+        kept = {thread: last for thread, last in known.items()
+                if time.time() - last["taken"] < PICTURE_AGE}
+        kept[job["thread_ts"]] = {"generation": job["generation"], "channel": job["channel"],
+                                  "taken": taken, "files": files}
+        replace_json(path, kept)
+
+    def picture(self, n, images, close_up=None, taken=None):
         text = sys.stdin.read().strip()
         if not text or len(text) > BLOCK_LIMIT:
             raise Refusal("picture text must be 1 to 3000 characters")
         # Uploads can be slow, so they never hold the posting lock.
         job = self.picture_job(n)
-        failure, code = None, 0
+        failure, code, shared = None, 0, []
         try:
-            self.share_pictures(images, text, job)
+            shared = self.share_pictures([*([close_up] if close_up else []), *images], text, job)
         except UnknownOutcome as error:
             failure, code = str(error), 4
             text = ("Slack did not confirm the picture and its description. They may already be in this"
@@ -567,6 +628,8 @@ class Slack:
             reason = ("The Firstmate Slack app needs the files:write scope and a reinstall."
                       if failure == "missing_scope" else f"Slack did not accept it ({failure}).")
             text += f"\n\nThe picture is not attached. {reason}"
+        if taken is not None:
+            job["pictures"] = shared[-len(images):], taken
         if failure:
             job["parts"] = list(split_at_breaks(escape(text), LIMIT))
         try:
@@ -591,6 +654,8 @@ class Slack:
                 # receipt that marks this DM answered carries the DM's own.
                 self.record({"kind": "post", "target": job["target"], "thread_ts": job["thread_ts"],
                              "time": int(time.time()), "reply_to": job["answers"], "ts": job["reaction_ts"]})
+            if "pictures" in job:
+                self.remember_pictures(job, *job.pop("pictures"))
             path = self.pending / f"{time.time_ns():024d}-{uuid4().hex}.json"
             replace_json(path, job)
             try:
@@ -1553,6 +1618,11 @@ def parse_args():
     picture.add_argument("message", type=message_number)
     picture.add_argument("--check", action="store_true")
     picture.add_argument("--image", dest="images", type=Path, action="append", default=[])
+    picture.add_argument("--close-up", type=Path)
+    picture.add_argument("--taken", type=int)
+    last = commands.add_parser("picture-last")
+    last.add_argument("message", type=message_number)
+    last.add_argument("--into", type=Path, required=True)
     commands.add_parser("picture-access")
     slash_root = commands.add_parser("slash-root")
     slash_root.add_argument("generation", type=message_number)
@@ -1576,7 +1646,8 @@ def parse_args():
         context.add_argument("home", type=Path)
         context.add_argument("chain", nargs=argparse.REMAINDER)
     args = parser.parse_args()
-    if args.command == "picture" and not args.check and not 1 <= len(args.images) <= PICTURE_LIMIT:
+    if args.command == "picture" and not args.check and (
+            not args.images or len(args.images) + bool(args.close_up) > PICTURE_LIMIT):
         parser.error("a post needs 1 to 20 pictures")
     if args.message is not None:
         args.target = f"msg:{args.message}"
@@ -1649,7 +1720,11 @@ def main():
             if args.check:
                 bridge.picture_job(args.message)
                 return 0
-            return bridge.picture(args.message, args.images)
+            return bridge.picture(args.message, args.images, args.close_up, args.taken)
+        if args.command == "picture-last":
+            taken, problem = bridge.last_pictures(args.message, args.into)
+            print(problem or taken)
+            return 3 if problem else 0
         if args.command == "slash-root":
             bridge.slash_root(args.generation, args.dm, sys.stdin.read())
             return 0
