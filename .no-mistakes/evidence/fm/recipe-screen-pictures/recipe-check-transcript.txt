@@ -1,0 +1,76 @@
+$ unchanged repository
+fm-doc-audience-check: ok surfaces=161 local_links=1885
+exit 0
+
+$ after deleting LICENSE
+fm-doc-audience-check: unresolved local link in README.ar.md: LICENSE
+exit 1
+
+$ after deleting bin/fm-screen-helper.plist
+fm-doc-audience-check: recipe docs/recipes/screen-pictures.md names a file that no longer exists: bin/fm-screen-helper.plist
+exit 1
+
+$ after deleting bin/fm-screen-helper.swift
+fm-doc-audience-check: recipe docs/recipes/screen-pictures.md names a file that no longer exists: bin/fm-screen-helper.swift
+exit 1
+
+$ after deleting bin/fm-screen-typing.swift
+fm-doc-audience-check: recipe docs/recipes/screen-pictures.md names a file that no longer exists: bin/fm-screen-typing.swift
+exit 1
+
+$ after deleting bin/fm-screen.py
+fm-doc-audience-check: recipe docs/recipes/screen-pictures.md names a file that no longer exists: bin/fm-screen.py
+exit 1
+
+$ after deleting bin/fm_skydive_typing.py
+fm-doc-audience-check: recipe docs/recipes/screen-pictures.md names a file that no longer exists: bin/fm_skydive_typing.py
+exit 1
+
+$ after deleting docs/fork-additions.md
+fm-doc-audience-check: unresolved local link in README.md: docs/fork-additions.md
+exit 1
+
+$ after deleting tests/fm-screen.test.sh
+fm-doc-audience-check: recipe docs/recipes/screen-pictures.md names a file that no longer exists: tests/fm-screen.test.sh
+exit 1
+
+$ after git mv bin/fm-screen.py bin/fm-look.py
+fm-doc-audience-check: recipe docs/recipes/screen-pictures.md names a file that no longer exists: bin/fm-screen.py
+exit 1
+
+$ recipe gains the line: Run `bin/fm-gone.sh pair`.
+fm-doc-audience-check: recipe docs/recipes/screen-pictures.md names a file that no longer exists: bin/fm-gone.sh
+exit 1
+
+$ recipe gains the line: Take `.agents/skills/gone/SKILL.md`.
+fm-doc-audience-check: recipe docs/recipes/screen-pictures.md names a file that no longer exists: .agents/skills/gone/SKILL.md
+exit 1
+
+$ recipe gains the line: Run `python3 ./bin/gone.py --x`.
+fm-doc-audience-check: recipe docs/recipes/screen-pictures.md names a file that no longer exists: bin/gone.py
+exit 1
+
+$ recipe gains the line: See [x](https://github.com/rub-a-dub-dub/firstmate/blob/main/bin/gone.py#L3).
+fm-doc-audience-check: recipe docs/recipes/screen-pictures.md names a file that no longer exists: bin/gone.py
+exit 1
+
+$ recipe gains the line: See [the tool](../../bin/gone.py).
+fm-doc-audience-check: unresolved local link in docs/recipes/screen-pictures.md: ../../bin/gone.py
+exit 1
+
+$ recipe gains the line: See **bin/gone.py** or (bin/gone.py).
+fm-doc-audience-check: ok surfaces=161 local_links=1885
+exit 0
+
+$ recipe gains the line: Patterns `bin/fm-*.py`, `.agents/skills/<name>/SKILL.md`, `bin/fm-a.{py,sh}`, /usr/bin/openssl.
+fm-doc-audience-check: ok surfaces=161 local_links=1885
+exit 0
+
+$ non-recipe page names a missing file (rule is recipe-only)
+fm-doc-audience-check: ok surfaces=161 local_links=1885
+exit 0
+
+$ front page links to a missing recipe
+fm-doc-audience-check: unresolved local link in docs/fork-additions.md: recipes/missing.md
+exit 1
+

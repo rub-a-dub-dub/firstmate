@@ -1,0 +1,13 @@
+Read this recipe and follow it in this project:
+<lab>/recipe/screen-pictures.md
+
+Build the smaller version: a command with setup, check, look and describe <file>.
+Look takes an optional question, prints the answer, and saves the pictures only if I ask.
+Use only the files the recipe links to, at the version it links to.
+Suggest the app name, identifier, program name and certificate name, and ask me before you use them.
+Do the checks that need no permission yourself and show me the results.
+Then stop. Don't run setup, create a certificate or take a real picture; tell me the steps to do at the Mac.
+
+I can't answer questions in this session, so here are my answers now. App name: Peek Lab. Identifier: dev.example.peeklab. Program name: peeklab. Certificate name: Peek Lab local signing. Command file: peek.py. You may use them.
+Never touch the "Firstmate Screen" app or keychain on this Mac, and write only inside this project folder and temporary folders.
+Finish within 12 minutes. End with a list of every place the recipe was unclear, wrong or missing something.
