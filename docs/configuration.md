@@ -12,6 +12,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [several Codex accounts](#several-codex-accounts-configcodex-accounts), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
 | Launching a primary session or using a built-in skill | [Requirements](#requirements) and [built-in skills](#built-in-skills) |
 | Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), and [stow guard](#stow-guard-configstow-guard) |
+| Recurring work firstmate does on a schedule | [Routines](#routines-configroutinesjson) |
 | Disk warnings, size alerts, and cleanup of build caches or merged tasks' output | [Disk hygiene](#disk-hygiene) |
 | Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [away standing-order dispatch](#away-standing-order-dispatch-configaway-standing-dispatch), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), [freshness gate](#freshness-gate-configfm-ask-freshness), [Calm preference](#calm-preference-configcalm), and [primary permission-prompt alert](#primary-permission-prompt-alert-configprimary-prompt-alert) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
@@ -126,6 +127,7 @@ Each effective `FM_HOME` contains private operational directories.
 - One-shot Bearings reconcile requests under `state/reconcile-notify/`.
 - Private secondmate config-reread generations with their retry and quarantine state.
 - Per-task steering-inbox records under `state/<id>.inbox/` (`bin/fm-task-inbox-lib.sh`).
+- Routine run records under `state/routines/` (`bin/fm_routines.py`).
 - Parent-owned secondmate pending-reply records under `state/pending-replies/` (`bin/fm-pending-reply-lib.sh`).
 
 `config/` holds local gitignored operating choices, including explicit extension bindings under `config/extensions.d/`.
@@ -4054,12 +4056,15 @@ A running listener reads as `running, connected` while `connected` is true and a
 A record that is unreadable, omits either integer, or spells either one as a fraction or a string reads as not running.
 Status adds a `retention:` line whenever a cleanup could not run: one for the listener's last hourly cleanup when `retention_swept` is false, and one for the last `enable` or `disable` cleanup, which the switch records for status alone in `state/slack/sweep.json`.
 A cleanup that fails never blocks the switch or the listener; the records and images it would have removed wait for the next cleanup.
-Once `bin/fm-slack-post.py` is installed, status also runs its `status` entry, which stays quiet while posting, the [owner asks](#owner-asks-and-slack-replies), and the Bearings canvas are all clear and otherwise reports the recorded posting failure, each undelivered owner ask, the current canvas failure, or any combination of them.
+Once `bin/fm-slack-post.py` is installed, status also runs its `status` entry, which stays quiet while posting, the [owner asks](#owner-asks-and-slack-replies), and the canvas are all clear and otherwise reports the recorded posting failure, each undelivered owner ask, the current canvas failure, or any combination of them.
 The posting line skips the bookkeeping sends behind suggested replies - updating an offer's buttons, and the private note about a click the bridge cannot run - because neither carries owner text, so neither a failure nor a success there changes what it reports; the click's own reply and reactions report as usual.
 That entry exits 0 whenever it ran, whether it printed a failure or stayed quiet, so any nonzero exit means the helper itself is broken.
 That entry is an addition and never invalidates the lines above it: if it cannot be reached, does not return, or exits nonzero, status reports `posting: status unavailable` and still succeeds.
 
-The enabled bridge maintains a **Bearings** canvas tab in the paired direct message under the Firstmate bot identity.
+The enabled bridge maintains a **Firstmate** canvas tab in the paired direct message under the Firstmate bot identity.
+In a home with a [routines list](#routines-configroutinesjson) it also has a **Routines** table after the current work.
+A canvas made under its earlier name, **Bearings**, is renamed in place once, so its link and its identity as Firstmate's own canvas do not change.
+If Slack refuses the new name, the content still updates, `bin/fm-slack.sh status` says so, and each later check tries the name again.
 **Running Workers** at the top counts this home's running ships and scouts by tier, busiest tier first, and lists each task under that same tier order with its recorded model and effort.
 A structured captain hold or positive stop evidence leaves a lane out of both the counts and the rows.
 Positive stop evidence is a classified stopped state - a ship parked on review, paused, blocked, done or failed - or an unknown state whose recorded reason names the agent or the worktree as gone.
@@ -4073,16 +4078,16 @@ The row list shares the in-flight bound (`FM_BEARINGS_IN_FLIGHT`), while the tie
 Canvas rows carry each task's whole title, unlike the chat digest, whose compact projection bounds it; a registered secondmate home whose published summary ledger predates that durable title still supplies only the bounded labels it recorded, until that home republishes.
 The **Firstmate commands** section at the bottom lists the bundled skills marked `user-invocable: true` and then the commands the listener answers itself.
 Its owner-facing wording lives in `bin/fm_slack_commands.py`, so skill descriptions stay the harness's trigger index; a bundled skill with no wording there is listed by name alone, and one the bridge cannot read, or whose frontmatter carries no name, is left out without affecting the rest of the canvas.
-Task status, backlog and bundled skill changes prompt a fresh Bearings check, with a 30-minute check as a backstop.
+Task status, backlog, routine and bundled skill changes prompt a fresh check, with a 30-minute check as a backstop.
 The bridge refreshes the canvas at most once every five minutes when the rendered content changes.
 Refreshing an existing canvas briefly replaces its body with a single paragraph to clear the previous sections before publishing the full Markdown.
-When that paragraph lands but the Markdown behind it does not, the next Bearings check republishes immediately rather than waiting out the cadence, so the tab is never left holding only the placeholder.
+When that paragraph lands but the Markdown behind it does not, the next check republishes immediately rather than waiting out the cadence, so the tab is never left holding only the placeholder.
 If Slack reports a missing scope, refreshes pause and `bin/fm-slack.sh status` reports which scopes to add.
 After adding them and reinstalling the app, run `bin/fm-slack.sh enable` again to resume checks.
 When Slack creates the canvas without attaching it to the direct message, Firstmate keeps that canvas and reuses it as soon as Slack names it on the direct message, and creates another only on the next `bin/fm-slack.sh enable` that still finds none there.
 It writes only to a canvas it created itself, because maintaining one replaces its whole body; a canvas the direct message already carries is left untouched and reported by status, and must be removed from that conversation before Firstmate can keep one there.
 If Slack names no canvas on the paired direct message, or only one Firstmate did not create, refreshes pause and status names the step, then resume on the next `bin/fm-slack.sh enable`.
-Deleting the canvas is a reset: a check with nothing new to write confirms the stored canvas still resolves and creates a new **Bearings** canvas in that same check, while a check that has new content discovers the deletion on the write, reports it once, and creates the new canvas on the following check.
+Deleting the canvas is a reset: a check with nothing new to write confirms the stored canvas still resolves and creates a new one in that same check, while a check that has new content discovers the deletion on the write, reports it once, and creates the new canvas on the following check.
 
 ### Owner asks and Slack replies
 
@@ -4155,6 +4160,86 @@ For `skydive-stopped` and `skydive-quit`, run `bin/fm-screen.sh look <dm-number>
 For a stopped `!skydive` message, if it reports a line without a picture because another was sent since, that line is the reply; the newer message gets its own look when it stops.
 If it reports that nothing was posted or queued, use `bin/fm-slack.sh post reply <dm-number>` to say that Skydive looks stopped or quit and why there is no picture, without claiming that the job succeeded.
 For `skydive-unclear`, use `bin/fm-slack.sh post reply <dm-number>` to say that the watch of that job ended and you can't tell whether the job stopped.
+
+## Routines (config/routines.json)
+
+`config/routines.json` is an optional local, gitignored list of recurring work that firstmate does itself.
+Without the file nothing changes.
+It needs `python3`, and it is not inherited by secondmate homes.
+With it, the watcher's ordinary check sweep works out what is due, so there is no other schedule or background process, and the list alone keeps supervision live when no task is under way.
+This section owns the schema and behavior; `bin/fm-routines.sh --help` owns the commands.
+
+```json
+[
+  {
+    "id": "skill-board",
+    "title": "Skill board review",
+    "what": "Review the skill board, hand accepted fixes to a worker, and ask about new questions in one message.",
+    "every": "daily",
+    "at": "17:40",
+    "minutes": 60,
+    "kind": "working"
+  },
+  {
+    "id": "app-updates",
+    "title": "App updates",
+    "what": "Look for new versions of the coding apps.",
+    "every": "weekly",
+    "day": "monday",
+    "at": "09:00",
+    "minutes": 30,
+    "kind": "quiet",
+    "check": "brew-cask-updates"
+  }
+]
+```
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Lowercase letters, digits and dashes; the name used in commands and wakes. |
+| `title`, `what` | One plain line each for the owner: the name (up to 80 characters), and what the routine does (up to 500). `what` is also firstmate's instruction. |
+| `every`, `day` | `daily` without a `day`, `weekly` with a day name such as `"monday"`, or `monthly` with a number from 1 to 31; a shorter month uses its last day. |
+| `at` | Local 24-hour time. |
+| `minutes` | How long a run may take, from 1 to 720. |
+| `kind` | `working` posts a direct message when it starts and its result in that thread. `quiet` posts only when the result needs the owner. |
+| `check` | Optional, for a quiet routine: the id of a check script registered with `bin/fm-check-register.sh`. |
+
+An entry with a mistake is named in one `check: routines-list` wake and by `bin/fm-routines.sh list`, and the other entries keep running.
+The list holds up to 50 routines.
+
+**When a routine is due**
+
+- A new entry starts with the first scheduled time after the file was last saved.
+- Due times follow the Mac's local time zone. A time the clocks skip runs just after the change, and a repeated one runs once.
+- A changed `every`, `day` or `at` starts afresh in the same way, so the new schedule never applies to earlier dates. Changing other fields does not.
+- An entry or a whole list that returns after being removed for at least one check sweep also starts afresh. If the file comes back with an old save time, it starts when a sweep sees it.
+- A run belongs to its date, so changing `at` never runs the same day twice.
+- After a gap, such as a closed session or a sleeping Mac, only the latest date is due and the earlier ones are recorded as missed.
+- A due wake arrives within one check sweep, five minutes by default.
+- When the next date arrives, a run that never started is recorded as missed. One that started keeps its allowed minutes first, and is then recorded as not finished.
+
+**Doing the work**
+
+Firstmate runs `start`, does the work, and records the result with `finish`; a routine is not done before that.
+Work that will not be done, started or not, is recorded with `finish <id> <YYYY-MM-DD> failed` and the reason.
+`finish` names the date its run was due, and every wake and `start` print the command with that date filled in.
+A result for a run that already ended, such as one closed as not finished, is refused with how it ended and the date of the open run, so a late result cannot be recorded against another date.
+A run not started within 30 minutes of its due wake, or not finished within its `minutes`, raises one `check: routine-late` wake and another 30 minutes later.
+After another 30 minutes the owner gets one direct message about that run, and nothing more until it is closed.
+
+**Check scripts**
+
+The sweep runs a routine's `check` script at its due time, one script per sweep, and the ordinary sweep stops running it.
+Success without output is recorded as OK without waking firstmate.
+Output, a failure, a timeout (`FM_CHECK_TIMEOUT`), or a script that is not registered raises the due wake with what the script said, and firstmate finishes the run.
+A check with its own fixed daily limit, such as `bin/fm-startup-growth-check.sh`, must stay off the list, because a run inside that limit would be recorded as OK without checking.
+
+**Records and messages**
+
+`state/routines/runs.json` keeps the last 60 runs of each routine.
+With the [Slack bridge](#slack-bridge) on, messages go through its outbox, and a reply in a run's thread reaches firstmate bound to that run.
+With the bridge off, routines still run and are recorded, without messages.
+The canvas is rebuilt from the list and these records alone, so while the Slack listener runs, a missed or late run shows even when no session is open.
 
 ## Trusted external process-event adapters (config/extensions.d)
 
@@ -4778,7 +4863,7 @@ FM_PROGRESS_SWEEP_TIMEOUT_SECS=20   # seconds bounding the whole heartbeat progr
 FM_PROGRESS_GRACE_SECS=600   # seconds after the newest status-log, task-record, or steering-inbox write during which an In-flight item counts as progressing (grace) to bin/fm-progress-sweep.sh
 FM_INACTIVE_RECONCILE_SECS=900  # 60..1800-second watcher cadence and inactivity threshold; locked session start also requests an immediate scan in the deferred worker
 FM_INACTIVE_RECONCILE_BUDGET_SECS=10  # 1..30-second scan deadline; wedged-scan kill backstop follows one second later
-FM_CHECK_INTERVAL=300   # seconds between slow checks (authenticated merge polls, custom checks, or Relay dispatch)
+FM_CHECK_INTERVAL=300   # seconds between slow checks (authenticated merge polls, custom checks, routines, or Relay dispatch)
 FM_DISK_CHECK_INTERVAL=300   # seconds between watcher low-space checks; invalid or zero uses 300
 FM_DISK_SWEEP_INTERVAL=86400 # seconds between watcher orphan sweeps and size measurements; invalid or zero uses 86400
 FM_DISK_SWEEP_TIMEOUT=1800   # seconds allowed for the watcher's detached daily sweep; invalid or zero uses 1800

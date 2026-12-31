@@ -72,13 +72,20 @@ mirror on|off
 drain
     Private listener entry point. Retry pending jobs and sample completed
     terminal turns without holding up Socket Mode intake. If a Bearings
-    check is due, start a bounded one-shot in parallel with posting.
+    check is due, start a bounded one-shot in parallel with posting. Messages
+    recorded by bin/fm-routines.sh join the outbox here, once each and in
+    order, in one thread per run.
 sweep-asks
     Private listener/switch entry point. Remove local ask records after 30 days.
 bearings
     Private drain entry point. Coalesce status changes, including a change to
     the bundled skill files, with a five-minute floor and check periodically
-    as a 30-minute backstop. Create the paired DM's Bearings canvas once
+    as a 30-minute backstop. A home with config/routines.json also gets a
+    Routines part, refreshed when a routine changes state. The canvas is named
+    Firstmate. One made under its earlier name, Bearings, is renamed in place
+    once; a refused rename is named by status and tried again at the next
+    check, and never holds back the content.
+    Create the paired DM's canvas once
     and replace its body only when its rendered content (including the
     Firstmate command reference) differs from the last confirmed write.
     Replacing an existing body first publishes one placeholder paragraph, so
@@ -97,7 +104,7 @@ bearings
 status
     Private read-only diagnostic, safe to poll while the bridge is off. Print
     "posting failing: <error>" when a job was last given up, and any current
-    Bearings canvas failure.
+    canvas failure.
 context-sample [--epoch <mark>] <home> [-- command [args...]] | context-reset <home>
     Private entry points for fm-claude-context.sh. Record the status-line
     sample or reset its thresholds after compaction. The listener moves
@@ -145,6 +152,7 @@ from fm_slack_bearings import render as render_bearings
 from fm_slack_commands import command_files as bundled_command_files
 from fm_slack_commands import render as render_commands
 from fm_slack_format import LIMIT, escape, render, split_at_breaks
+import fm_routines
 
 
 TIMESTAMP = re.compile(r"[0-9]+\.[0-9]+")
@@ -184,8 +192,8 @@ BEARINGS_ERRORS = {
 BEARINGS_ENABLE_ERRORS = {"missing_scope", "not_attached", "not_ours"}
 # A canvas that no longer resolves is dropped so the next check makes a new one.
 CANVAS_GONE_ERRORS = {"canvas_not_found", "file_not_found"}
-CANVAS_TITLE = "Bearings"
-CANVAS_PENDING = "Bearings will appear here."
+CANVAS_TITLE = "Firstmate"
+CANVAS_PENDING = "Firstmate will appear here."
 FILE_ID = re.compile(r"F[A-Z0-9]+")
 PICTURE_LIMIT = 20
 PICTURE_AGE = 60 * 60
@@ -1108,10 +1116,19 @@ class Slack:
         except (OSError, ValueError, KeyError, AttributeError, TypeError):
             failed = Refusal("Slack transcript mirror state is invalid")
         self.queue_context(pairing, generation)
+        # Until a transfer is recorded, the next drain repeats it, so nothing
+        # it wrote may be sent yet.
+        routines_ready = False
+        try:
+            self.queue_routines(pairing, generation)
+            routines_ready = True
+        except (fm_routines.Problem, OSError, ValueError, KeyError, AttributeError, TypeError):
+            failed = failed or Refusal("routine messages could not be read")
         paths = []
         if not self.asks.is_symlink():
             paths = sorted(path for path in self.asks.glob("*.json") if not path.is_symlink())
         paths += sorted(self.pending.glob("*.json"))
+        waiting = set()
         for path in paths:
             job = read_json(path, {})
             if not job:
@@ -1123,7 +1140,12 @@ class Slack:
                     or (job.get("mirror") and job["mirror"] != read_json(self.mirror, {}).get("id"))):
                 path.unlink()
                 continue
+            # A run's first message makes its thread, so later ones wait for it.
+            routine = str(job.get("target")) if str(job.get("target")).startswith("routine:") else None
+            if routine and (not routines_ready or routine in waiting):
+                continue
             if job.get("not_before", 0) > time.time():
+                waiting.add(routine or path)
                 continue
             try:
                 self.deliver(path, job)
@@ -1131,6 +1153,8 @@ class Slack:
                 failed = error
                 if self.defer(path, job, error):
                     break
+                if error.queued:
+                    waiting.add(routine or path)
         if failed:
             raise failed
 
@@ -1216,6 +1240,29 @@ class Slack:
             record["pending"] = {}
             replace_json(self.context, record)
 
+    def queue_routines(self, pairing, generation):
+        # The caller holds posting.lock, so an interrupted transfer rewrites
+        # the same job files before any of them can be sent.
+        state = self.home / "state"
+        if not fm_routines.load_records(state)["messages"]:
+            return
+        with fm_routines.records(state) as data:
+            for message in data["messages"]:
+                if message["generation"] == generation:
+                    replace_json(self.pending / f"{message['name']}.json", {
+                        "generation": generation, "channel": pairing["SLACK_DM_CHANNEL_ID"],
+                        "target": message["target"], "thread_ts": None,
+                        "parts": render(message["text"]), "sent": 0, "reaction": None,
+                    })
+            data["messages"] = []
+            kept = {f"routine:{name}:{run['day']}"
+                    for name, entry in data["routines"].items() for run in entry["runs"]}
+        bindings = read_json(self.threads, {})
+        current = {target: thread for target, thread in bindings.items()
+                   if not target.startswith("routine:") or target in kept}
+        if current != bindings:
+            replace_json(self.threads, current)
+
     def bearings_state(self, pairing):
         receipt = read_json(self.bearings_record, {})
         return receipt if receipt.get("pairing") == pairing else {"pairing": pairing}
@@ -1231,7 +1278,8 @@ class Slack:
         # Supervision publishes only a change signal. Backlog changes also
         # cover transitions, such as landing, that update the books directly.
         events = []
-        for path in (self.state / "bearings-changed", self.home / "data" / "backlog.md"):
+        for path in (self.state / "bearings-changed", self.home / "data" / "backlog.md",
+                     self.config / "routines.json", fm_routines.runs_path(self.home / "state")):
             try:
                 stat = path.lstat()
             except FileNotFoundError:
@@ -1304,7 +1352,10 @@ class Slack:
             self.bearings_cooldown(receipt)
             replace_json(self.bearings_record, receipt)
             try:
-                markdown = render_bearings(self.bearings_snapshot()) + "\n" + render_commands(command_files)
+                markdown = "\n".join(filter(None, (
+                    render_bearings(self.bearings_snapshot()),
+                    fm_routines.render(self.config, self.home / "state"),
+                    render_commands(command_files))))
             except (OSError, subprocess.SubprocessError, ValueError, KeyError, AttributeError, TypeError):
                 receipt["error"] = "snapshot_unavailable"
             else:
@@ -1342,6 +1393,8 @@ class Slack:
                 raise DeliveryError("invalid_canvas_receipt")
             receipt["created"] = canvas_id
             receipt["created_generation"] = receipt.get("generation")
+            receipt["title"] = CANVAS_TITLE
+            receipt.pop("title_error", None)
             replace_json(self.bearings_record, receipt)
             warnings = (result.get("response_metadata") or {}).get("warnings") or []
             if not (result.get("warning") == "failed_adding_canvas_to_tab"
@@ -1374,6 +1427,19 @@ class Slack:
             return False
         return found.get("id") == canvas_id
 
+    def rename_canvas(self, receipt, canvas_id):
+        # A receipt from before titles were recorded names a Bearings canvas.
+        if receipt.get("title") != CANVAS_TITLE:
+            try:
+                self.api("canvases.edit", {"canvas_id": canvas_id, "changes": [{
+                    "operation": "rename", "title_content": {"type": "markdown", "markdown": CANVAS_TITLE},
+                }]}, receipt)
+            except (DeliveryError, Refusal):
+                receipt["title_error"] = True
+                return
+            receipt["title"] = CANVAS_TITLE
+        receipt.pop("title_error", None)
+
     def write_bearings(self, receipt, markdown):
         # Refresh pre-reset receipts once, even when they recorded identical Markdown.
         digest = sha256(b"reset-body\0" + markdown.encode()).hexdigest()
@@ -1389,6 +1455,7 @@ class Slack:
             if digest == receipt.get("digest"):
                 if self.canvas_resolves(receipt, canvas_id):
                     receipt.pop("error", None)
+                    self.rename_canvas(receipt, canvas_id)
                     return
                 for key in ("canvas_id", "created", "created_generation", "digest"):
                     receipt.pop(key, None)
@@ -1437,6 +1504,7 @@ class Slack:
             self.bearings_cooldown(receipt)
             receipt["digest"] = digest
             receipt.pop("error", None)
+            self.rename_canvas(receipt, canvas_id)
             return
         if blanked:
             receipt["next_check"] = receipt["next_event_check"] = time.time() + retry_after
@@ -1447,12 +1515,14 @@ class Slack:
         try:
             receipt = self.bearings_state(self.pairing())
             error = receipt.get("error")
+            if receipt.get("title_error"):
+                print(f"{CANVAS_TITLE} canvas: Slack did not accept its new name; its content is still updated")
             if error in BEARINGS_ENABLE_ERRORS and receipt.get("generation") != self.generation():
                 return
             if error in BEARINGS_ERRORS:
-                print(f"Bearings canvas: {BEARINGS_ERRORS[error]}")
+                print(f"{CANVAS_TITLE} canvas: {BEARINGS_ERRORS[error]}")
         except (OSError, Refusal, ValueError, AttributeError, TypeError):
-            print("Bearings canvas: status unavailable")
+            print(f"{CANVAS_TITLE} canvas: status unavailable")
 
     def asks_status(self):
         if not self.enabled() or self.asks.is_symlink() or not self.asks.is_dir():

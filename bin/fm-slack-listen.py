@@ -645,7 +645,7 @@ class Inbox:
             number = max(int(next_id), max(self.numbers(), default=0) + 1)
             atomic_write(self.sequence, str(number + 1) + "\n")
             matches = [key.split(":", 1) for key, thread in self.bindings().items()
-                       if key.startswith(("task:", "decision:", "ask:")) and thread == message["thread_ts"]]
+                       if key.startswith(("task:", "decision:", "routine:", "ask:")) and thread == message["thread_ts"]]
             matches = [match for match in matches if match[0] == "ask"] or matches
             kind, bound_id = matches[0] if len(matches) == 1 else (None, None)
             record = {
@@ -1496,7 +1496,7 @@ class Bridge:
             if record["generation"] == self.enable[0] and TIMESTAMP.fullmatch(root):
                 active[root] = max(sent, active.get(root, sent))
         for key, thread in self.inbox.bindings().items():
-            if key.startswith(("task:", "decision:", "ask:")) and isinstance(thread, str) \
+            if key.startswith(("task:", "decision:", "routine:", "ask:")) and isinstance(thread, str) \
                     and TIMESTAMP.fullmatch(thread):
                 active.setdefault(thread, Decimal(thread))
         floor = now() - RETENTION

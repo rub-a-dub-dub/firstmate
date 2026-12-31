@@ -453,6 +453,27 @@ test_literal_paths_in_rendered_snippets() {
   pass "snippets preserve literal ampersands, quotes and spaces in paths across primary harnesses"
 }
 
+# A routine wake means nothing without this stanza, so it renders for every
+# harness exactly while the home keeps a list and may act on it.
+test_routines_stanza_follows_the_list() {
+  local home harness out
+  home="$TMP_ROOT/routines-home"
+  mkdir -p "$home/state" "$home/config"
+  out=$(FM_HOME="$home" "$RENDER" --harness claude)
+  assert_not_contains "$out" "fm-routines.sh" "a home without a routines list was told to run routines"
+  printf '[]\n' > "$home/config/routines.json"
+  for harness in claude codex opencode pi grok cursor omp agy; do
+    out=$(FM_HOME="$home" "$RENDER" --harness "$harness")
+    assert_contains "$out" "check: routine-due <id>" "$harness was not told about a due routine"
+    assert_contains "$out" "check: routine-late <id>" "$harness was not told about a late routine"
+    assert_contains "$out" "bin/fm-routines.sh finish <id> <YYYY-MM-DD> ok|needs-you|failed" "$harness was not told to record a result"
+  done
+  out=$(FM_HOME="$home" "$RENDER" --harness claude --read-only 1)
+  assert_not_contains "$out" "fm-routines.sh" "a read-only session was told to run routines"
+  pass "the routines stanza renders on every harness while the home keeps a list"
+}
+
+test_routines_stanza_follows_the_list
 test_literal_paths_in_rendered_snippets
 test_supervision_host_protocol_on_a_claude_home_unless_off
 test_supervision_host_protocol_on_every_arm_owner
