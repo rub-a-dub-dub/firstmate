@@ -4159,7 +4159,7 @@ Any other unreported job is raised in the old thread first: as `skydive-stopped`
 
 Each sent or unconfirmed `!skydive` message, or `!skydive-continue` with no unreported job being watched, starts the watch by itself, with its job already counted as started, so a job that ends between two checks still raises `skydive-stopped`.
 In a thread that is already being watched, the message becomes the job and the card stays; a watch in another thread ends with "Watch moved" on its card.
-A `!skydive-continue` press, confirmed or not, resumes the job already being watched: if that job has not been reported yet, its watch keeps the start time and thread, and the press raises no wake.
+A `!skydive-continue` press, confirmed or not, resumes the job already being watched: if that job has not been reported yet, its watch keeps the start time and thread, its four hours begin again, and the press raises no wake.
 Skydive refuses text while it works, so once new text is sent with `!skydive`, an earlier job that has not been reported yet has ended and raises its own `skydive-stopped` first.
 After unconfirmed text, an earlier job that had not gone quiet raises `skydive-unclear` instead.
 A watch started this way ends once its stop or quit has been reported, while a requested watch goes on.
