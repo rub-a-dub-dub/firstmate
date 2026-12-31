@@ -58,7 +58,10 @@ BIN = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("FM_HOME") or BIN.parent)
 SCRATCH = HOME / "state" / "screen"
 CONFIG = Path(os.environ.get("FM_CONFIG_OVERRIDE") or HOME / "config")
-SOURCES = (BIN / "fm-screen-helper.swift", BIN / "fm-screen-typing.swift", BIN / "fm-screen-helper.plist")
+ICON_DIR = BIN / "fm-screen-icon"
+ICONS = {16: ICON_DIR / "b2-16.png", 32: ICON_DIR / "b2-small.png", 1024: ICON_DIR / "b2.png"}
+SOURCES = (BIN / "fm-screen-helper.swift", BIN / "fm-screen-typing.swift", BIN / "fm-screen-helper.plist",
+           *ICONS.values())
 IDENTIFIER = "dev.firstmate.screen"
 SIGNER = "Firstmate Screen local signing"
 KEYCHAIN = Path.home() / "Library" / "Keychains" / "login.keychain-db"
@@ -306,6 +309,21 @@ def sign(app, certificate):
     run(["codesign", "--verify", "--strict", "-R", f"={requirement}", app], problem)
 
 
+def build_icon(iconset, output):
+    """Choose artwork by pixel size, so 16 points at 2x uses the 32-pixel drawing."""
+    problem = "building the app icon failed. The installed app was left alone."
+    iconset.mkdir()
+    for points in (16, 32, 128, 256, 512):
+        for scale, suffix in ((1, ""), (2, "@2x")):
+            pixels = points * scale
+            image = iconset / f"icon_{points}x{points}{suffix}.png"
+            # Decode even the exact-size originals: iconutil can silently skip bad inputs.
+            run(["sips", "-z", pixels, pixels, ICONS.get(pixels, ICONS[1024]), "--out", image], problem)
+    run(["iconutil", "-c", "icns", "-o", output, iconset], problem)
+    if not output.is_file() or not output.stat().st_size:
+        raise Refused(problem)
+
+
 def build():
     """Install the app unless this exact source, signed this way, is already installed."""
     digest = sha256(b"\0".join([*(source.read_bytes() for source in SOURCES),
@@ -325,6 +343,7 @@ def build():
         for folder in ("MacOS", "Resources"):
             (staged / "Contents" / folder).mkdir(parents=True)
         shutil.copyfile(SOURCES[2], staged / "Contents" / "Info.plist")
+        build_icon(Path(temp) / "icon.iconset", staged / "Contents" / "Resources" / "icon.icns")
         # Swift runs top-level code only from a file with this name.
         main = Path(temp) / "main.swift"
         shutil.copyfile(SOURCES[0], main)
