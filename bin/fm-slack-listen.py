@@ -1441,9 +1441,19 @@ class Bridge:
         if not record or record["skydive"].get("state") != "done":
             return
         outcome = record["skydive"]["outcome"]
+        watched = record["skydive"].get("watched")
+        if outcome != skydive.NOT_SENT and watched is None:
+            # Before the reply, so a quick job cannot end before its watch starts.
+            for _ in range(3):
+                watched = await self.effects("skydive", "watch", number, "--sent")
+                if watched or not self.enabled():
+                    break
+            self.inbox.advance_typing(number, "done", "done", watched=watched)
+        body = skydive.reply(outcome, record["skydive"]["reason"])
+        if watched is False:
+            body += " I couldn't start watching it, so I won't tell you when it stops."
         # --notice keeps the success check off a message that was not sent.
-        await self.effects("post", "reply", number, *(() if outcome == skydive.SENT else ("--notice",)),
-                           body=skydive.reply(outcome, record["skydive"]["reason"]))
+        await self.effects("post", "reply", number, *(() if outcome == skydive.SENT else ("--notice",)), body=body)
         if self.enabled():
             self.inbox.advance_typing(number, "done", "replied")
             if outcome != skydive.SENT:

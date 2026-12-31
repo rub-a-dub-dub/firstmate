@@ -37,6 +37,7 @@ sys.dont_write_bytecode = True
 import fm_skydive_typing as typing
 
 PNG = b"\x89PNG\r\n\x1a\n"
+SCREEN = PNG + b"\0\0\0\rIHDR" + (3000).to_bytes(4, "big") + (2000).to_bytes(4, "big") + b"screen"
 PAIRING = """SLACK_WORKSPACE_ID=TTEST
 SLACK_APP_ID=ATEST
 SLACK_OWNER_USER_ID=UTEST
@@ -67,7 +68,8 @@ if request.startswith("displays") and result["status"] == "ok":
     result["displays"] = []
     for n in range(1, fake.get("displays", 1) + 1):
         entry = {"screen": f"display-{n}.png"}
-        (work / entry["screen"]).write_bytes(b"\\x89PNG\\r\\n\\x1a\\nscreen%d" % n)
+        size = b"".join(edge.to_bytes(4, "big") for edge in fake.get("size", [3000, 2000]))
+        (work / entry["screen"]).write_bytes(b"\\x89PNG\\r\\n\\x1a\\n\\0\\0\\0\\rIHDR" + size + b"screen%d" % n)
         if request.endswith("skydive") and n in fake.get("skydive", [1]):
             entry["skydive"] = f"skydive-{n}.png"
             (work / entry["skydive"]).write_bytes(b"\\x89PNG\\r\\n\\x1a\\nskydive%d" % n)
@@ -77,7 +79,8 @@ if request.startswith("displays") and result["status"] == "ok":
     "claude": """#!/usr/bin/env python3
 import json, os, sys, time
 with open(os.environ["FAKE_LOG"], "a") as log:
-    log.write(json.dumps({"claude": sys.argv[1:], "cwd": os.getcwd(), "files": sorted(os.listdir("."))}) + "\\n")
+    log.write(json.dumps({"claude": sys.argv[1:], "cwd": os.getcwd(), "files": sorted(os.listdir(".")), "prompt": sys.stdin.read(),
+                          "pictures": {n: open(n, "rb").read()[24:].decode() for n in os.listdir(".")}}) + "\\n")
 time.sleep(float(os.environ.get("FAKE_CLAUDE_SLEEP", 0)))
 print(os.environ.get("FAKE_CLAUDE") or json.dumps({"is_error": False, "result": "A browser is open."}))
 sys.exit(int(os.environ.get("FAKE_CLAUDE_EXIT", 0)))
@@ -91,6 +94,12 @@ if os.environ.get("FAKE_BUILD_FAILS"):
 pathlib.Path(sys.argv[sys.argv.index("-o") + 1]).write_text("binary")
 """,
     "sips": """#!/bin/sh
+if [ "$1" = -c ]; then
+  echo "{\\"crop\\": [$2, $3, $5, $6]}" >> "$FAKE_LOG"
+  [ -z "$FAKE_CROP_FAILS" ] || exit 1
+  printf '\\211PNG\\r\\n\\032\\ncrop of %s' "${7##*/}" > "$9"
+  exit
+fi
 test -f "$4" || exit 1
 echo "${4##*/}" > "$6"
 """,
@@ -371,6 +380,7 @@ class ScreenTest(unittest.TestCase):
         self.log = root / "log"
         self.scratch = self.home / "state/screen"
         self.calls, self.errors, self.scopes, self.during = [], {}, "chat:write,files:write", None
+        self.stored = None
         fixture = self
 
         class FakeSlack(BaseHTTPRequestHandler):
@@ -394,6 +404,9 @@ class ScreenTest(unittest.TestCase):
                         number = sum(call[0] == method for call in fixture.calls)
                         origin = f"http://127.0.0.1:{self.server.server_port}"
                         result.update(upload_url=f"{origin}/upload/{number}", file_id=f"F{number}")
+                    elif method == "files.info":
+                        origin = f"http://127.0.0.1:{self.server.server_port}"
+                        result["file"] = {"url_private_download": f"{origin}/private/{payload['file']}"}
                     elif method == "files.completeUploadExternal":
                         result["files"] = [{"id": item["id"]} for item in payload["files"]]
                     else:
@@ -407,6 +420,16 @@ class ScreenTest(unittest.TestCase):
 
             def do_GET(self):
                 url = urlsplit(self.path)
+                if url.path.startswith("/private/"):
+                    number = int(url.path.rsplit("F", 1)[1])
+                    fixture.calls.append(("download", number, self.headers["Authorization"]))
+                    raw = fixture.stored or fixture.sent("upload")[number - 1]
+                    self.send_response(fixture.errors.get("download", 200))
+                    self.send_header("Content-Type", "image/png")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    return
                 self.answer(url.path.removeprefix("/api/"), {k: v[0] for k, v in parse_qs(url.query).items()})
 
             def do_POST(self):
@@ -441,9 +464,9 @@ class ScreenTest(unittest.TestCase):
     def helper(self, **fake):
         self.env["FAKE_HELPER"] = json.dumps(fake)
 
-    def screen(self, *args, code=0, bin_dir=BIN):
+    def screen(self, *args, code=0, bin_dir=BIN, question=None):
         result = subprocess.run(["bash", str(bin_dir / "fm-screen.sh"), *args], text=True, capture_output=True,
-                                env=self.env, stdin=subprocess.DEVNULL, timeout=30)
+                                env=self.env, input=question or "", timeout=30)
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         self.assert_no_pictures()
         return result
@@ -471,7 +494,7 @@ class ScreenTest(unittest.TestCase):
         launch, = self.logged("open")
         self.assertEqual(("displays", 0o700, True), (launch["open"], launch["mode"], launch["empty"]))
         self.assertEqual(["-W", "-n", "-g", str(self.app), "--args"], launch["flags"])
-        self.assertEqual([PNG + b"screen1"], self.sent("upload"))
+        self.assertEqual([SCREEN + b"1"], self.sent("upload"))
         complete, = self.sent("files.completeUploadExternal")
         self.assertEqual(("DTEST", "999.000001"), (complete["channel_id"], complete["thread_ts"]))
         self.assertEqual([{"id": "F1", "title": "Display 1"}], complete["files"])
@@ -499,16 +522,236 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual(["display-1.png", "skydive-1.png"], call["files"])
         self.assertEqual(self.scratch, Path(call["cwd"]).parent)
 
+    def reply(self, answer, region=None, wrap="%s"):
+        self.env["FAKE_CLAUDE"] = json.dumps(
+            {"is_error": False, "result": wrap % json.dumps({"answer": answer, "region": region})})
+
+    def test_question_is_answered_with_a_close_up(self):
+        place = {"picture": "display-1.png", "left": 0.79, "top": 0.25, "right": 0.81, "bottom": 0.27}
+        self.reply("Yes, a lone 4 near the upper right.", place)
+        question = 'do you see a "4"?\nand where? $(touch pwned)'
+        result = self.screen("look", "1", "--question", "-", question=question)
+        call, = self.logged("claude")
+        self.assertIn(json.dumps(question), call["prompt"])
+        self.assertNotIn("do you see", json.dumps(call["claude"]) + result.stdout + result.stderr)
+        self.assertEqual("Yes, a lone 4 near the upper right.", self.comment())
+        self.assertEqual([PNG + b"crop of display-1.png", SCREEN + b"1"], self.sent("upload"))
+        self.assertEqual(["Close up", "Display 1"],
+                         [item["title"] for item in self.sent("files.completeUploadExternal")[0]["files"]])
+        # Height, width, top, left: the place in the middle, with its surroundings.
+        self.assertEqual([{"crop": [333, 500, 354, 2150]}], self.logged("crop"))
+
+    def test_close_up_stays_inside_the_picture(self):
+        for name, edges, size, crop in (
+            ("corner", (0, 0, 0.01, 0.01), [3000, 2000], [333, 500, 0, 1]),  # sips centres an offset of 0 0
+            ("far corner", (0.99, 0.99, 1, 1), [3000, 2000], [333, 500, 1667, 2500]),
+            ("tall", (0.4, 0, 0.6, 0.9), [3000, 2000], [2000, 900, 0, 1050]),
+            ("full width", (0, 0, 1, 0.1), [3000, 2000], [333, 3000, 1, 0]),
+            ("low", (0.5, 0.5, 0.6, 0.6), [1000, 200], [200, 480, 0, 310]),
+        ):
+            with self.subTest(name):
+                self.log.unlink(missing_ok=True)
+                self.helper(size=size)
+                self.reply("Yes.", dict(zip(("left", "top", "right", "bottom"), edges), picture="display-1.png"))
+                self.screen("look", "1", "--question", "-", question="where?")
+                self.assertEqual([{"crop": crop}], self.logged("crop"))
+
+    def test_bad_region_means_no_close_up(self):
+        good = {"picture": "display-1.png", "left": 0.1, "top": 0.1, "right": 0.2, "bottom": 0.2}
+        for region in (None, "here", [], {}, {**good, "picture": "../../secret.png"}, {**good, "picture": ["x"]},
+                       {**good, "picture": "display-2.png"}, {**good, "left": -0.1}, {**good, "right": 1.2},
+                       {**good, "left": 0.3}, {**good, "top": "0.1"}, {**good, "top": True},
+                       {**good, "top": float("nan")}, {**good, "right": float("inf")},
+                       {**good, "left": 0, "top": 0, "right": 1, "bottom": 1}):
+            with self.subTest(region=region):
+                self.calls.clear()
+                self.reply("Yes.", region)
+                self.screen("look", "1", "--question", "-", question="where?")
+                self.assertEqual(("Yes.", 1), (self.comment(), len(self.sent("upload"))))
+        self.assertEqual([], self.logged("crop"))
+        self.calls.clear()
+        self.env["FAKE_CROP_FAILS"] = "1"
+        self.reply("Yes.", good)
+        self.screen("look", "1", "--question", "-", question="where?")
+        self.assertEqual(("Yes.", 1), (self.comment(), len(self.sent("upload"))))
+        self.assertEqual(1, len(self.logged("crop")))
+
+    def test_answers_outside_the_structure(self):
+        for name, raw, said in (("fenced", '```json\n{"answer": "No.", "region": null}\n```', "No."),
+                                ("plain", "No, I don't see one.", "No, I don't see one."),
+                                ("broken", '{"answer": "No', "I couldn't answer that from the picture this time."),
+                                ("no answer", '{"region": null}', "I couldn't answer that from the picture this time."),
+                                ("wrong type", '{"answer": 4}', "I couldn't answer that from the picture this time.")):
+            with self.subTest(name):
+                self.calls.clear()
+                self.env["FAKE_CLAUDE"] = json.dumps({"is_error": False, "result": raw})
+                self.screen("look", "1", "--question", "-", question="a 4?")
+                self.assertEqual(said, self.comment())
+
+    def test_unusable_question_takes_no_picture(self):
+        for text in (" \n", "x" * 8001):
+            self.assertIn("question", self.screen("look", "1", "--question", "-", code=1, question=text).stderr)
+        path = self.home / "question"
+        path.write_text("from a file")
+        self.screen("look", "1", "--question", str(path), code=2)
+        self.assertEqual(([], []), (self.calls, self.logged("open")))
+
+    def test_recent_question_uses_the_picture_just_posted(self):
+        self.helper(displays=2)
+        self.reply("Yes.", {"picture": "display-1.png", "left": 0.1, "top": 0.1, "right": 0.2, "bottom": 0.2})
+        self.screen("look", "1", "--question", "-", question="a 4?")
+        saved = json.loads((self.home / "state/slack/pictures.json").read_text())
+        taken = saved["999.000001"]["taken"]
+        # The close-up is F1. Only what finds the screens again is kept.
+        self.assertEqual({"999.000001": {"generation": 1, "channel": "DTEST", "taken": taken, "files": ["F2", "F3"]}},
+                         saved)
+        self.message(2)
+        for turn in (1, 2):
+            # The second follow-up reads the copy the first one posted.
+            uploads = self.sent("upload")
+            self.screen("look", "2", "--recent", "--question", "-", question="and a 5?")
+            self.assertEqual(1, len(self.logged("open")))
+            self.assertEqual({"display-1.png": "screen1", "display-2.png": "screen2"}, self.logged("claude")[-1]["pictures"])
+            self.assertEqual([SCREEN + b"1", SCREEN + b"2"], self.sent("upload")[len(uploads) + 1:])
+            self.assertIn("Bearer xoxb-fixture", [auth for name, _, auth in self.calls if name == "download"])
+            said = json.loads(self.sent("files.completeUploadExternal")[-1]["blocks"])[0]["text"]["text"]
+            self.assertEqual("Yes.\n\nFrom the picture taken at "
+                             + time.strftime("%-I:%M %p", time.localtime(taken)) + ".", said)
+        saved = json.loads((self.home / "state/slack/pictures.json").read_text())
+        self.assertEqual(taken, saved["999.000001"]["taken"])
+        # Looking again takes a new one.
+        self.screen("look", "2", "--question", "-", question="now?")
+        self.assertEqual(2, len(self.logged("open")))
+
+    def test_unavailable_recent_picture_is_replaced_by_a_new_one(self):
+        path = self.home / "state/slack/pictures.json"
+        self.screen("look", "1")
+        saved = json.loads(path.read_text())
+        last = saved["999.000001"]
+        none = "there is no picture from the last hour in this DM"
+        for name, record, errors, stored, why in (
+            ("other DM", {"999.000001": {**last, "channel": "DOTHER"}}, {}, None, none),
+            ("old", {"999.000001": {**last, "taken": int(time.time()) - 3601}}, {}, None, none),
+            ("switched", {"999.000001": {**last, "generation": 7}}, {}, None, none),
+            ("deleted", saved, {"files.info": "file_not_found"}, None, "file_not_found"),
+            ("denied", saved, {"download": 403}, SCREEN + b"1", "files:read"),
+            ("not a picture", saved, {}, b"<html>", "something else"),
+        ):
+            with self.subTest(name):
+                path.write_text(json.dumps(record))
+                self.calls.clear()
+                self.errors, self.stored = errors, stored
+                before = len(self.logged("open"))
+                self.screen("look", "1", "--recent")
+                self.assertEqual(before + 1, len(self.logged("open")))
+                self.assertIn("A browser is open.\n\nThis is a new picture: ", self.comment())
+                self.assertIn(why, self.comment())
+                self.assertEqual({"display-1.png": "screen1"}, self.logged("claude")[-1]["pictures"])
+        path.write_text("oops")
+        self.errors, self.stored = {}, None
+        self.calls.clear()
+        self.screen("look", "1", "--recent")
+        self.assertIn("This is a new picture: ", self.comment())
+        self.assertIn("999.000001", json.loads(path.read_text()))
+
+    def recent(self, n):
+        self.screen("look", str(n), "--recent")
+        return json.loads(self.sent("files.completeUploadExternal")[-1]["blocks"])[0]["text"]["text"]
+
+    def test_recent_uses_the_newest_picture_in_the_dm_without_one_in_the_thread(self):
+        path = self.home / "state/slack/pictures.json"
+        for n in (1, 2, 3):
+            self.message(n, thread_ts=f"1000.{n:06d}")
+        self.screen("look", "1")
+        self.screen("look", "2")
+        saved = json.loads(path.read_text())
+        saved["1000.000001"]["taken"] -= 120
+        path.write_text(json.dumps(saved))
+        for n, file in ((3, 2), (1, 1)):
+            path.write_text(json.dumps(saved))
+            said = self.recent(n)
+            taken = saved[f"1000.{file:06d}"]["taken"]
+            self.assertIn("From the picture taken at " + time.strftime("%-I:%M %p", time.localtime(taken)), said)
+            self.assertEqual(file, self.sent("download")[-1])
+        self.assertEqual(2, len(self.logged("open")))
+
+    def test_recent_skips_pictures_older_than_one_slack_did_not_confirm(self):
+        path = self.home / "state/slack/pictures.json"
+        for n in (1, 2, 3):
+            self.message(n, thread_ts=f"1000.{n:06d}")
+        for error, code in (("drop", 4), ("not_allowed", 3)):
+            for failed, follow_up in ((1, 1), (2, 2), (2, 3)):
+                with self.subTest(code=code, failed=failed, follow_up=follow_up):
+                    path.unlink(missing_ok=True)
+                    self.errors = {}
+                    self.screen("look", "1")
+                    self.errors = {"files.completeUploadExternal": error}
+                    self.screen("look", str(failed), code=code)
+                    self.errors = {}
+                    before = len(self.logged("open"))
+                    said = self.recent(follow_up)
+                    self.assertIn("This is a new picture: the last picture may not have reached Slack.", said)
+                    self.assertEqual(before + 1, len(self.logged("open")))
+                    # The new picture is one that a follow-up can use.
+                    self.assertIn("From the picture taken at ", self.recent(follow_up))
+
+    def test_stopped_skydive_is_checked_against_the_message_that_was_sent(self):
+        words = "What is 2+2? secret-words"
+        for outcome, unsure in (("sent", False), ("unconfirmed", True)):
+            with self.subTest(outcome):
+                self.calls.clear()
+                self.message(3, text="!skydive " + words, skydive={"text": words, "outcome": outcome, "state": "replied"})
+                self.reply("Skydive answered 4.")
+                result = self.screen("look", "3", "--about", "skydive")
+                call = self.logged("claude")[-1]
+                self.assertIn(json.dumps(words), call["prompt"])
+                self.assertEqual(unsure, "not certain" in call["prompt"])
+                self.assertEqual("Skydive answered 4.", self.comment())
+                self.assertNotIn("secret-words", json.dumps(call["claude"]) + result.stdout + result.stderr)
+        self.message(3, skydive={"text": words, "outcome": "not-sent", "state": "replied"})
+        self.env.pop("FAKE_CLAUDE")
+        self.screen("look", "3", "--about", "skydive")
+        self.assertNotIn("secret-words", self.logged("claude")[-1]["prompt"])
+        # The owner's own question comes before the message's words.
+        self.message(3, skydive={"text": words, "outcome": "sent", "state": "replied"})
+        self.screen("look", "3", "--about", "skydive", "--question", "-", question="is it blue?")
+        self.assertIn("is it blue?", self.logged("claude")[-1]["prompt"])
+        self.assertNotIn("secret-words", self.logged("claude")[-1]["prompt"])
+
+    def test_stopped_skydive_is_not_judged_once_a_newer_message_was_sent(self):
+        def sent(n, outcome="sent"):
+            self.message(n, skydive={"text": f"words {n}", "outcome": outcome, "state": "replied"})
+        sent(9)
+        for outcome in ("sent", "unconfirmed"):
+            with self.subTest(outcome):
+                self.calls.clear()
+                sent(10, outcome)
+                self.screen("look", "9", "--about", "skydive", code=3)
+                post, = self.sent("chat.postMessage")
+                self.assertEqual("999.000001", post["thread_ts"])
+                self.assertIn("Another message was sent to Skydive since", post["text"])
+                self.assertEqual([], self.sent("upload"))
+        self.assertEqual(([], []), (self.logged("open"), self.logged("claude")))
+        # The newest message is judged, and one that never reached Skydive does not count.
+        self.screen("look", "10", "--about", "skydive")
+        sent(10, "not-sent")
+        self.screen("look", "9", "--about", "skydive")
+        self.assertEqual(["words 10", "words 9"],
+                         [re.search(r"words \d+", call["prompt"])[0] for call in self.logged("claude")])
+        # A request to watch has no words of its own, so it still gets a description.
+        sent(10)
+        self.screen("look", "1", "--about", "skydive")
+
     def test_two_displays_and_skydive_windows(self):
         self.helper(displays=2, skydive=[2])
         self.screen("look", "1", "--about", "skydive")
         self.assertEqual("displays-and-skydive", self.logged("open")[0]["open"])
-        prompt = self.logged("claude")[0]["claude"][1]
+        prompt = self.logged("claude")[0]["prompt"]
         for name in ("display-1.png", "display-2.png", "skydive-2.png"):
             self.assertIn(name, prompt)
         self.assertNotIn("skydive-1.png", prompt)
         # The whole screens are posted, in one message.
-        self.assertEqual([PNG + b"screen1", PNG + b"screen2"], self.sent("upload"))
+        self.assertEqual([SCREEN + b"1", SCREEN + b"2"], self.sent("upload"))
         self.assertEqual(["Display 1", "Display 2"],
                          [item["title"] for item in self.sent("files.completeUploadExternal")[0]["files"]])
 
@@ -602,7 +845,7 @@ class ScreenTest(unittest.TestCase):
         self.env["FAKE_CLAUDE"] = json.dumps({"is_error": False, "result": hostile})
         result = self.screen("look", "1")
         self.assertEqual(hostile.replace("\x1b", ""), self.comment())
-        self.assertEqual([PNG + b"screen1"], self.sent("upload"))
+        self.assertEqual([SCREEN + b"1"], self.sent("upload"))
         self.assertNotIn("evil", result.stdout + result.stderr)
         self.errors = {"upload": 500}
         self.screen("look", "1", code=3)

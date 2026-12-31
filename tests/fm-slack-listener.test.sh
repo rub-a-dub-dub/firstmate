@@ -2130,6 +2130,8 @@ def words(text, **style):
     return {"type": "text", "text": text, **({"style": style} if style else {})}
 
 
+original_call = call
+
 async def skydive_typing():
     """!skydive reaches the typing app once, exactly, and never a session."""
     global readiness
@@ -2151,6 +2153,19 @@ async def skydive_typing():
 
     def replies(n):
         return [(args[3:], body) for _, args, body in effects if args[:3] == ("post", "reply", str(n))]
+
+    def watches(n):
+        return [args for _, args, _ in effects if args[:1] == ("skydive",) and args[2] == str(n)]
+
+    watch_failures = 0
+
+    async def call(script, *args, body=None):
+        nonlocal watch_failures
+        answer = await original_call(script, *args, body=body)
+        if args[:1] == ("skydive",) and watch_failures:
+            watch_failures -= 1
+            return None
+        return answer
 
     bridge = api["Bridge"](inbox, pairing, inbox.enabled(), slack, call)
     socket = SimulatedSocket()
@@ -2185,6 +2200,10 @@ async def skydive_typing():
                                         {"type": "broadcast", "range": "here"}, words(" \u00e9e\u0301 ")))
         assert sends == [(exact, "attempting", "read")], sends
         assert replies(n) == [((), "Sent to Skydive.")]
+        # The watch starts before the reply, once, and never carries the words.
+        assert watches(n) == [("skydive", "watch", str(n), "--sent")]
+        order = [args[:1] for _, args, _ in effects if args[:1] in (("skydive",), ("post",)) and str(n) in args]
+        assert order == [("skydive",), ("post",)], order
         assert outcome(n)["text"] == exact and outcome(n)["finished_at"] >= outcome(n)["attempted_at"]
         assert (inbox.messages / f"{n}.json").stat().st_mode & 0o777 == 0o600
 
@@ -2228,6 +2247,7 @@ async def skydive_typing():
             n = await dm(text, **fields)
             (flags, body), = replies(n)
             assert flags == ("--notice",) and body.startswith("Not sent to Skydive: ") and why in body, body
+            assert not watches(n), "nothing was sent, so there is nothing to watch"
         assert len(sends) == sent_before
         assert "/never-skydive" not in download_requests
         for fields in ({"edited": {}}, {"bot_id": "B1"}, {"user": "U999"}, {"app_id": "A123"}):
@@ -2251,8 +2271,18 @@ async def skydive_typing():
             n = await dm(f"!skydive outcome {count}")
             (flags, posted), = replies(n)
             assert flags == ("--notice",) and posted.startswith(body), posted
+            assert len(watches(n)) == (given[0] != "not-sent" if isinstance(given, tuple) else 1)
             assert outcome(n).get("detail") == (given[2] if isinstance(given, tuple) else None)
         result[0] = ("sent", None, None)
+
+        # A watch that starts on a later try is a started watch. One that never does is said.
+        watch_failures = 2
+        n = await dm("!skydive slow watch")
+        assert len(watches(n)) == 3 and replies(n) == [((), "Sent to Skydive.")]
+        watch_failures = 3
+        n = await dm("!skydive no watch")
+        (flags, posted), = replies(n)
+        assert flags == () and posted.startswith("Sent to Skydive. I couldn't start watching"), posted
 
         # Words an agent proposed, or a slash command, cannot start a send.
         offers = inbox.root / "suggested-replies"
@@ -2299,6 +2329,7 @@ async def skydive_typing():
         task = asyncio.create_task(bridge.run_socket(socket))
         await until(lambda: outcome(cut)["state"] == outcome(killed["n"])["state"] == "replied")
         assert replies(cut) == [((), "Sent to Skydive.")]
+        assert len(watches(cut)) == len(watches(killed["n"])) == 1
         assert "couldn't confirm" in replies(killed["n"])[0][1] and len(replies(killed["n"])) == 1
         assert inbox.get(waiting["n"])["state"] == "refused" and "state" not in outcome(waiting["n"])
         assert len(sends) == sent_before
