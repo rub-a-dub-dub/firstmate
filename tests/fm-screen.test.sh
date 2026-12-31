@@ -280,11 +280,13 @@ for (change, status) in [({ $0.takesKeyboard = false }, "focus"), ({ $0.on = { b
     (result, box) = run { $0.working = true; change($0) }
     check(result == Delivery(status: status, left: status == "mismatch") && joined(result), "\(result) \(box.log)")
 }
-// The job may end, or another may start, at any moment. What counts is whether one ran before typing.
+// The job may end, another may start, or entering text alone may turn the menu item on.
+// What counts is whether one ran before typing.
 for moment in ["insert", "reopen"] + proof + ["return"] {
     for before in [true, false] where before || moment != "return" {
         (result, box) = run { $0.working = before; $0.on = { box, what in if what == moment { box.working = !before } } }
-        check(result == Delivery(status: "ok") && joined(result) == before, "\(moment) \(before): \(result) \(box.log)")
+        check(result == Delivery(status: "ok") && result.detail["joined"] as? Bool == (before ? true : nil)
+              && box.log.last == "return", "\(moment) \(before): \(result) \(box.log)")
     }
 }
 // In a running job nothing shows whether a line break of the text sent it, so only text without one is put in again.

@@ -330,7 +330,8 @@ class PostingTest(unittest.TestCase):
 
     def sent_message(self, n, outcome="sent", at=998.5, **fields):
         self.message(n, skydive={"text": "secret words", "outcome": outcome, "state": "done",
-                                 "attempted_at": at}, **fields)
+                                 "attempted_at": at,
+                                 "detail": {"method": "insert", "probes": {"as_found": "passed"}}}, **fields)
 
     def test_skydive_sent_message_pings_for_a_job_no_sample_saw(self):
         for outcome, first in (("sent", "Skydive: Working"), ("unconfirmed", "Skydive: Can't tell")):
@@ -482,7 +483,7 @@ class PostingTest(unittest.TestCase):
         self.sent_message(n, outcome, at, **fields)
         path = self.state / "inbox" / f"{n}.json"
         record = json.loads(path.read_text())
-        record["skydive"]["detail"] = {"method": "insert", "joined": True}
+        record["skydive"]["detail"]["joined"] = True
         path.write_text(json.dumps(record))
 
     def check_carries_on_the_watched_job(self, outcome, save):

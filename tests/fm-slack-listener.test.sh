@@ -2307,6 +2307,11 @@ async def skydive_typing():
             assert flags == ("--notice",) and posted.startswith(body), posted
             assert len(watches(n)) == (given[0] != "not-sent" if isinstance(given, tuple) else 1)
             assert outcome(n).get("detail") == (given[2] if isinstance(given, tuple) else None)
+        # Sent while idle: the app names no running job, so the reply is plain and the message has its own watch.
+        result[0] = ("sent", None, {"method": "insert", "probes": {"as_found": "passed"}})
+        n = await dm("!skydive start this")
+        assert replies(n) == [((), "Sent to Skydive.")] and outcome(n)["detail"] == result[0][2]
+        assert watches(n) == [("skydive", "watch", str(n), "--sent")]
         # Sent into a running job, which the record and the reply both say.
         result[0] = ("sent", None, {"method": "insert", "joined": True})
         n = await dm("!skydive yes, go on")

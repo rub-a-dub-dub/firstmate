@@ -4007,6 +4007,8 @@ Send those as plain text instead.
 
 Nothing is sent when the Mac is locked, Skydive's voice is on, its box already holds text, more than one copy is running, or its signature is not OpenAI's.
 A message is also sent while Skydive is working, so it can answer a question that a running job stopped to ask.
+Whether the message joins a running job is decided by one reading of Skydive's "Stop Skydive" menu item, taken before any text goes in, because that item can turn on while text is being entered with no job running.
+In two rare cases that reading is out of date: a job that ends, or one that starts, between it and Return is still reported and watched by the early reading.
 The text is read back from the box and must match exactly before Return.
 If a send stops before Return, the text is cleared from the box when it is still exactly what was put there.
 The text goes in without the keyboard, but Return needs it, and Skydive's box can lack it, above all while the Mac is used over Apple Screen Sharing.

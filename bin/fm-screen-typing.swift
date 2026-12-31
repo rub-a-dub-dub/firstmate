@@ -11,8 +11,11 @@
 // Every key goes to Skydive's process, never to whatever is in front.
 //
 // Skydive takes text while it works, which is how a question it stopped to ask
-// is answered. Whether it works is read once, before typing. If it does, only the
-// emptied box can show that Return sent the text, because working proves nothing.
+// is answered. Whether the text joins a running job is decided by one reading,
+// before any text goes in: Skydive's "Stop Skydive" menu item can turn on while
+// text is being entered with no job running, so a later reading could call an idle
+// Skydive busy. If a job was running, only the emptied box can show that Return
+// sent the text, because working proves nothing.
 //
 // resume() owns the checks before Continue. It uses no keyboard and no screen
 // position, only the button's own accessibility press action, and never repeats
