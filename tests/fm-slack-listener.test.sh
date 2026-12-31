@@ -2234,8 +2234,31 @@ async def skydive_typing():
                                "original_url": "https://x.test/preview", "fallback": "X"}])
         assert sends[-1][0] == "read https://x.test/preview", sends[-1]
 
+        # Slack may show only the start of a long address, in either copy of the message.
+        page = "https://app.pages.test/p/0123456789abcdef0123456789abcdef"
+
+        def labelled(label):
+            return {"blocks": rich(words("!skydive open "), {"type": "link", "url": page, "text": label})}
+
+        for label in ("app.pages.test/p/\u2026", "https://app.pages.test/p/0123\u2026", "app.pages.test/\u2026"):
+            for text, fields in ((f"!skydive open <{page}|{label}>", {}),
+                                 (f"!skydive open <{page}|{label}>", labelled(label)),
+                                 (f"!skydive open <{page}>", labelled(label))):
+                before = len(sends)
+                await dm(text, **fields)
+                assert [row[0] for row in sends[before:]] == ["open " + page], (label, fields, sends[before:])
+
         sent_before = len(sends)
+        renamed = []
+        for label in ("app.pages.example/p/\u2026", "pages.test/p/\u2026", "http://app.pages.test/p/\u2026",
+                      "app.pages.te\u2026", "app.pages.test\u2026", "https://\u2026", "\u2026", "/p/\u2026",
+                      "app.pages.test/q/\u2026", "app.pages.test/p/...", "app.pages.test/p/",
+                      "app.pages.test/p/\u2026\u2026", "app.pages.test/p/\u2026cdef", "this page", "this page\u2026"):
+            # Each copy is refused by itself: alone, and beside a plain copy with nothing wrong.
+            renamed += [(f"!skydive open <{page}|{label}>", {}, "different from its address"),
+                        (f"!skydive open <{page}>", labelled(label), "different from its address")]
         for text, fields, why in (
+            *renamed,
             ("!skydive", {}, "nothing after"),
             ("!skydive *now*", {"blocks": rich(words("!skydive "), words("now", bold=True))}, "formatting"),
             ("!skydive *now*", {}, "formatting"),
