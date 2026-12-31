@@ -3939,7 +3939,7 @@ It takes one picture of each awake display, has a separate one-shot Claude call 
 Add `--about skydive` after OpenAI's Skydive stops, so the description also quotes its message and says whether it looks finished, waiting for an answer, paused for usage, stopped, or unclear.
 When `<dm-number>` is a [`!skydive` message](#typing-into-skydive) that was sent, or may have been, the command reads that message's words from its private record and compares the screen with them, so the reply can start with "Skydive answered 4".
 If a later `!skydive` message than that one was sent, or may have been, the screen may belong to the later one: the command posts only a line saying so, with no picture, and exits 3.
-Any other message, such as a request to watch Skydive, has no words to compare, so it always gets a picture and description of the current screen.
+Any other message, such as a request to watch Skydive or `!skydive-continue`, has no words to compare, so it always gets a picture and description of the current screen.
 That description is a reading of the picture, not proof that work was done.
 
 For a question such as "do you see a 4, and where?", add `--question -` and give it on standard input, in the owner's own words.
@@ -4024,6 +4024,30 @@ The message's private record in `state/slack/inbox/` keeps the words, the outcom
 For a send the app refused or could not confirm, it adds the check that stopped it, text lengths, and the roles and flags of Skydive's box, window and focused element.
 It never holds text from Skydive.
 The record is removed with the other DM records after 30 days.
+
+#### Continue after a usage pause
+
+Skydive pauses when much of its usage allowance is gone, and shows a line such as "Paused · 49% of weekly limit left" with a **Continue** button.
+In the paired DM, `!skydive-continue` presses that button once.
+It uses the same switch, setup, sender checks and signature check as `!skydive`, and it is likewise tried once and never repeated.
+It takes nothing after it: with more text it is refused, and `!skydive continue` still types the word.
+An installed Firstmate Screen app from before this command says that it needs an update; run `bin/fm-screen.sh setup` at the Mac again.
+
+The app asks the button itself to press, through macOS accessibility, and never clicks at a place on the screen or uses the keyboard.
+It presses only when all of these hold at that moment:
+
+- The Mac is unlocked, and Skydive's menu says whether it is working.
+- The whole panel that holds Skydive's box could be read.
+- That panel shows the usage pause line, either as one text or as "Paused" directly followed by the rest of it.
+- The panel has exactly one enabled button named "Continue", and that button accepts a press.
+
+So a Continue button on another question, such as an approval, is left alone.
+
+The reply is "Skydive continued" only when the pause line or the button is gone and Skydive is working.
+Otherwise it says why nothing was pressed, or that it could not be confirmed.
+A confirmed or unconfirmed press also starts the [Skydive watch](#skydive-watch) in its thread.
+The record marks it with `continue` in place of words, and its `outcome` is `sent` for a confirmed press.
+After a refusal, `detail` names the check that stopped it and gives the panel's roles, flags and counts, never text from Skydive.
 
 ### Claude Code context alerts
 
@@ -4133,7 +4157,7 @@ A new request moves the watch to its thread and marks the old card.
 A job still clearly working is then reported in the new thread.
 Any other unreported job is raised in the old thread first: as `skydive-stopped` if it has gone quiet, or `skydive-unclear` if its state can't be read.
 
-Each sent or unconfirmed `!skydive` message starts the watch by itself, with its job already counted as started, so a job that ends between two checks still raises `skydive-stopped`.
+Each sent or unconfirmed `!skydive` or `!skydive-continue` message starts the watch by itself, with its job already counted as started, so a job that ends between two checks still raises `skydive-stopped`.
 In a thread that is already being watched, the message becomes the job and the card stays; a watch in another thread ends with "Watch moved" on its card.
 Skydive refuses text while it works, so once a new message is sent, an earlier job that has not been reported yet has ended and raises its own `skydive-stopped` first.
 After an unconfirmed message, an earlier job that had not gone quiet raises `skydive-unclear` instead.

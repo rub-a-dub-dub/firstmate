@@ -1,15 +1,16 @@
 """Type the owner's Slack words into Skydive, for bin/fm-slack-listen.py only.
 
 A paired DM that starts with !skydive is typed into OpenAI's Skydive, unchanged
-and unmarked, by the Firstmate Screen app. There is deliberately no command
-line here: only a message the listener itself admitted from Slack can start a
-send, so no agent has a verb that types.
+and unmarked, by the Firstmate Screen app. !skydive-continue, with nothing after
+it, instead presses Skydive's Continue button when it has paused for usage.
+There is deliberately no command line here: only a message the listener itself
+admitted from Slack can start either, so no agent has a verb that types or presses.
 
 request() recovers the exact words from a Slack event or says why it cannot.
-send() makes one attempt. The listener's saved DM record owns the rest: it
-holds the words, the state of the attempt, its times, how it was sent and any
-check that stopped it. It is written before the app starts, and expires with
-every other DM record.
+send() makes one attempt; a confirmed press counts as "sent" too. The
+listener's saved DM record owns the rest: it holds the words, the state of the
+attempt, its times, how it was sent and any check that stopped it. It is
+written before the app starts, and expires with every other DM record.
 """
 
 from html import unescape
@@ -27,6 +28,7 @@ SWITCH = "skydive-typing"
 SENT, NOT_SENT, UNCONFIRMED = "sent", "not-sent", "unconfirmed"
 
 COMMAND = re.compile(r"\s*!skydive(?:\s|$)", re.IGNORECASE)
+CONTINUE = re.compile(r"\s*!skydive-continue(?![\w-])", re.IGNORECASE)
 MARKUP = re.compile(r"<([^<>]*)>")
 BROADCAST = re.compile(r"!(here|channel|everyone)(?:\|.*)?", re.DOTALL)
 # Without Slack's structured copy, these may be its formatting or typed characters.
@@ -38,6 +40,7 @@ RENAMED_LINK = "it has a link whose text is different from its address"
 REASONS = {
     "off": "typing into Skydive is switched off",
     "empty": "there was nothing after !skydive",
+    "extra": "!skydive-continue takes nothing after it. To type words into Skydive, use !skydive",
     "file": "it came with a file. Send only text",
     "quoted": "it includes a quoted or forwarded message. Send only text",
     "bridge": "the Slack bridge was switched off or paired again",
@@ -59,6 +62,12 @@ REASONS = {
     "mismatch": "the text in Skydive's box didn't match yours",
     "slow": "Skydive took too long to take the text",
     "no_text": "the Firstmate Screen app couldn't read the text",
+    "unreadable": "I couldn't read all of Skydive's panel",
+    "not_paused": "Skydive doesn't say that it paused for usage",
+    "no_button": "Skydive's panel has no Continue button that is switched on",
+    "several_buttons": "Skydive's panel has more than one Continue button",
+    "no_press": "Skydive's Continue button doesn't let another app press it",
+    "withdrawn": "the Firstmate Screen app was too late",
 }
 
 
@@ -67,7 +76,7 @@ class Unclear(Exception):
 
 
 def is_command(text):
-    return isinstance(text, str) and COMMAND.match(text) is not None
+    return isinstance(text, str) and (COMMAND.match(text) or CONTINUE.match(text)) is not None
 
 
 def link(url, label):
@@ -121,12 +130,23 @@ def structured(blocks):
 
 
 def request(event):
-    """{"text": exact words} or {"refused": why} for a message is_command() accepts."""
+    """What a message is_command() accepts asks for.
+
+    {"text": exact words} to type or {"continue": True} to press, with
+    {"refused": why} in place of the words or beside "continue".
+    """
+    return {**({"continue": True} if CONTINUE.match(event["text"]) else {}), **asked(event)}
+
+
+def asked(event):
     if event.get("files"):
         return {"refused": REASONS["file"]}
     try:
         if any(item.get("is_share") or item.get("is_msg_unfurl") for item in event.get("attachments") or ()):
             return {"refused": REASONS["quoted"]}
+        pressing = CONTINUE.match(event["text"])
+        if pressing and event["text"][pressing.end():].strip():
+            return {"refused": REASONS["extra"]}
         words = decoded(event["text"])
         blocks = event.get("blocks")
         if blocks:
@@ -138,6 +158,8 @@ def request(event):
         return {"refused": str(error)}
     except (AttributeError, KeyError, TypeError):
         return {"refused": FORMATTED}
+    if pressing:
+        return {}
     words = words[COMMAND.match(words).end():]
     return {"text": words} if words.strip() else {"refused": REASONS["empty"]}
 
@@ -167,8 +189,9 @@ def clean(root):
 def send(root, words):
     """One attempt: (outcome, reason or None, detail). Never call it twice for one message.
 
-    detail says how the app sent it or which check stopped it, with its
-    description of the focus then. The app puts no text from Skydive in it.
+    words is None to press Continue instead. detail says how the app did it or
+    which check stopped it, with its description of the focus or the panel
+    then. The app puts no text from Skydive in it.
     """
     if sys.platform != "darwin":
         return NOT_SENT, "typing into Skydive works only on macOS", {"check": "macos"}
@@ -177,14 +200,15 @@ def send(root, words):
     folder = root / SWITCH
     folder.mkdir(mode=0o700, exist_ok=True)
     clean(root)
+    name, file = ("continue", "once") if words is None else ("send", "text")
     with tempfile.TemporaryDirectory(prefix="send-", dir=folder, ignore_cleanup_errors=True) as temp:
-        draft = Path(temp) / "text"
+        draft = Path(temp) / file
         with os.fdopen(os.open(draft, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as handle:
-            handle.write(words.encode())
-        result = launch("send", Path(temp))
+            handle.write((words or "").encode())
+        result = launch(name, Path(temp))
         if result is None:
-            # The app removes the text before it types. Removing it first
-            # proves that nothing was typed and stops an app that starts late.
+            # The app removes the file before it types or presses. Removing it
+            # first proves that it did neither and stops an app that starts late.
             try:
                 draft.unlink()
             except FileNotFoundError:
@@ -200,9 +224,11 @@ def send(root, words):
             detail)
 
 
-def reply(outcome, reason):
+def reply(outcome, reason, pressing=False):
     if outcome == SENT:
-        return "Sent to Skydive."
+        return "Skydive continued." if pressing else "Sent to Skydive."
     if outcome == NOT_SENT:
-        return f"Not sent to Skydive: {reason}."
+        return f"Continue was not pressed: {reason}." if pressing else f"Not sent to Skydive: {reason}."
+    if pressing:
+        return "I couldn't confirm that Skydive continued. Look at Skydive before you send this again."
     return "I couldn't confirm it was sent to Skydive. Look at Skydive before you send it again."

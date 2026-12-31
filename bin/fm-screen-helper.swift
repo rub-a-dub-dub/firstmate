@@ -1,6 +1,7 @@
 // Firstmate Screen: the one program that holds macOS Screen Recording and
 // Accessibility for Firstmate. bin/fm-screen.sh builds it, installs it and asks
-// it for pictures; bin/fm_skydive_typing.py asks it to type into Skydive.
+// it for pictures; bin/fm_skydive_typing.py asks it to type into Skydive or
+// press its Continue button.
 //
 // Usage (through LaunchServices only): <request> <directory>
 //   check               report both grants; never prompts
@@ -12,6 +13,9 @@
 //   send                type the directory's one file, named text, into
 //                       Skydive and press Return once; the file is removed
 //                       before anything is typed, so no text is used twice
+//   continue            press Continue once if Skydive says it is paused for
+//                       usage; the directory's one file, named once, is removed
+//                       just before the press, so no request is used twice
 // The requests are fixed words. The directory must already exist, belong to
 // this user, be private and otherwise be empty; result.json is written last.
 // It refuses to act when macOS holds another program responsible for it, so a
@@ -111,13 +115,17 @@ func capture(into directory: URL, withSkydive: Bool) async throws -> [[String: S
     return results
 }
 
-@MainActor func send(from directory: URL) -> Delivery {
-    // One send at a time, even if an earlier caller has gone away.
+@MainActor func attempt(from directory: URL, _ act: () -> Delivery) -> Delivery {
+    // One at a time, even if an earlier caller has gone away.
     let lock = open(directory.deletingLastPathComponent().appendingPathComponent("lock").path,
                     O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
     guard lock >= 0, flock(lock, LOCK_EX | LOCK_NB) == 0 else { return Delivery(status: "busy") }
     guard AXIsProcessTrusted() else { return Delivery(status: "accessibility") }
     if screenLocked() { return Delivery(status: "locked") }
+    return act()
+}
+
+@MainActor func send(from directory: URL) -> Delivery {
     let file = directory.appendingPathComponent("text")
     guard let words = try? String(contentsOf: file, encoding: .utf8), !words.isEmpty,
           unlink(file.path) == 0 else { return Delivery(status: "no_text") }
@@ -126,12 +134,21 @@ func capture(into directory: URL, withSkydive: Bool) async throws -> [[String: S
     return deliver(words, to: box)
 }
 
+@MainActor func pressContinue(from directory: URL) -> Delivery {
+    let (panel, reason) = SkydiveBox.find()
+    guard let panel else {
+        return Delivery(status: reason, detail: reason == "no_box" ? ["panel": SkydiveBox.outline()] : [:])
+    }
+    return resume(panel, claim: { unlink(directory.appendingPathComponent("once").path) == 0 })
+}
+
 umask(0o077)
 let arguments = CommandLine.arguments
-guard arguments.count == 3,
-      ["check", "request-access", "request-accessibility", "displays", "displays-and-skydive", "send"]
-        .contains(arguments[1]),
-      let directory = privateDirectory(arguments[2], holding: arguments[1] == "send" ? ["text"] : [])
+// Each request, with the files its directory must hold.
+let requests = ["check": [], "request-access": [], "request-accessibility": [], "displays": [],
+                "displays-and-skydive": [], "send": ["text"], "continue": ["once"]]
+guard arguments.count == 3, let files = requests[arguments[1]],
+      let directory = privateDirectory(arguments[2], holding: files)
 else { exit(2) }
 let request = arguments[1]
 
@@ -159,8 +176,10 @@ Task { @MainActor in
         let prompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary
         report["accessibility"] = AXIsProcessTrustedWithOptions(prompt)
         report["status"] = "ok"
-    } else if request == "send" {
-        let delivery = send(from: directory)
+    } else if request == "send" || request == "continue" {
+        let delivery = attempt(from: directory) {
+            request == "send" ? send(from: directory) : pressContinue(from: directory)
+        }
         report["status"] = delivery.status
         report["left"] = delivery.left
         report["detail"] = delivery.detail
