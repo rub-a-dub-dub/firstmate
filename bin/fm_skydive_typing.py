@@ -23,7 +23,6 @@ import tempfile
 
 APP = Path.home() / "Applications" / "Firstmate Screen.app"
 SWITCH = "skydive-typing"
-MAX_AGE = 10 * 60
 SENT, NOT_SENT, UNCONFIRMED = "sent", "not-sent", "unconfirmed"
 
 COMMAND = re.compile(r"\s*!skydive(?:\s|$)", re.IGNORECASE)
@@ -40,7 +39,6 @@ REASONS = {
     "empty": "there was nothing after !skydive",
     "file": "it came with a file. Send only text",
     "quoted": "it includes a quoted or forwarded message. Send only text",
-    "old": "it waited more than 10 minutes",
     "bridge": "the Slack bridge was switched off or paired again",
     "app": "the Firstmate Screen app isn't installed or needs an update. Run fm-screen.sh setup at the Mac",
     "accessibility": "Accessibility is off for Firstmate Screen. Run fm-screen.sh setup at the Mac",
@@ -126,9 +124,9 @@ def request(event):
     """{"text": exact words} or {"refused": why} for a message is_command() accepts."""
     if event.get("files"):
         return {"refused": REASONS["file"]}
-    if event.get("attachments"):
-        return {"refused": REASONS["quoted"]}
     try:
+        if any(item.get("is_share") or item.get("is_msg_unfurl") for item in event.get("attachments") or ()):
+            return {"refused": REASONS["quoted"]}
         words = decoded(event["text"])
         blocks = event.get("blocks")
         if blocks:

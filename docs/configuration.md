@@ -3987,7 +3987,7 @@ If the box takes only typing, the app turns on secure keyboard entry while it ty
 
 Each message gets one short reply: sent, not sent and why, or that it could not be confirmed.
 "Sent" means that the box cleared and Skydive began working.
-No message is ever tried twice, including after a crash or a listener restart, and one that has waited more than 10 minutes is dropped.
+No message is ever tried twice, including after a crash or a listener restart.
 After an unconfirmed send, look at Skydive before sending the text again.
 
 The message's private record in `state/slack/inbox/` keeps the words, the outcome and the times under `skydive`, and is removed with the other DM records after 30 days.

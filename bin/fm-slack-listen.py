@@ -1425,8 +1425,6 @@ class Bridge:
             reason = request.get("refused")
             if not self.typing_on():
                 reason = skydive.REASONS["off"]
-            elif not reason and now() - Decimal(record["slack_ts"]) > skydive.MAX_AGE:
-                reason = skydive.REASONS["old"]
             elif not reason and Pairing.load(self.inbox.pair_path) != self.pairing:
                 reason = skydive.REASONS["bridge"]
             if reason:

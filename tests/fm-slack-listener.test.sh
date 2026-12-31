@@ -2200,6 +2200,12 @@ async def skydive_typing():
                            ("!skydive see <https://x.test/a?b=1&amp;c=2>", "see https://x.test/a?b=1&c=2")):
             await dm(text)
             assert sends[-1][0] == sent, sends[-1]
+        # History adds Slack's preview of a link to the message the owner typed.
+        await dm("!skydive read <https://x.test/preview>",
+                 blocks=rich(words("!skydive read "), {"type": "link", "url": "https://x.test/preview"}),
+                 attachments=[{"id": 1, "from_url": "https://x.test/preview", "title": "X",
+                               "original_url": "https://x.test/preview", "fallback": "X"}])
+        assert sends[-1][0] == "read https://x.test/preview", sends[-1]
 
         sent_before = len(sends)
         for text, fields, why in (
@@ -2215,6 +2221,9 @@ async def skydive_typing():
             ("!skydive <https://x.test|this page>", {}, "different from its address"),
             ("!skydive a", {"subtype": "file_share", "files": [image("FSKY", "never-skydive")]}, "came with a file"),
             ("!skydive a", {"attachments": [{"is_share": True, "text": "old"}]}, "quoted or forwarded"),
+            ("!skydive a", {"attachments": [{"from_url": "https://x.test/preview"},
+                                            {"is_msg_unfurl": True, "from_url": "https://t.slack.com/archives/D1/p1"}]},
+             "quoted or forwarded"),
         ):
             n = await dm(text, **fields)
             (flags, body), = replies(n)
@@ -2259,11 +2268,6 @@ async def skydive_typing():
                                              "text": "Skydive approve", "trigger_id": "sky"}})
         ack, _ = await asyncio.wait_for(socket.acks.get(), 3)
         assert "own message" in ack["payload"]["text"] and not bridge.pending_slashes
-
-        # Too old by the time its turn comes.
-        with patch.object(typing, "MAX_AGE", -1):
-            n = await dm("!skydive late")
-        assert "more than 10 minutes" in replies(n)[0][1]
 
         # Stopped mid-send: the outcome is still saved, then reported once by the next process.
         started, release = Event(), Event()
