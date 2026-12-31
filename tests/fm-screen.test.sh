@@ -2,7 +2,8 @@
 # Drive fm-screen.sh (fm-screen.py, fm-screen-helper.swift, fm-screen-helper.plist),
 # the picture entries of fm-slack-post.py through fm-slack.sh, and the sending half
 # of fm_skydive_typing.py. LaunchServices, the model and the build tools are PATH
-# fakes and Slack is a loopback server. On macOS fm-screen-typing.swift also runs
+# fakes and Slack is a loopback server. On macOS we also build and sign the app
+# in a fixture with a throwaway keychain. fm-screen-typing.swift runs
 # against a scripted box and a throwaway window of its own, and
 # with CI or FM_TEST_PANEL=1 against a floating panel. Nothing here captures a
 # screen, prompts for a permission, types into another app or posts anywhere.
@@ -88,6 +89,17 @@ with open(os.environ["FAKE_LOG"], "a") as log:
 if os.environ.get("FAKE_BUILD_FAILS"):
     sys.exit("no compiler")
 pathlib.Path(sys.argv[sys.argv.index("-o") + 1]).write_text("binary")
+""",
+    "sips": """#!/bin/sh
+test -f "$4" || exit 1
+echo "${4##*/}" > "$6"
+""",
+    "iconutil": """#!/usr/bin/env python3
+import json, os, pathlib, sys
+if os.environ.get("FAKE_ICON_FAILS"):
+    sys.exit("could not pack the icon")
+images = {p.name: p.read_text().strip() for p in pathlib.Path(sys.argv[-1]).glob("*.png")}
+pathlib.Path(sys.argv[sys.argv.index("-o") + 1]).write_text(json.dumps(images))
 """,
     "codesign": """#!/usr/bin/env python3
 import json, os, sys
@@ -533,8 +545,8 @@ class ScreenTest(unittest.TestCase):
     def helper(self, **fake):
         self.env["FAKE_HELPER"] = json.dumps(fake)
 
-    def screen(self, *args, code=0):
-        result = subprocess.run(["bash", str(BIN / "fm-screen.sh"), *args], text=True, capture_output=True,
+    def screen(self, *args, code=0, bin_dir=BIN):
+        result = subprocess.run(["bash", str(bin_dir / "fm-screen.sh"), *args], text=True, capture_output=True,
                                 env=self.env, stdin=subprocess.DEVNULL, timeout=30)
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         self.assert_no_pictures()
@@ -806,6 +818,29 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual({"check"}, {row["open"] for row in self.logged("open")})
         self.assertEqual({"auth.test"}, {name for name, _, _ in self.calls})
 
+    def icon(self):
+        info = plistlib.loads((self.app / "Contents/Info.plist").read_bytes())
+        return self.app / "Contents/Resources" / info["CFBundleIconFile"]
+
+    def test_setup_uses_the_drawing_for_each_pixel_size_and_rebuilds_on_art_changes(self):
+        local = self.home / "source"
+        local.mkdir()
+        for name in ("fm-screen.sh", "fm-screen.py", "fm_skydive_typing.py", "fm-screen-helper.swift",
+                     "fm-screen-typing.swift", "fm-screen-helper.plist"):
+            shutil.copyfile(BIN / name, local / name)
+        art = shutil.copytree(BIN / "fm-screen-icon", local / "fm-screen-icon")
+        self.screen("setup", bin_dir=local)
+        images = json.loads(self.icon().read_text())
+        self.assertEqual("b2-16.png", images.pop("icon_16x16.png"))
+        self.assertEqual("b2-small.png", images.pop("icon_16x16@2x.png"))
+        self.assertEqual("b2-small.png", images.pop("icon_32x32.png"))
+        self.assertEqual(7, len(images))
+        self.assertEqual({"b2.png"}, set(images.values()))
+        for name in ("b2.png", "b2-small.png", "b2-16.png"):
+            with (art / name).open("ab") as image:
+                image.write(b"changed")
+            self.assertIn("Installed", self.screen("setup", bin_dir=local).stdout)
+
     def test_setup_rebuilds_only_for_changed_source(self):
         shutil.rmtree(self.app.parent)
         self.helper(granted=False)
@@ -819,6 +854,11 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual({"request-access"}, {row["open"] for row in self.logged("open")})
         # A different source replaces it; a failed build leaves it alone.
         (self.app / "Contents/Resources/source.sha256").write_text("older\n")
+        self.env["FAKE_ICON_FAILS"] = "1"
+        self.assertIn("app icon failed", self.screen("setup", code=1).stderr)
+        self.assertEqual("older\n", (self.app / "Contents/Resources/source.sha256").read_text())
+        self.assertTrue(self.icon().is_file())
+        del self.env["FAKE_ICON_FAILS"]
         self.env["FAKE_BUILD_FAILS"] = "1"
         self.assertIn("Command Line Tools", self.screen("setup", code=1).stderr)
         self.assertEqual("binary", (self.app / "Contents/MacOS/firstmate-screen").read_text())
@@ -897,9 +937,22 @@ class ScreenTest(unittest.TestCase):
 
         before = settings()
         ours = certificate("ours")
-        one, two, other, adhoc = (app(name, code) for code, name in enumerate(("one", "two", "other", "adhoc")))
+        one, other, adhoc = (app(name, code) for code, name in enumerate(("one", "other", "adhoc")))
+        # Compare the previous iconless bundle with a real build, without launching it.
+        plist = one / "Contents/Info.plist"
+        info = plistlib.loads(plist.read_bytes())
+        del info["CFBundleIconFile"]
+        plist.write_bytes(plistlib.dumps(info))
         screen.sign(one, ours)
-        screen.sign(two, ours)
+        screen.APP = two = self.app
+        self.assertTrue(screen.build())
+        unpacked = self.home / "check.iconset"
+        tool("iconutil", "-c", "iconset", "-o", unpacked, self.icon())
+        for points in (16, 32, 128, 256, 512):
+            for scale, suffix in ((1, ""), (2, "@2x")):
+                data = (unpacked / f"icon_{points}x{points}{suffix}.png").read_bytes()
+                self.assertTrue(data.startswith(PNG))
+                self.assertEqual((points * scale).to_bytes(4, "big") * 2, data[16:24])
         screen.sign(other, certificate("other"))
         tool("codesign", "--force", "--sign", "-", adhoc)
         (first, requirement), (second, same) = described(one), described(two)
