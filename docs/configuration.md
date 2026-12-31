@@ -1260,8 +1260,8 @@ With the file absent, or holding any other value, task output is left alone; an 
 The file never affects the existing cache cleanup, which runs the same way in every mode.
 Teardown selects output in the task's own `data/<id>/` only when it closes the backlog item of a ship task whose work it proves merged, after the landed-work checks and process reap.
 The checkout must be on the task's own branch when teardown proves the merge.
-If reaping the worker returns the slot during this close, teardown can still list output when the task branch retains the proved tip.
-Removal requires the checkout to remain on that branch after the reap.
+If reaping the worker returns the slot during this close, `list` mode still lists the output when the task branch retains the proved tip.
+`delete` mode requires the checkout to remain on that branch after the reap; otherwise it keeps the output and logs why, without listing it.
 A retried close keeps the output once an earlier attempt has detached or returned the checkout.
 For a PR task, the forge must report the recorded PR as merged, and either the merged PR head must contain the checkout's work or that work must add nothing to the freshly fetched base branch.
 The recorded `pr_head=` neither proves nor refuses this.

@@ -13,11 +13,12 @@
 #                                             List or remove one merged task's output.
 #
 # config/task-output-cleanup opts in to merged ship output listing or cleanup
-# (docs/configuration.md). Teardown passes its merge proof to --cleanup-task in
+# (docs/configuration.md). Teardown passes its merge proof to both task modes in
 # FM_DISK_TASK_OUTPUT: "merged", "list" for a listing-only proof, or a keep reason.
 # --clean-task-output takes that proof as given, so only teardown calls it, for
 # merged work, detached and after its last lock is released. It refuses a task
-# with a live record, removes output only when the config says "delete", and
+# with a live record, removes output only when the config says "delete", does
+# nothing for a "list" proof unless the config still says "list", and
 # stops after one total budget of 15 minutes, recording what is left as skipped.
 # --task-output never removes anything. The daily watcher sweep always measures
 # the home and its tasks for size warnings and never removes task data. Output
