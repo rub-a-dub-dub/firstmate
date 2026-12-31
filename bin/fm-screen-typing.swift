@@ -1,7 +1,15 @@
 // The typing half of Firstmate Screen: put the owner's words in Skydive's box
-// and press Return once. fm-screen-helper.swift calls it for its send request.
+// and submit them once. fm-screen-helper.swift calls it for its send request.
 //
-// deliver() owns the order of the checks and never repeats a Return. EntryBox
+// deliver() owns the order of the checks and the three ways to submit:
+//   control   Skydive's own send button, or the press action of its text box
+//   keyboard  a small window of ours takes the keyboard and secure entry, then
+//             one Return goes the way a real key does and lands in Skydive's
+//             panel. This is what makes Terminal and DiveSwitch work.
+//   click     one click in the box, then one Return to Skydive's process
+// It moves to the next way only when the last one certainly submitted nothing:
+// there was no such control, no Return was sent, or our own window caught it.
+// Anything else that is not seen to work is unconfirmed, and ends. EntryBox
 // is everything it needs from an app, so tests drive it without Skydive or an
 // Accessibility grant. SkydiveBox is the real one.
 //
@@ -12,6 +20,9 @@ import AppKit
 import ApplicationServices
 import Carbon
 import Security
+
+/// What came of asking a control to submit.
+enum Press { case refused, pressed }
 
 protocol EntryBox: AnyObject {
     /// A reason not to type now, such as "working", or nil.
@@ -28,15 +39,35 @@ protocol EntryBox: AnyObject {
     func replace(with text: String)
     func type(_ text: String) -> Bool
     func pressReturn() -> Bool
+    /// The controls in the app's window, without any of its text.
+    var controls: [[String: Any]] { get }
+    /// Look for a control that submits, then, after the last checks, press it.
+    func findControl() -> Bool
+    func pressControl() -> Press
+    /// Another program has secure entry on. Asked only while ours is off.
+    var secureElsewhere: Bool { get }
     func secureEntry(_ on: Bool) -> Bool
+    /// Make a small empty window of ours active, and put it away again.
+    func takeKeyboard()
+    func dropKeyboard()
+    /// Our window is active and key, so a Return that misses lands in it.
+    var holdsKeyboard: Bool { get }
+    /// One Return, sent as the keyboard would. False when none was sent.
+    func returnAsKeyboard() -> Bool
+    /// Our window received that Return.
+    var caughtReturn: Bool { get }
+    /// One click inside the box. False when none was sent.
+    func click() -> Bool
+    /// Put the pointer back after the click.
+    func restorePointer()
     func pause()
 }
 
 struct Delivery: Equatable {
     var status: String
-    /// Text may still be in the box after a send that stopped before Return.
+    /// Text may still be in the box after a send that stopped before submitting.
     var left = false
-    /// Where it stopped and what the box looked like then, without any text.
+    /// The way that ran, where it stopped and what the box looked like, without any text.
     var detail: [String: Any] = [:]
 
     static func == (one: Delivery, other: Delivery) -> Bool {
@@ -62,8 +93,10 @@ func deliver(_ words: String, to box: EntryBox, prepare: TimeInterval = 12, conf
     }
     var placed = words
     var step = "start", method = "none"
+    var way = "none", tried: [String: String] = [:], controls: [[String: Any]] = []
     func ended(_ status: String, left: Bool = false, _ more: [String: Any] = [:]) -> Delivery {
-        let detail: [String: Any] = ["step": step, "method": method, "focus": box.focusReport,
+        let detail: [String: Any] = ["step": step, "method": method, "way": way, "tried": tried,
+                                     "controls": controls, "focus": box.focusReport,
                                      "box_length": box.text.map { $0.utf16.count as Any } ?? "unreadable",
                                      "words_length": words.utf16.count]
         return Delivery(status: status, left: left, detail: detail.merging(more) { $1 })
@@ -92,12 +125,25 @@ func deliver(_ words: String, to box: EntryBox, prepare: TimeInterval = 12, conf
         return current.isEmpty ? nil : "draft"
     }
 
+    var secured = false
+    func release() {
+        if secured { _ = box.secureEntry(false) }
+        secured = false
+    }
+    /// A password box elsewhere holds secure entry too, and could get the keys.
+    func secure() -> String? {
+        guard wait(0.5, { !box.secureElsewhere }) else { return "secure_elsewhere" }
+        secured = box.secureEntry(true)
+        return secured ? nil : "secure_entry"
+    }
+    defer { release() }
+
     if let reason = blocked() { return ended(reason) }
+    if box.secureElsewhere { return ended("secure_elsewhere") }
     // Before secure entry, which can keep another app from coming forward.
     box.bringForward()
     step = "secure"
-    guard box.secureEntry(true) else { return ended("secure_entry") }
-    defer { _ = box.secureEntry(false) }
+    if let reason = secure() { return ended(reason) }
     // Coming forward can take a moment, in which the owner may have acted.
     step = "front"
     if let reason = blocked() { return ended(reason) }
@@ -135,19 +181,74 @@ func deliver(_ words: String, to box: EntryBox, prepare: TimeInterval = 12, conf
     }
 
     guard same(box.text, words) else { return stop("mismatch") }
-    step = "return"
-    guard focus() else { return stop("focus") }
-    if let obstacle = box.obstacle() { return stop(obstacle) }
-    guard now() < limit else { return stop("slow") }
+    step = "submit"
+    controls = box.controls
+
+    /// The last checks before every way. Text comes last, so nothing is asked
+    /// of Skydive between its answer and the submit.
+    func unready(_ keyboard: () -> Bool = { true }) -> String? {
+        if let obstacle = box.obstacle() { return obstacle }
+        guard now() < limit else { return "slow" }
+        guard keyboard() else { return "focus" }
+        return same(box.text, words) ? nil : "mismatch"
+    }
+    func sent() -> Bool { same(box.text, "") && box.working == true }
+    func done() -> Delivery { Delivery(status: "ok", detail: ["method": method, "way": way, "tried": tried]) }
+    // The words may have been sent, so nothing is cleared or tried again.
+    func unconfirmed(_ more: [String: Any] = [:]) -> Delivery {
+        step = "confirm"
+        return ended("unconfirmed", more.merging(["working": box.working as Any? ?? "unknown"]) { $1 })
+    }
+
+    way = "control"
+    tried[way] = "none"
+    if box.findControl() {
+        if let reason = unready() { return stop(reason) }
+        tried[way] = "refused"
+        if box.pressControl() == .pressed {
+            tried[way] = "pressed"
+            return wait(confirm, sent) ? done() : unconfirmed()
+        }
+    }
+
+    // Secure entry has to start while our own window is active and key.
+    way = "keyboard"
+    release()
+    box.takeKeyboard()
+    defer { box.dropKeyboard() }
+    tried[way] = "not_key"
+    if wait(1.5, { box.holdsKeyboard }) {
+        if let reason = secure() { return stop(reason) }
+        // The window server moves the keyboard a moment after the app is active.
+        _ = wait(0.3) { false }
+        let atReturn = box.focusReport
+        let held = box.holdsKeyboard
+        if let reason = unready() { return stop(reason) }
+        if held, box.returnAsKeyboard() {
+            tried[way] = "sent"
+            if wait(confirm, { box.caughtReturn || sent() }), !box.caughtReturn { return done() }
+            guard box.caughtReturn else { return unconfirmed(["focus_at_return": atReturn]) }
+            tried[way] = "caught"
+        }
+    }
+    box.dropKeyboard()
+
+    way = "click"
+    release()
+    box.bringForward()
+    if let reason = secure() { return stop(reason) }
+    tried[way] = "not_needed"
+    if !wait(1, { box.focused }) {
+        if let reason = unready() { return stop(reason) }
+        tried[way] = box.click() ? "clicked" : "no_point"
+        let focused = wait(1) { box.focused }
+        box.restorePointer()
+        guard focused else { return stop("focus") }
+    }
     let atReturn = box.focusReport
-    guard box.focused else { return stop("focus") }
-    // Last, so nothing is asked of Skydive between this answer and Return.
-    guard same(box.text, words) else { return stop("mismatch") }
+    if let reason = unready({ box.focused }) { return stop(reason) }
     guard box.pressReturn() else { return stop("focus") }
-    // From here the words may have been sent, so nothing is cleared or retried.
-    step = "confirm"
-    if wait(confirm, { same(box.text, "") && box.working == true }) { return Delivery(status: "ok") }
-    return ended("unconfirmed", ["focus_at_return": atReturn, "working": box.working as Any? ?? "unknown"])
+    return wait(confirm, sent) ? done() : unconfirmed(["focus_at_return": atReturn])
 }
 
 func screenLocked() -> Bool {
@@ -164,6 +265,9 @@ final class SkydiveBox: EntryBox {
     private let app: AXUIElement
     private let window: AXUIElement
     private let box: AXUIElement
+    private lazy var pad = KeyWindow()
+    private var control: AXUIElement?
+    private var pointer: CGPoint?
 
     /// The box of the one running, genuine Skydive, or the reason there is none.
     static func find() -> (SkydiveBox?, String) {
@@ -257,12 +361,26 @@ final class SkydiveBox: EntryBox {
         return Self.value(app, kAXFocusedUIElementAttribute).map { CFEqual($0, box) } ?? true
     }
 
+    // Only a name in the form macOS uses, so no text can pass as one.
+    private static func systemName(_ name: String?) -> String {
+        guard let name else { return "none" }
+        return name.range(of: "^AX[A-Za-z]{1,40}$", options: .regularExpression) == nil ? "other" : name
+    }
+
+    private static func actions(_ element: AXUIElement) -> [String] {
+        var names: CFArray?
+        return AXUIElementCopyActionNames(element, &names) == .success ? names as? [String] ?? [] : []
+    }
+
+    private static func label(_ element: AXUIElement) -> String? {
+        [kAXDescriptionAttribute, kAXTitleAttribute].lazy
+            .compactMap { value(element, $0) as? String }.first { !$0.isEmpty }
+    }
+
     var focusReport: [String: Any] {
         func flag(_ element: AXUIElement, _ name: String) -> Any { Self.value(element, name) as? Bool as Any? ?? "none" }
-        // Only a name in the form macOS uses for roles, so no text can pass as one.
         func role(_ element: AXUIElement, _ name: String) -> String {
-            guard let role = Self.value(element, name) as? String else { return "none" }
-            return role.range(of: "^AX[A-Za-z]{1,40}$", options: .regularExpression) == nil ? "other" : role
+            Self.systemName(Self.value(element, name) as? String)
         }
         func describe(_ element: AXUIElement, _ ours: AXUIElement) -> [String: Any] {
             ["role": role(element, kAXRoleAttribute), "subrole": role(element, kAXSubroleAttribute),
@@ -276,7 +394,53 @@ final class SkydiveBox: EntryBox {
         return ["front": flag(app, kAXFrontmostAttribute), "secure_entry": IsSecureEventInputEnabled(),
                 "box": describe(box, box), "window": describe(window, window),
                 "focused_window": named(kAXFocusedWindowAttribute, window),
-                "focused_element": named(kAXFocusedUIElementAttribute, box)]
+                "focused_element": named(kAXFocusedUIElementAttribute, box),
+                "ours": ["active": NSApp?.isActive ?? false, "key": pad.isKeyWindow],
+                "keyboard_app": keyboardApp]
+    }
+
+    // A label is saved only when it is one of these words, never as Skydive gave it.
+    private static let sendLabels = ["Send", "Submit"]
+    private static let knownLabels = sendLabels + [
+        "Instructions", "Stop", "Stop Skydive", "Stop and hide composer", "Dismiss", "Close", "Reasoning",
+        "Speak to Skydive", "Start Voice", "Stop Voice", "Microphone muted", "Unmute microphone", "Control computer"]
+
+    var controls: [[String: Any]] {
+        Self.descendants(window, depth: 10).prefix(200).lazy.compactMap { [box] element -> [String: Any]? in
+            let actions = Self.actions(element)
+            if actions.isEmpty { return nil }
+            let label = Self.label(element)
+            return ["role": Self.systemName(Self.value(element, kAXRoleAttribute) as? String),
+                    "subrole": Self.systemName(Self.value(element, kAXSubroleAttribute) as? String),
+                    "actions": actions.map { Self.systemName($0) },
+                    "enabled": Self.value(element, kAXEnabledAttribute) as? Bool as Any? ?? "none",
+                    "label": label.map { Self.knownLabels.contains($0) ? $0 : "other" } ?? "none",
+                    "box": CFEqual(element, box)]
+        }.prefix(40).map { $0 }
+    }
+
+    // Skydive's text view has a press action of its own, seen in version
+    // 26.1222. That it submits is not proven, so it counts as a possible submit.
+    func findControl() -> Bool {
+        control = nil
+        let buttons = Self.descendants(window, depth: 10).filter {
+            Self.value($0, kAXRoleAttribute) as? String == kAXButtonRole
+                && Self.label($0).map(Self.sendLabels.contains) == true
+        }
+        guard buttons.count < 2 else { return false }
+        let found = buttons.first ?? box
+        guard Self.actions(found).contains(kAXPressAction),
+              Self.value(found, kAXEnabledAttribute) as? Bool != false else { return false }
+        control = found
+        return true
+    }
+
+    func pressControl() -> Press {
+        guard let control else { return .refused }
+        switch AXUIElementPerformAction(control, kAXPressAction as CFString) {
+        case .actionUnsupported, .invalidUIElement, .notImplemented, .apiDisabled, .illegalArgument: return .refused
+        default: return .pressed
+        }
     }
 
     func bringForward() {
@@ -296,15 +460,20 @@ final class SkydiveBox: EntryBox {
         AXUIElementSetAttributeValue(box, kAXValueAttribute as CFString, text as CFString)
     }
 
+    private static func keys(_ key: Int) -> [CGEvent] {
+        [true, false].compactMap {
+            let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key), keyDown: $0)
+            // A key held at the Mac must not turn this into a shortcut.
+            event?.flags = []
+            return event
+        }
+    }
+
     // Events go to Skydive's process, never to whatever is in front.
     private func press(_ key: Int, _ text: String? = nil) -> Bool {
-        let events = [true, false].compactMap {
-            CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key), keyDown: $0)
-        }
+        let events = Self.keys(key)
         guard events.count == 2 else { return false }
         for event in events {
-            // A key held at the Mac must not turn this into a shortcut.
-            event.flags = []
             if let text {
                 let units = Array(text.utf16)
                 event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
@@ -316,6 +485,110 @@ final class SkydiveBox: EntryBox {
 
     func type(_ text: String) -> Bool { press(kVK_ANSI_A, text) }
     func pressReturn() -> Bool { press(kVK_Return) }
+    var secureElsewhere: Bool { IsSecureEventInputEnabled() }
     func secureEntry(_ on: Bool) -> Bool { (on ? EnableSecureEventInput() : DisableSecureEventInput()) == noErr }
-    func pause() { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05)) }
+
+    func takeKeyboard() {
+        // macOS can ignore activate() from an app the owner did not click, but
+        // Accessibility can bring an app forward, as it does for Skydive.
+        NSApp.activate()
+        AXUIElementSetAttributeValue(AXUIElementCreateApplication(getpid()),
+                                     kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        pad.show()
+    }
+    func dropKeyboard() { pad.orderOut(nil) }
+    private var ownWindowIsKey: Bool { NSApp.isActive && pad.isKeyWindow && pad.firstResponder === pad.contentView }
+    var holdsKeyboard: Bool { ownWindowIsKey && keyboardApp != "other" }
+    var caughtReturn: Bool { pad.caught }
+
+    /// Whose app macOS says has the keyboard.
+    private var keyboardApp: String {
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.6)
+        var owner: pid_t = 0
+        guard let found = Self.value(system, kAXFocusedApplicationAttribute), CFGetTypeID(found) == AXUIElementGetTypeID(),
+              AXUIElementGetPid(found as! AXUIElement, &owner) == .success else { return "unknown" }
+        return owner == getpid() ? "ours" : owner == process ? "skydive" : "other"
+    }
+
+    func returnAsKeyboard() -> Bool {
+        let events = Self.keys(kVK_Return)
+        guard events.count == 2, ownWindowIsKey else { return false }
+        for event in events { event.post(tap: .cghidEventTap) }
+        return true
+    }
+
+    func click() -> Bool {
+        guard let place = Self.value(box, kAXPositionAttribute), CFGetTypeID(place) == AXValueGetTypeID(),
+              let extent = Self.value(box, kAXSizeAttribute), CFGetTypeID(extent) == AXValueGetTypeID(),
+              let before = CGEvent(source: nil)?.location,
+              !CGEventSource.buttonState(.combinedSessionState, button: .left) else { return false }
+        var origin = CGPoint.zero, size = CGSize.zero
+        guard AXValueGetValue(place as! AXValue, .cgPoint, &origin), AXValueGetValue(extent as! AXValue, .cgSize, &size),
+              size.width > 4, size.height > 4 else { return false }
+        let point = CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
+        // The element on top at that point must be the box, not a window over it.
+        var top: AXUIElement?
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.6)
+        guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &top) == .success,
+              let top, CFEqual(top, box) else { return false }
+        let events = [CGEventType.leftMouseDown, .leftMouseUp].compactMap {
+            CGEvent(mouseEventSource: nil, mouseType: $0, mouseCursorPosition: point, mouseButton: .left)
+        }
+        guard events.count == 2 else { return false }
+        pointer = before
+        for event in events {
+            event.flags = []
+            event.post(tap: .cghidEventTap)
+        }
+        return true
+    }
+
+    func restorePointer() {
+        if let pointer { CGWarpMouseCursorPosition(pointer) }
+        pointer = nil
+    }
+
+    // Handles our own window's events too, which a plain run loop would not.
+    func pause() {
+        let end = Date(timeIntervalSinceNow: 0.05)
+        guard NSApp != nil else { return RunLoop.current.run(until: end) }
+        while let event = NSApp.nextEvent(matching: .any, until: end, inMode: .default, dequeue: true) {
+            NSApp.sendEvent(event)
+        }
+    }
+}
+
+/// A small window with an empty view, which holds the keyboard the way
+/// Terminal does. It keeps nothing, and notes only a Return this process sent.
+final class KeyWindow: NSWindow {
+    final class Pad: NSView {
+        var caught = false
+        override var acceptsFirstResponder: Bool { true }
+        override func keyDown(with event: NSEvent) {
+            if event.keyCode == UInt16(kVK_Return),
+               event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) == Int64(getpid()) { caught = true }
+        }
+    }
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+    var caught: Bool { (contentView as? Pad)?.caught == true }
+
+    init() {
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 24, height: 24), styleMask: .borderless,
+                   backing: .buffered, defer: true)
+        isReleasedWhenClosed = false
+        level = .floating
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        contentView = Pad(frame: NSRect(x: 0, y: 0, width: 24, height: 24))
+    }
+
+    func show() {
+        if let screen = NSScreen.main?.visibleFrame {
+            setFrameOrigin(NSPoint(x: screen.maxX - 32, y: screen.minY + 8))
+        }
+        makeKeyAndOrderFront(nil)
+        makeFirstResponder(contentView)
+    }
 }

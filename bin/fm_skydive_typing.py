@@ -7,8 +7,8 @@ send, so no agent has a verb that types.
 
 request() recovers the exact words from a Slack event or says why it cannot.
 send() makes one attempt. The listener's saved DM record owns the rest: it
-holds the words, the state of the attempt, its times and, unless it was sent,
-which check stopped it. It is written before the app starts, and expires with
+holds the words, the state of the attempt, its times, the way it was submitted
+and any check that stopped it. It is written before the app starts, and expires with
 every other DM record.
 """
 
@@ -57,6 +57,7 @@ REASONS = {
     "focus": "Skydive's box didn't keep the keyboard",
     "line_breaks": "Skydive's box only took typing, and typing a line break could send it early",
     "secure_entry": "macOS did not turn on secure keyboard entry",
+    "secure_elsewhere": "another app is using secure keyboard entry, such as a password box",
     "mismatch": "the text in Skydive's box didn't match yours",
     "slow": "Skydive took too long to take the text",
     "no_text": "the Firstmate Screen app couldn't read the text",
@@ -168,8 +169,9 @@ def clean(root):
 def send(root, words):
     """One attempt: (outcome, reason or None, detail). Never call it twice for one message.
 
-    detail names the check that stopped it and the app's description of the
-    focus then. The app puts no text from Skydive in it.
+    detail names the way that ran and, unless it was sent, the check that
+    stopped it and the app's description of Skydive's window then. The app
+    puts no text from Skydive in it.
     """
     if sys.platform != "darwin":
         return NOT_SENT, "typing into Skydive works only on macOS", {"check": "macos"}
@@ -193,7 +195,7 @@ def send(root, words):
             return NOT_SENT, REASONS["app"], {"check": "app"}
     status = result["status"]
     if status == "ok":
-        return SENT, None, None
+        return SENT, None, result.get("detail") or None
     detail = {"check": status, "left": result.get("left"), **(result.get("detail") or {})}
     if status not in REASONS:
         return UNCONFIRMED, None, detail

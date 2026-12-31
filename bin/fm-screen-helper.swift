@@ -10,7 +10,7 @@
 //   displays-and-skydive  the same, plus one PNG per display holding only
 //                       Skydive's windows, taken at the same moment
 //   send                type the directory's one file, named text, into
-//                       Skydive and press Return once; the file is removed
+//                       Skydive and submit it once; the file is removed
 //                       before anything is typed, so no text is used twice
 // The requests are fixed words. The directory must already exist, belong to
 // this user, be private and otherwise be empty; result.json is written last.
