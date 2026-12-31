@@ -7,8 +7,9 @@ send, so no agent has a verb that types.
 
 request() recovers the exact words from a Slack event or says why it cannot.
 send() makes one attempt. The listener's saved DM record owns the rest: it
-holds the words, the state of the attempt and its times, is written before the
-app starts, and expires with every other DM record.
+holds the words, the state of the attempt, its times and, unless it was sent,
+which check stopped it. It is written before the app starts, and expires with
+every other DM record.
 """
 
 from html import unescape
@@ -26,6 +27,8 @@ SWITCH = "skydive-typing"
 SENT, NOT_SENT, UNCONFIRMED = "sent", "not-sent", "unconfirmed"
 
 COMMAND = re.compile(r"\s*!skydive(?:\s|$)", re.IGNORECASE)
+# The whole message as inline code or code blocks, as Slack writes them in its text.
+CODE = re.compile(r"(?:\s*(?:```(?:(?!```).)+```|`[^`]+`))+\s*", re.DOTALL)
 MARKUP = re.compile(r"<([^<>]*)>")
 BROADCAST = re.compile(r"!(here|channel|everyone)(?:\|.*)?", re.DOTALL)
 # Without Slack's structured copy, these may be its formatting or typed characters.
@@ -37,6 +40,7 @@ RENAMED_LINK = "it has a link whose text is different from its address"
 REASONS = {
     "off": "typing into Skydive is switched off",
     "empty": "there was nothing after !skydive",
+    "code": "it was sent as code. Send it as plain text",
     "file": "it came with a file. Send only text",
     "quoted": "it includes a quoted or forwarded message. Send only text",
     "bridge": "the Slack bridge was switched off or paired again",
@@ -68,6 +72,11 @@ class Unclear(Exception):
 
 def is_command(text):
     return isinstance(text, str) and COMMAND.match(text) is not None
+
+
+def is_code_command(text):
+    """A !skydive message sent entirely as code, which is refused, not typed."""
+    return isinstance(text, str) and CODE.fullmatch(text) is not None and is_command(text.replace("`", ""))
 
 
 def link(url, label):
@@ -121,7 +130,9 @@ def structured(blocks):
 
 
 def request(event):
-    """{"text": exact words} or {"refused": why} for a message is_command() accepts."""
+    """{"text": exact words} or {"refused": why} for a message that either test above accepts."""
+    if is_code_command(event["text"]):
+        return {"refused": REASONS["code"]}
     if event.get("files"):
         return {"refused": REASONS["file"]}
     try:
@@ -165,11 +176,15 @@ def clean(root):
 
 
 def send(root, words):
-    """One attempt: (outcome, reason or None). Never call it twice for one message."""
+    """One attempt: (outcome, reason or None, detail). Never call it twice for one message.
+
+    detail names the check that stopped it and the app's description of the
+    focus then. The app puts no text from Skydive in it.
+    """
     if sys.platform != "darwin":
-        return NOT_SENT, "typing into Skydive works only on macOS"
+        return NOT_SENT, "typing into Skydive works only on macOS", {"check": "macos"}
     if not APP.is_dir():
-        return NOT_SENT, REASONS["app"]
+        return NOT_SENT, REASONS["app"], {"check": "app"}
     folder = root / SWITCH
     folder.mkdir(mode=0o700, exist_ok=True)
     clean(root)
@@ -184,14 +199,16 @@ def send(root, words):
             try:
                 draft.unlink()
             except FileNotFoundError:
-                return UNCONFIRMED, None
-            return NOT_SENT, REASONS["app"]
+                return UNCONFIRMED, None, {"check": "no_answer"}
+            return NOT_SENT, REASONS["app"], {"check": "app"}
     status = result["status"]
     if status == "ok":
-        return SENT, None
+        return SENT, None, None
+    detail = {"check": status, "left": result.get("left"), **(result.get("detail") or {})}
     if status not in REASONS:
-        return UNCONFIRMED, None
-    return NOT_SENT, REASONS[status] + (". Some of it may still be in the box" if result.get("left") else "")
+        return UNCONFIRMED, None, detail
+    return (NOT_SENT, REASONS[status] + (". Some of it may still be in the box" if result.get("left") else ""),
+            detail)
 
 
 def reply(outcome, reason):

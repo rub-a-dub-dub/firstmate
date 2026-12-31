@@ -3980,18 +3980,23 @@ This is a rule about Firstmate's own surface, not a barrier against other progra
 Slack's escaping, links and `@here`-style mentions are turned back into what was typed, and line breaks are kept.
 Bold, lists, code, emoji, renamed links, and mentions of a person or channel are refused, because Slack does not say what was typed.
 Send those as plain text instead.
+A `!skydive` message sent entirely as inline code or a code block is refused the same way, and never reaches the session.
 
 Nothing is sent when the Mac is locked, Skydive is working, its voice is on, its box already holds text, more than one copy is running, or its signature is not OpenAI's.
 The text is read back from the box and must match exactly before Return.
 If a send stops before Return, the text is cleared from the box when it is still exactly what was put there.
-If the box takes only typing, the app turns on secure keyboard entry while it types, and refuses text with a line break.
+The app brings Skydive forward, then keeps secure keyboard entry on until the attempt ends, which is meant to keep Return working while the Mac is used over Apple Screen Sharing.
+The text goes in without the keyboard where the box allows it; if the box takes only typing, text with a line break is refused.
+Return is pressed only while Skydive reports that its box has the keyboard, whether or not Skydive is the app in front.
 
 Each message gets one short reply: sent, not sent and why, or that it could not be confirmed.
 "Sent" means that the box cleared and Skydive began working.
 No message is ever tried twice, including after a crash or a listener restart.
 After an unconfirmed send, look at Skydive before sending the text again.
 
-The message's private record in `state/slack/inbox/` keeps the words, the outcome and the times under `skydive`, and is removed with the other DM records after 30 days.
+The message's private record in `state/slack/inbox/` keeps the words, the outcome and the times under `skydive`.
+For a send the app refused or could not confirm, `detail` there adds the check that stopped it, text lengths, and the roles and flags of Skydive's box, window and focused element, but no text from Skydive.
+The record is removed with the other DM records after 30 days.
 
 ### Claude Code context alerts
 

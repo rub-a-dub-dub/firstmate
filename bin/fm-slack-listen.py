@@ -234,7 +234,7 @@ class Pairing:
                 or not (text.strip() or shared)):
             return fields, "unsupported"
         clean = re.sub(r"&(?:amp|lt|gt);", lambda match: ENTITIES[match[0]], LINK.sub(r"\1", text))
-        if skydive.is_command(text):
+        if skydive.is_command(text) or skydive.is_code_command(text):
             # Only this path, a message the owner typed, can fill this field.
             fields["skydive"] = skydive.request(event)
         elif shared:
@@ -1411,9 +1411,9 @@ class Bridge:
     def attempt_typing(self, number, words):
         # Runs in a thread that outlives a cancelled delivery, so the outcome
         # is saved here. An error in between leaves the attempt unconfirmed.
-        outcome, reason = skydive.send(self.inbox.root, words)
+        outcome, reason, detail = skydive.send(self.inbox.root, words)
         self.inbox.advance_typing(number, "attempting", "done", outcome=outcome, reason=reason,
-                                  finished_at=time.time())
+                                  finished_at=time.time(), **({"detail": detail} if detail else {}))
 
     async def type_into_skydive(self, number):
         record = self.inbox.get(number)
