@@ -144,14 +144,14 @@ def request(event):
     return {"text": words} if words.strip() else {"refused": REASONS["empty"]}
 
 
-def launch(name, work):
+def launch(name, work, timeout=30):
     """Ask the app for one thing. None means that it did not answer.
 
     LaunchServices starts it, so macOS checks the app's own permissions.
     """
     try:
         subprocess.run(["open", "-W", "-n", "-g", str(APP), "--args", name, str(work)],
-                       stdin=subprocess.DEVNULL, capture_output=True, timeout=30, check=False)
+                       stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout, check=False)
         answer = work / "result.json"
         result = json.loads(answer.read_text())
         answer.unlink()
@@ -184,7 +184,7 @@ def send(root, words):
         draft = Path(temp) / "text"
         with os.fdopen(os.open(draft, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as handle:
             handle.write(words.encode())
-        result = launch("send", Path(temp))
+        result = launch("send", Path(temp), timeout=50)
         if result is None:
             # The app removes the text before it types. Removing it first
             # proves that nothing was typed and stops an app that starts late.
