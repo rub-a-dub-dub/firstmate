@@ -1,0 +1,16 @@
+== unanswered before
+UNANSWERED SLACK DMS: handle oldest first
+Slack DM 1 (read, age 0s): what is on my screen?
+$ bin/fm-screen.sh check
+Screen Recording: MISSING - Screen Recording is off for Firstmate Screen. Turn it on in System Settings > Privacy & Security > Screen & System Audio Recording.
+Slack file uploads: MISSING - add the files:write bot scope and reinstall the Slack app.
+exit=1
+== local pictures left:
+lock
+== unanswered after
+UNANSWERED SLACK DMS: handle oldest first
+Slack DM 1 (read, age 1s): what is on my screen?
+== requests Slack received
+{"method": "auth.test", "payload": {}}
+== LaunchServices call
+open -W -n -g <lab>/user/Applications/Firstmate Screen.app --args check <lab>/h-realchecknoscope/state/screen/look-bdjgrt0l

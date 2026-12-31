@@ -1,0 +1,15 @@
+== unanswered before
+UNANSWERED SLACK DMS: handle oldest first
+Slack DM 1 (read, age 0s): what is on my screen?
+$ bin/fm-screen.sh look 1
+fm-screen: Screen Recording is off for Firstmate Screen. Turn it on in System Settings > Privacy & Security > Screen & System Audio Recording.
+exit=1
+== local pictures left:
+lock
+== unanswered after
+UNANSWERED SLACK DMS: handle oldest first
+Slack DM 1 (read, age 0s): what is on my screen?
+== requests Slack received
+(none)
+== LaunchServices call
+open -W -n -g <lab>/user/Applications/Firstmate Screen.app --args displays <lab>/h-reallook/state/screen/look-kd8_tzt0

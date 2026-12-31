@@ -1,0 +1,19 @@
+== unanswered before
+UNANSWERED SLACK DMS: handle oldest first
+Slack DM 1 (read, age 0s): what is on my screen?
+$ bin/fm-screen.sh setup
+Installed <lab>/user/Applications/Firstmate Screen.app.
+Turn on Firstmate Screen in System Settings > Privacy & Security > Screen & System Audio Recording.
+If it is already listed as on after a rebuild, remove it there and run setup again: macOS ties the permission to the exact build.
+For pictures in Slack, also add the files:write bot scope and reinstall the Slack app.
+Then run fm-screen.sh check.
+exit=0
+== local pictures left:
+lock
+== unanswered after
+UNANSWERED SLACK DMS: handle oldest first
+Slack DM 1 (read, age 1s): what is on my screen?
+== requests Slack received
+(none)
+== LaunchServices call
+open -W -n -g <lab>/user/Applications/Firstmate Screen.app --args check <lab>/h-setup/state/screen/look-ml5jemtm

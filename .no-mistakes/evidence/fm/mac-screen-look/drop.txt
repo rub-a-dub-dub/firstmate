@@ -1,0 +1,17 @@
+== unanswered before
+UNANSWERED SLACK DMS: handle oldest first
+Slack DM 1 (read, age 0s): what is on my screen?
+$ bin/fm-screen.sh look 1
+Slack did not confirm the picture. It may already be in the thread, so do not send it again.
+exit=4
+== local pictures left:
+lock
+== unanswered after
+== requests Slack received
+{"method": "files.getUploadURLExternal", "payload": {"filename": "display-1.png", "length": "40142"}}
+{"method": "upload", "payload": "<40142 bytes PNG>"}
+{"method": "files.completeUploadExternal", "payload": {"files": [{"id": "F1", "title": "Display 1"}], "channel_id": "DTEST", "thread_ts": "1798683198.000000", "blocks": "[{\"type\": \"section\", \"text\": {\"type\": \"plain_text\", \"text\": \"Safari is in front, with a menu bar that also reads \\\"SYNTHETIC TEST SCREEN\\\", showing a page titled \\\"Example Books \\u2014 March entries\\\". It lists three entries: Rent, Unit 4 for $1,200.00 (Posted), Plumbing repair for $310.00 (Posted), and Management fee for $96.00 (Draft). A Skydive message box at the lower right is waiting on an answer from you, and it says: \\\"I entered 11 of 12 rows. Row 7 has no vendor name. Which vendor should I use?\\\"\", \"emoji\": false}}]"}}
+{"method": "chat.postMessage", "payload": {"channel": "DTEST", "text": "Slack did not confirm the picture and its description. They may already be in this thread. If they are not, ask me again.", "mrkdwn": false, "unfurl_links": false, "unfurl_media": false, "link_names": false, "thread_ts": "1798683198.000000"}}
+{"method": "reactions.add", "payload": {"channel": "DTEST", "timestamp": "1798683198.000001", "name": "white_check_mark"}}
+{"method": "reactions.remove", "payload": {"channel": "DTEST", "timestamp": "1798683198.000001", "name": "eyes"}}
+{"method": "reactions.remove", "payload": {"channel": "DTEST", "timestamp": "1798683198.000001", "name": "warning"}}

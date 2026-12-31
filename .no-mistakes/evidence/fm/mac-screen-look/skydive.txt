@@ -1,0 +1,18 @@
+== unanswered before
+UNANSWERED SLACK DMS: handle oldest first
+Slack DM 1 (read, age 0s): what is on my screen?
+$ bin/fm-screen.sh look 1 --about skydive
+Posted the picture.
+exit=0
+== local pictures left:
+lock
+== unanswered after
+== requests Slack received
+{"method": "files.getUploadURLExternal", "payload": {"filename": "display-1.png", "length": "19211"}}
+{"method": "upload", "payload": "<19211 bytes PNG>"}
+{"method": "files.getUploadURLExternal", "payload": {"filename": "display-2.png", "length": "40142"}}
+{"method": "upload", "payload": "<40142 bytes PNG>"}
+{"method": "files.completeUploadExternal", "payload": {"files": [{"id": "F1", "title": "Display 1"}, {"id": "F3", "title": "Display 2"}], "channel_id": "DTEST", "thread_ts": "1798683198.000000", "blocks": "[{\"type\": \"section\", \"text\": {\"type\": \"plain_text\", \"text\": \"Display 1 shows a Notes window titled \\\"Garden list\\\" with two items, \\\"Buy tomato seeds\\\" and \\\"Water the basil\\\", and no Skydive message. Display 2 shows Safari open to \\\"Example Books \\u2014 March entries\\\", listing Rent, Unit 4 at $1,200.00 (Posted), Plumbing repair at $310.00 (Posted) and Management fee at $96.00 (Draft). At the bottom right of display 2, a Skydive box says: \\\"I entered 11 of 12 rows. Row 7 has no vendor name. Which vendor should I use?\\\"\\n\\nSkydive looks like it is waiting for an answer: it wants to know which vendor to use for row 7. Only three entries are visible on the page, so the picture does not confirm its count of 11 rows entered.\", \"emoji\": false}}]"}}
+{"method": "reactions.add", "payload": {"channel": "DTEST", "timestamp": "1798683198.000001", "name": "white_check_mark"}}
+{"method": "reactions.remove", "payload": {"channel": "DTEST", "timestamp": "1798683198.000001", "name": "eyes"}}
+{"method": "reactions.remove", "payload": {"channel": "DTEST", "timestamp": "1798683198.000001", "name": "warning"}}
