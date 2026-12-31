@@ -1,0 +1,51 @@
+== previous release
+$ [old] fm-screen.sh setup
+Signing the app with "Firstmate Screen local signing" from your login keychain. If macOS asks whether codesign may use that key, enter your login password and choose Always Allow.
+Installed <lab>/user/Applications/Firstmate Screen.app.
+Screen Recording is on for Firstmate Screen.
+For pictures in Slack, also add the files:write bot scope and reinstall the Slack app.
+Then run fm-screen.sh check.
+exit=0
+source.sha256
+designated => identifier "dev.firstmate.screen" and certificate leaf = H"6df55f6ef8daee55eb7554f537435a44c416c27c"
+<lab>/user/Applications/Firstmate Screen.app: valid on disk
+<lab>/user/Applications/Firstmate Screen.app: satisfies its Designated Requirement
+== upgrade to this change
+$ [new] fm-screen.sh setup
+Signing the app with "Firstmate Screen local signing" from your login keychain. If macOS asks whether codesign may use that key, enter your login password and choose Always Allow.
+Installed <lab>/user/Applications/Firstmate Screen.app.
+Screen Recording is on for Firstmate Screen.
+For pictures in Slack, also add the files:write bot scope and reinstall the Slack app.
+Then run fm-screen.sh check.
+exit=0
+total 2480
+-rw-------@ 1 crossbow  staff  1265377 Dec 30 23:40 icon.icns
+-rw-------@ 1 crossbow  staff       65 Dec 30 23:40 source.sha256
+icon.icns
+designated => identifier "dev.firstmate.screen" and certificate leaf = H"6df55f6ef8daee55eb7554f537435a44c416c27c"
+<lab>/user/Applications/Firstmate Screen.app: valid on disk
+<lab>/user/Applications/Firstmate Screen.app: satisfies its Designated Requirement
+== second setup
+$ [new] fm-screen.sh setup
+<lab>/user/Applications/Firstmate Screen.app is already up to date.
+Screen Recording is on for Firstmate Screen.
+For pictures in Slack, also add the files:write bot scope and reinstall the Slack app.
+Then run fm-screen.sh check.
+exit=0
+== corrupt b2-small.png
+$ [bad] fm-screen.sh setup
+fm-screen: building the app icon failed. The installed app was left alone.
+Error: Cannot extract image from file.
+Error 13: an unknown error occurred
+Try 'sips --help' for help using this tool
+exit=1
+installed app byte-identical
+== missing b2.png
+$ [bad] fm-screen.sh setup
+fm-screen: No such file or directory
+exit=1
+installed app byte-identical
+Firstmate Screen.app
+designated => identifier "dev.firstmate.screen" and certificate leaf = H"6df55f6ef8daee55eb7554f537435a44c416c27c"
+<lab>/user/Applications/Firstmate Screen.app: valid on disk
+<lab>/user/Applications/Firstmate Screen.app: satisfies its Designated Requirement
