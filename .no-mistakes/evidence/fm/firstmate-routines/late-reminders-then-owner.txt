@@ -1,0 +1,34 @@
+config/routines.json saved 2026-12-28 12:00: skill-board daily 17:40 working
+
+[2026-12-28 17:41] $ fm-routines.sh sweep   (exit 0)
+check: routine-due skill-board: Skill board review is due. Pipe the result to `bin/fm-routines.sh finish skill-board 2026-12-28 ok|needs-you|failed`. Review the skill board.
+
+[2026-12-28 18:12] $ fm-routines.sh sweep   (exit 0)
+check: routine-late skill-board: Skill board review was due Mon Dec 28 at 5:40 PM and has not started. Pipe the result to `bin/fm-routines.sh finish skill-board 2026-12-28 ok|needs-you|failed`.
+
+[2026-12-28 18:43] $ fm-routines.sh sweep   (exit 0)
+check: routine-late skill-board: Skill board review was due Mon Dec 28 at 5:40 PM and has not started; the owner is told next. Pipe the result to `bin/fm-routines.sh finish skill-board 2026-12-28 ok|needs-you|failed`.
+  PASS: firstmate reminded twice
+  DMs in Slack now: 0
+  PASS: owner not told yet
+
+[2026-12-28 19:14] $ fm-routines.sh sweep   (exit 0)
+
+
+[2026-12-28 21:00] $ fm-routines.sh sweep   (exit 0)
+
+  DMs in Slack now: 1
+   - ts=2000.000001 thread=None
+       *Late: Skill board review*
+       
+       This was due Mon Dec 28 at 5:40 PM and has not started. I'll post here when it's done.
+  PASS: owner told exactly once
+
+[2026-12-28 21:05] $ fm-routines.sh start skill-board   (exit 0)
+Started: Skill board review
+Review the skill board.
+Pipe the result to `bin/fm-routines.sh finish skill-board 2026-12-28 ok|needs-you|failed`.
+
+[2026-12-28 22:06] $ fm-routines.sh sweep   (exit 0)
+check: routine-late skill-board: Skill board review was due Mon Dec 28 at 5:40 PM and has not finished. Pipe the result to `bin/fm-routines.sh finish skill-board 2026-12-28 ok|needs-you|failed`.
+  PASS: a started but unfinished run is also reminded

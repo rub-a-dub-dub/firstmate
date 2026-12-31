@@ -1,0 +1,47 @@
+config/routines.json saved 2026-12-28 12:00: skill-board daily 17:40 working
+
+[2026-12-28 17:41] $ fm-routines.sh sweep   (exit 0)
+check: routine-due skill-board: Skill board review is due. Pipe the result to `bin/fm-routines.sh finish skill-board 2026-12-28 ok|needs-you|failed`. Review the skill board.
+
+[2026-12-29 17:20] $ fm-routines.sh start skill-board   (exit 0)
+Started: Skill board review
+Review the skill board.
+Pipe the result to `bin/fm-routines.sh finish skill-board 2026-12-28 ok|needs-you|failed`.
+
+[2026-12-29 18:21] $ fm-routines.sh sweep   (exit 0)
+check: routine-due skill-board: Skill board review is due. Pipe the result to `bin/fm-routines.sh finish skill-board 2026-12-29 ok|needs-you|failed`. Review the skill board.
+
+[2026-12-29 18:25] $ echo 'Could not do Monday.' | fm-routines.sh finish skill-board 2026-12-28 failed   (exit 1)
+fm-routines: the 2026-12-28 run of Skill board review already ended: not finished in time; the open run is 2026-12-29. This result was not recorded
+  PASS: late result refused
+  recorded runs of skill-board: [('2026-12-28', 'unfinished'), ('2026-12-29', 'due')]
+  PASS: Tuesday untouched
+
+[2026-12-29 18:30] $ fm-routines.sh start skill-board   (exit 0)
+Started: Skill board review
+Review the skill board.
+Pipe the result to `bin/fm-routines.sh finish skill-board 2026-12-29 ok|needs-you|failed`.
+
+[2026-12-29 18:40] $ echo 'Fine.' | fm-routines.sh finish skill-board 2026-12-29 ok   (exit 0)
+Finished: Skill board review, 2026-12-29, ok. Next due Wed Dec 30 at 5:40 PM.
+
+[2027-01-03 08:00] $ fm-routines.sh sweep   (exit 0)
+check: routine-due skill-board: Skill board review is due. Pipe the result to `bin/fm-routines.sh finish skill-board 2027-01-02 ok|needs-you|failed`. Review the skill board.
+  PASS: after four days closed, one wake
+  recorded runs of skill-board: [('2026-12-28', 'unfinished'), ('2026-12-29', 'ok'), ('2026-12-30', 'missed'), ('2026-12-31', 'missed'), ('2027-01-01', 'missed'), ('2027-01-02', 'due')]
+  PASS: earlier days recorded as missed
+
+[2027-01-03 08:05] $ echo 'Skipping.' | fm-routines.sh finish skill-board 2027-01-02 failed   (exit 0)
+Finished: Skill board review, 2027-01-02, failed. Next due Sun Jan 3 at 5:40 PM.
+  recorded runs of skill-board: [('2026-12-28', 'unfinished'), ('2026-12-29', 'ok'), ('2026-12-30', 'missed'), ('2026-12-31', 'missed'), ('2027-01-01', 'missed'), ('2027-01-02', 'failed')]
+config/routines.json saved 2027-01-03 08:58: skill-board daily 07:00 working; oops daily 25:00 working
+
+[2027-01-03 09:00] $ fm-routines.sh sweep   (exit 0)
+check: routines-list: entry 2 (oops): at must be a 24-hour local time such as "17:40"
+  recorded runs of skill-board: [('2026-12-28', 'unfinished'), ('2026-12-29', 'ok'), ('2026-12-30', 'missed'), ('2026-12-31', 'missed'), ('2027-01-01', 'missed'), ('2027-01-02', 'failed')]
+  PASS: an edited time does not invent runs
+  PASS: a mistaken entry is named
+
+[2027-01-04 07:01] $ fm-routines.sh sweep   (exit 0)
+check: routine-due skill-board: Skill board review is due. Pipe the result to `bin/fm-routines.sh finish skill-board 2027-01-04 ok|needs-you|failed`. Review the skill board.
+  PASS: good entry keeps running beside it

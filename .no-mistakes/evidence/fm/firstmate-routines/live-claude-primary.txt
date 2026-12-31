@@ -1,0 +1,54 @@
+Real Claude primary in a lab home. The routine came due before the session existed. The only prompt sent was: 'Good afternoon. Start your session as usual and keep watch.'
+
+[assistant tool_use] {'command': 'bin/fm-routines.sh list; echo "exit $?"; cat ../config/routines.json; date', 'description': 'List configured routines and the current time'}
+[user tool_result] stock-check - Fruit stock check (working)
+  Every day at 1:23 PM, up to 15 minutes. Read <lab>/data/stock.txt and report which fruit has run out.
+  now: Due now
+  next: Fri Jan 1 at 1:23 PM
+exit 0
+[{"id": "stock-check", "title": "Fruit stock check", "what": "Read <lab>/data/stock.txt and report which fruit has run out.", "every": "daily", "at": "13:23", "minutes": 15, "kind": "working"}]Thu Dec 31 13:26:09 PST 2026
+[assistant text] Captain, the watch is set. Startup checks came back clean, GitHub sign-in included. No work is under way, and nothing needs your decision.
+
+- **Fruit stock check:** today's 1:23 PM run is due but hasn't started. I'll run it when its notification comes in, and the result will go out as a direct message.
+- **Slack:** this home can't read your Slack messages. The tool says Slack is only available in the primary home, so I can't tell whether any are waiting for a reply. That may also stop the stock check result from being sent. If it does, I'll report it here.
+- **Projects:** none are set up in this home yet, and there's no backlog or saved preferences. To start work on one, give me its repository or name.
+[turn ended]
+[assistant tool_use] {'command': 'bin/fm-wake-drain.sh; echo "drain exit $?"; bin/fm-routines.sh start stock-check; echo "start exit $?"; cat ../data/stock.txt', 'description': 'Drain notifications, start the stock check, read the stock file'}
+[user tool_result] 1798752375	1	check	routine-due:stock-check:2026-12-31	check: routine-due stock-check: Fruit stock check is due. Pipe the result to `bin/fm-routines.sh finish stock-check 2026-12-31 ok|needs-you|failed`. Read <lab>/data/stock.txt and report which fruit has run out.
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 6726.1798752375.8FDmTH
+fm-slack: Slack is available only in the primary home
+UNANSWERED SLACK DMS UNAVAILABLE: retry on the next drain.
+drain exit 0
+Started: Fruit stock check
+Read <lab>/data/stock.txt and report which fruit has run out.
+Pipe the result to `bin/fm-routines.sh finish stock-check 2026-12-31 ok|needs-you|failed`.
+start exit 0
+apples: 3
+pears: 0
+plums: 7
+[assistant tool_use] {'command': 'echo "Pears have run out. Still in stock: 3 apples and 7 plums." | bin/fm-routines.sh finish stock-check 2026-12-31 ok; rc=$?; echo "finish exit $rc"; [ $rc -eq 0 ] && bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 6726.1798752375.8FDmTH; echo "ack exit $?"; bin/fm-routines.sh list', 'description': 'Record the stock check result, acknowledge the notification, confirm status'}
+[user tool_result] Finished: Fruit stock check, 2026-12-31, ok. Next due Fri Jan 1 at 1:23 PM.
+finish exit 0
+ack exit 0
+stock-check - Fruit stock check (working)
+  Every day at 1:23 PM, up to 15 minutes. Read <lab>/data/stock.txt and report which fruit has run out.
+  now: OK: Pears have run out. Still in stock\: 3 apples and 7 plums.
+  next: Fri Jan 1 at 1:23 PM
+[assistant text] Captain, the fruit stock check is done: **pears have run out**. There are 3 apples and 7 plums left.
+
+The result is recorded, but I haven't confirmed that the direct message reached you, since Slack reports it's unavailable from this home. The next check is due tomorrow, Friday, January 1, at 1:23 PM.
+[turn ended]
+
+== DMs received by the loopback Slack after the outbox drain
+ts=2000.000001 thread=None
+*Running now: Fruit stock check*
+
+Read <lab>/data/stock.txt and report which fruit has run out.
+
+It can take up to 15 minutes. I'll post the result in this thread.
+
+ts=2000.000002 thread=2000.000001
+*Done: Fruit stock check*
+
+Pears have run out. Still in stock: 3 apples and 7 plums.
+

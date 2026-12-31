@@ -1,0 +1,58 @@
+config/routines.json saved 2026-12-28 12:00: skill-board daily 17:40 working
+
+[2026-12-28 17:39] $ fm-routines.sh sweep   (exit 0)
+
+  PASS: no wake before it is due
+
+[2026-12-28 17:41] $ fm-routines.sh sweep   (exit 0)
+check: routine-due skill-board: Skill board review is due. Pipe the result to `bin/fm-routines.sh finish skill-board 2026-12-28 ok|needs-you|failed`. Review the skill board.
+  PASS: due wake raised
+
+[2026-12-28 17:46] $ fm-routines.sh sweep   (exit 0)
+
+  PASS: due wake raised once
+  DMs in Slack now: 0
+  PASS: no DM before firstmate starts
+
+[2026-12-28 17:47] $ echo 'done' | fm-routines.sh finish skill-board 2026-12-28 ok   (exit 1)
+fm-routines: the 2026-12-28 run of Skill board review is not running; start it first
+  PASS: OK refused before start
+
+[2026-12-28 17:48] $ fm-routines.sh start skill-board   (exit 0)
+Started: Skill board review
+Review the skill board.
+Pipe the result to `bin/fm-routines.sh finish skill-board 2026-12-28 ok|needs-you|failed`.
+
+[2026-12-28 17:48] $ fm-routines.sh start skill-board   (exit 0)
+Already running since Mon Dec 28 at 5:48 PM: Skill board review
+Review the skill board.
+Pipe the result to `bin/fm-routines.sh finish skill-board 2026-12-28 ok|needs-you|failed`.
+  DMs in Slack now: 1
+   - ts=2000.000001 thread=None
+       *Running now: Skill board review*
+       
+       Review the skill board.
+       
+       It can take up to 60 minutes. I'll post the result in this thread.
+  PASS: one running-now DM, even after a repeated start
+
+[2026-12-28 17:50] $ fm-routines.sh finish skill-board 2026-12-28 ok   (exit 1)
+fm-routines: the result on standard input must be 1 to 12000 characters
+  PASS: empty result refused
+  recorded runs of skill-board: [('2026-12-28', 'running')]
+  PASS: still not done
+
+[2026-12-28 17:55] $ echo 'Two fixes accepted.' | fm-routines.sh finish skill-board 2026-12-28 ok   (exit 0)
+Finished: Skill board review, 2026-12-28, ok. Next due Tue Dec 29 at 5:40 PM.
+  DMs in Slack now: 2
+   - ts=2000.000001 thread=None
+       *Running now: Skill board review*
+       
+       Review the skill board.
+       
+       It can take up to 60 minutes. I'll post the result in this thread.
+   - ts=2000.000002 thread=2000.000001
+       *Done: Skill board review*
+       
+       Two fixes accepted.
+  PASS: result posted in the run's own thread

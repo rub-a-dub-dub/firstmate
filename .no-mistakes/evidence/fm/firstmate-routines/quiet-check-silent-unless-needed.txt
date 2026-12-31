@@ -1,0 +1,27 @@
+config/routines.json saved 2026-12-28 12:00: app-updates daily 09:00 quiet
+
+[2026-12-29 09:01] $ fm-routines.sh sweep   (exit 0)
+claimed	brew
+  PASS: clean check does not wake firstmate
+  PASS: the check script really ran
+  recorded runs of app-updates: [('2026-12-29', 'ok')]
+  DMs in Slack now: 0
+  PASS: no DM for a clean check
+  canvas row: | App updates | Every day at 9:00 AM | Tue Dec 29 at 9:01 AM | OK: Nothing to report. | Wed Dec 30 at 9:00 AM |
+  PASS: canvas shows it ran
+
+[2026-12-30 09:01] $ fm-routines.sh sweep   (exit 0)
+claimed	brew
+check: routine-due app-updates: App updates needs a look. Pipe the result to `bin/fm-routines.sh finish app-updates 2026-12-30 ok|needs-you|failed`. codex 2 is out
+  PASS: a finding wakes firstmate
+  DMs in Slack now: 0
+  PASS: still no DM
+
+[2026-12-30 09:03] $ echo 'Codex 2 is out. Install it?' | fm-routines.sh finish app-updates 2026-12-30 needs-you   (exit 0)
+Finished: App updates, 2026-12-30, needs-you. Next due Thu Dec 31 at 9:00 AM.
+  DMs in Slack now: 1
+   - ts=2000.000003 thread=None
+       *Needs you: App updates*
+       
+       Codex 2 is out. Install it?
+  PASS: DM only when the owner is needed
