@@ -474,6 +474,67 @@ class PostingTest(unittest.TestCase):
                     self.assertIn(f"skydive-stopped dm=4 thread={thread} start=1015 stop=1018",
                                   sky.queue.read_text().splitlines()[1])
 
+    def pressed(self, n, outcome, at, **fields):
+        self.message(n, skydive={"continue": True, "outcome": outcome, "state": "done",
+                                 "attempted_at": at}, **fields)
+
+    def check_press_carries_on_the_watched_job(self, outcome):
+        for thread in ("1000.000003", "1000.000004"):
+            for pause in ("idle", "missing"):
+                with self.subTest(thread=thread, pause=pause):
+                    self.calls.clear()
+                    sky = self.skydive()
+                    sky.queue.unlink(missing_ok=True)
+                    self.sent_message(3)
+                    self.pressed(4, outcome, 15399.5, thread_ts=thread)
+                    sky.command("watch", 3, sent=True)
+                    sky.tick(1002, sky.work)
+                    sky.tick(15388, sky.work)
+                    sky.tick(15391, getattr(sky, pause))
+                    sky.tick(15398, getattr(sky, pause))
+                    sky.command("watch", 4, sent=True, now=15400)
+                    self.assertTrue(sky.tick(15402, getattr(sky, pause)))
+                    self.assertTrue(sky.tick(15404, sky.work))
+                    self.assertFalse(sky.queue.exists())
+                    self.assertTrue(sky.tick(15500, sky.idle))
+                    self.assertFalse(sky.tick(15510, sky.idle))
+                    wake, = sky.queue.read_text().splitlines()
+                    self.assertTrue(wake.endswith("skydive-stopped dm=3 thread=1000.000003 start=998 stop=15500"
+                                                  " detected=15510"), wake)
+                    self.assertEqual(["1000.000003"], [post["thread_ts"] for post in self.posts()])
+
+    def test_skydive_confirmed_continue_carries_on_the_watched_job(self):
+        self.check_press_carries_on_the_watched_job("sent")
+
+    def test_skydive_unconfirmed_continue_carries_on_the_watched_job(self):
+        self.check_press_carries_on_the_watched_job("unconfirmed")
+
+    def test_skydive_continue_without_an_unreported_job_starts_its_own_watch(self):
+        for before in ("no watch", "reported job", "resumed before the watch was named"):
+            for outcome in ("sent", "unconfirmed"):
+                with self.subTest(before=before, outcome=outcome):
+                    self.calls.clear()
+                    sky = self.skydive()
+                    sky.path.unlink(missing_ok=True)
+                    sky.queue.unlink(missing_ok=True)
+                    self.pressed(4, outcome, 1019.5)
+                    if before != "no watch":
+                        sky.command("watch", 1)
+                        sky.tick(1002, sky.work)
+                        sky.tick(1004, sky.idle)
+                        sky.tick(1014, sky.idle)
+                        self.assertIn("skydive-stopped dm=1", sky.queue.read_text())
+                        sky.queue.unlink()
+                    if before.startswith("resumed"):
+                        sky.tick(1020, sky.work)
+                    sky.command("watch", 4, sent=True, now=1021)
+                    self.assertFalse(sky.queue.exists())
+                    self.assertTrue(sky.tick(1022, sky.idle))
+                    self.assertFalse(sky.tick(1032, sky.idle))
+                    wake, = sky.queue.read_text().splitlines()
+                    self.assertIn("skydive-stopped dm=4 thread=1000.000004 start=1019 stop=1022", wake)
+                    self.assertEqual("1000.000004", self.posts()[-1]["thread_ts"])
+
     def test_skydive_new_request_in_the_thread_reports_an_unreadable_job(self):
         sky = self.skydive()
         self.message(5, thread_ts="1000.000001")

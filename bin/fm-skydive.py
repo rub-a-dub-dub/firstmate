@@ -268,6 +268,13 @@ def command(bridge, args, binary):
                     start_runner(path)
                     return
                 start = int(request.get("attempted_at", now))
+                if "continue" in request and old.get("start", start) < start:
+                    for key in ("quiet", "unsure"):
+                        old.pop(key, None)
+                    old["opened"] = now
+                    posting.replace_json(path, old)
+                    start_runner(path)
+                    return
                 if old:
                     hand_over(old, path, now, start, ended=request["outcome"] == "sent",
                               kept=old.get("start", start) >= start)

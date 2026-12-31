@@ -147,6 +147,7 @@ Reference: [Skydive watch](configuration.md#skydive-watch).
 Send the bot `!skydive` followed by your text, and it types that text into Skydive's box and presses Return once.
 Your words go in exactly as written; no AI reads or changes them first.
 The bot then says whether they were sent and starts a [watch](#skydive-watch) in that thread.
+When Skydive has paused because much of its usage allowance is gone, `!skydive-continue` presses its Continue button once.
 
 **What you need.**
 The Slack and screen picture setups above, and Skydive running on the same Mac.

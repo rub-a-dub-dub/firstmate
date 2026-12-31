@@ -35,7 +35,7 @@ certificate that setup creates in the login keychain, so a rebuild still
 matches. The certificate is trusted for nothing else, and no system trust
 setting changes. A program running as the owner that can use its key could sign
 something with the same permissions.
-Only the Slack listener can ask it to type (fm_skydive_typing.py).
+Only the Slack listener can ask it to type or press Continue (fm_skydive_typing.py).
 
 Pictures live in a private directory under state/screen. A separate process
 removes it when this one ends for any reason, SIGKILL included; anything left
