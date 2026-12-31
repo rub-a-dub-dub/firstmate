@@ -1,0 +1,6 @@
+[base-refusal] Skydive is working and has stopped to ask something
+  owner DM 1: '!skydive Yes, go on'
+  bot reply: ['Not sent to Skydive: Skydive is working.']
+  record: outcome=not-sent detail={"check": "working", "left": false, "method": "none", "step": "start"}
+  PASS nothing reached the box
+RESULT all checks passed

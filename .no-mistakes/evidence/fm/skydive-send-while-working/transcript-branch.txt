@@ -1,0 +1,53 @@
+1. Send while idle starts a job and a watch
+  owner DM 1: '!skydive Fill in the form'
+  bot reply: ['Sent to Skydive.']
+  record: outcome=sent detail={"method": "insert"}
+  PASS plain reply; exact text received
+  watch: {'dm': 1, 'thread_ts': '1798760373.381228', 'start': 1798760373, 'state': 'Working', 'once': True}
+  PASS watch is on that job, in its thread
+2. The job stops to ask, still working; owner answers from another thread
+  owner DM 2: '!skydive Yes, submit it'
+  bot reply: ['Sent to Skydive while it was working.']
+  record: outcome=sent detail={"joined": true, "method": "insert"}
+  PASS reply says it was already working
+  PASS the answer reached the running job once and the box cleared
+  watch: {'dm': 1, 'thread_ts': '1798760373.381228', 'start': 1798760373, 'state': 'Working', 'once': True}
+  PASS watch stays on the same job, start and thread; no wake
+3. Return does nothing in the running job (box keeps the text)
+  owner DM 3: '!skydive Never taken'
+  bot reply: ["I couldn't confirm it was sent to Skydive. Look at Skydive before you send it again."]
+  record: outcome=unconfirmed detail={"check": "unconfirmed", "left": false, "joined": true, "method": "insert", "step": "confirm"}
+  PASS working alone is not taken as sent
+  PASS not received
+  PASS watch still on the same job
+4. Guards still hold while working
+  owner DM 4: '!skydive Overwrite?'
+  bot reply: ["Not sent to Skydive: Skydive's box already has text in it."]
+  record: outcome=not-sent detail={"check": "draft", "left": false, "step": "start", "method": "none"}
+  PASS owner's draft is untouched
+  owner DM 5: '!skydive Voice?'
+  bot reply: ["Not sent to Skydive: Skydive's voice is on."]
+  record: outcome=not-sent detail={"check": "voice", "left": false, "step": "start", "method": "none"}
+  PASS voice still refuses
+5. The job ends: one stop, for the original job and thread
+  PASS no wake before the end
+  wakes: ['skydive-stopped dm=1 thread=1798760373.381228 start=1798760373 stop=1798760382 detected=1798760393']
+  PASS exactly one stopped wake, for the first message's job
+6. A job nobody is watching: a joined message starts its own watch
+  owner DM 6: '!skydive Also do this'
+  bot reply: ['Sent to Skydive while it was working.']
+  record: outcome=sent detail={"joined": true, "method": "insert"}
+  watch: {'dm': 6, 'thread_ts': '1798760393.957758', 'start': 1798760393, 'state': 'Working', 'once': True}
+  PASS joined reply, own watch
+7. Idle, but 'Stop Skydive' turns on while the text is entered
+  owner DM 7: '!skydive Fresh job'
+  bot reply: ['Sent to Skydive.']
+  record: outcome=sent detail={"method": "insert"}
+  PASS not called a running job
+8. Documented rare case (observation): the job ends between the reading and Return
+  owner DM 8: '!skydive Late answer'
+  bot reply: ['Sent to Skydive while it was working.']
+  record: outcome=sent detail={"joined": true, "method": "insert"}
+  received: {'received': 'Late answer', 'job_was_running': False}
+  PASS matches docs/configuration.md: reported by the early reading
+RESULT all checks passed

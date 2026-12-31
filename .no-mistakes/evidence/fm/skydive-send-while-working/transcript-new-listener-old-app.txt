@@ -1,0 +1,6 @@
+[new-listener-old-app] Skydive is working and has stopped to ask something
+  owner DM 1: '!skydive Yes, go on'
+  bot reply: ['Not sent to Skydive: Skydive is working, and the Firstmate Screen app needs an update to send then. Run fm-screen.sh setup at the Mac.']
+  record: outcome=not-sent detail={"check": "working", "left": false, "method": "none", "step": "start"}
+  PASS nothing reached the box
+RESULT all checks passed
