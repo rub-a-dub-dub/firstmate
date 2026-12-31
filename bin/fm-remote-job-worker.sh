@@ -184,6 +184,13 @@ worker_publish_lock_owner() {
   mv -f -- "$pid_tmp" "$WORKER_LOCK/pid" || { rm -f -- "$pid_tmp" "$WORKER_LOCK/start" "$WORKER_LOCK/command"; return 1; }
 }
 
+# A worker killed while publishing its owner or quarantine record leaves
+# half-written temp files that would make rmdir refuse the lock forever.
+worker_remove_lock_temps() {
+  rm -f -- "$WORKER_LOCK"/.pid.?????? "$WORKER_LOCK"/.start.?????? \
+    "$WORKER_LOCK"/.command.?????? "$WORKER_LOCK"/.quarantine.??????
+}
+
 worker_lock_recent() {
   local mtime now
   mtime=$(fm_remote_job_path_mtime "$WORKER_LOCK" 2>/dev/null || true)
@@ -241,6 +248,7 @@ worker_acquire_lock() { # <account-home> <identity>
     fi
     [ ! -L "$WORKER_LOCK/pid" ] && [ ! -L "$WORKER_LOCK/start" ] && [ ! -L "$WORKER_LOCK/command" ] || return 1
     rm -f -- "$WORKER_LOCK/pid" "$WORKER_LOCK/start" "$WORKER_LOCK/command" || return 1
+    worker_remove_lock_temps || return 1
     rmdir "$WORKER_LOCK" || return 1
   done
   return 1
@@ -322,6 +330,7 @@ worker_cleanup() {
   if [ -z "$owner_pid" ]; then
     [ ! -L "$WORKER_LOCK/start" ] && [ ! -L "$WORKER_LOCK/command" ] &&
       rm -f -- "$WORKER_LOCK/start" "$WORKER_LOCK/command" 2>/dev/null || true
+    worker_remove_lock_temps 2>/dev/null || true
     rmdir "$WORKER_LOCK" 2>/dev/null || true
     WORKER_LOCK_HELD=0
     return 0

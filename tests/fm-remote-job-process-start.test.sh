@@ -229,6 +229,23 @@ test_dead_owner_with_stale_ready_gets_one_replacement() {
   pass "a dead owner with a stale heartbeat yields exactly one replacement"
 }
 
+test_old_lock_with_leftover_temp_files_is_reclaimed() {
+  local kind
+  stop_fixture_worker
+  # The state a worker killed while publishing its lock owner leaves behind.
+  (umask 077; mkdir -p "$LOCK") || fail "could not seed the old lock"
+  for kind in pid start command quarantine; do
+    (umask 077; : > "$LOCK/.$kind.a1B2c3") || fail "could not seed the .$kind temp file"
+  done
+  touch -t 200001010000 "$LOCK"
+  ensure_worker
+  kill -0 "$(cat "$LOCK/pid")" 2>/dev/null || fail "no live worker took over the old lock"
+  for kind in pid start command quarantine; do
+    assert_absent "$LOCK/.$kind.a1B2c3" "the reclaimed lock kept its .$kind temp file"
+  done
+  pass "an old ownerless lock holding leftover temp files is reclaimed"
+}
+
 test_repeated_ensure_never_piles_supervisors() {
   local pid i
   has_proc || { pass "repeated-ensure supervisor count skipped without /proc"; return; }
@@ -283,6 +300,7 @@ test_lstart_fallback_without_proc
 test_pre_update_legacy_lstart_still_verifies
 test_c_locale_cookie_verifies_under_localized_ps
 test_dead_owner_with_stale_ready_gets_one_replacement
+test_old_lock_with_leftover_temp_files_is_reclaimed
 test_pre_update_worker_lock_verifies_then_code_identity_replaces
 test_repeated_ensure_never_piles_supervisors
 test_stop_waits_for_supervisor_after_child_exit
