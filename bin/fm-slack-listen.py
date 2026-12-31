@@ -234,7 +234,7 @@ class Pairing:
                 or not (text.strip() or shared)):
             return fields, "unsupported"
         clean = re.sub(r"&(?:amp|lt|gt);", lambda match: ENTITIES[match[0]], LINK.sub(r"\1", text))
-        if skydive.is_command(text) or skydive.is_code_command(text):
+        if skydive.is_command(text):
             # Only this path, a message the owner typed, can fill this field.
             fields["skydive"] = skydive.request(event)
         elif shared:

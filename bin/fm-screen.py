@@ -307,8 +307,9 @@ def sign(app, certificate):
 
 
 def build():
-    """Install the app unless this exact source is already installed."""
-    digest = sha256(b"\0".join(source.read_bytes() for source in SOURCES)).hexdigest()
+    """Install the app unless this exact source, signed this way, is already installed."""
+    digest = sha256(b"\0".join([*(source.read_bytes() for source in SOURCES),
+                               IDENTIFIER.encode(), SIGNER.encode()])).hexdigest()
     stamp = Path("Contents", "Resources", "source.sha256")
     try:
         if (APP / stamp).read_text().strip() == digest:

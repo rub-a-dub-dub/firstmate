@@ -2212,10 +2212,6 @@ async def skydive_typing():
             ("!skydive", {}, "nothing after"),
             ("!skydive *now*", {"blocks": rich(words("!skydive "), words("now", bold=True))}, "formatting"),
             ("!skydive *now*", {}, "formatting"),
-            ("`!skydive a`", {"blocks": rich(words("!skydive a", code=True))}, "sent as code. Send it as plain text"),
-            ("```!skydive a\nb```", {"blocks": rich(words("!skydive a\nb"), kind="rich_text_preformatted")}, "as code"),
-            (" ```\n!Skydive a `b`\n``` ", {}, "as code"),
-            ("`!skydive a`\n`b`", {}, "as code"),
             ("!skydive :tada:", {"blocks": rich(words("!skydive "), {"type": "emoji", "name": "tada"})}, "emoji"),
             ("!skydive a", {"blocks": rich(words("!skydive b"))}, "exactly what you typed"),
             ("!skydive a", {"blocks": [{"type": "rich_text"}]}, "exactly what you typed"),
@@ -2238,8 +2234,9 @@ async def skydive_typing():
             assert await dm("!skydive no", **fields) is None
         # Quoting the command is talking about it, which stays an ordinary message.
         assert "skydive" not in pairing.message(message("&gt; !skydive a"))[0]
-        for text in ("!skydiver", "`!skydive a` types it", "`!skydive a` or `b`", "`!skydiver`", "```x\n!skydive a```"):
-            assert "skydive" not in pairing.message(message(text))[0], text
+        for text in ("!skydiver", "`!skydive a`", "```!skydive a\nb```"):
+            fields, refused = pairing.message(message(text))
+            assert refused is None and "skydive" not in fields and fields["text"] == text, text
 
         # The same message, delivered again by Slack or by history, sends nothing.
         again = message("!skydive twice", f"{time.time():.6f}")

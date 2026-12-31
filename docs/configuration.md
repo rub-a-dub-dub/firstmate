@@ -3987,7 +3987,6 @@ This is a rule about Firstmate's own surface, not a barrier against other progra
 Slack's escaping, links and `@here`-style mentions are turned back into what was typed, and line breaks are kept.
 Bold, lists, code, emoji, renamed links, and mentions of a person or channel are refused, because Slack does not say what was typed.
 Send those as plain text instead.
-A `!skydive` message sent entirely as inline code or a code block is refused the same way, and never reaches the session.
 
 Nothing is sent when the Mac is locked, Skydive is working, its voice is on, its box already holds text, more than one copy is running, or its signature is not OpenAI's.
 The text is read back from the box and must match exactly before Return.

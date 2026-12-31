@@ -12,6 +12,7 @@ set -eu
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 python3 - "$ROOT/bin" <<'PY'
 from importlib.util import module_from_spec, spec_from_file_location
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -734,6 +735,20 @@ class ScreenTest(unittest.TestCase):
             self.assertIn(f'identifier "dev.firstmate.screen" and certificate leaf = H"{"0" * 40}"', wanted)
             self.assertNotIn("-", row["codesign"])
         self.assertEqual([self.app], list(self.app.parent.iterdir()))
+
+    def test_setup_replaces_an_ad_hoc_build_of_the_same_source(self):
+        # Ad hoc builds were stamped with a digest of these three files alone.
+        sources = ("fm-screen-helper.swift", "fm-screen-typing.swift", "fm-screen-helper.plist")
+        digest = sha256(b"\0".join((BIN / name).read_bytes() for name in sources)).hexdigest()
+        self.screen("setup")
+        (self.app / "Contents/Resources/source.sha256").write_text(digest + "\n")
+        (self.app / "Contents/MacOS/firstmate-screen").write_text("ad hoc")
+        signed = len(self.logged("codesign"))
+        self.assertIn("Installed", self.screen("setup").stdout)
+        self.assertEqual("binary", (self.app / "Contents/MacOS/firstmate-screen").read_text())
+        made = self.logged("codesign")[signed]["codesign"]
+        self.assertEqual("0" * 40, made[made.index("--sign") + 1])
+        self.assertIn("already up to date", self.screen("setup").stdout)
 
     @unittest.skipUnless(sys.platform == "darwin" and shutil.which("cc"), "needs macOS and cc")
     def test_two_builds_meet_one_signing_requirement_and_another_certificate_does_not(self):
