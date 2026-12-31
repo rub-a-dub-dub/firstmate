@@ -3984,7 +3984,7 @@ FM_SLEEP_PID=
 _FM_DOORBELL_TRAP_FIRED=0
 
 # Sleep up to <seconds>, returning early with FM_DOORBELL_RUNG=1 when
-# config/watch-fast-wake is enabled and state/.watch-doorbell advances or
+# fast wake is enabled and state/.watch-doorbell advances or
 # SIGUSR1 interrupts `wait`. Sleep is forked before the USR1 trap and second
 # token check, and the trap terminates FM_SLEEP_PID directly so a signal between
 # the second check and `wait` cannot strand `wait` for the full interval. Zero

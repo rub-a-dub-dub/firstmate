@@ -9,6 +9,8 @@
 # network.
 # Usage: fm-procevent-slack.sh arm|retire
 # Internal: listen <source-id> (only inside the owning runner)
+#           wake <n> (from the listener)
+#           skydive <event-id> <payload> <generation> (from fm-skydive.py)
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
