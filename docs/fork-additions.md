@@ -161,6 +161,7 @@ The Slack and screen picture setups above, and Skydive running on the same Mac.
 
 To turn it off, run `rm config/skydive-typing`.
 It stops at once.
+If you no longer want the permission, also switch off **Firstmate Screen** under Privacy & Security > Accessibility.
 
 **What to watch out for.**
 
