@@ -1,0 +1,14 @@
+$ bin/fm-slack.sh status
+slack bridge: disabled
+pairing: missing or invalid
+listener: not running (last seen never)
+[exit 0]
+$ bin/fm-skydive.sh status
+Stopped
+[exit 0]
+$ bin/fm-skydive.sh watch 1
+fm-skydive: Slack bridge is off
+[exit 1]
+$ ls config/skydive-typing
+ls: config/skydive-typing: No such file or directory
+[exit 1]

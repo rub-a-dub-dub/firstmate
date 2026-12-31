@@ -1,0 +1,18 @@
+external https://github.com/kunchenguid/firstmate
+external https://github.com/kunchenguid
+ok   docs/fork-additions.md -> README.md
+ok   docs/fork-additions.md -> LICENSE
+ok   docs/fork-additions.md -> docs/fork-additions.md#slack-direct-message
+ok   docs/fork-additions.md -> docs/fork-additions.md#screen-pictures-and-questions
+ok   docs/fork-additions.md -> docs/fork-additions.md#skydive-watch
+ok   docs/fork-additions.md -> docs/fork-additions.md#typing-with-skydive
+ok   docs/fork-additions.md -> README.md#start
+ok   docs/fork-additions.md -> docs/configuration.md#slack-bridge
+ok   docs/fork-additions.md -> docs/configuration.md#slack-bridge
+ok   docs/fork-additions.md -> docs/configuration.md#bridge-status-and-delivery
+ok   docs/fork-additions.md -> docs/configuration.md#screen-pictures
+ok   docs/fork-additions.md -> docs/configuration.md#skydive-watch
+ok   docs/fork-additions.md -> docs/fork-additions.md#skydive-watch
+ok   docs/fork-additions.md -> docs/configuration.md#typing-into-skydive
+ok   README.md -> docs/fork-additions.md
+broken: 0
