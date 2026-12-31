@@ -3991,9 +3991,12 @@ Send those as plain text instead.
 Nothing is sent when the Mac is locked, Skydive is working, its voice is on, its box already holds text, more than one copy is running, or its signature is not OpenAI's.
 The text is read back from the box and must match exactly before Return.
 If a send stops before Return, the text is cleared from the box when it is still exactly what was put there.
-The app brings Skydive forward, then keeps secure keyboard entry on until the attempt ends, which is meant to keep Return working while the Mac is used over Apple Screen Sharing.
-The text goes in without the keyboard where the box allows it; if the box takes only typing, text with a line break is refused.
-Return is pressed only while Skydive reports that its box has the keyboard, whether or not Skydive is the app in front.
+The text goes in without the keyboard, but Return needs it, and Skydive's box can lack it, above all while the Mac is used over Apple Screen Sharing.
+So the app first selects one character of the text and types the same one over it, then selects all and moves to the end, which shows whether keys arrive and leaves the text as it was.
+If they do not arrive, the app hides Skydive, brings it forward and shows it again, then checks once more, so Skydive can blink and ends up in front.
+Return is pressed only after that check passes and while Skydive reports that its box has the keyboard; otherwise nothing is sent.
+Keys go only to Skydive, never to whichever app is in front.
+While another app has secure keyboard entry on, as a password box does, Skydive is not brought forward, so the send is refused unless keys already reach its box.
 
 Each message gets one short reply: sent, not sent and why, or that it could not be confirmed.
 "Sent" means that the box cleared and Skydive began working.
@@ -4001,7 +4004,9 @@ No message is ever tried twice, including after a crash or a listener restart.
 After an unconfirmed send, look at Skydive before sending the text again.
 
 The message's private record in `state/slack/inbox/` keeps the words, the outcome and the times under `skydive`.
-For a send the app refused or could not confirm, `detail` there adds the check that stopped it, text lengths, and the roles and flags of Skydive's box, window and focused element, but no text from Skydive.
+`detail` there says how the text went in, what each keyboard check found and whether Skydive was hidden and shown again.
+For a send the app refused or could not confirm, it adds the check that stopped it, text lengths, and the roles and flags of Skydive's box, window and focused element.
+It never holds text from Skydive.
 The record is removed with the other DM records after 30 days.
 
 ### Claude Code context alerts

@@ -7,8 +7,8 @@ send, so no agent has a verb that types.
 
 request() recovers the exact words from a Slack event or says why it cannot.
 send() makes one attempt. The listener's saved DM record owns the rest: it
-holds the words, the state of the attempt, its times, the way it was submitted
-and any check that stopped it. It is written before the app starts, and expires with
+holds the words, the state of the attempt, its times, how it was sent and any
+check that stopped it. It is written before the app starts, and expires with
 every other DM record.
 """
 
@@ -55,8 +55,6 @@ REASONS = {
     "voice": "Skydive's voice is on",
     "draft": "Skydive's box already has text in it",
     "focus": "Skydive's box didn't keep the keyboard",
-    "line_breaks": "Skydive's box only took typing, and typing a line break could send it early",
-    "secure_entry": "macOS did not turn on secure keyboard entry",
     "secure_elsewhere": "another app is using secure keyboard entry, such as a password box",
     "mismatch": "the text in Skydive's box didn't match yours",
     "slow": "Skydive took too long to take the text",
@@ -144,14 +142,14 @@ def request(event):
     return {"text": words} if words.strip() else {"refused": REASONS["empty"]}
 
 
-def launch(name, work, timeout=30):
+def launch(name, work):
     """Ask the app for one thing. None means that it did not answer.
 
     LaunchServices starts it, so macOS checks the app's own permissions.
     """
     try:
         subprocess.run(["open", "-W", "-n", "-g", str(APP), "--args", name, str(work)],
-                       stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout, check=False)
+                       stdin=subprocess.DEVNULL, capture_output=True, timeout=30, check=False)
         answer = work / "result.json"
         result = json.loads(answer.read_text())
         answer.unlink()
@@ -169,9 +167,8 @@ def clean(root):
 def send(root, words):
     """One attempt: (outcome, reason or None, detail). Never call it twice for one message.
 
-    detail names the way that ran and, unless it was sent, the check that
-    stopped it and the app's description of Skydive's window then. The app
-    puts no text from Skydive in it.
+    detail says how the app sent it or which check stopped it, with its
+    description of the focus then. The app puts no text from Skydive in it.
     """
     if sys.platform != "darwin":
         return NOT_SENT, "typing into Skydive works only on macOS", {"check": "macos"}
@@ -184,7 +181,7 @@ def send(root, words):
         draft = Path(temp) / "text"
         with os.fdopen(os.open(draft, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as handle:
             handle.write(words.encode())
-        result = launch("send", Path(temp), timeout=50)
+        result = launch("send", Path(temp))
         if result is None:
             # The app removes the text before it types. Removing it first
             # proves that nothing was typed and stops an app that starts late.

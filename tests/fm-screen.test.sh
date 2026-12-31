@@ -22,7 +22,6 @@ import plistlib
 import re
 import shutil
 import signal
-import stat
 import subprocess
 import sys
 import tempfile
@@ -127,176 +126,64 @@ func check(_ ok: Bool, _ what: String, line: Int = #line) {
 class Scripted: EntryBox {
     var text: String? = ""
     var working: Bool? = false
-    var inFront = false, blocked: String?
-    var takesInsert = true, takesValue = true, takesFocus = true, takesSecure = true
-    var log: [String] = [], secure = false, words = ""
+    var blocked: String?, words = ""
+    var takesInsert = true, takesValue = true, submits = true
+    // Keys do nothing until the box has the keyboard, which hiding and showing Skydive gives it.
+    var hasKeyboard = false, takesKeyboard = true, commands = true, arrows = true, saysFocused = true
+    var selection: NSRange?, selects = true, focusedElsewhere = false, secureElsewhere = false
+    var log: [String] = []
     var on: (Scripted, String) -> Void = { _, _ in }
     func did(_ what: String) { log.append(what); on(self, what) }
-    // Keys reach the box only by the routes and in the places named here, such as "process clicked".
-    var works: Set<String> = ["process found"], commands = true, submits = true
-    var selection: NSRange?, selects = true, focusElsewhere = false
-    var takesKeyboard = true, elsewhere = false, clicks = "clicked"
-    var place = "found", caught = false, moved = false
-    var switchFound = false, switchTurns = true, isOn = false
-    var switchMessage: String { "Key missed Skydive" }
-    var controls: [[String: Any]] { [["role": "AXButton"]] }
-    var ours: Bool { ["our_window", "password"].contains(place) }
-    func submit() { text = ""; working = true }
-
-    func key(_ what: String, _ route: Route, _ effect: () -> Void) -> Bool {
-        check(same(text, words) && working == false && blocked == nil, "\(what) after a change: \(log)")
-        check(!log.contains { $0.hasPrefix("return") }, "a key after the Return: \(log)")
-        check(route == .process || ours || isOn, "a system key with nothing of ours in front: \(log)")
-        check(!elsewhere || secure || isOn || ours, "a key under another app's secure entry")
-        if works.contains("\(route) \(place)") { effect() }
-        else if route == .system { if isOn { isOn = false } else { caught = true } }
-        did("\(what) \(route) \(place)")
-        return true
-    }
-    func select(_ range: NSRange) -> Int { if selects { selection = range }; return 0 }
-    func type(_ letters: String, by route: Route) -> Bool {
-        if let range = selection, range.length == 1 {
-            check(letters == (text! as NSString).substring(with: range), "typed another letter: \(letters)")
-            return key("letter", route) { selection = NSRange(location: range.location + 1, length: 0) }
-        }
-        check(secure && route == .process, "typed in the open")
-        text! += letters
-        did("type")
-        return true
-    }
-    func pressSelectAll() -> Bool { key("all", .process) { if commands { selection = NSRange(location: 0, length: text!.utf16.count) } } }
-    func pressRight() -> Bool { key("right", .process) { selection = NSRange(location: text!.utf16.count, length: 0) } }
-    func pressReturn(by route: Route) -> Bool { key("return", route) { if submits { submit() } } }
-
-    var secureElsewhere: Bool { check(!secure && !isOn && place != "password", "asked about our own secure entry"); return elsewhere }
-    func takeKeyboard(password: Bool) {
-        check(!secure && !ours, "secure entry from the background")
-        if takesKeyboard { place = password ? "password" : "our_window"; inFront = false }
-        caught = false
-        did("take")
-    }
-    func dropKeyboard() { if ours { place = "found"; did("drop") } }
-    var holdsKeyboard: Bool { ours }
-    func click() -> [String: Any] {
-        did("click")
-        if clicks == "clicked" { moved = true; place = "clicked" }
-        return ["click": clicks, "on_top": ["role": "AXGroup"]]
-    }
-    func restorePointer() { moved = false }
-    func switchOn() { check(!secure && !ours && !isOn, "switched on under secure entry"); if switchTurns { isOn = true; place = "switch"; did("on") } }
-    var switchHolds: Bool { isOn }
-    func switchOff() -> Bool { if isOn { isOn = false; did("off") }; if place == "switch" { place = "found" }; return true }
-    var focused: Bool { inFront }
-    var focusReport: [String: Any] { ["front": inFront] }
+    var focused: Bool { hasKeyboard && saysFocused }
+    var focusReport: [String: Any] { ["front": hasKeyboard] }
     func obstacle() -> String? { blocked ?? (working == true ? "working" : nil) }
-    func bringForward() { check(!secure, "came forward under secure entry"); place = "front"; inFront = takesFocus; did("front") }
-    func reopen() -> [String: Any] { check(!secure, "hidden under secure entry"); place = "reopened"; inFront = takesFocus; did("reopen"); return ["hid": true] }
-    func insert(_ words: String) { check(secure, "text without secure entry"); if takesInsert { text! += words }; did("insert") }
+    func reopen() -> [String: Bool] { hasKeyboard = takesKeyboard; did("reopen"); return ["hid": true] }
+    func insert(_ words: String) { if takesInsert { text! += words }; did("insert") }
     func replace(with words: String) { if takesValue || words.isEmpty { text = words }; did(words.isEmpty ? "clear" : "value") }
-    func secureEntry(_ on: Bool) -> Bool { if on && !takesSecure { return false }; secure = on; did(on ? "secure" : "open"); return true }
-    func pause() { usleep(200) }
+    func select(_ range: NSRange) { if selects { selection = range } }
+    func key(_ what: String, _ effect: () -> Void) -> Bool {
+        check(same(text, words) && working == false && blocked == nil && !focusedElsewhere, "\(what) after a change: \(log)")
+        check(!log.contains("return"), "a key after Return: \(log)")
+        if hasKeyboard { effect() }
+        did(what)
+        return true
+    }
+    func type(_ typed: String) -> Bool {
+        key("character") {
+            check(typed == (text! as NSString).substring(with: selection!), "typed something else: \(typed)")
+            selection = NSRange(location: NSMaxRange(selection!), length: 0)
+        }
+    }
+    func pressSelectAll() -> Bool { key("all") { if commands { selection = NSRange(location: 0, length: text!.utf16.count) } } }
+    func pressRight() -> Bool { key("right") { if arrows { selection = NSRange(location: text!.utf16.count, length: 0) } } }
+    func pressReturn() -> Bool { key("return") { check(focused, "Return without focus"); if submits { text = ""; working = true } } }
+    func pause() { usleep(1000) }
 }
 
-func run(_ words: String = "Yes, approve.\n\n\u{e9}", prepare: TimeInterval = 30, _ change: (Scripted) -> Void = { _ in })
+func run(_ words: String = "Yes, approve.\n\n\u{e9}", prepare: TimeInterval = 12, _ change: (Scripted) -> Void = { _ in })
     -> (Delivery, Scripted) {
     let box = Scripted()
     box.words = words
     change(box)
-    let result = deliver(words, to: box, prepare: prepare, confirm: 0.03, settle: 0.002)
-    check(!box.secure && !box.isOn, "secure entry or DiveSwitch was left on")
-    check(!box.ours && !box.moved, "our window or the moved pointer was left")
-    let returns = box.log.filter { $0.hasPrefix("return") }.count
-    check(returns <= 1, "Return was repeated: \(box.log)")
-    check(["ok", "unconfirmed"].contains(result.status) || returns == 0, "Return, then \(result)")
-    check(box.log.filter { $0 == "secure" }.count == box.log.filter { $0 == "open" }.count, "secure entry: \(box.log)")
-    if result.status == "ok" { check(Set(result.detail.keys) == ["method", "way", "probes"], "\(result.detail)") }
+    let result = deliver(words, to: box, prepare: prepare, confirm: 0.05, pace: 0.02)
+    check(box.log.filter { $0 == "return" }.count <= 1, "Return was repeated")
+    if result.status == "ok" { check(Set(result.detail.keys).isSubset(of: ["method", "probes", "reopened"]), "\(result.detail)") }
     check(JSONSerialization.isValidJSONObject(result.detail), "\(result.detail)")
+    if !["ok", "unconfirmed"].contains(result.status) { check(!box.log.contains("return"), "Return after \(result)") }
     return (result, box)
 }
-func probe(_ result: Delivery, _ way: String) -> [String: Any] { (result.detail["probes"] as! [String: [String: Any]])[way] ?? [:] }
+func probes(_ result: Delivery) -> [String: String] { result.detail["probes"] as! [String: String] }
 
-// Skydive is left as it is when keys already reach its box, and the probe comes before the one Return.
-let proof = ["letter process found", "all process found", "right process found", "return process found"]
-var (result, box) = run()
-check(result == Delivery(status: "ok") && box.log == ["secure", "insert", "open"] + proof, "\(result) \(box.log)")
-check(probe(result, "as_found")["process"] as? String == "passed" && probe(result, "as_found")["cleared_ms"] is Int
-      && probe(result, "as_found")["working_ms"] is Int, "\(result.detail)")
-check(plainLetter("\u{1F600} e\u{301}, \u{e9} b7")! == ("b", 9) && plainLetter("\u{e9}\n?") == nil, "letter")
-
-// Each technique in turn, when no earlier one gets a key to the box. The last posts its Return unproven.
-let techniques: [(way: String, works: String, end: [String])] = [
-    ("as_found", "process found", ["return process found"]), ("reopen", "process reopened", ["return process reopened"]),
-    ("click", "process clicked", ["return process clicked"]),
-    ("our_window", "process our_window", ["return process our_window", "open", "drop"]),
-    ("our_window", "system our_window", ["return system our_window", "open", "drop"]),
-    ("password", "process password", ["return process password", "drop"]),
-    ("password", "system password", ["return system password", "drop"]),
-    ("diveswitch", "process switch", ["return process switch", "off"]), ("diveswitch", "system switch", ["return system switch", "off"]),
-    ("unproven", "process front", ["front", "return process front"])]
-for (way, works, end) in techniques {
-    (result, box) = run { $0.switchFound = true; $0.works = [works] }
-    check(result == Delivery(status: "ok") && result.detail["way"] as? String == way && Array(box.log.suffix(end.count)) == end,
-          "\(works): \(result) \(box.log)")
-    // Only a letter ever goes by the system's route before the Return.
-    check(box.log.allSatisfy { !$0.hasPrefix("all system") && !$0.hasPrefix("right system") }, "\(box.log)")
-    // Any other answer to the Return is unconfirmed, is left alone, and ends there.
-    for change in [{ _ in }, { $0.text = "" }, { $0.text! += "\n" }, { $0.working = nil }, { $0.working = true }, { $0.text = nil }] as [(Scripted) -> Void] {
-        (result, box) = run { $0.switchFound = true; $0.works = [works]; $0.submits = false
-            $0.on = { box, what in if what.hasPrefix("return") { change(box) } } }
-        check(result.status == "unconfirmed" && !box.log.contains("clear") && result.detail["way"] as? String == way
-              && result.detail["step"] as? String == "confirm", "\(works): \(result) \(box.log)")
-    }
-}
-check(result.detail["box"] as? String == "unreadable", "\(result.detail)")
-
-// Nothing passes: every technique says where its probe stopped, and the Return is marked as unproven.
-(result, box) = run { $0.switchFound = true; $0.works = [] }
-check(result.status == "unconfirmed" && result.detail["way"] as? String == "unproven" && result.detail["box"] as? String == "same", "\(result) \(box.log)")
-for way in ["as_found", "reopen", "click", "our_window", "password", "diveswitch"] { check(probe(result, way)["process"] as? String == "no_letter_came", way) }
-check(probe(result, "our_window")["system"] as? String == "no_letter_came" && probe(result, "our_window")["caught"] as? Bool == true
-      && probe(result, "diveswitch")["message"] as? String == "Key missed Skydive" && probe(result, "diveswitch")["switched_off"] as? Bool == true
-      && probe(result, "reopen")["hid"] as? Bool == true
-      && (probe(result, "click")["on_top"] as? [String: String]) == ["role": "AXGroup"], "\(result.detail)")
-(result, box) = run { $0.commands = false }
-check(probe(result, "as_found")["process"] as? String == "no_command_came" && result.detail["way"] as? String == "unproven", "\(result)")
-(result, box) = run { $0.selects = false }
-check(probe(result, "as_found")["process"] as? String == "not_selected" && !box.log.contains { $0.hasPrefix("letter") }, "\(box.log)")
-(result, box) = run("\u{e9}?")
-check(probe(result, "as_found")["process"] as? String == "no_letter", "\(box.log)")
-(result, box) = run { $0.works = []; $0.takesKeyboard = false; $0.clicks = "covered" }
-check(probe(result, "click")["process"] == nil && probe(result, "our_window")["skipped"] as? String == "not_key"
-      && probe(result, "password")["skipped"] as? String == "not_key" && probe(result, "diveswitch")["skipped"] as? String == "not_open", "\(result)")
-(result, box) = run { $0.works = []; $0.switchFound = true; $0.switchTurns = false }
-check(probe(result, "diveswitch")["skipped"] as? String == "not_on", "\(result)")
-// Something else in Skydive has the keyboard: no key at all.
-(result, box) = run { $0.focusElsewhere = true; $0.switchFound = true }
-check(result == Delivery(status: "focus") && probe(result, "as_found")["process"] as? String == "other_focus"
-      && !box.log.contains { $0.contains("process") || $0.contains("system") } && box.text == "", "\(result) \(box.log)")
-
-// A change at any moment before the Return stops the send without one. Only our own exact text is cleared.
-let moments = ["insert", "letter process found", "all process found", "right process found", "reopen", "front", "click", "take",
-               "letter system our_window", "on", "letter system switch"]
-for moment in moments {
-    let works: Set<String> = moment.hasSuffix("found") ? ["process found"] : []
-    for (status, change) in [("mismatch", { $0.text! += "Y" }), ("working", { $0.working = true }), ("locked", { $0.blocked = "locked" }),
-                             ("secure_elsewhere", { $0.elsewhere = true })] as [(String, (Scripted) -> Void)] {
-        var changed = false
-        (result, box) = run { $0.switchFound = true; $0.works = works
-            $0.on = { box, what in if what == moment, !changed { changed = true; change(box) } } }
-        // While secure entry is on by our doing, another app's cannot be seen until it is off again.
-        check(changed && result == Delivery(status: status, left: status == "mismatch"), "\(moment): \(result) \(box.log)")
-        check(status == "mismatch" ? !box.log.contains("clear") : box.text == "", "\(moment): \(box.log)")
-    }
-}
-(result, box) = run("\u{e9}") { $0.on = { box, what in if what == "insert" { box.text = "e\u{301}" } } }
-check(result == Delivery(status: "mismatch", left: true) && result.detail["box"] as? String == "other", "\(result) \(box.log)")
-(result, box) = run { $0.on = { box, what in if what == "insert" { box.text! += "\n" } } }
-check(result == Delivery(status: "mismatch", left: true) && result.detail["box"] as? String == "line_break", "\(result)")
-(result, box) = run(prepare: 0)
-check(result == Delivery(status: "slow") && box.text == "", "slow")
-// Text with a line break that submitted by itself is not put in again.
-(result, box) = run { $0.on = { box, what in if what == "insert" { box.submit() } } }
-check(result.status == "unconfirmed" && box.log == ["secure", "insert", "open"], "\(result) \(box.log)")
+// Skydive is not moved when keys already reach its box.
+let proof = ["character", "all", "right"]
+var (result, box) = run { $0.hasKeyboard = true }
+check(result == Delivery(status: "ok") && box.log == ["insert"] + proof + ["return"], "\(result) \(box.log)")
+check(probes(result) == ["as_found": "passed"] && result.detail["method"] as? String == "insert", "\(result.detail)")
+// Otherwise it is hidden and shown again, and asked once more before the one Return.
+(result, box) = run()
+check(result == Delivery(status: "ok") && box.log == ["insert", "character", "reopen"] + proof + ["return"], "\(result) \(box.log)")
+check(probes(result) == ["as_found": "no_character", "reopened": "passed"]
+      && result.detail["reopened"] as? [String: Bool] == ["hid": true], "\(result.detail)")
 
 // Refusals before anything is touched, and an owner's draft stays.
 for reason in ["locked", "working", "voice", "unknown_state"] {
@@ -305,57 +192,63 @@ for reason in ["locked", "working", "voice", "unknown_state"] {
 }
 (result, box) = run { $0.text = "mine" }
 check(result == Delivery(status: "draft") && box.text == "mine" && box.log.isEmpty, "draft")
-(result, box) = run { $0.on = { box, what in if what == "secure" { box.text = "mine" } } }
-check(result == Delivery(status: "draft") && box.text == "mine", "draft just before the text")
-(result, box) = run { $0.elsewhere = true; $0.switchFound = true }
-check(result == Delivery(status: "secure_elsewhere") && box.log.isEmpty, "\(box.log)")
-(result, box) = run { $0.takesSecure = false }
-check(result == Delivery(status: "secure_entry") && box.log.isEmpty, "secure entry refused")
 
-// The box takes only its value, then only typing, which waits for the keyboard.
+// The box takes only its value, or nothing.
 (result, box) = run { $0.takesInsert = false }
-check(result.status == "ok" && box.log.prefix(3) == ["secure", "insert", "value"], "\(box.log)")
-let long = String(repeating: "Yes \u{1F600} e\u{301}. ", count: 12)
-(result, box) = run(long) { $0.takesInsert = false; $0.takesValue = false; $0.works = ["process front"] }
-check(result.status == "ok" && box.log.contains("type"), "\(result) \(box.log)")
-for words in ["a\nb", "a\u{2028}b", "a\tb"] {
-    (result, box) = run(words) { $0.takesInsert = false; $0.takesValue = false }
-    check(result == Delivery(status: "line_breaks") && !box.log.contains("type"), "\(box.log)")
-}
-(result, box) = run(long) {
-    $0.takesInsert = false; $0.takesValue = false
-    $0.on = { box, what in if what == "type" && box.log.filter({ $0 == "type" }).count == 2 { box.inFront = false } }
-}
-check(result == Delivery(status: "focus") && box.text == "" && box.log.last == "open", "\(result) \(box.log)")
-(result, box) = run("a") { $0.takesInsert = false; $0.takesValue = false; $0.takesFocus = false }
-check(result == Delivery(status: "focus") && !box.log.contains("type"), "typed without the keyboard")
+check(result.status == "ok" && box.log.prefix(2) == ["insert", "value"] && result.detail["method"] as? String == "value", "\(box.log)")
+(result, box) = run { $0.takesInsert = false; $0.takesValue = false }
+check(result == Delivery(status: "mismatch") && box.log == ["insert", "value"], "\(result) \(box.log)")
+// Text that a line break of its own may have sent is not put in again.
+(result, box) = run { $0.on = { box, what in if what == "insert" { box.text = ""; box.working = true } } }
+check(result == Delivery(status: "unconfirmed") && box.log == ["insert"], "\(result) \(box.log)")
 
-// PROTOTYPE ONLY: what was done so far is told at each step, and the last result is left beside a work folder that has gone.
-var told: [[String: Any]] = []
-box = Scripted()
-box.words = "Yes"
-result = deliver("Yes", to: box, confirm: 0.03, settle: 0.002) { told.append($0) }
-check(told.last?["step"] as? String == "confirm" && told.last?["way"] as? String == "as_found", "\(told)")
-let folder = FileManager.default.temporaryDirectory.appendingPathComponent("fm-last-\(getpid())")
-try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-for status in ["first", "second"] {
-    saveLastSend(["status": status, "detail": result.detail], beside: folder.appendingPathComponent("send-gone"))
-    let file = folder.appendingPathComponent("last-send.json")
-    let saved = try! JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any]
-    let mode = try! FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as! Int
-    check(saved["status"] as? String == status && mode == 0o600, "\(saved) \(mode)")
+// No Return unless every key of the probe arrives. The text is cleared, and where it stopped is saved.
+for (stopped, change) in [("not_selected", { $0.selects = false }), ("no_character", { $0.takesKeyboard = false }),
+                          ("no_select_all", { $0.commands = false }), ("no_arrow", { $0.arrows = false }),
+                          ("other_focus", { $0.focusedElsewhere = true })] as [(String, (Scripted) -> Void)] {
+    (result, box) = run { change($0) }
+    check(result == Delivery(status: "focus") && box.text == "" && probes(result)["reopened"] == stopped, "\(stopped): \(result) \(box.log)")
+    check(result.detail["step"] as? String == "keyboard" && result.detail["focus"] is [String: Bool], "\(result.detail)")
 }
-check(try! FileManager.default.contentsOfDirectory(atPath: folder.path) == ["last-send.json"], "left a temporary file")
-try! FileManager.default.removeItem(at: folder)
+(result, box) = run { $0.saysFocused = false }
+check(result == Delivery(status: "focus") && box.text == "" && result.detail["step"] as? String == "return", "Skydive names no focus: \(result)")
+// A password box elsewhere: keys that already arrive are enough, but Skydive is not brought forward over it.
+(result, box) = run { $0.secureElsewhere = true; $0.hasKeyboard = true }
+check(result.status == "ok", "\(result)")
+(result, box) = run { $0.secureElsewhere = true }
+check(result == Delivery(status: "secure_elsewhere") && box.text == "" && box.log == ["insert", "character", "clear"], "\(result) \(box.log)")
 
-// What is on top at the box's middle: the box, something in it, or what it is in, but not the whole window.
-let above = ["window": "app", "scroll": "window", "box": "scroll", "line": "box", "word": "line", "button": "window"]
-for (top, seen) in ["box": "box", "word": "inside", "scroll": "parent", "window": "none", "button": "none", "elsewhere": "none"] {
-    check(relation(of: top, to: "box", in: "window") { above[$0] } == seen, top)
+// A change at any moment before Return stops the send, and only our own exact text is cleared.
+for moment in ["insert", "reopen"] + proof {
+    for (reason, change) in [("mismatch", { $0.text! += "Y" }), ("working", { $0.working = true }),
+                             ("locked", { $0.blocked = "locked" })] as [(String, (Scripted) -> Void)] {
+        (result, box) = run { $0.on = { box, what in if what == moment { change(box) } } }
+        let changed = reason == "mismatch"
+        check(result == Delivery(status: reason, left: changed) && box.log.contains("clear") != changed
+              && (changed || box.text == ""), "\(moment) \(reason): \(result) \(box.log)")
+    }
 }
-check(relation(of: "window", to: "button", in: "window") { above[$0] } == "none", "the window itself")
+(result, box) = run("\u{e9}") { $0.on = { box, what in if what == "insert" { box.text = "e\u{301}" } } }
+check(result == Delivery(status: "mismatch", left: true) && !box.log.contains("clear"), "\(result) \(box.log)")
+(result, box) = run(prepare: 0)
+check(result == Delivery(status: "slow") && box.text == "", "slow")
 
-// Our own window, never shown: each kind notes a key, and the password field is emptied.
+// The probe types one whole character, a plain letter or digit if there is one.
+for (words, text, at) in [("\"Yes\"", "Y", 1), ("\u{1F600} e\u{301} 7", "7", 6), (" \u{1F600}!", "\u{1F600}", 1), ("\n\u{306f}\u{3044}", "\u{306f}", 1)] {
+    let found = testCharacter(words)!
+    check(found.text == text && found.range == NSRange(location: at, length: text.utf16.count), "\(found)")
+    check(run(words).0.status == "ok", words)
+}
+check(testCharacter(" \n") == nil, "nothing to type")
+
+// After Return, anything short of cleared and working is unconfirmed and left alone.
+(result, box) = run { $0.submits = false }
+check(result == Delivery(status: "unconfirmed") && box.log.last == "return" && box.text != "", "\(box.log)")
+for change in [{ $0.working = false }, { $0.text = nil }, { $0.text = "more" }] as [(Scripted) -> Void] {
+    (result, box) = run { $0.on = { box, what in if what == "return" { change(box) } } }
+    check(result.status == "unconfirmed" && box.log.last == "return" && result.detail["step"] as? String == "confirm", "\(result)")
+}
+
 // A throwaway window: a real text view whose Return presses a button.
 final class Field: NSTextView {
     var submit: () -> Void = {}
@@ -371,56 +264,40 @@ final class Window: Scripted {
     var sent: [String] = []
     override init() {
         super.init()
-        button = NSButton(title: "Send", target: self, action: #selector(clicked))
+        button = NSButton(title: "Send", target: self, action: #selector(press))
         window.contentView!.addSubview(field)
         window.contentView!.addSubview(button)
         window.makeFirstResponder(field)
         field.submit = { [button] in button!.performClick(nil) }
     }
-    @objc func clicked() { sent.append(field.string); field.string = ""; working = true }
+    @objc func press() { sent.append(field.string); field.string = ""; working = true }
     override var text: String? { get { field.string } set { field.string = newValue ?? "" } }
     override func insert(_ words: String) {
-        check(secure, "text without secure entry")
         if takesInsert { field.setAccessibilitySelectedText(words) }
         did("insert")
     }
     override func replace(with words: String) { if takesValue { field.setAccessibilityValue(words) }; did("value") }
-    func press(_ characters: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) -> Bool {
-        field.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
-            windowNumber: window.windowNumber, context: nil, characters: characters,
-            charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!)
+    func key(_ words: String, _ code: UInt16) -> Bool {
+        field.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: words,
+            charactersIgnoringModifiers: words, isARepeat: false, keyCode: code)!)
         return true
     }
+    override var focused: Bool { true }
     override var selection: NSRange? { get { field.selectedRange() } set {} }
-    override func select(_ range: NSRange) -> Int { field.setSelectedRange(range); return 0 }
-    override func type(_ words: String, by route: Route) -> Bool {
-        did(field.selectedRange().length == 1 ? "letter" : "type")
-        return press(words, 0)
-    }
+    override func select(_ range: NSRange) { field.setSelectedRange(range) }
+    override func type(_ words: String) -> Bool { key(words, 0) }
     // A menu does this in an app.
     override func pressSelectAll() -> Bool { field.selectAll(nil); return true }
-    override func pressRight() -> Bool { press("\u{F703}", 124) }
-    override func pressReturn(by route: Route) -> Bool { did("return"); return press("\r", 36) }
+    override func pressRight() -> Bool { key("\u{F703}", 124) }
+    override func pressReturn() -> Bool { did("return"); return key("\r", 36) }
 }
 _ = NSApplication.shared
-for password in [false, true] {
-    let pad = KeyWindow(password: password)
-    pad.makeFirstResponder(pad.contentView)
-    check(!pad.caught && !pad.ready, "not key yet")
-    pad.firstResponder!.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-        windowNumber: pad.windowNumber, context: nil, characters: "a", charactersIgnoringModifiers: "a",
-        isARepeat: false, keyCode: 0)!)
-    check(pad.caught, "caught")
-    pad.hide()
-    check((pad.contentView as? NSSecureTextField)?.stringValue ?? "" == "", "kept what was typed")
-}
-for (insert, value, words) in [(true, true, "Line one\n\nLine \"two\" -- \u{e9}"), (false, true, "a\nb"),
-                               (false, false, "Typed (c) in full, in more than one event")] {
+for (insert, words) in [(true, "Line one\n\nLine \"two\" -- \u{e9}"), (false, "a\nb")] {
     let real = Window()
     real.takesInsert = insert
-    real.takesValue = value
-    let result = deliver(words, to: real, confirm: 1, settle: 0.05)
-    check(result == Delivery(status: "ok") && real.log.filter { $0 == "letter" }.count == 1 && real.sent.count == 1 && same(real.sent[0], words),
+    let result = deliver(words, to: real, confirm: 1)
+    check(result == Delivery(status: "ok") && real.sent.count == 1 && same(real.sent[0], words),
           "\(result) \(real.sent) \(real.log)")
 }
 print("passed")
@@ -438,13 +315,10 @@ if screenLocked() { print("locked"); exit(0) }
 final class Panel: NSPanel { override var canBecomeKey: Bool { true } }
 final class Field: NSTextView {
     var sent: [String] = [], stop: NSMenuItem!
-    func submit() { sent.append(string); string = ""; stop.isEnabled = true }
     override func doCommand(by selector: Selector) {
         guard selector == #selector(insertNewline(_:)) else { return super.doCommand(by: selector) }
-        submit()
+        sent.append(string); string = ""; stop.isEnabled = true
     }
-    // Listed among the controls, as Skydive's is, and never pressed.
-    override func accessibilityPerformPress() -> Bool { fatalError("pressed") }
 }
 func panel(_ title: String, _ field: NSView) -> Panel {
     let panel = Panel(contentRect: NSRect(x: 20, y: 20, width: 160, height: 40),
@@ -473,7 +347,7 @@ app.finishLaunching()
 let launcher = panel("Skydive Launcher", field)
 let other = panel("Other", NSTextView(frame: NSRect(x: 0, y: 0, width: 160, height: 40)))
 
-// The real SkydiveBox on this process. Only keys, which would need a grant, and secure entry are replaced.
+// The real SkydiveBox on this process. Only keys, which would need a grant, and hiding are replaced.
 final class Own: EntryBox {
     let real: SkydiveBox, takesKey: Bool
     init(_ real: SkydiveBox, takesKey: Bool) { self.real = real; self.takesKey = takesKey }
@@ -482,68 +356,48 @@ final class Own: EntryBox {
     var focused: Bool { real.focused }
     var focusReport: [String: Any] { real.focusReport }
     func obstacle() -> String? { real.obstacle() }
-    func bringForward() { real.bringForward(); (takesKey ? launcher : other).makeKey() }
-    var focusElsewhere: Bool { real.focusElsewhere }
-    var controls: [[String: Any]] { real.controls }
-    // Our own window, hiding, clicks and secure entry reach outside this process, so they are left out here.
-    func reopen() -> [String: Any] { bringForward(); return [:] }
+    // Hiding, and secure entry elsewhere, reach outside this process.
+    func reopen() -> [String: Bool] { (takesKey ? launcher : other).makeKey(); return [:] }
     var secureElsewhere: Bool { false }
-    func takeKeyboard(password: Bool) {}
-    func dropKeyboard() {}
-    var holdsKeyboard: Bool { false }
-    var caught: Bool { false }
-    func click() -> [String: Any] { ["click": "covered"] }
-    func restorePointer() {}
-    var switchFound: Bool { false }
-    func switchOn() {}
-    var switchHolds: Bool { false }
-    func switchOff() -> Bool { true }
-    var switchMessage: String { "none" }
+    var focusedElsewhere: Bool { real.focusedElsewhere }
+    var selection: NSRange? { real.selection }
+    func select(_ range: NSRange) { real.select(range) }
     func insert(_ text: String) { real.insert(text) }
     func replace(with text: String) { real.replace(with: text) }
-    var selection: NSRange? { real.selection }
-    func select(_ range: NSRange) -> Int { real.select(range) }
-    func type(_ text: String, by route: Route) -> Bool { key(text, 0) }
+    func type(_ text: String) -> Bool { key(text, 0) }
     // A menu does this in an app.
-    func pressSelectAll() -> Bool { app.keyWindow?.firstResponder?.tryToPerform(#selector(NSText.selectAll(_:)), with: nil) ?? false }
+    func pressSelectAll() -> Bool { app.sendAction(#selector(NSText.selectAll(_:)), to: app.keyWindow?.firstResponder, from: nil) }
     func pressRight() -> Bool { key("\u{F703}", 124) }
-    func pressReturn(by route: Route) -> Bool { key("\r", 36) }
+    func pressReturn() -> Bool { key("\r", 36) }
     func key(_ characters: String, _ code: UInt16) -> Bool {
         app.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
             windowNumber: app.keyWindow?.windowNumber ?? 0, context: nil, characters: characters,
             charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!)
         return true
     }
-    func secureEntry(_ on: Bool) -> Bool { true }
     func pause() { real.pause() }
 }
 let words = "Line one\n\nLine \"two\" -- \u{e9}"
 guard let real = SkydiveBox(getpid()) else { print("no box"); exit(1) }
 
-// Another of its windows has the keyboard: no probe passes, so nothing is submitted.
+// Another of its windows has the keyboard: the text goes in, no probe passes, and it is cleared.
 other.makeKey()
 var result = deliver(words, to: Own(real, takesKey: false), confirm: 1)
-check(["focus", "unconfirmed"].contains(result.status) && field.sent.isEmpty, "\(result)")
+check(result == Delivery(status: "focus") && field.sent.isEmpty && field.string == "", "\(result)")
 let focus = result.detail["focus"] as! [String: Any]
 check((focus["box"] as! [String: Any])["focused"] as? Bool == false, "\(focus)")
 check((focus["focused_window"] as! [String: Any])["expected"] as? Bool == false, "\(focus)")
 let saved = String(decoding: try! JSONSerialization.data(withJSONObject: result.detail), as: UTF8.self)
-// "Instructions" is one of the fixed control words, so it may appear.
-for text in ["Line", "Other", "Launcher"] { check(!saved.contains(text), saved) }
+for text in ["Line", "Other", "Launcher", "Instructions"] { check(!saved.contains(text), saved) }
 
-let controls = result.detail["controls"] as! [[String: Any]]
-check(controls.contains { $0["box"] as? Bool == true && $0["label"] as? String == "Instructions"
-    && ($0["actions"] as! [String]).contains("AXPress") }, "\(controls)")
-
-// Coming forward gives the box the keyboard, the probe sees it, and the one Return follows.
-field.string = ""
 result = deliver(words, to: Own(real, takesKey: true), confirm: 1)
-check(result == Delivery(status: "ok") && result.detail["way"] as? String == "reopen" && field.sent == [words], "\(result) \(field.sent)")
-
-// It has the keyboard already, so nothing is moved.
+check(result == Delivery(status: "ok") && field.sent == [words]
+      && (result.detail["probes"] as! [String: String])["reopened"] == "passed", "\(result) \(field.sent)")
+// Now it has the keyboard already.
 field.stop.isEnabled = false
 result = deliver(words, to: Own(real, takesKey: true), confirm: 1)
-check(result == Delivery(status: "ok") && result.detail["way"] as? String == "as_found" && field.sent == [words, words], "\(result)")
+check(result == Delivery(status: "ok") && field.sent == [words, words]
+      && result.detail["probes"] as! [String: String] == ["as_found": "passed"], "\(result) \(field.sent)")
 print("passed")
 """
 
@@ -1082,8 +936,8 @@ class ScreenTest(unittest.TestCase):
                          self.send(status="working", detail={"step": "front"}))
         self.assertIn("may still be in the box", self.send(status="mismatch", left=True)[1])
         self.assertIn("password box", self.send(status="secure_elsewhere")[1])
-        # A sent message keeps which way worked.
-        self.assertEqual(("sent", None, {"way": "reopen"}), self.send(detail={"way": "reopen"}))
+        # A sent message keeps how it was sent.
+        self.assertEqual(("sent", None, {"method": "insert"}), self.send(detail={"method": "insert"}))
         for fake in ({"status": "unconfirmed"}, {"status": "surprise"}, {"dies": True}):
             outcome, reason, detail = self.send(**fake)
             self.assertEqual(("unconfirmed", None), (outcome, reason), fake)
@@ -1135,16 +989,11 @@ class ScreenTest(unittest.TestCase):
         # Started as an ordinary child it must not use this terminal's grant.
         self.assertEqual(1, subprocess.run([binary, "displays", private], timeout=20).returncode)
         self.assertEqual({"status": "not_responsible"}, json.loads((private / "result.json").read_text()))
-        self.assertFalse((self.home / "last-send.json").exists())
         (private / "result.json").unlink()
         (private / "text").write_text("never typed")
         self.assertEqual(1, subprocess.run([binary, "send", private], timeout=20).returncode)
         self.assertEqual({"status": "not_responsible"}, json.loads((private / "result.json").read_text()))
         self.assertTrue((private / "text").exists())
-        # Prototype only: a send leaves its result beside the folder too.
-        last = self.home / "last-send.json"
-        self.assertEqual({"status": "not_responsible"}, json.loads(last.read_text()))
-        self.assertEqual(0o600, stat.S_IMODE(last.stat().st_mode))
 
 
 unittest.main(verbosity=1)

@@ -10,7 +10,7 @@
 //   displays-and-skydive  the same, plus one PNG per display holding only
 //                       Skydive's windows, taken at the same moment
 //   send                type the directory's one file, named text, into
-//                       Skydive and submit it once; the file is removed
+//                       Skydive and press Return once; the file is removed
 //                       before anything is typed, so no text is used twice
 // The requests are fixed words. The directory must already exist, belong to
 // this user, be private and otherwise be empty; result.json is written last.
@@ -28,14 +28,7 @@ let backdrop = CGColor(gray: 0.45, alpha: 1)
 
 struct Refused: Error { let reason: String }
 
-// PROTOTYPE ONLY, remove in phase 2: what a send has done so far, for the time
-// limit below, and one ending at a time. The first to end never unlocks.
-let ending = NSLock(), sofar = NSLock()
-nonisolated(unsafe) var progress: [String: Any] = [:]
-
 func finish(_ directory: URL, _ result: [String: Any]) -> Never {
-    ending.lock()
-    if arguments[1] == "send" { saveLastSend(result, beside: directory) }
     if let data = try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]) {
         try? data.write(to: directory.appendingPathComponent("result.json"), options: .atomic)
     }
@@ -130,7 +123,7 @@ func capture(into directory: URL, withSkydive: Bool) async throws -> [[String: S
           unlink(file.path) == 0 else { return Delivery(status: "no_text") }
     let (box, reason) = SkydiveBox.find()
     guard let box else { return Delivery(status: reason) }
-    return deliver(words, to: box) { now in sofar.withLock { progress = now } }
+    return deliver(words, to: box)
 }
 
 umask(0o077)
@@ -149,14 +142,9 @@ if own == false { finish(directory, ["status": "not_responsible"]) }
 // ScreenCaptureKit needs a window-server connection, which this opens.
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-// Exit before the caller's timeout of 30 seconds, or 50 for a send; never linger
-// past it. Not on the main queue, which a send keeps busy. Exiting also ends
-// secure keyboard entry.
-DispatchQueue.global().asyncAfter(deadline: .now() + (request == "send" ? 42 : 25)) {
-    ending.lock()
-    if request == "send" { saveLastSend(["status": "time_limit", "detail": sofar.withLock { progress }], beside: directory) }
-    exit(3)
-}
+// Exit before the caller's 30-second timeout; never linger past it. Not on the
+// main queue, which a send keeps busy. Exiting also ends secure keyboard entry.
+DispatchQueue.global().asyncAfter(deadline: .now() + 25) { exit(3) }
 
 Task { @MainActor in
     let granted = CGPreflightScreenCaptureAccess()
