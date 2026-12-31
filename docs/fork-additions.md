@@ -172,9 +172,3 @@ It stops at once.
 - Skydive may blink and come to the front while the text goes in.
 
 Reference: [Typing into Skydive](configuration.md#typing-into-skydive).
-
-## Smaller additions
-
-- [Context alerts](configuration.md#claude-code-context-alerts): a Slack message when a Claude Code session is nearly full.
-- [Buzz bridge](configuration.md#buzz-bridge-configbuzz-bridgeenv): a way to message Firstmate from a Buzz server you run yourself.
-- [Size alerts and cleanup](configuration.md#size-alerts-and-task-output-cleanup): a warning when Firstmate's folder gets large, and optional removal of finished tasks' leftover output.
