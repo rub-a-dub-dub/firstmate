@@ -123,7 +123,7 @@ if own == false { finish(directory, ["status": "not_responsible"]) }
 // ScreenCaptureKit needs a window-server connection, which this opens.
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-// The caller gives up before this; never linger past it.
+// Exit before the caller's 30-second timeout; never linger past it.
 DispatchQueue.main.asyncAfter(deadline: .now() + 25) { exit(3) }
 
 Task { @MainActor in
