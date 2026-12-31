@@ -4045,7 +4045,7 @@ So a Continue button on another question, such as an approval, is left alone.
 
 The reply is "Skydive continued" only when the pause line or the button is gone and Skydive is working.
 Otherwise it says why nothing was pressed, or that it could not be confirmed.
-A confirmed or unconfirmed press also starts the [Skydive watch](#skydive-watch) in its thread.
+A confirmed or unconfirmed press also carries on the [Skydive watch](#skydive-watch) of a job that has not been reported yet, or starts one in its own thread.
 The record marks it with `continue` in place of words, and its `outcome` is `sent` for a confirmed press.
 After a refusal, `detail` names the check that stopped it and gives the panel's roles, flags and counts, never text from Skydive.
 
@@ -4157,10 +4157,11 @@ A new request moves the watch to its thread and marks the old card.
 A job still clearly working is then reported in the new thread.
 Any other unreported job is raised in the old thread first: as `skydive-stopped` if it has gone quiet, or `skydive-unclear` if its state can't be read.
 
-Each sent or unconfirmed `!skydive` or `!skydive-continue` message starts the watch by itself, with its job already counted as started, so a job that ends between two checks still raises `skydive-stopped`.
+Each sent or unconfirmed `!skydive` message, or `!skydive-continue` with no unreported job being watched, starts the watch by itself, with its job already counted as started, so a job that ends between two checks still raises `skydive-stopped`.
 In a thread that is already being watched, the message becomes the job and the card stays; a watch in another thread ends with "Watch moved" on its card.
-Skydive refuses text while it works, so once a new message is sent, an earlier job that has not been reported yet has ended and raises its own `skydive-stopped` first.
-After an unconfirmed message, an earlier job that had not gone quiet raises `skydive-unclear` instead.
+A `!skydive-continue` press, confirmed or not, resumes the job already being watched: if that job has not been reported yet, its watch keeps the start time and thread, and the press raises no wake.
+Skydive refuses text while it works, so once new text is sent with `!skydive`, an earlier job that has not been reported yet has ended and raises its own `skydive-stopped` first.
+After unconfirmed text, an earlier job that had not gone quiet raises `skydive-unclear` instead.
 A watch started this way ends once its stop or quit has been reported, while a requested watch goes on.
 A watch request in that thread while the job runs keeps the job and the card, and the watch then goes on after it.
 If Slack refuses a new watch's card, the watch goes on and tries again; if Slack does not confirm it, the watch goes on without one rather than post a second.
