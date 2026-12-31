@@ -2,7 +2,7 @@
 // and submit them once. fm-screen-helper.swift calls it for its send request.
 //
 // deliver() owns the order of the checks and the three ways to submit:
-//   control   Skydive's own send button, or the press action of its text box
+//   control   a button of Skydive's labelled exactly Send or Submit
 //   keyboard  a small window of ours takes the keyboard and secure entry, then
 //             one Return goes the way a real key does and lands in Skydive's
 //             panel. This is what makes Terminal and DiveSwitch work.
@@ -419,17 +419,15 @@ final class SkydiveBox: EntryBox {
         }.prefix(40).map { $0 }
     }
 
-    // Skydive's text view has a press action of its own, seen in version
-    // 26.1222. That it submits is not proven, so it counts as a possible submit.
+    // The text box has a press action too, but it may only take focus, so it is
+    // listed in `controls` and never pressed.
     func findControl() -> Bool {
         control = nil
         let buttons = Self.descendants(window, depth: 10).filter {
             Self.value($0, kAXRoleAttribute) as? String == kAXButtonRole
                 && Self.label($0).map(Self.sendLabels.contains) == true
         }
-        guard buttons.count < 2 else { return false }
-        let found = buttons.first ?? box
-        guard Self.actions(found).contains(kAXPressAction),
+        guard buttons.count == 1, let found = buttons.first, Self.actions(found).contains(kAXPressAction),
               Self.value(found, kAXEnabledAttribute) as? Bool != false else { return false }
         control = found
         return true

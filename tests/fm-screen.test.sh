@@ -340,7 +340,10 @@ final class Field: NSTextView {
         guard selector == #selector(insertNewline(_:)) else { return super.doCommand(by: selector) }
         submit()
     }
-    override func accessibilityPerformPress() -> Bool { submit(); return true }
+    // Never to be pressed: on Skydive it may only take focus.
+    var pressed = 0
+    override func accessibilityPerformPress() -> Bool { pressed += 1; return true }
+    @objc func send() { submit() }
 }
 func panel(_ title: String, _ field: NSView) -> Panel {
     let panel = Panel(contentRect: NSRect(x: 20, y: 20, width: 160, height: 40),
@@ -381,8 +384,7 @@ final class Own: EntryBox {
     func bringForward() { real.bringForward(); (takesKey ? launcher : other).makeKey() }
     // Our own window, clicks and secure entry reach outside this process, so they are left out here.
     var controls: [[String: Any]] { real.controls }
-    var usesControl = false
-    func findControl() -> Bool { real.findControl() && usesControl }
+    func findControl() -> Bool { real.findControl() }
     func pressControl() -> Press { real.pressControl() }
     var secureElsewhere: Bool { false }
     func takeKeyboard() {}
@@ -424,12 +426,23 @@ check(controls.contains { $0["box"] as? Bool == true && $0["label"] as? String =
 result = deliver(words, to: Own(real, takesKey: true), confirm: 1)
 check(result == Delivery(status: "ok") && field.sent == [words], "\(result) \(field.sent)")
 
-// The box's own press action submits without the keyboard.
+// Exactly one button labelled Send submits without the keyboard. Another label or a second one is left alone.
+func button(_ title: String) -> NSButton {
+    let button = NSButton(title: title, target: field, action: #selector(Field.send))
+    launcher.contentView!.addSubview(button)
+    return button
+}
+let first = button("Send feedback")
+for (title, sends) in [("Send feedback", false), ("Send", true)] {
+    first.title = title
+    field.stop.isEnabled = false
+    result = deliver(words, to: Own(real, takesKey: false), confirm: 1)
+    check(result == Delivery(status: sends ? "ok" : "focus") && field.sent.count == (sends ? 2 : 1), "\(title) \(result)")
+}
 field.stop.isEnabled = false
-let pressing = Own(real, takesKey: false)
-pressing.usesControl = true
-result = deliver(words, to: pressing, confirm: 1)
-check(result == Delivery(status: "ok") && field.sent == [words, words], "\(result) \(field.sent)")
+_ = button("Submit")
+result = deliver(words, to: Own(real, takesKey: false), confirm: 1)
+check(result == Delivery(status: "focus") && field.sent.count == 2 && field.pressed == 0, "\(result)")
 print("passed")
 """
 
