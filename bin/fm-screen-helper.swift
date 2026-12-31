@@ -143,7 +143,7 @@ if own == false { finish(directory, ["status": "not_responsible"]) }
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 // Exit before the caller's 30-second timeout; never linger past it. Not on the
-// main queue, which a send keeps busy. Exiting also ends secure keyboard entry.
+// main queue, which a send keeps busy.
 DispatchQueue.global().asyncAfter(deadline: .now() + 25) { exit(3) }
 
 Task { @MainActor in
