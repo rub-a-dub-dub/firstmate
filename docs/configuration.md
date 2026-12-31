@@ -3839,7 +3839,7 @@ It accepts direct messages from one paired Slack member in the existing workspac
 Send `!help` in that direct message for the commands the listener answers itself, the `!` prefix that replaces `/` for Firstmate skills, and the controls that stay at the terminal; it answers those even when no session is reachable, unless the message also carries an image for the session, which makes it a session turn instead.
 Once `/fm` is registered on the app, the paired owner can enter `/fm <command> [args]` from the main composer of any conversation in the paired workspace.
 Use `/fm` or `/fm help` for a private command list.
-Other invocations get a private acknowledgement, and the bot opens a thread in the paired direct message before handing the equivalent `!<command> [args]` to Firstmate.
+Other invocations, except the refused [`/fm skydive`](#typing-into-skydive), get a private acknowledgement, and the bot opens a thread in the paired direct message before handing the equivalent `!<command> [args]` to Firstmate.
 If no thread appears, try the command again.
 When the bot cannot confirm that post, it says so in the direct message and nothing runs, whether or not a copy of the command reached the thread.
 Other workspace members get a private refusal.
@@ -3898,6 +3898,7 @@ When a cross-thread reply includes suggested replies, its primary copy carries t
 Each listed message, `<n>` included, must belong to the active pairing and enable generation, and must already be collected with `read`, so an uncollected message is refused instead of marked answered.
 
 Every drain the main session runs, including one with an empty wake queue, prints an `UNANSWERED SLACK DMS` section listing each retained owner DM of the active enable that has no recorded answer, so none can be cleared unseen.
+`!skydive` messages are left out, because [the listener answers them itself](#typing-into-skydive).
 Entries come oldest first and are handled in that order, so a later correction never reaches the session before the turn it corrects; overflow past the section's byte cap omits the newest entries, which stay omitted on every drain until the older ones are answered and free the budget.
 Each entry is one bounded line carrying the message number, its record state, its age, and a one-line preview of the owner's text; a message with an attachment is marked `[Slack attachment]`, and the local image paths stay with collection and never reach that line.
 `bin/fm-slack.sh unanswered` prints the same section on demand without contacting Slack or collecting anything.

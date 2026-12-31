@@ -8,6 +8,7 @@ listed message outlives the turn that collected it.
 The unanswered verb lists every retained current message without a confirmed
 reply or a check requested after collection, oldest first, and marks one whose
 reply is still queued, without collecting messages or contacting Slack.
+All three leave out !skydive messages, which the listener handles itself.
 The listener needs Python 3.10+ and the fm-slack-requirements.txt pins in
 the private venv at state/slack/venv, shared with attended pairing.
 fm-procevent-slack.sh verifies that interpreter and starts the socket with
