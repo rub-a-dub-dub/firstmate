@@ -302,8 +302,8 @@ class PostingTest(unittest.TestCase):
 
         started = []
 
-        def command(action, dm=None, sent=False, now=1000):
-            with patch.dict(module["command"].__globals__, sample=lambda _: idle,
+        def command(action, dm=None, sent=False, now=1000, sample=idle):
+            with patch.dict(module["command"].__globals__, sample=lambda _: sample,
                             start_runner=started.append), patch("time.time", return_value=now):
                 module["command"](bridge, SimpleNamespace(action=action, dm=dm, sent=sent), None)
 
@@ -319,9 +319,9 @@ class PostingTest(unittest.TestCase):
             double=[[display], idle[1] * 2],
             cards=lambda: [call[1]["text"].split(" · ")[0] for call in self.calls])
 
-    def sent_message(self, n, outcome="sent", **fields):
+    def sent_message(self, n, outcome="sent", at=998.5, **fields):
         self.message(n, skydive={"text": "secret words", "outcome": outcome, "state": "done",
-                                 "attempted_at": 998.5}, **fields)
+                                 "attempted_at": at}, **fields)
 
     def test_skydive_sent_message_pings_for_a_job_no_sample_saw(self):
         for outcome, first in (("sent", "Skydive: Working"), ("unconfirmed", "Skydive: Can't tell")):
@@ -379,7 +379,7 @@ class PostingTest(unittest.TestCase):
     def test_skydive_next_message_in_the_thread_keeps_the_status_message(self):
         sky = self.skydive()
         self.sent_message(3)
-        self.sent_message(4, thread_ts="1000.000003")
+        self.sent_message(4, at=1005.5, thread_ts="1000.000003")
         sky.command("watch", 3, sent=True)
         sky.tick(1002, sky.work)
         sky.tick(1004, sky.idle)
@@ -388,8 +388,11 @@ class PostingTest(unittest.TestCase):
         self.assertTrue(sky.tick(1008, sky.idle))
         self.assertTrue(sky.tick(1016, sky.idle))
         self.assertFalse(sky.tick(1018, sky.idle))
-        wake, = sky.queue.read_text().splitlines()
-        self.assertIn("skydive-stopped dm=4 thread=1000.000003 start=998 stop=1008", wake)
+        first, second = sky.queue.read_text().splitlines()
+        self.assertTrue(first.endswith("skydive-stopped dm=3 thread=1000.000003 start=998 stop=1004"
+                                       " detected=1006 newer=4"), first)
+        self.assertTrue(second.endswith("skydive-stopped dm=4 thread=1000.000003 start=1005 stop=1008"
+                                        " detected=1018"), second)
         self.assertEqual(1, len(self.posts()))
         self.assertEqual({"2000.000001"}, {call[1]["ts"] for call in self.calls[1:]})
 
@@ -406,6 +409,62 @@ class PostingTest(unittest.TestCase):
         sky.tick(1002, sky.idle)
         self.assertEqual("1000.000003", self.posts()[-1]["thread_ts"])
         self.assertFalse(sky.tick(1012, sky.idle))
+
+    def test_skydive_message_in_another_thread_reports_the_job_before_it(self):
+        sky = self.skydive()
+        self.sent_message(3)
+        self.sent_message(4, at=1005.5)
+        sky.command("watch", 3, sent=True)
+        sky.tick(1002, sky.work)
+        with patch.dict(sky.module["command"].__globals__, publish=lambda *_: (_ for _ in ()).throw(InterruptedError)):
+            with self.assertRaises(InterruptedError):
+                sky.command("watch", 4, sent=True, now=1006)
+        # The listener's next try reports the same job once.
+        sky.command("watch", 4, sent=True, now=1007)
+        wake, = sky.queue.read_text().splitlines()
+        self.assertTrue(wake.endswith("skydive-stopped dm=3 thread=1000.000003 start=998 stop=1005"
+                                      " detected=1006 newer=4"), wake)
+        self.assertRegex(self.calls[-1][1]["text"], "looks stopped.*Watch moved")
+        sky.tick(1008, sky.idle)
+        self.assertFalse(sky.tick(1018, sky.idle))
+        self.assertIn("skydive-stopped dm=4 thread=1000.000004 start=1005 stop=1008",
+                      sky.queue.read_text().splitlines()[1])
+
+    def test_skydive_requested_watch_does_not_report_the_new_job_as_its_own(self):
+        sky = self.skydive()
+        sky.command("watch", 1)
+        self.sent_message(3, at=1001.5)
+        # The running watch can see the new job before the listener names it.
+        sky.tick(1002, sky.work)
+        sky.command("watch", 3, sent=True, now=1003)
+        self.assertFalse(sky.queue.exists())
+        sky.tick(1004, sky.idle)
+        self.assertFalse(sky.tick(1014, sky.idle))
+        wake, = sky.queue.read_text().splitlines()
+        self.assertIn("skydive-stopped dm=3 thread=1000.000003 start=1001 stop=1004", wake)
+
+    def test_skydive_request_from_another_thread_reports_only_a_job_gone_quiet(self):
+        for name, seen, reading, stop in (("quiet", "idle", "idle", 1004), ("just ended", "work", "idle", 1006),
+                                          ("working", "work", "work", None), ("resumed", "idle", "work", None)):
+            with self.subTest(name):
+                sky = self.skydive()
+                sky.path.unlink(missing_ok=True)
+                sky.queue.unlink(missing_ok=True)
+                self.sent_message(3)
+                sky.command("watch", 3, sent=True)
+                sky.tick(1002, sky.work)
+                sky.tick(1004, getattr(sky, seen))
+                sky.command("watch", 1, now=1006, sample=getattr(sky, reading))
+                if stop:
+                    wake, = sky.queue.read_text().splitlines()
+                    self.assertTrue(wake.endswith(f"skydive-stopped dm=3 thread=1000.000003 start=998 stop={stop}"
+                                                  " detected=1006"), wake)
+                    continue
+                self.assertFalse(sky.queue.exists())
+                sky.tick(1008, sky.idle)
+                sky.tick(1018, sky.idle)
+                wake, = sky.queue.read_text().splitlines()
+                self.assertIn("skydive-stopped dm=1 thread=1000.000001 start=1006 stop=1008", wake)
 
     def test_skydive_requested_watch_outlasts_a_sent_message(self):
         sky = self.skydive()

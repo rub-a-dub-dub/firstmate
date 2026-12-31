@@ -53,12 +53,19 @@ def pend(watch, reason, stop, now):
     watch["dm"] = watch.get("asked", watch["dm"])
 
 
-def begin(watch, request, dm, message_ts, now):
+def stopped(watch, stop, now):
+    """Report a job that ended while its watch is being replaced or reused."""
+    watch.pop("quiet", None)
+    pend(watch, "stopped", stop, now)
+    watch["state"] = "Stopped"
+
+
+def begin(watch, request, dm, message_ts, start, now):
     """Make a !skydive message the job, already started: it can end unseen between samples."""
     for key in ("quiet", "unsure"):
         watch.pop(key, None)
     watch.update(dm=dm, message_ts=message_ts, opened=now, checked=now, dirty=True, present=True,
-                 start=int(request.get("attempted_at", now)),
+                 start=start,
                  state="Working" if request["outcome"] == "sent" else UNKNOWN)
 
 
@@ -118,7 +125,8 @@ def publish(watch, path):
     if not event:
         return
     payload = (f"check: skydive-{event['reason']} dm={event.get('dm', watch['dm'])} thread={watch['thread_ts']}"
-               f" start={event['start']} stop={event['stop']} detected={event['detected']}")
+               f" start={event['start']} stop={event['stop']} detected={event['detected']}"
+               + (f" newer={event['newer']}" if "newer" in event else ""))
     subprocess.run([BIN / "fm-procevent-slack.sh", "skydive", event["id"], payload,
                     str(watch["generation"])], check=True)
     del watch["pending"]
@@ -251,7 +259,13 @@ def command(bridge, args, binary):
                 if request.get("outcome") not in ("sent", "unconfirmed"):
                     raise posting.Refusal("that message was not sent to Skydive")
                 if old.get("dm") != args.dm:
+                    start = int(request.get("attempted_at", now))
                     if old:
+                        if old.get("start", start) < start:
+                            stopped(old, min(old.get("quiet", start), start), now)
+                        if "pending" in old:
+                            old["pending"]["newer"] = args.dm
+                            posting.replace_json(path, old)
                         publish(old, path)
                     if same:
                         watch = old
@@ -260,7 +274,7 @@ def command(bridge, args, binary):
                     else:
                         watch = dict(generation=generation, pairing=pairing, thread_ts=thread,
                                      channel=pairing["SLACK_DM_CHANNEL_ID"], once=True, sent=0)
-                    begin(watch, request, args.dm, message_ts, now)
+                    begin(watch, request, args.dm, message_ts, start, now)
                     # Save before contacting Slack, so a slow Slack cannot lose the job.
                     posting.replace_json(path, watch)
                 start_runner(path)
@@ -279,12 +293,19 @@ def command(bridge, args, binary):
             if old.get("dm") == args.dm:
                 start_runner(path)
                 return
+            reading = sample(binary)
+            if old:
+                publish(old, path)
+                observe(old, reading, now)
+                if "quiet" in old:
+                    stopped(old, old["quiet"], now)
+                posting.replace_json(path, old)
         if old:
             finish(bridge, old, path, "Watch moved" if args.action == "watch" else "Watch ended")
         if args.action == "watch":
             watch = dict(generation=generation, pairing=pairing, dm=args.dm, thread_ts=thread,
                          message_ts=message_ts, channel=pairing["SLACK_DM_CHANNEL_ID"], opened=now)
-            observe(watch, sample(binary), now)
+            observe(watch, reading, now)
             deliver(bridge, watch, path)
             start_runner(path)
 

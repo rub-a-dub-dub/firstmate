@@ -540,10 +540,6 @@ class ScreenTest(unittest.TestCase):
                          [item["title"] for item in self.sent("files.completeUploadExternal")[0]["files"]])
         # Height, width, top, left: the place in the middle, with its surroundings.
         self.assertEqual([{"crop": [333, 500, 354, 2150]}], self.logged("crop"))
-        path = self.home / "question"
-        path.write_text("from a file")
-        self.screen("look", "1", "--question", str(path))
-        self.assertIn('"from a file"', self.logged("claude")[-1]["prompt"])
 
     def test_close_up_stays_inside_the_picture(self):
         for name, edges, size, crop in (
@@ -593,8 +589,11 @@ class ScreenTest(unittest.TestCase):
                 self.assertEqual(said, self.comment())
 
     def test_unusable_question_takes_no_picture(self):
-        for args, text in ((("-",), " \n"), (("-",), "x" * 8001), ((str(self.home / "missing"),), None)):
-            self.assertIn("question", self.screen("look", "1", "--question", *args, code=1, question=text).stderr)
+        for text in (" \n", "x" * 8001):
+            self.assertIn("question", self.screen("look", "1", "--question", "-", code=1, question=text).stderr)
+        path = self.home / "question"
+        path.write_text("from a file")
+        self.screen("look", "1", "--question", str(path), code=2)
         self.assertEqual(([], []), (self.calls, self.logged("open")))
 
     def test_recent_question_uses_the_picture_just_posted(self):
@@ -629,9 +628,9 @@ class ScreenTest(unittest.TestCase):
         self.screen("look", "1")
         saved = json.loads(path.read_text())
         last = saved["999.000001"]
-        none = "there is no picture from the last hour in this thread"
+        none = "there is no picture from the last hour in this DM"
         for name, record, errors, stored, why in (
-            ("other thread", {"998.000001": last}, {}, None, none),
+            ("other DM", {"999.000001": {**last, "channel": "DOTHER"}}, {}, None, none),
             ("old", {"999.000001": {**last, "taken": int(time.time()) - 3601}}, {}, None, none),
             ("switched", {"999.000001": {**last, "generation": 7}}, {}, None, none),
             ("deleted", saved, {"files.info": "file_not_found"}, None, "file_not_found"),
@@ -655,10 +654,46 @@ class ScreenTest(unittest.TestCase):
         self.assertIn("This is a new picture: ", self.comment())
         self.assertIn("999.000001", json.loads(path.read_text()))
 
-    def test_unconfirmed_picture_is_not_remembered(self):
-        self.errors = {"files.completeUploadExternal": "drop"}
-        self.screen("look", "1", code=4)
-        self.assertFalse((self.home / "state/slack/pictures.json").exists())
+    def recent(self, n):
+        self.screen("look", str(n), "--recent")
+        return json.loads(self.sent("files.completeUploadExternal")[-1]["blocks"])[0]["text"]["text"]
+
+    def test_recent_uses_the_newest_picture_in_the_dm_without_one_in_the_thread(self):
+        path = self.home / "state/slack/pictures.json"
+        for n in (1, 2, 3):
+            self.message(n, thread_ts=f"1000.{n:06d}")
+        self.screen("look", "1")
+        self.screen("look", "2")
+        saved = json.loads(path.read_text())
+        saved["1000.000001"]["taken"] -= 120
+        path.write_text(json.dumps(saved))
+        for n, file in ((3, 2), (1, 1)):
+            path.write_text(json.dumps(saved))
+            said = self.recent(n)
+            taken = saved[f"1000.{file:06d}"]["taken"]
+            self.assertIn("From the picture taken at " + time.strftime("%-I:%M %p", time.localtime(taken)), said)
+            self.assertEqual(file, self.sent("download")[-1])
+        self.assertEqual(2, len(self.logged("open")))
+
+    def test_recent_skips_pictures_older_than_one_slack_did_not_confirm(self):
+        path = self.home / "state/slack/pictures.json"
+        for n in (1, 2, 3):
+            self.message(n, thread_ts=f"1000.{n:06d}")
+        for error, code in (("drop", 4), ("not_allowed", 3)):
+            for failed, follow_up in ((1, 1), (2, 2), (2, 3)):
+                with self.subTest(code=code, failed=failed, follow_up=follow_up):
+                    path.unlink(missing_ok=True)
+                    self.errors = {}
+                    self.screen("look", "1")
+                    self.errors = {"files.completeUploadExternal": error}
+                    self.screen("look", str(failed), code=code)
+                    self.errors = {}
+                    before = len(self.logged("open"))
+                    said = self.recent(follow_up)
+                    self.assertIn("This is a new picture: Slack did not confirm the last picture.", said)
+                    self.assertEqual(before + 1, len(self.logged("open")))
+                    # The new picture is one that a follow-up can use.
+                    self.assertIn("From the picture taken at ", self.recent(follow_up))
 
     def test_stopped_skydive_is_checked_against_the_message_that_was_sent(self):
         words = "What is 2+2? secret-words"

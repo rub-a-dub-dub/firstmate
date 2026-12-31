@@ -61,7 +61,7 @@ case "${1-}:$#" in
     # receipt under the queue lock so a restarted runner can finish that same
     # transition even after the supervisor has drained the row.
     [[ $2 =~ ^[a-f0-9]{32}$ && $4 =~ ^[1-9][0-9]*$ ]] || exit 2
-    [[ $3 =~ ^check:\ skydive-(quit|stopped|unclear)\ dm=[0-9]+\ thread=[0-9]+\.[0-9]+\ start=[0-9]+\ stop=[0-9]+\ detected=[0-9]+$ ]] || exit 2
+    [[ $3 =~ ^check:\ skydive-(quit|stopped|unclear)\ dm=[0-9]+\ thread=[0-9]+\.[0-9]+\ start=[0-9]+\ stop=[0-9]+\ detected=[0-9]+(\ newer=[0-9]+)?$ ]] || exit 2
     # shellcheck source=bin/fm-wake-lib.sh
     . "$SCRIPT_DIR/fm-wake-lib.sh"
     receipt="$state/slack/skydive.receipt"

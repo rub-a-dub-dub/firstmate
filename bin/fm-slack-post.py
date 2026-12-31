@@ -36,11 +36,12 @@ picture-last <n> --into DIR | picture-access
     reason, and exit 3. If Slack may have shared them without confirming it,
     post only a short note saying so, and exit 4.
     --close-up adds one more picture, shown first. --taken records the file
-    IDs of the --image pictures in state/slack/pictures.json for that thread.
+    IDs of the --image pictures in state/slack/pictures.json for that thread,
+    or that the picture was not confirmed, so an older one is not used for it.
     --check validates the DM without contacting Slack.
-    picture-last downloads the pictures last recorded for that DM's thread,
-    when taken within the hour, as DIR/display-<k>.png and prints when they
-    were taken. Exit 3: there are none, or Slack did not give them back, with
+    picture-last downloads the pictures last recorded for that DM's thread, or
+    else the newest recorded in the paired DM, when taken within the hour, as
+    DIR/display-<k>.png and prints when they were taken. Exit 3: there are none, or Slack did not give them back, with
     a reason fit for the owner on stdout.
     picture-access exits 0 when the bot credential has files:write and 3 when
     it does not.
@@ -558,10 +559,16 @@ class Slack:
     def last_pictures(self, n, folder):
         """(when taken, None), or (None, why not) without an owner-visible effect."""
         job = self.picture_job(n)
-        last = read_json(self.state / "pictures.json", {}).get(job["thread_ts"])
-        if (not last or last["generation"] != job["generation"] or last["channel"] != job["channel"]
-                or not 0 <= time.time() - last["taken"] < PICTURE_AGE):
-            return None, "there is no picture from the last hour in this thread"
+        known = {thread: last for thread, last in read_json(self.state / "pictures.json", {}).items()
+                 if last["generation"] == job["generation"] and last["channel"] == job["channel"]
+                 and 0 <= time.time() - last["taken"] < PICTURE_AGE}
+        last = known.get(job["thread_ts"])
+        if not last or not last["files"]:
+            last = max(known.values(), key=lambda item: (item["taken"], not item["files"]), default=None)
+        if not last:
+            return None, "there is no picture from the last hour in this DM"
+        if not last["files"]:
+            return None, "Slack did not confirm the last picture"
         # The listener owns fetching a Slack image.
         spec = importlib.util.spec_from_file_location("listener", Path(__file__).with_name("fm-slack-listen.py"))
         listener = importlib.util.module_from_spec(spec)
@@ -601,11 +608,9 @@ class Slack:
             raise Refusal("picture text must be 1 to 3000 characters")
         # Uploads can be slow, so they never hold the posting lock.
         job = self.picture_job(n)
-        failure, code = None, 0
+        failure, code, shared = None, 0, []
         try:
             shared = self.share_pictures([*([close_up] if close_up else []), *images], text, job)
-            if taken is not None:
-                job["pictures"] = shared[-len(images):], taken
         except UnknownOutcome as error:
             failure, code = str(error), 4
             text = ("Slack did not confirm the picture and its description. They may already be in this"
@@ -615,6 +620,8 @@ class Slack:
             reason = ("The Firstmate Slack app needs the files:write scope and a reinstall."
                       if failure == "missing_scope" else f"Slack did not accept it ({failure}).")
             text += f"\n\nThe picture is not attached. {reason}"
+        if taken is not None:
+            job["pictures"] = shared[-len(images):], taken
         if failure:
             job["parts"] = list(split_at_breaks(escape(text), LIMIT))
         try:
@@ -639,8 +646,8 @@ class Slack:
                 # receipt that marks this DM answered carries the DM's own.
                 self.record({"kind": "post", "target": job["target"], "thread_ts": job["thread_ts"],
                              "time": int(time.time()), "reply_to": job["answers"], "ts": job["reaction_ts"]})
-                if "pictures" in job:
-                    self.remember_pictures(job, *job.pop("pictures"))
+            if "pictures" in job:
+                self.remember_pictures(job, *job.pop("pictures"))
             path = self.pending / f"{time.time_ns():024d}-{uuid4().hex}.json"
             replace_json(path, job)
             try:

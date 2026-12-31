@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Screen pictures for the paired Slack owner, dispatched by bin/fm-screen.sh.
 
-look <dm-number> [--question FILE] [--recent] [--about skydive]
+look <dm-number> [--question -] [--recent] [--about skydive]
     Take one picture of each awake display, describe it, and reply to that
     collected owner DM with the description and the picture.
-    --question answers the owner's question in FILE, or on standard input for
-    "-", and adds a close-up when the answer is about one place.
-    --recent uses the last picture posted in the same thread if it is under an
-    hour old, and says when it was taken. Otherwise it takes a new one and says
-    why. Leave it out to look again.
+    --question - answers the owner's question on standard input, and adds a
+    close-up when the answer is about one place.
+    --recent uses the last picture posted in the same thread, or else in the
+    paired DM, if it is under an hour old, and says when it was taken. If there
+    is none, or a later one did not surely reach Slack, it takes a new one and
+    says why. Leave it out to look again.
     With --about skydive the describing step also sees Skydive's windows alone.
     For a sent !skydive message, its own words are then the question.
     Exit 0: picture posted. Exit 3: only text was posted, with the reason in
@@ -190,15 +191,12 @@ def pictures(result, work):
     return found
 
 
-def owner_question(source):
+def owner_question():
     """The question's words. They never travel as an argument, where other programs can read them."""
     try:
-        with (sys.stdin.buffer if source == "-" else open(source, "rb")) as stream:
-            question = stream.read(4 * QUESTION_LIMIT + 1).decode().strip()
+        question = sys.stdin.buffer.read(4 * QUESTION_LIMIT + 1).decode().strip()
     except UnicodeDecodeError:
         raise Refused("the question is not readable text") from None
-    except OSError as error:
-        raise Refused(f"could not read the question: {error.strerror}") from None
     if not question or len(question) > QUESTION_LIMIT:
         raise Refused(f"the question must be 1 to {QUESTION_LIMIT} characters")
     return question
@@ -322,7 +320,7 @@ def last_pictures(number, work):
 
 
 def look(args):
-    question = owner_question(args.question) if args.question else None
+    question = owner_question() if args.question else None
     # Refuse a wrong destination before there is a picture to send.
     allowed = slack("picture", args.message, "--check")
     if allowed.returncode:
@@ -524,7 +522,7 @@ def main():
     looking = commands.add_parser("look")
     looking.add_argument("message", metavar="dm-number")
     looking.add_argument("--about", choices=("skydive",))
-    looking.add_argument("--question", metavar="FILE")
+    looking.add_argument("--question", choices=("-",))
     looking.add_argument("--recent", action="store_true")
     commands.add_parser("check")
     commands.add_parser("setup")
