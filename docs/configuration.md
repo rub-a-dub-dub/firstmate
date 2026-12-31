@@ -4052,7 +4052,7 @@ If delivery is given up after its retry budget, `bin/fm-slack.sh status` names t
 
 On macOS with the Slack bridge enabled, collect the owner's request to watch Skydive and run `bin/fm-skydive.sh watch <dm-number>`.
 The probe requires the Swift compiler from Xcode or the Command Line Tools and uses only process presence and window geometry.
-It needs no Screen Recording permission or additional Slack scope.
+The watch itself needs no Screen Recording permission or additional Slack scope; the picture sent when Skydive stops needs [both](#screen-pictures).
 Use `bin/fm-skydive.sh status` for a single local reading or `bin/fm-skydive.sh stop` to end the watch.
 A new request moves the watch to its thread and marks the old card.
 The watcher recovers an interrupted sampler and the card shows its last check time.
