@@ -1,0 +1,5 @@
+launch("idle"); cmd("watch","1"); slack()
+log("-- four-hour limit (start time in the live watch file moved back)"); old=lambda w:w.update(opened=w["opened"]-14400)
+mode("work"); wait(lambda:state()=="Working",8); edit(old); time.sleep(6); check("running job outlives the limit",J.exists() and runners())
+mode("idle"); check("then the watch ends",wait(lambda:not J.exists(),25)); log("queue:",wakes()); check("with one stop push",len(wakes())==1 and "stopped" in wakes()[0]); n=slack(); check("card says watch ended","Watch ended after 4 hours" in n[-1]["p"]["text"]); clearq(); wait(lambda:not runners(),8)
+cmd("watch","1"); edit(old); check("idle watch ends at the limit silently",wait(lambda:not J.exists(),12) and not wakes()); slack(); wait(lambda:not runners(),8)

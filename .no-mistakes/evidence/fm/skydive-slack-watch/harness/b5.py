@@ -1,0 +1,3 @@
+launch("idle")
+log("-- bridge disable"); mode("work"); cmd("watch","1"); slack(); r=sp.run([str(R/"bin/fm-slack.sh"),"disable"],env=env,capture_output=True,text=True); log("$ fm-slack.sh disable -> exit",r.returncode,(r.stdout+r.stderr).strip()); mode("idle")
+check("disable ends the watch",wait(lambda:not J.exists() and not runners(),12)); time.sleep(12); check("no post or push after disable",not slack() and not wakes()); (H/"config/slack-bridge.enabled").touch()

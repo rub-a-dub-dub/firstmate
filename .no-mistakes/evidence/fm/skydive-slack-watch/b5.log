@@ -1,0 +1,10 @@
+[   0.7s] -- Skydive stand-in: idle
+[   2.2s] -- bridge disable
+[   2.2s] -- Skydive stand-in: work
+[   3.1s] $ fm-skydive.sh watch 1 -> exit 0 
+[   3.1s]    Slack chat.postMessage thread=1000.000010 'Skydive: Working · checked 2026-12-30 18:10:52 PST' 
+[   4.3s] $ fm-slack.sh disable -> exit 0 slack bridge: disabled
+[   4.3s] -- Skydive stand-in: idle
+[   4.5s] PASS disable ends the watch
+[  16.6s] PASS no post or push after disable
+[  16.9s] RESULT all checks passed

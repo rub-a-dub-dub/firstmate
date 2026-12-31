@@ -1,0 +1,17 @@
+[   0.7s] -- Skydive stand-in: idle
+[   2.4s] -- crash recovery
+[   3.2s] $ fm-skydive.sh watch 1 -> exit 0 
+[   3.2s]    Slack chat.postMessage thread=1000.000010 'Skydive: Stopped (looks stopped) · checked 2026-12-30 18:10:52 PST' 
+[   3.2s] -- Skydive stand-in: work
+[   4.4s] killed runner [14073]
+[   4.4s] -- Skydive stand-in: idle
+[   7.5s] PASS no runner
+[   7.5s] -- fm-watch.sh started (default 15 s poll)
+[   8.5s] PASS watcher restarts a runner
+[  19.7s] PASS job that ended around the crash is still pushed
+[  19.7s] watch.out: check: skydive-stopped dm=1 thread=1000.000010 start=1798683052 stop=1798683057 detected=1798683067
+[  19.7s] PASS stop wake after recovery
+[  20.8s]    Slack chat.update ts=2000.000001 'Skydive: Working · checked 2026-12-30 18:10:52 PST' 
+[  20.8s]    Slack chat.update ts=2000.000001 'Skydive: Stopped (looks stopped) · checked 2026-12-30 18:11:07 PST' 
+[  20.9s] $ fm-skydive.sh stop -> exit 0 
+[  21.9s] RESULT all checks passed

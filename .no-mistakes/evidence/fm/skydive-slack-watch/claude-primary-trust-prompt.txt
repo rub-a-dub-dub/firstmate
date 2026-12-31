@@ -1,0 +1,8 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Trust this repository?
+ ~/.no-mistakes/repos/00644a303d6a.git
+ Opened from {run-worktree}
+ Files here can run code without asking. Learn more
+ ❯ No, exit
+   Yes, I trust this repository
+ enter to confirm · esc to cancel

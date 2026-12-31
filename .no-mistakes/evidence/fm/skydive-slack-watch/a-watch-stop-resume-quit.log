@@ -1,0 +1,47 @@
+[   0.7s] == A. watch request, live card, brief pause, stop push, resume, quit
+[   1.6s] $ fm-skydive.sh status -> exit 0 Not running
+[   1.6s] -- Skydive stand-in: idle
+[   3.6s] $ fm-skydive.sh status -> exit 0 Stopped
+[   4.0s] $ fm-skydive.sh watch 3 -> exit 1 fm-skydive: collect the owner DM before starting a watch
+[   4.0s] PASS uncollected DM refused
+[   4.4s] $ fm-skydive.sh watch 4 -> exit 1 fm-skydive: saved message does not match the active Slack pairing
+[   4.4s] PASS non-owner DM refused
+[   4.4s] PASS nothing posted by refused requests
+[   4.9s] $ fm-skydive.sh watch 1 -> exit 0 
+[   4.9s]    Slack chat.postMessage thread=1000.000010 'Skydive: Stopped (looks stopped) · checked 2026-12-30 18:09:39 PST' 
+[   4.9s] PASS one status post in the request's thread
+[   5.3s] $ fm-skydive.sh watch 1 -> exit 0 
+[   5.3s] PASS repeat request adds no second post
+[   5.3s] -- fm-watch.sh started (default 15 s poll)
+[  17.5s] PASS watcher idle, one runner
+[  17.5s] watch.out: 
+[  17.5s] -- Skydive stand-in: work
+[  18.4s] PASS card says Working
+[  19.5s]    Slack chat.update ts=2000.000001 'Skydive: Working · checked 2026-12-30 18:09:52 PST' 
+[  19.5s] -- Skydive stand-in: idle
+[  24.7s] -- Skydive stand-in: work
+[  32.7s] PASS 5 s pause: no wake, no card edit
+[  32.7s] -- Skydive stand-in: idle
+[  44.2s] PASS watcher surfaced the stop
+[  44.2s] idle->watcher exit 11.5s; detected->exit 0.8s
+[  44.2s] watch.out: check: skydive-stopped dm=1 thread=1000.000010 start=1798682992 stop=1798683007 detected=1798683018
+[  44.2s] queue: ['1798683018\t1\tcheck\tslack-push\tcheck: skydive-stopped dm=1 thread=1000.000010 start=1798682992 stop=1798683007 detected=1798683018']
+[  44.2s] PASS wake names skydive-stopped dm=1 and thread
+[  44.2s] PASS surfaced within 4 s of detection
+[  45.3s]    Slack chat.update ts=2000.000001 'Skydive: Stopped (looks stopped) · checked 2026-12-30 18:10:18 PST' 
+[  45.3s] PASS same card now looks stopped
+[  45.3s] -- Skydive stand-in: work
+[  49.4s]    Slack chat.update ts=2000.000001 'Skydive: Working · checked 2026-12-30 18:10:20 PST' 
+[  49.4s] PASS restart corrects same card to Working without ping
+[  49.4s] -- Skydive stand-in: quit
+[  50.4s] PASS quit wake
+[  50.4s] queue: ['1798683024\t2\tcheck\tslack-push\tcheck: skydive-quit dm=1 thread=1000.000010 start=1798683020 stop=1798683024 detected=1798683024']
+[  53.6s]    Slack chat.update ts=2000.000001 'Skydive: Not running · checked 2026-12-30 18:10:24 PST' 
+[  53.6s] PASS card says Not running
+[  53.6s] PASS exactly one quit wake
+[  53.7s] $ fm-skydive.sh stop -> exit 0 
+[  53.7s]    Slack chat.update ts=2000.000001 'Skydive: Not running · checked 2026-12-30 18:10:27 PST · Watch ended' 
+[  54.8s] PASS stop ends the runner
+[  54.8s] -- Skydive stand-in: work
+[  60.4s] PASS after stop nothing is watched or posted
+[  60.7s] RESULT all checks passed

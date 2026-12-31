@@ -1,0 +1,13 @@
+[   0.7s] -- Skydive stand-in: idle
+[   3.2s] $ fm-skydive.sh watch 1 -> exit 0 
+[   3.2s] -- Skydive stand-in: work
+[   4.0s] -- Skydive stand-in: unclear
+[   7.1s] PASS unclear signs get a grace period
+[  12.5s] PASS then Can't tell
+[  14.7s] PASS unreadable job ends with an unclear push
+[  14.7s] queue: ['1798683063\t1\tcheck\tslack-push\tcheck: skydive-unclear dm=1 thread=1000.000010 start=1798683052 stop=1798683054 detected=1798683063']
+[  14.7s]    Slack chat.postMessage thread=1000.000010 'Skydive: Stopped (looks stopped) · checked 2026-12-30 18:10:52 PST' 
+[  14.7s]    Slack chat.update ts=2000.000001 'Skydive: Working · checked 2026-12-30 18:10:52 PST' 
+[  14.7s]    Slack chat.update ts=2000.000001 "Skydive: Can't tell · checked 2026-12-30 18:11:01 PST" 
+[  14.7s]    Slack chat.update ts=2000.000001 "Skydive: Can't tell · checked 2026-12-30 18:11:03 PST · Watch ended after 4 hours" 
+[  15.1s] RESULT all checks passed

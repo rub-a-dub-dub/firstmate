@@ -1,0 +1,22 @@
+[   0.8s] == B. refused edits, move, crash recovery, limit, disable
+[   0.8s] -- Skydive stand-in: idle
+[   3.2s] $ fm-skydive.sh watch 1 -> exit 0 
+[   3.2s]    Slack chat.postMessage thread=1000.000010 'Skydive: Stopped (looks stopped) · checked 2026-12-30 18:10:51 PST' 
+[   4.0s] $ fm-skydive.sh watch 2 -> exit 0 
+[   4.0s]    Slack chat.update ts=2000.000001 'Skydive: Stopped (looks stopped) · checked 2026-12-30 18:10:52 PST · Watch moved' REFUSED message_not_found
+[   4.0s]    Slack chat.postMessage thread=1000.000002 'Skydive: Stopped (looks stopped) · checked 2026-12-30 18:10:52 PST' 
+[   4.0s] PASS move succeeds although old card edit is refused
+[   4.6s] $ fm-skydive.sh watch 1 -> exit 0 
+[   4.6s]    Slack chat.update ts=2000.000003 'Skydive: Stopped (looks stopped) · checked 2026-12-30 18:10:52 PST · Watch moved' 
+[   4.6s]    Slack chat.postMessage thread=1000.000010 'Skydive: Stopped (looks stopped) · checked 2026-12-30 18:10:53 PST' 
+[   4.6s] PASS move marks old card
+[   4.6s] -- Skydive stand-in: work
+[   6.1s] -- Skydive stand-in: idle
+[  19.1s] PASS stop still pushed while Slack refuses edits
+[  19.1s] queue: ['1798683067\t1\tcheck\tslack-push\tcheck: skydive-stopped dm=1 thread=1000.000010 start=1798683054 stop=1798683057 detected=1798683067']
+[  19.2s] $ fm-skydive.sh stop -> exit 0 
+[  21.3s] PASS stop command ends watch while edits refused
+[  21.3s]    Slack chat.update ts=2000.000005 'Skydive: Working · checked 2026-12-30 18:10:54 PST' 
+[  21.3s]    Slack chat.update ts=2000.000005 'Skydive: Stopped (looks stopped) · checked 2026-12-30 18:11:07 PST' REFUSED message_not_found
+[  21.3s]    Slack chat.update ts=2000.000005 'Skydive: Stopped (looks stopped) · checked 2026-12-30 18:11:07 PST · Watch ended' REFUSED message_not_found
+[  21.6s] RESULT all checks passed

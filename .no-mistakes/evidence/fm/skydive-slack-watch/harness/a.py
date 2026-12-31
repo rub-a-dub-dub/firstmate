@@ -1,0 +1,23 @@
+log("== A. watch request, live card, brief pause, stop push, resume, quit")
+cmd("status"); launch(); cmd("status")
+check("uncollected DM refused",cmd("watch","3").returncode!=0); check("non-owner DM refused",cmd("watch","4").returncode!=0)
+check("nothing posted by refused requests",not slack() and not J.exists())
+cmd("watch","1"); n=slack(); check("one status post in the request's thread",len(n)==1 and n[0]["p"]["thread_ts"]=="1000.000010" and "Stopped" in n[0]["p"]["text"]); ts=n[0]["r"]["ts"]
+cmd("watch","1"); check("repeat request adds no second post",not slack())
+W=Watcher(); time.sleep(12)
+check("watcher idle, one runner",W.p.poll() is None and len(runners())==1); log("watch.out:",W.out())
+mode("work"); check("card says Working",wait(lambda:state()=="Working",8)); time.sleep(1); slack()
+mode("idle"); time.sleep(5); mode("work"); time.sleep(8)
+check("5 s pause: no wake, no card edit",not wakes() and not slack() and W.p.poll() is None)
+mode("idle"); t=time.time()
+check("watcher surfaced the stop",wait(lambda:W.p.poll() is not None,40)); dt=time.time()-t
+det=int(W.out().split("detected=")[1].split()[0]) if "detected=" in W.out() else 0
+log(f"idle->watcher exit {dt:.1f}s; detected->exit {time.time()-det:.1f}s"); log("watch.out:",W.out()); log("queue:",wakes())
+check("wake names skydive-stopped dm=1 and thread","skydive-stopped dm=1 thread=1000.000010" in W.out()); check("surfaced within 4 s of detection",time.time()-det<4.5)
+time.sleep(1); n=slack(); check("same card now looks stopped",len(n)==1 and n[0]["p"].get("ts")==ts and "looks stopped" in n[0]["p"]["text"])
+clearq(); mode("work"); wait(lambda:state()=="Working",8); time.sleep(3); n=slack()
+check("restart corrects same card to Working without ping",len(n)==1 and "Working" in n[0]["p"]["text"] and n[0]["p"]["ts"]==ts and not wakes())
+mode("quit"); app.wait(); check("quit wake",wait(lambda:any("skydive-quit" in l for l in wakes()),10)); log("queue:",wakes()); time.sleep(3); n=slack()
+check("card says Not running",len(n)==1 and "Not running" in n[0]["p"]["text"]); check("exactly one quit wake",len(wakes())==1); clearq()
+cmd("stop"); slack(); check("stop ends the runner",wait(lambda:not runners(),8) and not J.exists())
+launch("work"); time.sleep(4); check("after stop nothing is watched or posted",not slack() and not wakes())

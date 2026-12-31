@@ -1,0 +1,19 @@
+[   0.8s] == C. what the primary is told, and its reply path after a real stop
+[   1.0s] fm-supervision-instructions.sh exit 0 ['- On `check: skydive-stopped`, `check: skydive-quit` or `check: skydive-unclear`, follow the Skydive watch instructions under Slack bridge in `docs/configuration.md`.']
+[   1.0s] PASS primary is given the skydive wake rule
+[   1.0s] -- Skydive stand-in: work
+[   3.1s] $ fm-skydive.sh watch 1 -> exit 0 
+[   3.1s]    Slack chat.postMessage thread=1000.000010 'Skydive: Working · checked 2026-12-30 18:12:12 PST' 
+[   3.1s] -- fm-watch.sh started (default 15 s poll)
+[   7.2s] -- Skydive stand-in: idle
+[  18.7s] PASS watcher wakes
+[  18.7s] watch.out: check: skydive-stopped dm=1 thread=1000.000010 start=1798683132 stop=1798683136 detected=1798683147
+[  18.8s] $ fm-slack.sh post reply 1 -> exit 0 
+[  19.8s]    Slack chat.update ts=2000.000001 'Skydive: Stopped (looks stopped) · checked 2026-12-30 18:12:27 PST' 
+[  19.8s]    Slack chat.postMessage thread=1000.000010 'Skydive looks stopped.\n' 
+[  19.8s]    Slack reactions.add ts=None None 
+[  19.8s]    Slack reactions.remove ts=None None 
+[  19.8s]    Slack reactions.remove ts=None None 
+[  19.8s] PASS ping is a new message in the originating thread
+[  19.9s] $ fm-skydive.sh stop -> exit 0 
+[  20.9s] RESULT all checks passed

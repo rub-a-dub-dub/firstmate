@@ -1,0 +1,3 @@
+launch("idle"); old=lambda w:w.update(opened=w["opened"]-14400)
+cmd("watch","1"); mode("work"); wait(lambda:state()=="Working",10); mode("unclear"); time.sleep(3); check("unclear signs get a grace period",state()=="Working"); check("then Can't tell",wait(lambda:state()=="Can't tell",12)); edit(old)
+check("unreadable job ends with an unclear push",wait(lambda:not J.exists(),12) and len(wakes())==1 and "skydive-unclear" in wakes()[0]); log("queue:",wakes()); slack(); clearq(); wait(lambda:not runners(),8)

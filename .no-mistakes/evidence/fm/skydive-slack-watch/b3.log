@@ -1,0 +1,18 @@
+[   0.7s] -- Skydive stand-in: idle
+[   3.1s] $ fm-skydive.sh watch 1 -> exit 0 
+[   3.1s]    Slack chat.postMessage thread=1000.000010 'Skydive: Stopped (looks stopped) · checked 2026-12-30 18:10:51 PST' 
+[   3.1s] -- four-hour limit (start time in the live watch file moved back)
+[   3.1s] -- Skydive stand-in: work
+[  10.2s] PASS running job outlives the limit
+[  10.2s] -- Skydive stand-in: idle
+[  23.1s] PASS then the watch ends
+[  23.1s] queue: ['1798683071\t1\tcheck\tslack-push\tcheck: skydive-stopped dm=1 thread=1000.000010 start=1798683052 stop=1798683061 detected=1798683071']
+[  23.1s] PASS with one stop push
+[  23.1s]    Slack chat.update ts=2000.000001 'Skydive: Working · checked 2026-12-30 18:10:52 PST' 
+[  23.1s]    Slack chat.update ts=2000.000001 'Skydive: Stopped (looks stopped) · checked 2026-12-30 18:11:11 PST · Watch ended after 4 hours' 
+[  23.1s] PASS card says watch ended
+[  23.6s] $ fm-skydive.sh watch 1 -> exit 0 
+[  24.1s] PASS idle watch ends at the limit silently
+[  24.1s]    Slack chat.postMessage thread=1000.000010 'Skydive: Stopped (looks stopped) · checked 2026-12-30 18:11:12 PST' 
+[  24.1s]    Slack chat.update ts=2000.000004 'Skydive: Stopped (looks stopped) · checked 2026-12-30 18:11:12 PST · Watch ended after 4 hours' 
+[  24.5s] RESULT all checks passed

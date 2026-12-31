@@ -1,0 +1,7 @@
+log("== B. refused edits, move, crash recovery, limit, disable")
+launch("idle"); cmd("watch","1"); slack()
+(D/"deny").touch(); cmd("watch","2"); n=slack(); w=json.loads(J.read_text())
+check("move succeeds although old card edit is refused",w["dm"]==2 and any(e["m"]=="chat.postMessage" and e["p"]["thread_ts"]=="1000.000002" for e in n)); (D/"deny").unlink()
+cmd("watch","1"); n=slack(); check("move marks old card",any("Watch moved" in e["p"]["text"] for e in n))
+mode("work"); wait(lambda:state()=="Working",8); (D/"deny").touch(); mode("idle"); check("stop still pushed while Slack refuses edits",wait(lambda:any("skydive-stopped" in l for l in wakes()),20)); log("queue:",wakes())
+check("stop command ends watch while edits refused",cmd("stop").returncode==0 and not J.exists() and wait(lambda:not runners(),8)); (D/"deny").unlink(); clearq(); slack()
