@@ -1363,6 +1363,9 @@ families_for_changed_path() {
     bin/fm-test-tap-verify.sh)
       printf '%s\n' "__script__:fm-test-tap-verify.test.sh"
       ;;
+    bin/fm-skydive.swift)
+      printf '%s\n' "__script__:fm-slack-post.test.sh"
+      ;;
     bin/fm-test-linux.sh|tests/linux/Dockerfile)
       printf '%s\n' "__script__:fm-test-linux.test.sh"
       ;;
