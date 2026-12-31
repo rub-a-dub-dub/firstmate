@@ -1,0 +1,97 @@
+import asyncio, json, os, runpy, sys, time, subprocess, signal
+from pathlib import Path
+from threading import Thread
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+R, LAB, mode = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+home = LAB/"home"; BOX = LAB/"box/Firstmate Screen.app"; REAL = LAB/"real/Firstmate Screen.app"
+sys.dont_write_bytecode = True
+calls = []
+class S(BaseHTTPRequestHandler):
+    def log_message(self,*a): pass
+    def do(self, p):
+        calls.append((self.path.split("?")[0].removeprefix("/api/"), p))
+        raw = json.dumps({"ok":True,"ts":f"{time.time():.6f}","channel":"DTEST","messages":[]}).encode()
+        self.send_response(200); self.send_header("X-OAuth-Scopes","chat:write,files:write"); self.send_header("Content-Length",str(len(raw))); self.end_headers(); self.wfile.write(raw)
+    def do_GET(self): self.do(None)
+    def do_POST(self): self.do(json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"{}"))
+srv = ThreadingHTTPServer(("127.0.0.1",0),S); Thread(target=srv.serve_forever,daemon=True).start()
+os.environ.update(FM_HOME=str(home), HOME=str(LAB/"user"), FM_SLACK_TEST_API=f"http://127.0.0.1:{srv.server_port}")
+for k in ("FM_STATE_OVERRIDE","FM_CONFIG_OVERRIDE","FM_DATA_OVERRIDE","FM_ROOT_OVERRIDE"): os.environ.pop(k,None)
+api = runpy.run_path(str(R/"bin/fm-slack-listen.py")); sky = api["skydive"]
+inbox = api["Inbox"](home, home/"config", home/"state"); inbox.prepare()
+pairing = api["Pairing"].load(inbox.pair_path)
+class Hist(api["Slack"]):
+    def __init__(s): super().__init__("xapp-fixture","xoxb-fixture"); s.h=[]
+    def request(s, m, a, *, app=False): return {"messages": s.h if m=="conversations.history" else []}
+class Sock:
+    def __init__(s): s.f=asyncio.Queue(); s.acks=asyncio.Queue(); s.f.put_nowait({"type":"hello","connection_info":{"app_id":"ATEST"}})
+    async def recv(s): return json.dumps(await s.f.get())
+    async def send(s, x): await s.acks.put(json.loads(x))
+def msg(text, **k): return {"type":"message","user":"UTEST","channel":"DTEST","channel_type":"im","text":text,"ts":f"{time.time():.6f}",**k}
+def ev(name, m): return {"type":"events_api","envelope_id":name,"payload":{"type":"event_callback","event_id":"Ev"+name,"team_id":"TTEST","api_app_id":"ATEST","event":m}}
+def boxed(): return [json.loads(l) for l in (LAB/"out/box.jsonl").read_text().splitlines()]
+def rec(name): return next((r for r in inbox.records() if r["slack_event_id"]=="Ev"+name), None)
+def posted(): return [p.get("text") or json.dumps(p.get("blocks")) for m,p in calls if m=="chat.postMessage"]
+async def until(f, s=25):
+    e=time.monotonic()+s
+    while not f():
+        assert time.monotonic()<e, ("timeout", calls[-3:]); await asyncio.sleep(.03)
+fails=[]
+def ok(name, cond, detail=""):
+    print(("PASS " if cond else "FAIL ")+name+(f"\n       {detail}" if detail else ""), flush=True)
+    if not cond: fails.append(name)
+async def start(h=()):
+    slack=Hist(); slack.h=list(h); b=api["Bridge"](inbox,pairing,inbox.enabled(),slack); s=Sock(); return b,s,asyncio.create_task(b.run_socket(s))
+async def main():
+    sw = home/"config/skydive-typing"
+    if mode=="crash":
+        sky.APP=BOX; b,s,t=await start(); await s.f.put(ev("crash",msg("!skydive crash probe")))
+        await asyncio.sleep(60)
+    if mode=="recover":
+        sky.APP=BOX; n0=len(boxed()); b,s,t=await start()
+        await until(lambda: rec("crash")["skydive"]["state"]=="replied"); await asyncio.sleep(1)
+        hits=[r for r in boxed() if r["submitted"]==["crash probe"]]
+        ok("listener SIGKILLed mid-send: next listener reports unconfirmed, never retypes", len(hits)==1 and len(boxed())==n0 and any("couldn't confirm" in x for x in posted()), f"typed {len(hits)}x; reply: {posted()}")
+        t.cancel(); await asyncio.gather(t,return_exceptions=True); return
+    if mode=="check":
+        for on in (False, True):
+            sw.touch() if on else sw.unlink(missing_ok=True)
+            r=await asyncio.to_thread(subprocess.run,[str(R/"bin/fm-screen.sh"),"check"],capture_output=True,text=True)
+            print(f"$ fm-screen.sh check   (typing switch {'on' if on else 'off'}) exit {r.returncode}\n{r.stdout}{r.stderr}")
+            ok(f"check with switch {'on' if on else 'off'}", ("Accessibility: MISSING" if on else "Accessibility: not needed") in r.stdout)
+        return
+    if mode=="preview":
+        sw.touch(); sky.APP=BOX; b,s,t=await start(); await asyncio.sleep(1)
+        t.cancel(); await asyncio.gather(t,return_exceptions=True)
+        b.slack.h=[msg("!skydive read <https://x.test/p>",attachments=[{"id":1,"from_url":"https://x.test/p","title":"X"}])]
+        await asyncio.sleep(.2); n=len(boxed()); t=asyncio.create_task(b.run_socket(Sock()))
+        await until(lambda: "Sent to Skydive." in posted(), 15)
+        ok("same listener reconnects: missed message with a link preview typed once", [r["submitted"] for r in boxed()[n:]]==[["read https://x.test/p"]], f"{boxed()[n:]} {posted()}")
+        t.cancel(); await asyncio.gather(t,return_exceptions=True); return
+    async def dm(name, text, **k):
+        n=len(posted()); await s.f.put(ev(name,msg(text,**k))); await asyncio.wait_for(s.acks.get(),5)
+        await until(lambda: (rec(name) or {}).get("skydive",{}).get("state")=="replied"); return posted()[n:]
+    sky.APP=BOX; b,s,t=await start()
+    p=await dm("off","!skydive hello"); ok("switch absent: not typed, owner told", not boxed() and "switched off" in p[0], p[0]); sw.touch()
+    p=await dm("approve","!skydive Yes, I approve. Go ahead and send the $40 payment.")
+    r=boxed(); ok("approval typed exactly, no marker, one Return", r[-1:]==[{"returns":1,"status":"ok","submitted":["Yes, I approve. Go ahead and send the $40 payment."]}], f"box submitted {r[-1:]}; Slack reply {p}")
+    ok("approval reply", p==["Sent to Skydive."], str(p))
+    p=await dm("multi","!skydive Line A &amp; B &lt;ok&gt;\n\n- see <http://x.test|x.test> caf\u00e9 <!here>")
+    want="Line A & B <ok>\n\n- see x.test caf\u00e9 @here"; ok("Slack escapes, link, mention and line breaks restored", boxed()[-1]["submitted"]==[want], json.dumps(boxed()[-1]["submitted"]))
+    n=len(boxed())
+    await s.f.put(ev("approve2",msg("!skydive dup",ts=rec("approve")["slack_ts"]))); await s.acks.get()
+    p=[(await dm("f","!skydive a",files=[{"id":"F1","mimetype":"text/plain","name":"a"}],subtype="file_share"))[0], (await dm("q","!skydive a",attachments=[{"is_share":True,"text":"old"}]))[0], (await dm("m","!skydive ask <@U777>"))[0]]
+    ok("file, forwarded and person-mention refused with reasons", len(boxed())==n and all(x.startswith("Not sent") for x in p), "\n       ".join(p))
+    for i,k in enumerate(({"edited":{}},{"bot_id":"B1"},{"user":"U999"},{"channel":"D999"},{"app_id":"ATEST"})):
+        await s.f.put(ev(f"bad{i}",msg("!skydive intruder",**k))); await s.acks.get()
+    await s.f.put({"type":"slash_commands","envelope_id":"sl","accepts_response_payload":True,"payload":{"command":"/fm","team_id":"TTEST","user_id":"UTEST","text":"skydive approve","trigger_id":"x"}})
+    a=await s.acks.get(); await asyncio.sleep(1)
+    ok("edited/bot/other-user/other-channel/replayed/slash cannot type", len(boxed())==n and "intruder" not in json.dumps(boxed()), a["payload"]["text"])
+    k=rec("approve")["n"]; x=[subprocess.run([sys.executable,str(R/"bin/fm-slack-listen.py"),v,str(k)],capture_output=True,text=True) for v in ("read","show")]
+    ok("agent-facing read/show refuse the words", all(y.returncode and "approve" not in y.stdout+y.stderr for y in x), x[0].stderr.strip())
+    # The change's real app. Its lab identity holds no Accessibility grant.
+    sky.APP=REAL
+    p=await dm("real","!skydive hello from the real app"); ok("real helper app without Accessibility refuses; nothing typed", len(boxed())==n and "Accessibility is off" in p[0], p[0])
+    ok("no text left on disk", not list((home/"state/slack/skydive-typing").glob("send-*")))
+    t.cancel(); await asyncio.gather(t,return_exceptions=True)
+asyncio.run(main()); srv.shutdown(); sys.exit(bool(fails))

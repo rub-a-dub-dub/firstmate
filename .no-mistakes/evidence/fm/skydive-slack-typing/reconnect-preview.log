@@ -1,0 +1,3 @@
+PASS same listener reconnects: missed message with a link preview typed once
+       [{'returns': 1, 'status': 'ok', 'submitted': ['read https://x.test/p']}] ['Sent to Skydive.']
+exit 0

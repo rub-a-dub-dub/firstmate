@@ -1,0 +1,32 @@
+PASS switch absent: not typed, owner told
+       Not sent to Skydive: typing into Skydive is switched off.
+PASS approval typed exactly, no marker, one Return
+       box submitted [{'returns': 1, 'status': 'ok', 'submitted': ['Yes, I approve. Go ahead and send the $40 payment.']}]; Slack reply ['Sent to Skydive.']
+PASS approval reply
+       ['Sent to Skydive.']
+PASS Slack escapes, link, mention and line breaks restored
+       ["Line A & B <ok>\n\n- see x.test caf\u00e9 @here"]
+PASS file, forwarded and person-mention refused with reasons
+       Not sent to Skydive: it came with a file. Send only text.
+       Not sent to Skydive: it includes a quoted or forwarded message. Send only text.
+       Not sent to Skydive: it mentions a person or channel, and Slack doesn't say how you typed that.
+PASS edited/bot/other-user/other-channel/replayed/slash cannot type
+       Send !skydive as your own message in this chat. Nothing was typed into Skydive.
+PASS agent-facing read/show refuse the words
+       fm-slack-listen: Slack message is unavailable or was already read.
+PASS real helper app without Accessibility refuses; nothing typed
+       Not sent to Skydive: Accessibility is off for Firstmate Screen. Run fm-screen.sh setup at the Mac.
+PASS no text left on disk
+FAIL caught-up message with link preview is typed
+       box ['Line A & B <ok>\n\n- see x.test café @here']; records ('read', {'refused': 'it includes a quoted or forwarded message. Send only text', 'outcome': 'not-sent', 'reason': 'it includes a quoted or forwarded message. Send only text', 'state': 'replied'}, None)
+exit 1
+listener killed: 137
+PASS listener SIGKILLed mid-send: next listener reports unconfirmed, never retypes
+       typed 1x; reply: ["I couldn't confirm it was sent to Skydive. Look at Skydive before you send it again."]
+exit 0
+--- everything the text box submitted
+{"returns":1,"status":"ok","submitted":["Yes, I approve. Go ahead and send the $40 payment."]}
+{"returns":1,"status":"ok","submitted":["Line A & B <ok>\n\n- see x.test café @here"]}
+{"returns":1,"status":"ok","submitted":["crash probe"]}
+
+NOTE: the one FAIL above was a harness error: it built a new listener after the message was sent, and a new process refuses older messages by design. Its record shown is an unrelated earlier refusal. The intended case, the same listener reconnecting, passes in reconnect-preview.log.

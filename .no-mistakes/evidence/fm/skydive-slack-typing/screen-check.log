@@ -1,0 +1,13 @@
+$ fm-screen.sh check   (typing switch off) exit 1
+Screen Recording: MISSING - Screen Recording is off for Firstmate Screen. Turn it on in System Settings > Privacy & Security > Screen & System Audio Recording.
+Accessibility: not needed. Typing into Skydive is switched off.
+Slack file uploads: on.
+
+PASS check with switch off
+$ fm-screen.sh check   (typing switch on) exit 1
+Screen Recording: MISSING - Screen Recording is off for Firstmate Screen. Turn it on in System Settings > Privacy & Security > Screen & System Audio Recording.
+Accessibility: MISSING - turn on Firstmate Screen in System Settings > Privacy & Security > Accessibility.
+Slack file uploads: on.
+
+PASS check with switch on
+exit 0

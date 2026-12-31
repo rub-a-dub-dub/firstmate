@@ -1,0 +1,40 @@
+// Lab text box: a real NSTextView with the product's real deliver() on it.
+import AppKit
+final class Field: NSTextView {
+    var submit: () -> Void = {}
+    override func doCommand(by s: Selector) { if s == #selector(insertNewline(_:)) { submit() } else { super.doCommand(by: s) } }
+}
+final class LabBox: EntryBox {
+    let field = Field(frame: NSRect(x: 10, y: 10, width: 480, height: 130))
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 150), styleMask: [.titled], backing: .buffered, defer: true)
+    let out: URL; var sent: [String] = [], returns = 0; var working: Bool? = false
+    init(_ out: URL) { self.out = out; window.contentView!.addSubview(field); window.makeFirstResponder(field)
+        field.font = .systemFont(ofSize: 15); field.submit = { [unowned self] in sent.append(field.string); field.string = ""; working = true } }
+    func obstacle() -> String? { nil }
+    var text: String? { field.string }
+    var focused: Bool { true }
+    func bringForward() {}
+    func insert(_ t: String) { field.setAccessibilitySelectedText(t) }
+    func replace(with t: String) { field.setAccessibilityValue(t) }
+    func type(_ t: String) -> Bool { false }
+    func pressReturn() -> Bool {
+        returns += 1
+        let v = window.contentView!, rep = v.bitmapImageRepForCachingDisplay(in: v.bounds)!
+        v.cacheDisplay(in: v.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])!.write(to: out.appendingPathComponent("box-\(Int(Date().timeIntervalSince1970*1000)).png"))
+        field.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
+        return true
+    }
+    func secureEntry(_ on: Bool) -> Bool { false }
+    func pause() { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02)) }
+}
+@main struct Main { @MainActor static func main() {
+    let dir = URL(fileURLWithPath: CommandLine.arguments[2]), out = URL(fileURLWithPath: "/private/var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T/fm-lab.HmwYYy/out")
+    _ = NSApplication.shared
+    let f = dir.appendingPathComponent("text"), words = try! String(contentsOf: f, encoding: .utf8); unlink(f.path)
+    let box = LabBox(out), r = deliver(words, to: box)
+    let row: [String: Any] = ["submitted": box.sent, "returns": box.returns, "status": r.status]
+    let h = try! FileHandle(forWritingTo: out.appendingPathComponent("box.jsonl")); h.seekToEndOfFile()
+    h.write(try! JSONSerialization.data(withJSONObject: row, options: [.sortedKeys])); h.write("\n".data(using: .utf8)!)
+    try! JSONSerialization.data(withJSONObject: ["status": r.status, "left": r.left]).write(to: dir.appendingPathComponent("result.json"), options: .atomic)
+} }
