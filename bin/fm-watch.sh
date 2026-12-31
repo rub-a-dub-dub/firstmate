@@ -5172,6 +5172,12 @@ while :; do
   # published while this watcher was between cycles.
   procevent_surface_queued
 
+  # Recover a requested watch after a runner crash or reboot. The runner owns
+  # its lifetime lock, so a healthy watch needs no new sampler or Slack post.
+  if [ "$STATE" = "$FM_HOME/state" ] && [ -f "$STATE/slack/skydive.json" ]; then
+    FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-skydive.sh" reconcile </dev/null >/dev/null 2>&1 || true
+  fi
+
   # A process-event result carries richer adapter-owned wake context than the
   # generic recovery reason, so give that owner first refusal.
   reconcile_overdue_pauses

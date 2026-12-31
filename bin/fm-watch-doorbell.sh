@@ -6,7 +6,8 @@
 #
 # Opt-in contract:
 #   - Enabled when FM_WATCH_FAST_WAKE=1, or when FM_WATCH_FAST_WAKE is unset and
-#     <config>/watch-fast-wake exists. An empty value behaves like unset.
+#     <config>/watch-fast-wake or a primary-home Skydive watch exists.
+#     An empty value behaves like unset.
 #   - Otherwise disabled: a ring call writes no file and sends no signal.
 #
 # Safety invariants:
@@ -37,7 +38,7 @@ fm_watcher_fast_wake_enabled() {  # [config-dir]
   case "${FM_WATCH_FAST_WAKE:-}" in
     1) return 0 ;;
     0) return 1 ;;
-    '') [ -n "$cfg" ] && [ -e "$cfg/watch-fast-wake" ] ;;
+    '') [ -n "$cfg" ] && { [ -e "$cfg/watch-fast-wake" ] || [ -f "$cfg/../state/slack/skydive.json" ]; } ;;
     *) return 1 ;;
   esac
 }
@@ -62,13 +63,14 @@ _fm_doorbell_shell_quote() {  # <value>
 # when fast-wake is enabled (matching fm_watcher_fast_wake_enabled), paying
 # zero doorbell forks on the default disabled path.
 fm_watcher_doorbell_shell_cmd() {  # <doorbell-script> <state-dir> <config-dir> [marker]
-  local q_doorbell q_state q_cfg q_flag gate ring marker
+  local q_doorbell q_state q_cfg q_flag q_watch gate ring marker
   q_doorbell=$(_fm_doorbell_shell_quote "$1")
   q_state=$(_fm_doorbell_shell_quote "$2")
   q_cfg=$(_fm_doorbell_shell_quote "$3")
   q_flag=$(_fm_doorbell_shell_quote "$3/watch-fast-wake")
+  q_watch=$(_fm_doorbell_shell_quote "$3/../state/slack/skydive.json")
   # shellcheck disable=SC2016 # ${FM_WATCH_FAST_WAKE:-} expands when the emitted snippet runs.
-  printf -v gate '[ "${FM_WATCH_FAST_WAKE:-}" = 1 ] || { [ -z "${FM_WATCH_FAST_WAKE:-}" ] && [ -e %s ]; }' "$q_flag"
+  printf -v gate '[ "${FM_WATCH_FAST_WAKE:-}" = 1 ] || { [ -z "${FM_WATCH_FAST_WAKE:-}" ] && { [ -e %s ] || [ -f %s ]; }; }' "$q_flag" "$q_watch"
   ring="$q_doorbell $q_state $q_cfg >/dev/null 2>&1"
   if [ "$#" -eq 4 ]; then
     marker=$(_fm_doorbell_shell_quote "$4")

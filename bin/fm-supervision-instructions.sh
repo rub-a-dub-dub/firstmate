@@ -344,6 +344,7 @@ if [ "$READ_ONLY" -eq 0 ] && [ -f "$CONFIG/slack-bridge.enabled" ] &&
   [ ! -e "$FM_HOME/.fm-secondmate-home" ] && [ ! -L "$FM_HOME/.fm-secondmate-home" ]; then
   # shellcheck disable=SC2016 # Backticks belong to the rendered Markdown.
   printf '%s\n' '- Slack bridge: before making or closing an owner ask, or on `check: slack-message`, follow the owner ask and reply protocol in `docs/configuration.md` under Slack bridge.'
+  printf '%s\n' "- On \`check: skydive-stopped\` or \`check: skydive-quit\`, follow the Skydive watch instructions under Slack bridge in \`docs/configuration.md\`."
 fi
 ordinary_wake_line
 if [ "$HARNESS" = claude ] && [ "$READ_ONLY" -eq 0 ] &&
