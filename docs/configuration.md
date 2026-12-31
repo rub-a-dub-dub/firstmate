@@ -3949,8 +3949,15 @@ It needs two permissions from the owner:
 `bin/fm-screen.sh check` says which permission is missing without prompting, and includes Accessibility while typing is switched on.
 
 The small app holds these permissions so the terminal, and every program started from it, does not need them.
-Setup rebuilds the app only when its source changes, because each build has a new ad hoc signature and macOS ties the permissions to it.
-After such a rebuild, both Screen Recording and Accessibility must be granted again: remove the old Firstmate Screen entry in each settings pane, run setup again, and turn it back on.
+macOS ties the permissions to the app's identifier and signing certificate, so they are meant to survive a rebuild.
+The first setup creates that certificate, `Firstmate Screen local signing`, in the login keychain, and every later build reuses it.
+It is self-signed, is not added as a trusted root, and changes no system trust setting; its key is marked as not exportable.
+macOS may ask whether `codesign` may use the key: enter the login password and choose **Always Allow**.
+Any program running as you that can use that key could sign something that gets the same permissions.
+If signing fails, setup says so and leaves the installed app alone.
+
+A build made before this certificate existed, or with a certificate since deleted, does not match.
+Moving on from one takes both permissions once more: remove the old Firstmate Screen entry in each settings pane, run setup again, and turn it back on.
 
 A locked screen or sleeping display is refused and never woken, and then nothing is posted.
 If the description fails, the picture is posted and says so; if Slack does not take the picture, the description is posted with the reason.
@@ -3984,14 +3991,18 @@ Send those as plain text instead.
 Nothing is sent when the Mac is locked, Skydive is working, its voice is on, its box already holds text, more than one copy is running, or its signature is not OpenAI's.
 The text is read back from the box and must match exactly before Return.
 If a send stops before Return, the text is cleared from the box when it is still exactly what was put there.
-If the box takes only typing, the app turns on secure keyboard entry while it types, and refuses text with a line break.
+The app brings Skydive forward, then keeps secure keyboard entry on until the attempt ends, which is meant to keep Return working while the Mac is used over Apple Screen Sharing.
+The text goes in without the keyboard where the box allows it; if the box takes only typing, text with a line break is refused.
+Return is pressed only while Skydive reports that its box has the keyboard, whether or not Skydive is the app in front.
 
 Each message gets one short reply: sent, not sent and why, or that it could not be confirmed.
 "Sent" means that the box cleared and Skydive began working.
 No message is ever tried twice, including after a crash or a listener restart.
 After an unconfirmed send, look at Skydive before sending the text again.
 
-The message's private record in `state/slack/inbox/` keeps the words, the outcome and the times under `skydive`, and is removed with the other DM records after 30 days.
+The message's private record in `state/slack/inbox/` keeps the words, the outcome and the times under `skydive`.
+For a send the app refused or could not confirm, `detail` there adds the check that stopped it, text lengths, and the roles and flags of Skydive's box, window and focused element, but no text from Skydive.
+The record is removed with the other DM records after 30 days.
 
 ### Claude Code context alerts
 

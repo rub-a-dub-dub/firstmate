@@ -163,6 +163,7 @@ Task { @MainActor in
         let delivery = send(from: directory)
         report["status"] = delivery.status
         report["left"] = delivery.left
+        report["detail"] = delivery.detail
     } else if !granted {
         // Asking ScreenCaptureKit for anything here would prompt.
         report["status"] = "permission"

@@ -7,8 +7,9 @@ send, so no agent has a verb that types.
 
 request() recovers the exact words from a Slack event or says why it cannot.
 send() makes one attempt. The listener's saved DM record owns the rest: it
-holds the words, the state of the attempt and its times, is written before the
-app starts, and expires with every other DM record.
+holds the words, the state of the attempt, its times and, unless it was sent,
+which check stopped it. It is written before the app starts, and expires with
+every other DM record.
 """
 
 from html import unescape
@@ -165,11 +166,15 @@ def clean(root):
 
 
 def send(root, words):
-    """One attempt: (outcome, reason or None). Never call it twice for one message."""
+    """One attempt: (outcome, reason or None, detail). Never call it twice for one message.
+
+    detail names the check that stopped it and the app's description of the
+    focus then. The app puts no text from Skydive in it.
+    """
     if sys.platform != "darwin":
-        return NOT_SENT, "typing into Skydive works only on macOS"
+        return NOT_SENT, "typing into Skydive works only on macOS", {"check": "macos"}
     if not APP.is_dir():
-        return NOT_SENT, REASONS["app"]
+        return NOT_SENT, REASONS["app"], {"check": "app"}
     folder = root / SWITCH
     folder.mkdir(mode=0o700, exist_ok=True)
     clean(root)
@@ -184,14 +189,16 @@ def send(root, words):
             try:
                 draft.unlink()
             except FileNotFoundError:
-                return UNCONFIRMED, None
-            return NOT_SENT, REASONS["app"]
+                return UNCONFIRMED, None, {"check": "no_answer"}
+            return NOT_SENT, REASONS["app"], {"check": "app"}
     status = result["status"]
     if status == "ok":
-        return SENT, None
+        return SENT, None, None
+    detail = {"check": status, "left": result.get("left"), **(result.get("detail") or {})}
     if status not in REASONS:
-        return UNCONFIRMED, None
-    return NOT_SENT, REASONS[status] + (". Some of it may still be in the box" if result.get("left") else "")
+        return UNCONFIRMED, None, detail
+    return (NOT_SENT, REASONS[status] + (". Some of it may still be in the box" if result.get("left") else ""),
+            detail)
 
 
 def reply(outcome, reason):

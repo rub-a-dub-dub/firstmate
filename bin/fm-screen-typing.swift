@@ -18,8 +18,10 @@ protocol EntryBox: AnyObject {
     func obstacle() -> String?
     var working: Bool? { get }
     var text: String? { get }
-    /// In front, with the keyboard going to this box.
+    /// The keyboard goes to this box, so a Return would too.
     var focused: Bool { get }
+    /// Roles and flags that explain `focused`. Never a title, a label or a value.
+    var focusReport: [String: Any] { get }
     func bringForward()
     /// Put the text in without the keyboard, first as an insertion, then as a value.
     func insert(_ text: String)
@@ -34,6 +36,12 @@ struct Delivery: Equatable {
     var status: String
     /// Text may still be in the box after a send that stopped before Return.
     var left = false
+    /// Where it stopped and what the box looked like then, without any text.
+    var detail: [String: Any] = [:]
+
+    static func == (one: Delivery, other: Delivery) -> Bool {
+        one.status == other.status && one.left == other.left
+    }
 }
 
 // String equality treats composed and decomposed letters as the same.
@@ -53,12 +61,29 @@ func deliver(_ words: String, to box: EntryBox, prepare: TimeInterval = 12, conf
         return true
     }
     var placed = words
+    var step = "start", method = "none"
+    func ended(_ status: String, left: Bool = false, _ more: [String: Any] = [:]) -> Delivery {
+        let detail: [String: Any] = ["step": step, "method": method, "focus": box.focusReport,
+                                     "box_length": box.text.map { $0.utf16.count as Any } ?? "unreadable",
+                                     "words_length": words.utf16.count]
+        return Delivery(status: status, left: left, detail: detail.merging(more) { $1 })
+    }
     func stop(_ status: String) -> Delivery {
+        // Described first, because clearing the box can change it.
+        var result = ended(status)
         if same(box.text, placed) {
             box.replace(with: "")
             _ = wait(0.6) { same(box.text, "") }
         }
-        return Delivery(status: status, left: !same(box.text, ""))
+        result.left = !same(box.text, "")
+        return result
+    }
+
+    /// Asks once more, because the first request can come before the app is in front.
+    func focus() -> Bool {
+        if wait(1, { box.focused }) { return true }
+        box.bringForward()
+        return wait(1) { box.focused }
     }
 
     func blocked() -> String? {
@@ -67,28 +92,34 @@ func deliver(_ words: String, to box: EntryBox, prepare: TimeInterval = 12, conf
         return current.isEmpty ? nil : "draft"
     }
 
-    if let reason = blocked() { return Delivery(status: reason) }
+    if let reason = blocked() { return ended(reason) }
+    // Before secure entry, which can keep another app from coming forward.
     box.bringForward()
-    guard wait(2, { box.focused }) else { return Delivery(status: "focus") }
+    step = "secure"
+    guard box.secureEntry(true) else { return ended("secure_entry") }
+    defer { _ = box.secureEntry(false) }
     // Coming forward can take a moment, in which the owner may have acted.
-    if let reason = blocked() { return Delivery(status: reason) }
+    step = "front"
+    if let reason = blocked() { return ended(reason) }
 
-    var secure = false
-    defer { if secure { _ = box.secureEntry(false) } }
+    // Neither of the first two ways needs the keyboard, so focus is not asked about yet.
+    step = "text"
+    method = "insert"
     box.insert(words)
     if !wait(0.8, { same(box.text, words) }), same(box.text, "") {
+        method = "value"
         box.replace(with: words)
         if !wait(0.8, { same(box.text, words) }), same(box.text, "") {
+            method = "type"
             // A typed line break could submit, so only plain lines are typed.
             let breaks: [Unicode.GeneralCategory] = [.control, .lineSeparator, .paragraphSeparator]
             if words.unicodeScalars.contains(where: { breaks.contains($0.properties.generalCategory) }) {
                 return stop("line_breaks")
             }
-            secure = box.secureEntry(true)
-            guard secure else { return stop("secure_entry") }
             // A keyboard event carries at most 20 UTF-16 units.
             placed = ""
             var rest = words.unicodeScalars[...]
+            guard focus() else { return stop("focus") }
             while !rest.isEmpty {
                 var chunk = ""
                 while let next = rest.first, chunk.utf16.count + next.utf16.count <= 20 {
@@ -104,15 +135,19 @@ func deliver(_ words: String, to box: EntryBox, prepare: TimeInterval = 12, conf
     }
 
     guard same(box.text, words) else { return stop("mismatch") }
+    step = "return"
+    guard focus() else { return stop("focus") }
     if let obstacle = box.obstacle() { return stop(obstacle) }
     guard now() < limit else { return stop("slow") }
+    let atReturn = box.focusReport
     guard box.focused else { return stop("focus") }
     // Last, so nothing is asked of Skydive between this answer and Return.
     guard same(box.text, words) else { return stop("mismatch") }
     guard box.pressReturn() else { return stop("focus") }
     // From here the words may have been sent, so nothing is cleared or retried.
-    let started = wait(confirm) { same(box.text, "") && box.working == true }
-    return Delivery(status: started ? "ok" : "unconfirmed")
+    step = "confirm"
+    if wait(confirm, { same(box.text, "") && box.working == true }) { return Delivery(status: "ok") }
+    return ended("unconfirmed", ["focus_at_return": atReturn, "working": box.working as Any? ?? "unknown"])
 }
 
 func screenLocked() -> Bool {
@@ -151,7 +186,8 @@ final class SkydiveBox: EntryBox {
         return SecCodeCheckValidity(code, [], requirement) == errSecSuccess
     }
 
-    private init?(_ process: pid_t) {
+    /// Only for find(), which checks the signature, and for tests on their own process.
+    init?(_ process: pid_t) {
         self.process = process
         app = AXUIElementCreateApplication(process)
         AXUIElementSetMessagingTimeout(app, 0.6)
@@ -180,10 +216,6 @@ final class SkydiveBox: EntryBox {
         guard depth > 0 else { return [] }
         let children = value(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
         return children + children.flatMap { descendants($0, depth: depth - 1) }
-    }
-
-    private func isElement(_ name: String, _ expected: AXUIElement) -> Bool {
-        Self.value(app, name).map { CFEqual($0, expected) } ?? false
     }
 
     /// The Session menu's items, or nil when the menu cannot be read.
@@ -216,15 +248,42 @@ final class SkydiveBox: EntryBox {
 
     var text: String? { Self.value(box, kAXValueAttribute) as? String }
 
+    // Skydive's box is in a floating panel, which can hold the keyboard while
+    // another app is in front and while Skydive names no focused window. AppKit
+    // calls a text view focused only while its window has the keyboard, so the
+    // box's own answer is the one needed. Skydive naming another element wins.
     var focused: Bool {
-        Self.value(app, kAXFrontmostAttribute) as? Bool == true
-            && isElement(kAXFocusedWindowAttribute, window)
-            && isElement(kAXFocusedUIElementAttribute, box)
+        guard Self.value(box, kAXFocusedAttribute) as? Bool == true else { return false }
+        return Self.value(app, kAXFocusedUIElementAttribute).map { CFEqual($0, box) } ?? true
+    }
+
+    var focusReport: [String: Any] {
+        func flag(_ element: AXUIElement, _ name: String) -> Any { Self.value(element, name) as? Bool as Any? ?? "none" }
+        // Only a name in the form macOS uses for roles, so no text can pass as one.
+        func role(_ element: AXUIElement, _ name: String) -> String {
+            guard let role = Self.value(element, name) as? String else { return "none" }
+            return role.range(of: "^AX[A-Za-z]{1,40}$", options: .regularExpression) == nil ? "other" : role
+        }
+        func describe(_ element: AXUIElement, _ ours: AXUIElement) -> [String: Any] {
+            ["role": role(element, kAXRoleAttribute), "subrole": role(element, kAXSubroleAttribute),
+             "focused": flag(element, kAXFocusedAttribute), "main": flag(element, kAXMainAttribute),
+             "expected": CFEqual(element, ours)]
+        }
+        func named(_ name: String, _ ours: AXUIElement) -> Any {
+            guard let found = Self.value(app, name), CFGetTypeID(found) == AXUIElementGetTypeID() else { return "none" }
+            return describe(found as! AXUIElement, ours)
+        }
+        return ["front": flag(app, kAXFrontmostAttribute), "secure_entry": IsSecureEventInputEnabled(),
+                "box": describe(box, box), "window": describe(window, window),
+                "focused_window": named(kAXFocusedWindowAttribute, window),
+                "focused_element": named(kAXFocusedUIElementAttribute, box)]
     }
 
     func bringForward() {
         AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
         NSRunningApplication(processIdentifier: process)?.activate()
+        // Helps the focus request below, but the panel may not need it.
+        for _ in 0..<20 where Self.value(app, kAXFrontmostAttribute) as? Bool != true { pause() }
         AXUIElementPerformAction(window, kAXRaiseAction as CFString)
         AXUIElementSetAttributeValue(box, kAXFocusedAttribute as CFString, kCFBooleanTrue)
     }

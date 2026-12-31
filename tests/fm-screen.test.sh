@@ -3,18 +3,22 @@
 # the picture entries of fm-slack-post.py through fm-slack.sh, and the sending half
 # of fm_skydive_typing.py. LaunchServices, the model and the build tools are PATH
 # fakes and Slack is a loopback server. On macOS fm-screen-typing.swift also runs
-# against a scripted box and a throwaway window of its own. Nothing here captures a
+# against a scripted box and a throwaway window of its own, and
+# with CI or FM_TEST_PANEL=1 against a floating panel. Nothing here captures a
 # screen, prompts for a permission, types into another app or posts anywhere.
 set -eu
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 python3 - "$ROOT/bin" <<'PY'
+from importlib.util import module_from_spec, spec_from_file_location
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import signal
 import subprocess
@@ -49,7 +53,8 @@ with open(os.environ["FAKE_LOG"], "a") as log:
                           "empty": not list(work.iterdir())}) + "\\n")
 fake = json.loads(os.environ["FAKE_HELPER"])
 result = {"status": fake.get("status", "ok"), "granted": fake.get("granted", True),
-          "accessibility": fake.get("accessibility", True), "left": fake.get("left", False)}
+          "accessibility": fake.get("accessibility", True), "left": fake.get("left", False),
+          "detail": fake.get("detail", {})}
 if request == "send" and not fake.get("silent"):
     draft = work / "text"
     with open(os.environ["FAKE_LOG"], "a") as log:
@@ -84,7 +89,18 @@ if os.environ.get("FAKE_BUILD_FAILS"):
     sys.exit("no compiler")
 pathlib.Path(sys.argv[sys.argv.index("-o") + 1]).write_text("binary")
 """,
-    "codesign": "#!/bin/sh\nexit 0\n",
+    "codesign": """#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write(json.dumps({"codesign": sys.argv[1:]}) + "\\n")
+sys.exit("errSecInternalComponent" if os.environ.get("FAKE_SIGNING_FAILS") else 0)
+""",
+    "security": """#!/usr/bin/env python3
+import os, sys
+assert sys.argv[1] == "find-identity", "setup must reuse a certificate it finds"
+for n in range(int(os.environ.get("FAKE_CERTIFICATES", 1))):
+    print(f'  {n + 1}) {str(n) * 40} "Firstmate Screen local signing" (CSSMERR_TP_NOT_TRUSTED)')
+""",
 }
 
 ENGINE = r"""
@@ -104,12 +120,13 @@ class Scripted: EntryBox {
     var on: (Scripted, String) -> Void = { _, _ in }
     func did(_ what: String) { log.append(what); on(self, what) }
     var focused: Bool { inFront }
+    var focusReport: [String: Any] { ["front": inFront] }
     func obstacle() -> String? { blocked ?? (working == true ? "working" : nil) }
     func bringForward() { inFront = takesFocus; did("front") }
-    func insert(_ words: String) { if takesInsert { text! += words }; did("insert") }
+    func insert(_ words: String) { check(secure, "text without secure entry"); if takesInsert { text! += words }; did("insert") }
     func replace(with words: String) { if takesValue || words.isEmpty { text = words }; did(words.isEmpty ? "clear" : "value") }
     func type(_ words: String) -> Bool { check(secure, "typed in the open"); text! += words; did("type"); return true }
-    func pressReturn() -> Bool { if submits { text = ""; working = true }; did("return"); return true }
+    func pressReturn() -> Bool { check(secure, "Return without secure entry"); if submits { text = ""; working = true }; did("return"); return true }
     func secureEntry(_ on: Bool) -> Bool { if on && !takesSecure { return false }; secure = on; did(on ? "secure" : "open"); return true }
     func pause() { usleep(1000) }
 }
@@ -121,12 +138,16 @@ func run(_ words: String = "Yes, approve.\n\n\u{e9}", prepare: TimeInterval = 12
     let result = deliver(words, to: box, prepare: prepare, confirm: 0.05)
     check(!box.secure, "secure entry was left on")
     check(box.log.filter { $0 == "return" }.count <= 1, "Return was repeated")
+    let open = box.log.filter { $0 == "open" }.count
+    check(box.log.filter { $0 == "secure" }.count == open && open <= 1, "secure entry is one span: \(box.log)")
+    check((result.status == "ok") == result.detail.isEmpty, "only a stopped send is described")
+    check(JSONSerialization.isValidJSONObject(result.detail), "\(result.detail)")
     if !["ok", "unconfirmed"].contains(result.status) { check(!box.log.contains("return"), "Return after \(result)") }
     return (result, box)
 }
 
 var (result, box) = run()
-check(result == Delivery(status: "ok") && box.log == ["front", "insert", "return"], "\(result) \(box.log)")
+check(result == Delivery(status: "ok") && box.log == ["front", "secure", "insert", "return", "open"], "\(result) \(box.log)")
 
 // Refusals before anything is touched, and an owner's draft stays.
 for reason in ["locked", "working", "voice", "unknown_state"] {
@@ -140,16 +161,16 @@ check(result == Delivery(status: "draft") && box.text == "mine", "draft while co
 
 // The box takes only its value, then only typing.
 (result, box) = run { $0.takesInsert = false }
-check(result.status == "ok" && box.log == ["front", "insert", "value", "return"], "\(box.log)")
+check(result.status == "ok" && box.log == ["front", "secure", "insert", "value", "return", "open"], "\(box.log)")
 let long = String(repeating: "Yes \u{1F600} e\u{301}. ", count: 12)
 (result, box) = run(long) { $0.takesInsert = false; $0.takesValue = false }
-check(result.status == "ok" && box.log.suffix(2) == ["return", "open"] && box.log.contains("secure"), "\(box.log)")
+check(result.status == "ok" && box.log.contains("type") && box.log.suffix(2) == ["return", "open"], "\(box.log)")
 for words in ["a\nb", "a\u{2028}b", "a\tb"] {
     (result, box) = run(words) { $0.takesInsert = false; $0.takesValue = false }
     check(result == Delivery(status: "line_breaks") && !box.log.contains("type"), "\(box.log)")
 }
-(result, box) = run("a") { $0.takesInsert = false; $0.takesValue = false; $0.takesSecure = false }
-check(result.status == "secure_entry" && !box.log.contains("type"), "secure entry refused")
+(result, box) = run { $0.takesSecure = false }
+check(result == Delivery(status: "secure_entry") && box.log == ["front"], "secure entry refused")
 (result, box) = run(long) {
     $0.takesInsert = false; $0.takesValue = false
     $0.on = { box, what in if what == "type" && box.log.filter({ $0 == "type" }).count == 2 { box.inFront = false } }
@@ -159,21 +180,33 @@ check(result == Delivery(status: "focus") && box.text == "" && box.log.last == "
 // Changed text is not sent, and only our own exact text is cleared.
 (result, box) = run("\u{e9}") { $0.on = { box, what in if what == "insert" { box.text = "e\u{301}" } } }
 check(result == Delivery(status: "mismatch", left: true) && !box.log.contains("clear"), "\(result) \(box.log)")
-for (reason, change) in [("focus", { $0.inFront = false }), ("working", { $0.working = true }),
+for (reason, change) in [("working", { $0.working = true }),
                          ("locked", { $0.blocked = "locked" })] as [(String, (Scripted) -> Void)] {
     (result, box) = run { $0.on = { box, what in if what == "insert" { change(box) } } }
-    check(result == Delivery(status: reason) && box.text == "" && box.log.last == "clear", "\(result) \(box.log)")
+    check(result == Delivery(status: reason) && box.text == "" && box.log.suffix(2) == ["clear", "open"], "\(result) \(box.log)")
 }
 (result, box) = run(prepare: 0)
 check(result == Delivery(status: "slow") && box.text == "", "slow")
+// The text goes in without the keyboard. Focus is asked for twice, and no Return follows without it.
 (result, box) = run { $0.takesFocus = false }
-check(result == Delivery(status: "focus") && box.log == ["front"], "never came forward")
+check(result == Delivery(status: "focus") && box.text == ""
+      && box.log == ["front", "secure", "insert", "front", "clear", "open"], "\(box.log)")
+check(result.detail["step"] as? String == "return" && result.detail["method"] as? String == "insert"
+      && (result.detail["focus"] as? [String: Bool]) == ["front": false], "\(result.detail)")
+(result, box) = run("a") { $0.takesInsert = false; $0.takesValue = false; $0.takesFocus = false }
+check(result == Delivery(status: "focus") && !box.log.contains("type"), "typed without the keyboard")
+(result, box) = run {
+    $0.takesFocus = false
+    $0.on = { box, what in if what == "insert" { box.takesFocus = true } }
+}
+check(result.status == "ok", "the second request was enough")
 
 // After Return, anything short of cleared and working is unconfirmed and left alone.
 (result, box) = run { $0.submits = false }
-check(result == Delivery(status: "unconfirmed") && box.log.last == "return" && box.text != "", "\(box.log)")
+check(result == Delivery(status: "unconfirmed") && box.log.suffix(2) == ["return", "open"] && box.text != "", "\(box.log)")
 (result, box) = run { $0.on = { box, what in if what == "return" { box.working = false } } }
-check(result == Delivery(status: "unconfirmed") && box.log.last == "return", "cleared but not working")
+check(result.detail["step"] as? String == "confirm" && result.detail["working"] as? Bool == false, "\(result.detail)")
+check(result == Delivery(status: "unconfirmed") && box.log.suffix(2) == ["return", "open"], "cleared but not working")
 
 // A throwaway window: a real text view whose Return presses a button.
 final class Field: NSTextView {
@@ -199,6 +232,7 @@ final class Window: Scripted {
     @objc func press() { sent.append(field.string); field.string = ""; working = true }
     override var text: String? { get { field.string } set { field.string = newValue ?? "" } }
     override func insert(_ words: String) {
+        check(secure, "text without secure entry")
         if takesInsert { field.setAccessibilitySelectedText(words) }
         did("insert")
     }
@@ -222,6 +256,89 @@ for (insert, value, words) in [(true, true, "Line one\n\nLine \"two\" -- \u{e9}"
     check(result == Delivery(status: "ok") && real.sent.count == 1 && same(real.sent[0], words),
           "\(result) \(real.sent) \(real.log)")
 }
+print("passed")
+"""
+
+PANEL = r"""
+import AppKit
+
+func check(_ ok: Bool, _ what: String, line: Int = #line) {
+    if !ok { print("line \(line): \(what)"); exit(1) }
+}
+if screenLocked() { print("locked"); exit(0) }
+
+// Skydive's shape: a menu, and a floating panel that never makes its app active.
+final class Panel: NSPanel { override var canBecomeKey: Bool { true } }
+final class Field: NSTextView {
+    var sent: [String] = [], stop: NSMenuItem!
+    override func doCommand(by selector: Selector) {
+        guard selector == #selector(insertNewline(_:)) else { return super.doCommand(by: selector) }
+        sent.append(string); string = ""; stop.isEnabled = true
+    }
+}
+func panel(_ title: String, _ field: NSView) -> Panel {
+    let panel = Panel(contentRect: NSRect(x: 20, y: 20, width: 160, height: 40),
+                      styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    panel.title = title
+    panel.level = NSWindow.Level(rawValue: 104)
+    panel.contentView!.addSubview(field)
+    panel.makeFirstResponder(field)
+    panel.orderFrontRegardless()
+    return panel
+}
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+let bar = NSMenu()
+bar.addItem(withTitle: "App", action: nil, keyEquivalent: "").submenu = NSMenu(title: "App")
+let item = bar.addItem(withTitle: "Session", action: nil, keyEquivalent: "")
+let menu = NSMenu(title: "Session")
+menu.autoenablesItems = false
+item.submenu = menu
+app.mainMenu = bar
+let field = Field(frame: NSRect(x: 0, y: 0, width: 160, height: 40))
+field.stop = menu.addItem(withTitle: "Stop Skydive", action: nil, keyEquivalent: "")
+field.stop.isEnabled = false
+field.setAccessibilityLabel("Instructions")
+app.finishLaunching()
+let launcher = panel("Skydive Launcher", field)
+let other = panel("Other", NSTextView(frame: NSRect(x: 0, y: 0, width: 160, height: 40)))
+
+// The real SkydiveBox on this process. Only keys, which would need a grant, and secure entry are replaced.
+final class Own: EntryBox {
+    let real: SkydiveBox, takesKey: Bool
+    init(_ real: SkydiveBox, takesKey: Bool) { self.real = real; self.takesKey = takesKey }
+    var working: Bool? { real.working }
+    var text: String? { real.text }
+    var focused: Bool { real.focused }
+    var focusReport: [String: Any] { real.focusReport }
+    func obstacle() -> String? { real.obstacle() }
+    func bringForward() { real.bringForward(); (takesKey ? launcher : other).makeKey() }
+    func insert(_ text: String) { real.insert(text) }
+    func replace(with text: String) { real.replace(with: text) }
+    func type(_ text: String) -> Bool { false }
+    func pressReturn() -> Bool {
+        app.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: app.keyWindow?.windowNumber ?? 0, context: nil, characters: "\r",
+            charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
+        return true
+    }
+    func secureEntry(_ on: Bool) -> Bool { true }
+    func pause() { real.pause() }
+}
+let words = "Line one\n\nLine \"two\" -- \u{e9}"
+guard let real = SkydiveBox(getpid()) else { print("no box"); exit(1) }
+
+// Another of its windows has the keyboard: the text goes in, then is cleared.
+var result = deliver(words, to: Own(real, takesKey: false), confirm: 1)
+check(result == Delivery(status: "focus") && field.sent.isEmpty && field.string == "", "\(result)")
+let focus = result.detail["focus"] as! [String: Any]
+check((focus["box"] as! [String: Any])["focused"] as? Bool == false, "\(focus)")
+check((focus["focused_window"] as! [String: Any])["expected"] as? Bool == false, "\(focus)")
+let saved = String(decoding: try! JSONSerialization.data(withJSONObject: result.detail), as: UTF8.self)
+for text in ["Line", "Other", "Launcher", "Instructions"] { check(!saved.contains(text), saved) }
+
+result = deliver(words, to: Own(real, takesKey: true), confirm: 1)
+check(result == Delivery(status: "ok") && field.sent == [words], "\(result) \(field.sent)")
 print("passed")
 """
 
@@ -602,9 +719,90 @@ class ScreenTest(unittest.TestCase):
         self.assertIn("Command Line Tools", self.screen("setup", code=1).stderr)
         self.assertEqual("binary", (self.app / "Contents/MacOS/firstmate-screen").read_text())
         del self.env["FAKE_BUILD_FAILS"]
-        self.screen("setup")
-        self.assertEqual(3, len(self.logged("build")))
+        # So does a failed signature, or a choice of certificates.
+        (self.app / "Contents/MacOS/firstmate-screen").write_text("installed")
+        for name, value, why in (("FAKE_SIGNING_FAILS", "1", "could not sign"), ("FAKE_CERTIFICATES", "2", "more than one")):
+            self.env[name] = value
+            self.assertIn(why, self.screen("setup", code=1).stderr)
+            self.assertEqual("installed", (self.app / "Contents/MacOS/firstmate-screen").read_text())
+            del self.env[name]
+        self.assertIn("Always Allow", self.screen("setup").stdout)
+        self.assertEqual("binary", (self.app / "Contents/MacOS/firstmate-screen").read_text())
+        self.assertEqual(5, len(self.logged("build")))
+        # Never ad hoc, and never a requirement that names only the identifier.
+        for row in self.logged("codesign"):
+            wanted, = (part for part in row["codesign"] if part.startswith("="))
+            self.assertIn(f'identifier "dev.firstmate.screen" and certificate leaf = H"{"0" * 40}"', wanted)
+            self.assertNotIn("-", row["codesign"])
         self.assertEqual([self.app], list(self.app.parent.iterdir()))
+
+    def test_setup_replaces_an_ad_hoc_build_of_the_same_source(self):
+        # Ad hoc builds were stamped with a digest of these three files alone.
+        sources = ("fm-screen-helper.swift", "fm-screen-typing.swift", "fm-screen-helper.plist")
+        digest = sha256(b"\0".join((BIN / name).read_bytes() for name in sources)).hexdigest()
+        self.screen("setup")
+        (self.app / "Contents/Resources/source.sha256").write_text(digest + "\n")
+        (self.app / "Contents/MacOS/firstmate-screen").write_text("ad hoc")
+        signed = len(self.logged("codesign"))
+        self.assertIn("Installed", self.screen("setup").stdout)
+        self.assertEqual("binary", (self.app / "Contents/MacOS/firstmate-screen").read_text())
+        made = self.logged("codesign")[signed]["codesign"]
+        self.assertEqual("0" * 40, made[made.index("--sign") + 1])
+        self.assertIn("already up to date", self.screen("setup").stdout)
+
+    @unittest.skipUnless(sys.platform == "darwin" and shutil.which("cc"), "needs macOS and cc")
+    def test_two_builds_meet_one_signing_requirement_and_another_certificate_does_not(self):
+        spec = spec_from_file_location("fm_screen", BIN / "fm-screen.py")
+        screen = module_from_spec(spec)
+        spec.loader.exec_module(screen)
+
+        def tool(*args):
+            return subprocess.run(list(map(str, args)), capture_output=True, text=True, check=True, timeout=60).stdout
+
+        def settings():
+            return tool("security", "list-keychains") + tool("security", "default-keychain")
+
+        def certificate(name):
+            # A throwaway file, never the owner's keychain or search list. Its
+            # known password lets codesign use the key without a prompt.
+            screen.KEYCHAIN = self.home / f"{name}.keychain-db"
+            tool("security", "create-keychain", "-p", "test", screen.KEYCHAIN)
+            self.addCleanup(tool, "security", "delete-keychain", screen.KEYCHAIN)
+            found = screen.identity()
+            tool("security", "set-key-partition-list", "-S", "apple-tool:,apple:", "-s", "-k", "test", screen.KEYCHAIN)
+            self.assertEqual(found, screen.identity())
+            return found
+
+        def app(name, code):
+            made = self.home / f"{name}.app"
+            (made / "Contents/MacOS").mkdir(parents=True)
+            shutil.copyfile(BIN / "fm-screen-helper.plist", made / "Contents/Info.plist")
+            (self.home / "main.c").write_text(f"int main(void) {{ return {code}; }}")
+            tool("cc", "-o", made / "Contents/MacOS/firstmate-screen", self.home / "main.c")
+            return made
+
+        def described(made):
+            result = subprocess.run(["codesign", "-d", "-vvv", "-r-", str(made)], capture_output=True, text=True,
+                                    check=True)
+            text = result.stdout + result.stderr
+            return re.search(r"^CDHash=(.+)", text, re.M)[1], re.search(r"^designated => (.+)", text, re.M)[1]
+
+        def meets(made, requirement):
+            return subprocess.run(["codesign", "--verify", "--strict", "-R", f"={requirement}", str(made)],
+                                  capture_output=True, check=False).returncode == 0
+
+        before = settings()
+        ours = certificate("ours")
+        one, two, other, adhoc = (app(name, code) for code, name in enumerate(("one", "two", "other", "adhoc")))
+        screen.sign(one, ours)
+        screen.sign(two, ours)
+        screen.sign(other, certificate("other"))
+        tool("codesign", "--force", "--sign", "-", adhoc)
+        (first, requirement), (second, same) = described(one), described(two)
+        self.assertNotEqual(first, second)
+        self.assertEqual(requirement, same)
+        self.assertEqual([True, True, False, False], [meets(made, requirement) for made in (one, two, other, adhoc)])
+        self.assertEqual(before, settings())
 
     def test_setup_asks_for_accessibility_only_while_typing_is_on(self):
         self.screen("setup")
@@ -628,18 +826,21 @@ class ScreenTest(unittest.TestCase):
         return result
 
     def test_send_makes_one_private_attempt_and_reports_only_what_is_known(self):
-        self.assertEqual(("sent", None), self.send())
+        self.assertEqual(("sent", None, None), self.send())
         launch, = self.logged("open")
         self.assertEqual(("send", 0o700), (launch["open"], launch["mode"]))
         # The words travel in a private file, never in a visible argument.
         self.assertNotIn("Approve", json.dumps(launch))
         self.assertEqual([{"typed": "Approve \u00e9\n\nB", "private": 0o600}], self.logged("typed"))
-        self.assertEqual(("not-sent", "Skydive is working"), self.send(status="working"))
+        self.assertEqual(("not-sent", "Skydive is working", {"check": "working", "left": False, "step": "front"}),
+                         self.send(status="working", detail={"step": "front"}))
         self.assertIn("may still be in the box", self.send(status="mismatch", left=True)[1])
         for fake in ({"status": "unconfirmed"}, {"status": "surprise"}, {"dies": True}):
-            self.assertEqual(("unconfirmed", None), self.send(**fake), fake)
+            outcome, reason, detail = self.send(**fake)
+            self.assertEqual(("unconfirmed", None), (outcome, reason), fake)
+            self.assertEqual(fake.get("status", "no_answer"), detail["check"])
         # The app never took the text, so this one certainly was not typed.
-        outcome, reason = self.send(silent=True)
+        outcome, reason, _ = self.send(silent=True)
         self.assertEqual("not-sent", outcome)
         self.assertIn("setup", reason)
         self.assertEqual(1, len(self.logged("open")))
@@ -647,14 +848,25 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual("not-sent", self.send()[0])
         self.assertEqual([], self.logged("open"))
 
-    @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc"), "needs macOS and swiftc")
-    def test_typing_engine_against_a_scripted_box_and_a_throwaway_window(self):
-        (self.home / "main.swift").write_text(ENGINE)
+    def engine(self, source):
+        (self.home / "main.swift").write_text(source)
         subprocess.run([shutil.which("swiftc"), "-swift-version", "5", "-o", str(self.home / "engine"),
                         str(self.home / "main.swift"), str(BIN / "fm-screen-typing.swift")],
                        check=True, capture_output=True)
         result = subprocess.run([self.home / "engine"], capture_output=True, text=True, timeout=60)
-        self.assertEqual((0, "passed\n"), (result.returncode, result.stdout), result.stdout + result.stderr)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        return result.stdout.strip()
+
+    @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc"), "needs macOS and swiftc")
+    def test_typing_engine_against_a_scripted_box_and_a_throwaway_window(self):
+        self.assertEqual("passed", self.engine(ENGINE))
+
+    # Its panel holds the keyboard for a few seconds, so it never runs unasked on a Mac in use.
+    @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc")
+                         and (os.environ.get("CI") or os.environ.get("FM_TEST_PANEL")), "set FM_TEST_PANEL=1 on macOS")
+    def test_real_box_code_against_a_floating_panel_of_its_own(self):
+        if self.engine(PANEL) == "locked":
+            self.skipTest("the screen is locked")
 
     @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc"), "needs macOS and swiftc")
     def test_helper_builds_and_refuses_anything_but_its_fixed_requests(self):

@@ -1411,9 +1411,9 @@ class Bridge:
     def attempt_typing(self, number, words):
         # Runs in a thread that outlives a cancelled delivery, so the outcome
         # is saved here. An error in between leaves the attempt unconfirmed.
-        outcome, reason = skydive.send(self.inbox.root, words)
+        outcome, reason, detail = skydive.send(self.inbox.root, words)
         self.inbox.advance_typing(number, "attempting", "done", outcome=outcome, reason=reason,
-                                  finished_at=time.time())
+                                  finished_at=time.time(), **({"detail": detail} if detail else {}))
 
     async def type_into_skydive(self, number):
         record = self.inbox.get(number)

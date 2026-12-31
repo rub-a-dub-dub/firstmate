@@ -2137,7 +2137,7 @@ async def skydive_typing():
     readiness = ("held", True)
     effects.clear()
     slack.history = []
-    sends, result = [], [("sent", None)]
+    sends, result = [], [("sent", None, None)]
 
     def send_words(root, text):
         record = next(r for r in inbox.records() if r.get("skydive", {}).get("text") == text)
@@ -2234,7 +2234,9 @@ async def skydive_typing():
             assert await dm("!skydive no", **fields) is None
         # Quoting the command is talking about it, which stays an ordinary message.
         assert "skydive" not in pairing.message(message("&gt; !skydive a"))[0]
-        assert "skydive" not in pairing.message(message("!skydiver"))[0]
+        for text in ("!skydiver", "`!skydive a`", "```!skydive a\nb```"):
+            fields, refused = pairing.message(message(text))
+            assert refused is None and "skydive" not in fields and fields["text"] == text, text
 
         # The same message, delivered again by Slack or by history, sends nothing.
         again = message("!skydive twice", f"{time.time():.6f}")
@@ -2242,14 +2244,15 @@ async def skydive_typing():
         assert await dm(again["text"], ts=again["ts"]) is None
         assert [row[0] for row in sends].count("twice") == 1
 
-        for given, body in ((("not-sent", "Skydive is working"), "Not sent to Skydive: Skydive is working."),
-                            (("unconfirmed", None), "I couldn't confirm it was sent"),
+        for given, body in ((("not-sent", "Skydive is working", {"check": "working"}), "Not sent to Skydive: Skydive is working."),
+                            (("unconfirmed", None, {"check": "unconfirmed"}), "I couldn't confirm it was sent"),
                             (OSError("lost"), "I couldn't confirm it was sent")):
             result[0] = given
             n = await dm(f"!skydive outcome {count}")
             (flags, posted), = replies(n)
             assert flags == ("--notice",) and posted.startswith(body), posted
-        result[0] = ("sent", None)
+            assert outcome(n).get("detail") == (given[2] if isinstance(given, tuple) else None)
+        result[0] = ("sent", None, None)
 
         # Words an agent proposed, or a slash command, cannot start a send.
         offers = inbox.root / "suggested-replies"
@@ -2275,7 +2278,7 @@ async def skydive_typing():
         def slow(root, text):
             started.set()
             assert release.wait(10)
-            return "sent", None
+            return "sent", None, None
 
         with patch.object(typing, "send", slow):
             records = await send(socket, event("cut", message("!skydive cut")))
