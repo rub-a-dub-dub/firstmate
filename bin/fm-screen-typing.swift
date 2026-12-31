@@ -126,7 +126,7 @@ func plainLetter(_ words: String) -> (text: String, at: Int)? {
 /// waits before a Return are multiples of it. The helper gives up 42 seconds
 /// after it starts, so `prepare` and `confirm` together stay below that.
 func deliver(_ words: String, to box: EntryBox, prepare: TimeInterval = 30, confirm: TimeInterval = 8,
-             settle: TimeInterval = 0.3) -> Delivery {
+             settle: TimeInterval = 0.3, progress: @escaping ([String: Any]) -> Void = { _ in }) -> Delivery {
     struct Stop: Error { let delivery: Delivery }
     func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
     let start = now()
@@ -141,7 +141,10 @@ func deliver(_ words: String, to box: EntryBox, prepare: TimeInterval = 30, conf
     var placed = words
     var step = "start", method = "none", way = "none"
     var controls: [[String: Any]] = [], probes: [String: [String: Any]] = [:]
-    func note(_ more: [String: Any]) { probes[way, default: [:]].merge(more) { $1 } }
+    func note(_ more: [String: Any]) {
+        probes[way, default: [:]].merge(more) { $1 }
+        progress(["step": step, "method": method, "way": way, "probes": probes])
+    }
 
     /// The box compared with his words, without any of its text.
     func state() -> String {
@@ -248,6 +251,7 @@ func deliver(_ words: String, to box: EntryBox, prepare: TimeInterval = 30, conf
         guard box.pressReturn(by: route) else { throw stop("focus") }
         step = "confirm"
         let posted = now()
+        note(["posted_ms": Int((posted - start) * 1000)])
         var seen: [String: Any] = [:]
         func after() -> Int { Int((now() - posted) * 1000) }
         let sent = wait(confirm) {
@@ -343,7 +347,7 @@ func deliver(_ words: String, to box: EntryBox, prepare: TimeInterval = 30, conf
         let click = box.click()
         note(click)
         if click["click"] as? String == "clicked" {
-            _ = wait(settle * 2) { box.focused }
+            _ = wait(settle) { box.focused }
             box.restorePointer()
             if let end = try attempt([.process]) { return end }
         }
@@ -383,7 +387,7 @@ func deliver(_ words: String, to box: EntryBox, prepare: TimeInterval = 30, conf
         try free()
         way = "unproven"
         try forward()
-        _ = wait(settle * 2) { box.focused }
+        _ = wait(settle) { box.focused }
         if box.focusElsewhere { throw stop("focus") }
         return try submit(.process)
     }
@@ -394,6 +398,21 @@ func deliver(_ words: String, to box: EntryBox, prepare: TimeInterval = 30, conf
     // Letting go is noted too, after the rest was described.
     result.detail["probes"] = probes
     return result
+}
+
+// PROTOTYPE ONLY, remove in phase 2 with everything that calls it: main's
+// listener waits 30 seconds, deletes the work folder and drops the detail of a
+// sent message, so each send also leaves its result beside that folder.
+func saveLastSend(_ result: [String: Any], beside directory: URL) {
+    let folder = directory.deletingLastPathComponent()
+    let temporary = folder.appendingPathComponent(".last-send-\(getpid())").path
+    guard let data = try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]) else { return }
+    unlink(temporary)
+    guard FileManager.default.createFile(atPath: temporary, contents: data, attributes: [.posixPermissions: 0o600]),
+          rename(temporary, folder.appendingPathComponent("last-send.json").path) == 0 else {
+        unlink(temporary)
+        return
+    }
 }
 
 func screenLocked() -> Bool {

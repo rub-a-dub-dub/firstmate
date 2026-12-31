@@ -28,7 +28,14 @@ let backdrop = CGColor(gray: 0.45, alpha: 1)
 
 struct Refused: Error { let reason: String }
 
+// PROTOTYPE ONLY, remove in phase 2: what a send has done so far, for the time
+// limit below, and one ending at a time. The first to end never unlocks.
+let ending = NSLock(), sofar = NSLock()
+nonisolated(unsafe) var progress: [String: Any] = [:]
+
 func finish(_ directory: URL, _ result: [String: Any]) -> Never {
+    ending.lock()
+    if arguments[1] == "send" { saveLastSend(result, beside: directory) }
     if let data = try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]) {
         try? data.write(to: directory.appendingPathComponent("result.json"), options: .atomic)
     }
@@ -123,7 +130,7 @@ func capture(into directory: URL, withSkydive: Bool) async throws -> [[String: S
           unlink(file.path) == 0 else { return Delivery(status: "no_text") }
     let (box, reason) = SkydiveBox.find()
     guard let box else { return Delivery(status: reason) }
-    return deliver(words, to: box)
+    return deliver(words, to: box) { now in sofar.withLock { progress = now } }
 }
 
 umask(0o077)
@@ -145,7 +152,11 @@ app.setActivationPolicy(.accessory)
 // Exit before the caller's timeout of 30 seconds, or 50 for a send; never linger
 // past it. Not on the main queue, which a send keeps busy. Exiting also ends
 // secure keyboard entry.
-DispatchQueue.global().asyncAfter(deadline: .now() + (request == "send" ? 42 : 25)) { exit(3) }
+DispatchQueue.global().asyncAfter(deadline: .now() + (request == "send" ? 42 : 25)) {
+    ending.lock()
+    if request == "send" { saveLastSend(["status": "time_limit", "detail": sofar.withLock { progress }], beside: directory) }
+    exit(3)
+}
 
 Task { @MainActor in
     let granted = CGPreflightScreenCaptureAccess()

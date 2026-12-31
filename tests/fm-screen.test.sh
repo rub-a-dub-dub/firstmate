@@ -22,6 +22,7 @@ import plistlib
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -328,6 +329,24 @@ for words in ["a\nb", "a\u{2028}b", "a\tb"] {
 check(result == Delivery(status: "focus") && box.text == "" && box.log.last == "open", "\(result) \(box.log)")
 (result, box) = run("a") { $0.takesInsert = false; $0.takesValue = false; $0.takesFocus = false }
 check(result == Delivery(status: "focus") && !box.log.contains("type"), "typed without the keyboard")
+
+// PROTOTYPE ONLY: what was done so far is told at each step, and the last result is left beside a work folder that has gone.
+var told: [[String: Any]] = []
+box = Scripted()
+box.words = "Yes"
+result = deliver("Yes", to: box, confirm: 0.03, settle: 0.002) { told.append($0) }
+check(told.last?["step"] as? String == "confirm" && told.last?["way"] as? String == "as_found", "\(told)")
+let folder = FileManager.default.temporaryDirectory.appendingPathComponent("fm-last-\(getpid())")
+try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+for status in ["first", "second"] {
+    saveLastSend(["status": status, "detail": result.detail], beside: folder.appendingPathComponent("send-gone"))
+    let file = folder.appendingPathComponent("last-send.json")
+    let saved = try! JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any]
+    let mode = try! FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as! Int
+    check(saved["status"] as? String == status && mode == 0o600, "\(saved) \(mode)")
+}
+check(try! FileManager.default.contentsOfDirectory(atPath: folder.path) == ["last-send.json"], "left a temporary file")
+try! FileManager.default.removeItem(at: folder)
 
 // What is on top at the box's middle: the box, something in it, or what it is in, but not the whole window.
 let above = ["window": "app", "scroll": "window", "box": "scroll", "line": "box", "word": "line", "button": "window"]
@@ -1116,11 +1135,16 @@ class ScreenTest(unittest.TestCase):
         # Started as an ordinary child it must not use this terminal's grant.
         self.assertEqual(1, subprocess.run([binary, "displays", private], timeout=20).returncode)
         self.assertEqual({"status": "not_responsible"}, json.loads((private / "result.json").read_text()))
+        self.assertFalse((self.home / "last-send.json").exists())
         (private / "result.json").unlink()
         (private / "text").write_text("never typed")
         self.assertEqual(1, subprocess.run([binary, "send", private], timeout=20).returncode)
         self.assertEqual({"status": "not_responsible"}, json.loads((private / "result.json").read_text()))
         self.assertTrue((private / "text").exists())
+        # Prototype only: a send leaves its result beside the folder too.
+        last = self.home / "last-send.json"
+        self.assertEqual({"status": "not_responsible"}, json.loads(last.read_text()))
+        self.assertEqual(0o600, stat.S_IMODE(last.stat().st_mode))
 
 
 unittest.main(verbosity=1)
