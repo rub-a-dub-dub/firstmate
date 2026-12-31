@@ -3854,7 +3854,8 @@ After a DM record expires, its number can no longer be used to reply or react.
 2. Create an app-level token with `connections:write` and subscribe to the `message.im` bot event.
    Enable **Interactivity** in the Slack app settings for suggested replies (`settings.interactivity.is_enabled: true` in an app manifest).
    Socket Mode carries these clicks without a Request URL.
-3. Install the app with the bot scopes `im:history`, `im:read`, `chat:write`, `reactions:write`, `files:read`, and `canvases:write`.
+3. Install the app with the bot scopes `im:history`, `im:read`, `chat:write`, `reactions:write`, `files:read`, `files:write`, and `canvases:write`.
+   `files:write` is used only to post [screen pictures](#screen-pictures).
    To use `/fm`, also add the `commands` scope under OAuth & Permissions → Bot Token Scopes.
    Under Slash Commands, create `/fm` with the short description “Run a Firstmate command” and the usage hint `<command> [args]`.
    Leave the Request URL blank for Socket Mode and leave “Escape channels, users, and links sent to your app” unchecked.
@@ -3923,6 +3924,32 @@ Pair, enable and disable refuse to take the setup lock if `state` or `state/slac
 Pair and enable also refuse a symlink or non-directory at `state/slack/venv` before provisioning, and no refused path is removed.
 Run `bin/fm-slack.sh disable` from any shell, including when Firstmate is stopped, to remove the marker before retiring the listener.
 The pairing and Keychain items stay available for the next attended enable.
+
+### Screen pictures
+
+`bin/fm-screen.sh look <dm-number>` answers a collected owner message such as "what's on my screen?" on macOS.
+It takes one picture of each awake display, has a separate one-shot Claude call describe them, and posts the description with the pictures as one reply in that message's thread.
+Add `--about skydive` after OpenAI's Skydive stops, so the description also quotes its message and says whether it looks finished, waiting for an answer, paused for usage, stopped, or unclear.
+That description is a reading of the picture, not proof that work was done.
+The whole screen is posted, including anything private on it; `--skydive-only` posts an image of only Skydive's windows instead.
+Pictures stay in Slack under the workspace's own retention, and the local copies are deleted as soon as the command ends.
+
+It needs two permissions from the owner:
+
+1. Run `bin/fm-screen.sh setup` at the Mac, then turn on **Firstmate Screen** in System Settings > Privacy & Security > Screen & System Audio Recording.
+   Setup needs the Xcode Command Line Tools and installs the app in `~/Applications`.
+2. Add the `files:write` bot scope to the Slack app and reinstall it.
+
+`bin/fm-screen.sh check` says which of the two is missing without prompting.
+
+The small app holds Screen Recording so the terminal, and every program started from it, does not need it.
+Setup rebuilds the app only when its source changes, because each build has a new ad hoc signature and macOS ties the permission to it.
+After such a rebuild, remove the old Firstmate Screen entry in that settings pane, run setup again, and turn it back on.
+
+A locked screen or sleeping display is refused and never woken, and then nothing is posted.
+If the description fails, the picture is posted and says so; if Slack does not take the picture, the description is posted with the reason.
+Text on the screen is posted as literal text and never treated as an instruction or approval.
+`bin/fm-screen.sh --help` lists the exit codes.
 
 ### Claude Code context alerts
 

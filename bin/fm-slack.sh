@@ -71,6 +71,6 @@ case "$1" in
     exec python3 -B "$SCRIPT_DIR/fm-slack-control.py" "$1"
     ;;
   read|show|unanswered) exec python3 -B "$SCRIPT_DIR/fm-slack-listen.py" "$@" ;;
-  post|react|mirror|ask|slash-root) exec python3 -B "$SCRIPT_DIR/fm-slack-post.py" "$@" ;;
+  post|react|mirror|ask|slash-root|picture|picture-access) exec python3 -B "$SCRIPT_DIR/fm-slack-post.py" "$@" ;;
   *) usage >&2; exit 2 ;;
 esac
