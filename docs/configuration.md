@@ -3935,7 +3935,17 @@ The pairing and Keychain items stay available for the next attended enable.
 `bin/fm-screen.sh look <dm-number>` answers a collected owner message such as "what's on my screen?" on macOS 14 or later.
 It takes one picture of each awake display, has a separate one-shot Claude call describe them, and posts the description with the pictures as one reply in that message's thread.
 Add `--about skydive` after OpenAI's Skydive stops, so the description also quotes its message and says whether it looks finished, waiting for an answer, paused for usage, stopped, or unclear.
+When `<dm-number>` is a [`!skydive` message](#typing-into-skydive) that was sent, the command reads that message's words from its private record and compares the screen with them, so the reply can start with "Skydive answered 4".
 That description is a reading of the picture, not proof that work was done.
+
+For a question such as "do you see a 4, and where?", add `--question <file>`, or `--question -` to give it on standard input, in the owner's own words.
+The reply starts with the answer, and when the answer is about one place on the screen, a close-up of it comes with the full picture.
+For a follow-up about the picture just posted, also add `--recent`, which answers from the last picture this command posted in that thread, if it is under an hour old, and says when it was taken.
+That picture is downloaded from Slack again, which uses the `files:read` scope, and posted with the new answer.
+If it is unavailable, the command takes a new one and says why.
+For "look again", leave `--recent` out.
+`state/slack/pictures.json` keeps only the Slack file IDs, the time and the pairing details needed to find that picture.
+
 The whole screen is posted, including anything private on it.
 Pictures stay in Slack under the workspace's own retention, and the local copies are deleted as soon as the command ends.
 
@@ -3999,6 +4009,7 @@ Each message gets one short reply: sent, not sent and why, or that it could not 
 "Sent" means that the box cleared and Skydive began working.
 No message is ever tried twice, including after a crash or a listener restart.
 After an unconfirmed send, look at Skydive before sending the text again.
+A sent or unconfirmed message also starts the [Skydive watch](#skydive-watch) in its thread; if the watch can't start, the reply says so.
 
 The message's private record in `state/slack/inbox/` keeps the words, the outcome and the times under `skydive`.
 For a send the app refused or could not confirm, `detail` there adds the check that stopped it, text lengths, and the roles and flags of Skydive's box, window and focused element, but no text from Skydive.
@@ -4089,7 +4100,7 @@ Use the owner's words and the thread context to identify what was answered and c
 Ask bindings take precedence over a task or decision key bound to the same thread through `post update`.
 Closing an ask in an existing thread removes it from that thread's reply binding.
 Respond in that thread with `bin/fm-slack.sh post reply <n>`.
-Answer a question about what is on the Mac's screen with [`bin/fm-screen.sh look <n>`](#screen-pictures) instead, which posts the reply itself.
+Answer a question about what is on the Mac's screen with [`bin/fm-screen.sh look <n> --question -`](#screen-pictures) instead, which posts the reply itself.
 Ask records expire locally 30 days after the occurrence is opened.
 A delivered ask stays deduplicated for that window while its enable generation is current.
 Re-enabling the bridge retires the previous generation's bindings, so the next `ask open` for an unresolved occurrence can post again or rebind quietly with `--already-posted`.
@@ -4106,6 +4117,13 @@ The probe requires the Swift compiler from Xcode or the Command Line Tools and u
 The watch itself needs no Screen Recording permission or additional Slack scope; the picture sent when Skydive stops needs [both](#screen-pictures).
 Use `bin/fm-skydive.sh status` for a single local reading or `bin/fm-skydive.sh stop` to end the watch.
 A new request moves the watch to its thread and marks the old card.
+
+Each sent or unconfirmed `!skydive` message starts the watch by itself, with its job already counted as started, so a job that ends between two checks still raises `skydive-stopped`.
+In a thread that is already being watched, the message becomes the job and the card stays; a watch in another thread ends with "Watch moved" on its card.
+A watch started this way ends once its stop or quit has been reported, while a requested watch goes on.
+A watch request in that thread while the job runs keeps the job and the card, and the watch then goes on after it.
+If Slack does not confirm a started watch's card, the watch goes on without one rather than post a second.
+
 The watcher recovers an interrupted sampler and the card shows its last check time.
 The watch ends after four hours or when the bridge is disabled.
 A job still running at four hours finishes and raises its wake first.
@@ -4118,10 +4136,10 @@ Ten seconds of quiet after work looks like a stop, but a slow page or a pause ca
 Resumed work restores “Working” without a ping.
 
 On `check: skydive-stopped`, `check: skydive-quit` or `check: skydive-unclear`, send one reply in the originating DM thread.
-The wake gives the local DM number, thread timestamp and Unix seconds for start, stop and detection.
+The wake gives the local number of the DM that started the job or asked for the watch, thread timestamp and Unix seconds for start, stop and detection.
 For a quit without observed work, start is the watch start.
 For `skydive-unclear`, stop is when the signs became unclear.
-For `skydive-stopped` and `skydive-quit`, run `bin/fm-screen.sh look <dm-number> --about skydive`, which posts the [picture and description](#screen-pictures) as that reply.
+For `skydive-stopped` and `skydive-quit`, run `bin/fm-screen.sh look <dm-number> --about skydive`, which posts the [picture and description](#screen-pictures) as that reply and checks the screen against a `!skydive` message's own words.
 If it reports that nothing was posted or queued, use `bin/fm-slack.sh post reply <dm-number>` to say that Skydive looks stopped or quit and why there is no picture, without claiming that the job succeeded.
 For `skydive-unclear`, use `bin/fm-slack.sh post reply <dm-number>` to say that the watch ended and you can't tell whether the job stopped.
 

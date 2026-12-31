@@ -224,7 +224,7 @@ class PostingTest(unittest.TestCase):
             def command(action, dm=None):
                 with patch.dict(module["command"].__globals__, sample=lambda _: idle,
                                 start_runner=lambda _: None), patch("time.time", return_value=1000):
-                    module["command"](bridge, SimpleNamespace(action=action, dm=dm), None)
+                    module["command"](bridge, SimpleNamespace(action=action, dm=dm, sent=False), None)
 
             def tick(now, sample):
                 watch = json.loads(path.read_text())
@@ -300,22 +300,162 @@ class PostingTest(unittest.TestCase):
         display = [0, 0, 1920, 1080]
         idle = [[display], [[104, 8, 9, 509, 116]]]
 
-        def command(action, dm=None):
+        started = []
+
+        def command(action, dm=None, sent=False, now=1000):
             with patch.dict(module["command"].__globals__, sample=lambda _: idle,
-                            start_runner=lambda _: None), patch("time.time", return_value=1000):
-                module["command"](bridge, SimpleNamespace(action=action, dm=dm), None)
+                            start_runner=started.append), patch("time.time", return_value=now):
+                module["command"](bridge, SimpleNamespace(action=action, dm=dm, sent=sent), None)
 
         def tick(now, sample):
             return module["tick"](bridge, path, json.loads(path.read_text()), sample, now)
 
         return SimpleNamespace(
-            command=command, tick=tick, path=path, queue=self.state.parent / ".wake-queue",
+            command=command, tick=tick, path=path, started=started, module=module, bridge=bridge, queue=self.state.parent / ".wake-queue",
             idle=idle, missing=[[display], []],
             opening=[[display], [[104, 8, 9, 509, 170]]],
             flat=[[display], idle[1] + [[106, *display]]],
             work=[[display], [[104, 8, 9, 509, 320], [106, *display]]],
             double=[[display], idle[1] * 2],
             cards=lambda: [call[1]["text"].split(" · ")[0] for call in self.calls])
+
+    def sent_message(self, n, outcome="sent", **fields):
+        self.message(n, skydive={"text": "secret words", "outcome": outcome, "state": "done",
+                                 "attempted_at": 998.5}, **fields)
+
+    def test_skydive_sent_message_pings_for_a_job_no_sample_saw(self):
+        for outcome, first in (("sent", "Skydive: Working"), ("unconfirmed", "Skydive: Can't tell")):
+            with self.subTest(outcome):
+                self.calls.clear()
+                sky = self.skydive()
+                sky.queue.unlink(missing_ok=True)
+                self.sent_message(3, outcome)
+                sky.command("watch", 3, sent=True)
+                # Saved and running before Slack is contacted at all.
+                self.assertEqual(([], [sky.path]), (self.calls, sky.started))
+                self.assertTrue(sky.tick(1002, sky.idle))
+                self.assertTrue(sky.tick(1010, sky.idle))
+                self.assertFalse(sky.queue.exists())
+                self.assertFalse(sky.tick(1012, sky.idle))
+                wake, = sky.queue.read_text().splitlines()
+                self.assertIn("skydive-stopped dm=3 thread=1000.000003 start=998 stop=1002 detected=1012", wake)
+                self.assertNotIn("secret", wake + json.dumps(self.calls))
+                # One status message, and the watch is over.
+                self.assertEqual([first, "Skydive: Stopped (looks stopped)"], sky.cards())
+                self.assertEqual(1, len(self.posts()))
+                self.assertIn("Watch ended", self.calls[-1][1]["text"])
+                self.assertFalse(sky.path.exists())
+
+    def test_skydive_sent_watch_ends_after_an_interrupted_wake(self):
+        sky = self.skydive()
+        self.sent_message(3)
+        sky.command("watch", 3, sent=True)
+        sky.tick(1002, sky.idle)
+        with patch.dict(sky.module["tick"].__globals__, finish=lambda *_: (_ for _ in ()).throw(InterruptedError)):
+            with self.assertRaises(InterruptedError):
+                sky.tick(1012, sky.idle)
+        self.assertTrue(sky.path.exists())
+        # Work the owner starts later is not this watch's job.
+        self.assertFalse(sky.tick(1014, sky.work))
+        self.assertFalse(sky.path.exists())
+        self.assertEqual(1, len(sky.queue.read_text().splitlines()))
+
+    def test_skydive_sent_watch_reports_a_quit(self):
+        sky = self.skydive()
+        self.sent_message(3)
+        sky.command("watch", 3, sent=True)
+        self.assertFalse(sky.tick(1002, None))
+        self.assertIn("skydive-quit dm=3 thread=1000.000003 start=998", sky.queue.read_text())
+        self.assertFalse(sky.path.exists())
+
+    def test_skydive_unsent_message_starts_no_watch(self):
+        sky = self.skydive()
+        self.sent_message(3, "not-sent")
+        for n in (1, 3):
+            with self.assertRaises(sky.module["posting"].Refusal):
+                sky.command("watch", n, sent=True)
+        self.assertEqual((False, []), (sky.path.exists(), sky.started))
+
+    def test_skydive_next_message_in_the_thread_keeps_the_status_message(self):
+        sky = self.skydive()
+        self.sent_message(3)
+        self.sent_message(4, thread_ts="1000.000003")
+        sky.command("watch", 3, sent=True)
+        sky.tick(1002, sky.work)
+        sky.tick(1004, sky.idle)
+        sky.command("watch", 4, sent=True, now=1006)
+        # The first job's quiet does not count toward the second.
+        self.assertTrue(sky.tick(1008, sky.idle))
+        self.assertTrue(sky.tick(1016, sky.idle))
+        self.assertFalse(sky.tick(1018, sky.idle))
+        wake, = sky.queue.read_text().splitlines()
+        self.assertIn("skydive-stopped dm=4 thread=1000.000003 start=998 stop=1008", wake)
+        self.assertEqual(1, len(self.posts()))
+        self.assertEqual({"2000.000001"}, {call[1]["ts"] for call in self.calls[1:]})
+
+    def test_skydive_message_moves_a_watch_from_another_thread(self):
+        sky = self.skydive()
+        sky.command("watch", 1)
+        self.sent_message(3)
+        # Slack refusing the old status cannot stop the new watch.
+        self.behaviors[2] = (429, {"ok": False})
+        sky.command("watch", 3, sent=True)
+        self.assertIn("Watch moved", self.calls[-1][1]["text"])
+        self.assertEqual("2000.000001", self.calls[-1][1]["ts"])
+        self.assertEqual(3, json.loads(sky.path.read_text())["dm"])
+        sky.tick(1002, sky.idle)
+        self.assertEqual("1000.000003", self.posts()[-1]["thread_ts"])
+        self.assertFalse(sky.tick(1012, sky.idle))
+
+    def test_skydive_requested_watch_outlasts_a_sent_message(self):
+        sky = self.skydive()
+        sky.command("watch", 1)
+        self.sent_message(3, thread_ts="1000.000001")
+        sky.command("watch", 3, sent=True)
+        sky.tick(1002, sky.idle)
+        self.assertTrue(sky.tick(1012, sky.idle))
+        self.assertTrue(sky.tick(1020, sky.work))
+        self.assertTrue(sky.tick(1030, sky.idle))
+        self.assertTrue(sky.tick(1040, sky.idle))
+        first, second = sky.queue.read_text().splitlines()
+        self.assertIn("skydive-stopped dm=3 thread=1000.000001 start=998", first)
+        # Later work was not what message 3 asked for.
+        self.assertIn("skydive-stopped dm=1 thread=1000.000001 start=1020", second)
+        self.assertEqual(1, len(self.posts()))
+
+    def test_skydive_request_keeps_the_running_job_and_stays_on(self):
+        sky = self.skydive()
+        self.sent_message(3)
+        self.message(4, thread_ts="1000.000003")
+        sky.command("watch", 3, sent=True)
+        sky.tick(1002, sky.work)
+        sky.command("watch", 4)
+        sky.tick(1004, sky.idle)
+        self.assertTrue(sky.tick(1014, sky.idle))
+        self.assertIn("dm=3 thread=1000.000003 start=998", sky.queue.read_text())
+        self.assertEqual(4, json.loads(sky.path.read_text())["dm"])
+        self.assertEqual(1, len(self.posts()))
+
+    def test_skydive_unconfirmed_status_is_not_posted_twice(self):
+        for failure, posts in (((200, {"ok": False, "error": "internal_error"}), 1), ((429, {"ok": False}), 2)):
+            with self.subTest(posts=posts):
+                self.calls.clear()
+                sky = self.skydive()
+                sky.queue.unlink(missing_ok=True)
+                self.sent_message(3)
+                sky.command("watch", 3, sent=True)
+                self.behaviors[1] = failure
+                clock = iter(range(1002, 1100, 2))
+                now = [1000]
+
+                def step(_=None):
+                    now[0] = next(clock)
+                with patch.dict(sky.module["run"].__globals__, sample=lambda _: sky.work if now[0] < 1050 else sky.idle), \
+                        patch("time.sleep", step), patch("time.time", lambda: now[0]):
+                    sky.module["run"](sky.bridge, sky.path, None)
+                self.assertEqual(posts, len(self.posts()))
+                self.assertEqual(1, len(sky.queue.read_text().splitlines()))
+                self.assertFalse(sky.path.exists())
 
     def test_skydive_final_edit_never_holds_the_watch(self):
         sky = self.skydive()
@@ -434,12 +574,12 @@ class PostingTest(unittest.TestCase):
             bridge = module["posting"].Slack(self.home)
             with patch.dict(module["command"].__globals__, sample=lambda _: None,
                             start_runner=lambda _: None):
-                module["command"](bridge, SimpleNamespace(action="watch", dm=1), None)
+                module["command"](bridge, SimpleNamespace(action="watch", dm=1, sent=False), None)
                 self.enable(generation=2)
                 self.assertFalse(module["current"](bridge, path))
                 self.assertFalse(path.exists())
                 with self.assertRaises(module["posting"].Refusal):
-                    module["command"](bridge, SimpleNamespace(action="watch", dm=1), None)
+                    module["command"](bridge, SimpleNamespace(action="watch", dm=1, sent=False), None)
             self.assertEqual(len(self.calls), 1)
 
     def test_wake_ack_leaves_unanswered_messages_visible(self):
