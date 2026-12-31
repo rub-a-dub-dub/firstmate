@@ -32,7 +32,7 @@ RECIPE_LINK_RE = re.compile(
     r"https://github\.com/rub-a-dub-dub/firstmate/blob/[^/\s)]+/([^\s)#?]+)"
 )
 RECIPE_NAME_RE = re.compile(
-    r"(?<![^\s`])(?:\./)?("
+    r"(?<![^\s`])(?![^\s`]*[*<{])(?:\./)?("
     r"(?:assets|bin|docs|skills|tests"
     r"|\.(?:agents|claude|codex|cursor|github|greptile|grok|omp|opencode|pi))/[^\s`:;,#|&)\"']*\w"
     r"|(?:AGENTS|CLAUDE|CONTRIBUTING|GROK_BOT|VISION|README(?:\.[\w-]+)?)\.md\b"

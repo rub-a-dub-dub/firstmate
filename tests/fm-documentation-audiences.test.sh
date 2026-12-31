@@ -156,6 +156,8 @@ with open(sys.argv[1], "w", encoding="utf-8") as handle:
 PY
   printf '%s\n' "[tool]($url/$sha/bin/tool.py) \`bin/tool.py --flag\` /usr/bin/openssl. Run bin/tool.py." \
     > "$repo/docs/recipes/one.md"
+  printf '%s\n' "\`bin/fm-*.py\` \`bin/fm-*\` \`.agents/skills/<name>/SKILL.md\` \`bin/fm-a.{py,sh}\`" \
+    >> "$repo/docs/recipes/one.md"
   git -C "$repo" add .
   "$CHECK" --root "$repo" >/dev/null || fail "a recipe naming present files was rejected"
 
