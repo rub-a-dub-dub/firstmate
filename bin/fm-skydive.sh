@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# macOS only. Watch one paired owner DM thread for up to four hours.
+# macOS only. Watch one paired owner DM thread for four hours, plus any running job.
 # The Slack bridge owns the home, generation and pairing checks.
 set -eu
 dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)

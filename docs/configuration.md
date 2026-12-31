@@ -4028,9 +4028,11 @@ Use `bin/fm-skydive.sh status` for a single local reading or `bin/fm-skydive.sh 
 A new request moves the watch to its thread and marks the old card.
 The watcher recovers an interrupted sampler and the card shows its last check time.
 The watch ends after four hours or when the bridge is disabled.
+A job still running at four hours finishes and raises its wake first.
+The final card edit is tried once, so an old card can keep its last state if Slack refuses the edit.
 
 The sampler checks about every two seconds and edits the same card on a change or every five minutes.
-An unrecognized control window yields “Can't tell”.
+Unclear window signs keep the previous state for about six seconds, then yield “Can't tell”.
 Ten seconds of quiet after work looks like a stop, but a slow page or a pause can look the same.
 Resumed work restores “Working” without a ping.
 

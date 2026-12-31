@@ -17,12 +17,10 @@ posting = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(posting)
 
 # Skydive geometry in points. Full-display overlays must match the origin too.
-GEOMETRY = {
-    "width": 509, "idle": 116, "working": range(150, 200),
-    "activity": 106, "message": 102,
-}
+GEOMETRY = {"width": 509, "idle": 116, "activity": 106}
 POLL = 2
 QUIET = 10
+GRACE = 6
 REFRESH = 300
 LIMIT = 4 * 3600
 UNKNOWN = "Can't tell"
@@ -31,27 +29,35 @@ GONE = "Not running"
 
 def classify(sample):
     if sample is None:
-        return GONE, False
+        return GONE
     if sample is False:
-        return UNKNOWN, False
+        return UNKNOWN
     screens, windows = sample
-    layers = {layer for layer, *bounds in windows if bounds in screens}
-    message = GEOMETRY["message"] in layers
     heights = [height for _, _, _, width, height in windows if width == GEOMETRY["width"]]
     if len(heights) != 1:
-        return UNKNOWN, message
-    active = GEOMETRY["activity"] in layers
-    if heights[0] in GEOMETRY["working"] and active:
-        return "Working", message
+        return UNKNOWN
+    active = any(layer == GEOMETRY["activity"] and bounds in screens for layer, *bounds in windows)
+    if heights[0] > GEOMETRY["idle"] and active:
+        return "Working"
     if heights[0] == GEOMETRY["idle"] and not active:
-        return "Stopped", message
-    return UNKNOWN, message
+        return "Stopped"
+    return UNKNOWN
 
 
 def observe(watch, sample, now):
     """Persist the transition and its pending wake together before publishing."""
-    state, message = classify(sample)
+    state = classify(sample)
     previous = watch.get("state")
+    quit_app = state == GONE and watch.get("present")
+    if sample is not False:
+        watch["present"] = state != GONE
+    if state == UNKNOWN:
+        if now - watch.setdefault("unsure", now) < GRACE:
+            watch.update(state=previous or UNKNOWN, checked=now)
+            return
+        watch.pop("quiet", None)
+    else:
+        watch.pop("unsure", None)
     if state == "Working":
         watch.setdefault("start", now)
         watch.pop("quiet", None)
@@ -59,10 +65,7 @@ def observe(watch, sample, now):
         quiet = watch.setdefault("quiet", now)
         if now - quiet < QUIET:
             state = "Working"
-    elif state == UNKNOWN:
-        watch.pop("quiet", None)
 
-    quit_app = state == GONE and watch.get("present")
     stopped = state == "Stopped" and "start" in watch
     if stopped or quit_app:
         start = watch.pop("start", watch["opened"])
@@ -72,9 +75,7 @@ def observe(watch, sample, now):
             "id": uuid.uuid4().hex, "reason": "quit" if quit_app else "stopped",
             "start": start, "stop": end, "detected": now,
         }
-    if sample is not False:
-        watch["present"] = state != GONE
-    watch.update(state=state, message=message, checked=now)
+    watch.update(state=state, checked=now)
     if state != previous:
         watch["dirty"] = True
 
@@ -84,12 +85,7 @@ def card(watch):
     if state == "Stopped":
         state += " (looks stopped)"
     checked = time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime(watch["checked"]))
-    text = f"Skydive: {state} · checked {checked}"
-    if watch["message"]:
-        text += " · message showing"
-    if watch.get("ended"):
-        text += " · " + watch["ended"]
-    return text
+    return f"Skydive: {state} · checked {checked}"
 
 
 def sample(binary):
@@ -111,8 +107,8 @@ def publish(watch, path):
     posting.replace_json(path, watch)
 
 
-def deliver(bridge, watch, path):
-    payload = {"channel": watch["channel"], "text": card(watch)}
+def deliver(bridge, watch, path, ending=""):
+    payload = {"channel": watch["channel"], "text": card(watch) + ending}
     if "ts" in watch:
         bridge.api("chat.update", dict(payload, ts=watch["ts"]), watch)
     else:
@@ -124,21 +120,26 @@ def deliver(bridge, watch, path):
     posting.replace_json(path, watch)
 
 
+def finish(bridge, watch, path, reason):
+    publish(watch, path)
+    try:
+        deliver(bridge, watch, path, f" · {reason}")
+    except (posting.DeliveryError, posting.Refusal):
+        pass
+    path.unlink()
+
+
 def tick(bridge, path, watch, reading, now):
     publish(watch, path)
-    if not watch.get("ended") and now >= watch["opened"] + LIMIT:
-        watch.update(ended="Watch ended after 4 hours", dirty=True)
-    if not watch.get("ended"):
-        observe(watch, reading, now)
+    observe(watch, reading, now)
     posting.replace_json(path, watch)
     publish(watch, path)
+    busy = "start" in watch or ("unsure" in watch and watch["state"] != UNKNOWN)
+    if now >= watch["opened"] + LIMIT and not busy:
+        finish(bridge, watch, path, "Watch ended after 4 hours")
+        return False
     if (watch["dirty"] or now - watch["sent"] >= REFRESH) and now >= watch.get("retry", 0):
         deliver(bridge, watch, path)
-    if watch.get("ended"):
-        if watch["dirty"]:
-            return True
-        path.unlink()
-        return False
     return True
 
 
@@ -158,7 +159,7 @@ def run(bridge, path, binary):
             watch = current(bridge, path)
             if not watch:
                 return
-            reading = None if watch.get("ended") else sample(binary)
+            reading = sample(binary)
             try:
                 if not tick(bridge, path, watch, reading, int(time.time())):
                     return
@@ -191,8 +192,7 @@ def command(bridge, args, binary):
     if args.action == "run":
         return run(bridge, path, binary)
     if args.action == "status":
-        state, message = classify(sample(binary))
-        print(state + (" · message showing" if message else ""))
+        print(classify(sample(binary)))
         return
     with path.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -203,13 +203,11 @@ def command(bridge, args, binary):
             state, message_ts, thread = bridge.message(args.dm, generation, pairing)
             if state != "read":
                 raise posting.Refusal("collect the owner DM before starting a watch")
-            if old.get("dm") == args.dm and not old.get("ended"):
+            if old.get("dm") == args.dm:
                 start_runner(path)
                 return
         if old:
-            old.update(ended="Watch moved" if args.action == "watch" else "Watch ended",
-                       dirty=True, retry=0)
-            tick(bridge, path, old, None, int(time.time()))
+            finish(bridge, old, path, "Watch moved" if args.action == "watch" else "Watch ended")
         if args.action == "watch":
             now = int(time.time())
             watch = dict(generation=generation, pairing=pairing, dm=args.dm, thread_ts=thread,
