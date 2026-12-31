@@ -2122,7 +2122,189 @@ async def slash_receipt_loss():
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
 
+def rich(*items, kind="rich_text_section"):
+    return [{"type": "rich_text", "elements": [{"type": kind, "elements": list(items)}]}]
+
+
+def words(text, **style):
+    return {"type": "text", "text": text, **({"style": style} if style else {})}
+
+
+async def skydive_typing():
+    """!skydive reaches the typing app once, exactly, and never a session."""
+    global readiness
+    typing = api["skydive"]
+    readiness = ("held", True)
+    effects.clear()
+    slack.history = []
+    sends, result = [], [("sent", None)]
+
+    def send_words(root, text):
+        record = next(r for r in inbox.records() if r.get("skydive", {}).get("text") == text)
+        sends.append((text, record["skydive"]["state"], record["state"]))
+        if isinstance(result[0], Exception):
+            raise result[0]
+        return result[0]
+
+    def outcome(n):
+        return inbox.get(n)["skydive"]
+
+    def replies(n):
+        return [(args[3:], body) for _, args, body in effects if args[:3] == ("post", "reply", str(n))]
+
+    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), slack, call)
+    socket = SimulatedSocket()
+    task = asyncio.create_task(bridge.run_socket(socket))
+    await asyncio.wait_for(socket.received.wait(), 3)
+    count = 0
+
+    async def dm(text, **fields):
+        nonlocal count
+        count += 1
+        name = f"typing{count}"
+        records = await send(socket, event(name, message(text, **fields)))
+        found = [r["n"] for r in records if r["slack_event_id"] == "Ev" + name]
+        if not found:
+            return None
+        await until(lambda: inbox.get(found[0]).get("skydive", {}).get("state") == "replied")
+        return found[0]
+
+    first_wake = len(wakes())
+    with patch.object(typing, "send", send_words):
+        # Off until the owner turns it on, and still not a session's request.
+        n = await dm("!skydive hello", blocks=rich(words("!skydive hello")))
+        assert not sends and outcome(n)["outcome"] == "not-sent"
+        assert replies(n) == [(("--notice",), "Not sent to Skydive: typing into Skydive is switched off.")]
+        assert (str(n), "warning") in reactions()
+        (config / "skydive-typing").touch()
+
+        typed = "!skydive  Yes, approve A &amp;amp; B &lt;now&gt;\n\n- see <http://x.test|x.test> <!here> \u00e9e\u0301 "
+        exact = " Yes, approve A &amp; B <now>\n\n- see x.test @here \u00e9e\u0301 "
+        n = await dm(typed, blocks=rich(words("!skydive  Yes, approve A &amp; B <now>\n\n- see "),
+                                        {"type": "link", "url": "http://x.test", "text": "x.test"}, words(" "),
+                                        {"type": "broadcast", "range": "here"}, words(" \u00e9e\u0301 ")))
+        assert sends == [(exact, "attempting", "read")], sends
+        assert replies(n) == [((), "Sent to Skydive.")]
+        assert outcome(n)["text"] == exact and outcome(n)["finished_at"] >= outcome(n)["attempted_at"]
+        assert (inbox.messages / f"{n}.json").stat().st_mode & 0o777 == 0o600
+
+        # No reader hands the words to an agent.
+        for verb in ("read", "show"):
+            shown = run(listener, verb, n)
+            assert shown.returncode and "approve" not in shown.stdout + shown.stderr
+        assert run(listener, "can-wake", n).returncode
+        assert f"Slack DM {n} " not in run(listener, "unanswered").stdout
+
+        # A phone may capitalise it, a break may follow it, and Slack may omit blocks.
+        for text, sent in (("!Skydive go", "go"), ("!skydive\ngo\non", "go\non"),
+                           ("!skydive see <https://x.test/a?b=1&amp;c=2>", "see https://x.test/a?b=1&c=2")):
+            await dm(text)
+            assert sends[-1][0] == sent, sends[-1]
+
+        sent_before = len(sends)
+        for text, fields, why in (
+            ("!skydive", {}, "nothing after"),
+            ("!skydive *now*", {"blocks": rich(words("!skydive "), words("now", bold=True))}, "formatting"),
+            ("!skydive *now*", {}, "formatting"),
+            ("!skydive :tada:", {"blocks": rich(words("!skydive "), {"type": "emoji", "name": "tada"})}, "emoji"),
+            ("!skydive a", {"blocks": rich(words("!skydive b"))}, "exactly what you typed"),
+            ("!skydive a", {"blocks": [{"type": "rich_text"}]}, "exactly what you typed"),
+            ("!skydive a", {"blocks": rich(words("!skydive a"), kind="rich_text_quote")}, "formatting"),
+            ("!skydive ask <@U777>", {"blocks": rich(words("!skydive ask "), {"type": "user", "user_id": "U777"})},
+             "mentions a person"),
+            ("!skydive <https://x.test|this page>", {}, "different from its address"),
+            ("!skydive a", {"subtype": "file_share", "files": [image("FSKY", "never-skydive")]}, "came with a file"),
+            ("!skydive a", {"attachments": [{"is_share": True, "text": "old"}]}, "quoted or forwarded"),
+        ):
+            n = await dm(text, **fields)
+            (flags, body), = replies(n)
+            assert flags == ("--notice",) and body.startswith("Not sent to Skydive: ") and why in body, body
+        assert len(sends) == sent_before
+        assert "/never-skydive" not in download_requests
+        for fields in ({"edited": {}}, {"bot_id": "B1"}, {"user": "U999"}, {"app_id": "A123"}):
+            assert await dm("!skydive no", **fields) is None
+        # Quoting the command is talking about it, which stays an ordinary message.
+        assert "skydive" not in pairing.message(message("&gt; !skydive a"))[0]
+        assert "skydive" not in pairing.message(message("!skydiver"))[0]
+
+        # The same message, delivered again by Slack or by history, sends nothing.
+        again = message("!skydive twice", f"{time.time():.6f}")
+        await dm(again["text"], ts=again["ts"])
+        assert await dm(again["text"], ts=again["ts"]) is None
+        assert [row[0] for row in sends].count("twice") == 1
+
+        for given, body in ((("not-sent", "Skydive is working"), "Not sent to Skydive: Skydive is working."),
+                            (("unconfirmed", None), "I couldn't confirm it was sent"),
+                            (OSError("lost"), "I couldn't confirm it was sent")):
+            result[0] = given
+            n = await dm(f"!skydive outcome {count}")
+            (flags, posted), = replies(n)
+            assert flags == ("--notice",) and posted.startswith(body), posted
+        result[0] = ("sent", None)
+
+        # Words an agent proposed, or a slash command, cannot start a send.
+        offers = inbox.root / "suggested-replies"
+        offers.mkdir(mode=0o700, exist_ok=True)
+        posted, key = f"{time.time() - 1:.6f}", "a" * 32
+        (offers / f"{key}.json").write_text(json.dumps({
+            "generation": inbox.enabled()[0], "pairing": pairing.fields(), "ts": posted, "thread_ts": posted,
+            "suggestions": [["!skydive approve", False]], "used": None}))
+        click = {"container": {"type": "message", "message_ts": posted, "thread_ts": posted},
+                 "actions": [{"type": "button", "value": f"{key}:0", "action_id": "fm_suggest_reply_0",
+                              "action_ts": f"{time.time():.6f}"}]}
+        turn, note = bridge.button_message(click)
+        assert turn is None and "own message" in note
+        await socket.frames.put({"type": "slash_commands", "envelope_id": "slashSky", "accepts_response_payload": True,
+                                 "payload": {"command": "/fm", "team_id": "T123", "user_id": "U123",
+                                             "text": "Skydive approve", "trigger_id": "sky"}})
+        ack, _ = await asyncio.wait_for(socket.acks.get(), 3)
+        assert "own message" in ack["payload"]["text"] and not bridge.pending_slashes
+
+        # Too old by the time its turn comes.
+        with patch.object(typing, "MAX_AGE", -1):
+            n = await dm("!skydive late")
+        assert "more than 10 minutes" in replies(n)[0][1]
+
+        # Stopped mid-send: the outcome is still saved, then reported once by the next process.
+        started, release = Event(), Event()
+
+        def slow(root, text):
+            started.set()
+            assert release.wait(10)
+            return "sent", None
+
+        with patch.object(typing, "send", slow):
+            records = await send(socket, event("cut", message("!skydive cut")))
+            cut = next(r["n"] for r in records if r["slack_event_id"] == "Evcut")
+            await until(started.is_set)
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            release.set()
+            await until(lambda: outcome(cut)["state"] == "done")
+        # Killed mid-send: only "attempting" was saved. A message never begun is not begun late.
+        killed = inbox.save(pairing.message(message("!skydive killed"), "Evkilled")[0], inbox.enabled(), None, queued=True)
+        inbox.advance_typing(killed["n"], None, "attempting")
+        waiting = inbox.save(pairing.message(message("!skydive waiting"), "Evwaiting")[0], inbox.enabled(), None,
+                             queued=True)
+        sent_before = len(sends)
+        bridge = api["Bridge"](inbox, pairing, inbox.enabled(), slack, call)
+        socket = SimulatedSocket()
+        task = asyncio.create_task(bridge.run_socket(socket))
+        await until(lambda: outcome(cut)["state"] == outcome(killed["n"])["state"] == "replied")
+        assert replies(cut) == [((), "Sent to Skydive.")]
+        assert "couldn't confirm" in replies(killed["n"])[0][1] and len(replies(killed["n"])) == 1
+        assert inbox.get(waiting["n"])["state"] == "refused" and "state" not in outcome(waiting["n"])
+        assert len(sends) == sent_before
+        assert await dm("!skydive killed", ts=killed["slack_ts"]) is None
+        n = await dm("!skydive after")
+        assert sends[-1][0] == "after"
+    assert len(wakes()) == first_wake, "a !skydive message never wakes a session"
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    (config / "skydive-typing").unlink()
+
 try:
+    asyncio.run(skydive_typing())
     asyncio.run(lane_c_closes_the_turn())
     asyncio.run(slash_commands())
     asyncio.run(slash_receipt_loss())

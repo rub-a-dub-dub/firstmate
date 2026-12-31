@@ -1,0 +1,204 @@
+"""Type the owner's Slack words into Skydive, for bin/fm-slack-listen.py only.
+
+A paired DM that starts with !skydive is typed into OpenAI's Skydive, unchanged
+and unmarked, by the Firstmate Screen app. There is deliberately no command
+line here: only a message the listener itself admitted from Slack can start a
+send, so no agent has a verb that types.
+
+request() recovers the exact words from a Slack event or says why it cannot.
+send() makes one attempt. The listener's saved DM record owns the rest: it
+holds the words, the state of the attempt and its times, is written before the
+app starts, and expires with every other DM record.
+"""
+
+from html import unescape
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+APP = Path.home() / "Applications" / "Firstmate Screen.app"
+SWITCH = "skydive-typing"
+MAX_AGE = 10 * 60
+SENT, NOT_SENT, UNCONFIRMED = "sent", "not-sent", "unconfirmed"
+
+COMMAND = re.compile(r"\s*!skydive(?:\s|$)", re.IGNORECASE)
+MARKUP = re.compile(r"<([^<>]*)>")
+BROADCAST = re.compile(r"!(here|channel|everyone)(?:\|.*)?", re.DOTALL)
+# Without Slack's structured copy, these may be its formatting or typed characters.
+AMBIGUOUS = re.compile(r"[*_~`•]|:[^\s:]+:|^\s*(?:>|\d+\.\s)", re.MULTILINE)
+
+FORMATTED = "Slack changed its formatting or an emoji, so I can't tell exactly what you typed. Send it as plain text"
+MENTIONED = "it mentions a person or channel, and Slack doesn't say how you typed that"
+RENAMED_LINK = "it has a link whose text is different from its address"
+REASONS = {
+    "off": "typing into Skydive is switched off",
+    "empty": "there was nothing after !skydive",
+    "file": "it came with a file. Send only text",
+    "quoted": "it includes a quoted or forwarded message. Send only text",
+    "old": "it waited more than 10 minutes",
+    "bridge": "the Slack bridge was switched off or paired again",
+    "app": "the Firstmate Screen app isn't installed or needs an update. Run fm-screen.sh setup at the Mac",
+    "accessibility": "Accessibility is off for Firstmate Screen. Run fm-screen.sh setup at the Mac",
+    "not_responsible": "macOS did not treat Firstmate Screen as its own program",
+    "busy": "another send is still running",
+    "locked": "the Mac is locked",
+    "not_running": "Skydive isn't running",
+    "several": "more than one copy of Skydive is running",
+    "signature": "the running Skydive isn't signed by OpenAI",
+    "no_box": "I couldn't find Skydive's text box",
+    "unknown_state": "I couldn't tell whether Skydive is working",
+    "working": "Skydive is working",
+    "voice": "Skydive's voice is on",
+    "draft": "Skydive's box already has text in it",
+    "focus": "Skydive's box didn't keep the keyboard",
+    "line_breaks": "Skydive's box only took typing, and typing a line break could send it early",
+    "secure_entry": "macOS did not turn on secure keyboard entry",
+    "mismatch": "the text in Skydive's box didn't match yours",
+    "slow": "Skydive took too long to take the text",
+    "no_text": "the Firstmate Screen app couldn't read the text",
+}
+
+
+class Unclear(Exception):
+    """The exact words cannot be recovered from what Slack delivered."""
+
+
+def is_command(text):
+    return isinstance(text, str) and COMMAND.match(text) is not None
+
+
+def link(url, label):
+    # Slack adds the scheme to a bare address and keeps what was typed as its label.
+    if not label or label == url:
+        return url
+    if url.rstrip("/") in (scheme + label.rstrip("/") for scheme in ("http://", "https://", "mailto:", "tel:")):
+        return label
+    raise Unclear(RENAMED_LINK)
+
+
+def decoded(text):
+    def plain(match):
+        body = match[1]
+        if body[:1] in ("@", "#") or body.startswith("!subteam"):
+            raise Unclear(MENTIONED)
+        broadcast = BROADCAST.fullmatch(body)
+        if broadcast:
+            return "@" + broadcast[1]
+        if body.startswith("!"):
+            raise Unclear(FORMATTED)
+        url, _, label = body.partition("|")
+        return link(url, label)
+    # Slack escapes only these three, and escapes a typed "&amp;" again.
+    return re.sub(r"&(?:amp|lt|gt);", lambda match: unescape(match[0]), MARKUP.sub(plain, text))
+
+
+def structured(blocks):
+    """The same message from Slack's rich text, which also names its formatting."""
+    words = []
+    for block in blocks:
+        if block["type"] != "rich_text":
+            raise Unclear(FORMATTED)
+        for section in block["elements"]:
+            if section["type"] != "rich_text_section":
+                raise Unclear(FORMATTED)
+            for item in section["elements"]:
+                if any((item.get("style") or {}).values()):
+                    raise Unclear(FORMATTED)
+                if item["type"] == "text":
+                    words.append(item["text"])
+                elif item["type"] == "link":
+                    words.append(link(item["url"], item.get("text")))
+                elif item["type"] == "broadcast":
+                    words.append("@" + item["range"])
+                elif item["type"] in ("user", "usergroup", "channel"):
+                    raise Unclear(MENTIONED)
+                else:
+                    raise Unclear(FORMATTED)
+    return "".join(words)
+
+
+def request(event):
+    """{"text": exact words} or {"refused": why} for a message is_command() accepts."""
+    if event.get("files"):
+        return {"refused": REASONS["file"]}
+    if event.get("attachments"):
+        return {"refused": REASONS["quoted"]}
+    try:
+        words = decoded(event["text"])
+        blocks = event.get("blocks")
+        if blocks:
+            if structured(blocks) != words:
+                raise Unclear(FORMATTED)
+        elif AMBIGUOUS.search(words):
+            raise Unclear(FORMATTED)
+    except Unclear as error:
+        return {"refused": str(error)}
+    except (AttributeError, KeyError, TypeError):
+        return {"refused": FORMATTED}
+    words = words[COMMAND.match(words).end():]
+    return {"text": words} if words.strip() else {"refused": REASONS["empty"]}
+
+
+def launch(name, work):
+    """Ask the app for one thing. None means that it did not answer.
+
+    LaunchServices starts it, so macOS checks the app's own permissions.
+    """
+    try:
+        subprocess.run(["open", "-W", "-n", "-g", str(APP), "--args", name, str(work)],
+                       stdin=subprocess.DEVNULL, capture_output=True, timeout=30, check=False)
+        answer = work / "result.json"
+        result = json.loads(answer.read_text())
+        answer.unlink()
+        return result if isinstance(result, dict) and isinstance(result.get("status"), str) else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def clean(root):
+    """Remove text left by a power loss before the app took it."""
+    for stale in (root / SWITCH).glob("send-*"):
+        shutil.rmtree(stale, ignore_errors=True)
+
+
+def send(root, words):
+    """One attempt: (outcome, reason or None). Never call it twice for one message."""
+    if sys.platform != "darwin":
+        return NOT_SENT, "typing into Skydive works only on macOS"
+    if not APP.is_dir():
+        return NOT_SENT, REASONS["app"]
+    folder = root / SWITCH
+    folder.mkdir(mode=0o700, exist_ok=True)
+    clean(root)
+    with tempfile.TemporaryDirectory(prefix="send-", dir=folder, ignore_cleanup_errors=True) as temp:
+        draft = Path(temp) / "text"
+        with os.fdopen(os.open(draft, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as handle:
+            handle.write(words.encode())
+        result = launch("send", Path(temp))
+        if result is None:
+            # The app removes the text before it types. Removing it first
+            # proves that nothing was typed and stops an app that starts late.
+            try:
+                draft.unlink()
+            except FileNotFoundError:
+                return UNCONFIRMED, None
+            return NOT_SENT, REASONS["app"]
+    status = result["status"]
+    if status == "ok":
+        return SENT, None
+    if status not in REASONS:
+        return UNCONFIRMED, None
+    return NOT_SENT, REASONS[status] + (". Some of it may still be in the box" if result.get("left") else "")
+
+
+def reply(outcome, reason):
+    if outcome == SENT:
+        return "Sent to Skydive."
+    if outcome == NOT_SENT:
+        return f"Not sent to Skydive: {reason}."
+    return "I couldn't confirm it was sent to Skydive. Look at Skydive before you send it again."

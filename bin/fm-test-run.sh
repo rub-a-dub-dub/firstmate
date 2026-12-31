@@ -1366,6 +1366,13 @@ families_for_changed_path() {
     bin/fm-skydive.swift)
       printf '%s\n' "__script__:fm-slack-post.test.sh"
       ;;
+    bin/fm-screen-helper.swift|bin/fm-screen-typing.swift)
+      printf '%s\n' "__script__:fm-screen.test.sh"
+      ;;
+    bin/fm_skydive_typing.py)
+      printf '%s\n' "__script__:fm-screen.test.sh"
+      printf '%s\n' "__script__:fm-slack-listener.test.sh"
+      ;;
     bin/fm-test-linux.sh|tests/linux/Dockerfile)
       printf '%s\n' "__script__:fm-test-linux.test.sh"
       ;;

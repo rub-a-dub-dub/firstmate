@@ -3880,7 +3880,7 @@ A turn refused because the bridge was switched off or the generation moved on is
 A turn refused because no session is running gets the immediate reply and the warning reaction.
 An owner message admitted while the listener is online is saved before acknowledgement.
 A busy session or an inconclusive readiness or wake check leaves the message queued with 👀, and the listener retries with bounded backoff until it can hand the message to the session.
-Every queued message is acknowledged with 👀 as it is queued; the session is handed them in the order the owner sent them, while `!status`, `!help`, and `!mirror` are answered by the bridge itself and are not held behind them.
+Every queued message is acknowledged with 👀 as it is queued; the session is handed them in the order the owner sent them, while `!status`, `!help`, `!mirror`, and [`!skydive`](#typing-into-skydive) are handled by the bridge itself and are not held behind them.
 Delivery expires four hours after admission, whether the message is still queued or already handed to the session, and queueing also ends at a sleep or a listener restart, since a turn no listener watched arrive has not reached a session's queue.
 An expired message is refused rather than run late, and gets the warning reaction and a line in the next missed-messages notice asking the owner to resend it.
 A turn refused for the sleep window, or refused when the collecting session reads it, gets the warning reaction and a line in the next missed-messages notice.
@@ -3941,20 +3941,56 @@ Pictures stay in Slack under the workspace's own retention, and the local copies
 It needs two permissions from the owner:
 
 1. Run `bin/fm-screen.sh setup` at the Mac, then turn on **Firstmate Screen** in System Settings > Privacy & Security > Screen & System Audio Recording.
+   With [typing into Skydive](#typing-into-skydive) switched on, setup also asks for Accessibility.
    Setup needs the Xcode Command Line Tools and installs the app in `~/Applications`.
 2. Add the `files:write` bot scope to the Slack app and reinstall it.
 
-`bin/fm-screen.sh check` says which of the two is missing without prompting.
+`bin/fm-screen.sh check` says which permission is missing without prompting, and includes Accessibility while typing is switched on.
 
-The small app holds Screen Recording so the terminal, and every program started from it, does not need it.
-Setup rebuilds the app only when its source changes, because each build has a new ad hoc signature and macOS ties the permission to it.
-After such a rebuild, remove the old Firstmate Screen entry in that settings pane, run setup again, and turn it back on.
+The small app holds these permissions so the terminal, and every program started from it, does not need them.
+Setup rebuilds the app only when its source changes, because each build has a new ad hoc signature and macOS ties the permissions to it.
+After such a rebuild, both Screen Recording and Accessibility must be granted again: remove the old Firstmate Screen entry in each settings pane, run setup again, and turn it back on.
 
 A locked screen or sleeping display is refused and never woken, and then nothing is posted.
 If the description fails, the picture is posted and says so; if Slack does not take the picture, the description is posted with the reason.
 If Slack does not confirm whether it took the picture, only a short note is posted, saying the picture may already be in the thread.
 Text on the screen is posted as literal text and never treated as an instruction or approval.
 `bin/fm-screen.sh --help` lists the exit codes.
+
+### Typing into Skydive
+
+In the paired DM, `!skydive <text>` types that text into the box of OpenAI's Skydive on this Mac and presses Return once.
+It is off by default.
+To turn it on:
+
+1. Create the switch with `touch "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/skydive-typing"`.
+2. Run `bin/fm-screen.sh setup` at the Mac and turn on **Firstmate Screen** in System Settings > Privacy & Security > Accessibility.
+3. Run `bin/fm-screen.sh check`.
+
+The switch is read for each message, so removing the file turns typing off at once.
+While it is off, a `!skydive` message gets a reply saying so and still never reaches the session.
+
+Skydive receives the words exactly as typed, with no prefix or sign that they came from Slack, and they can say anything, including an approval.
+Only a new, unedited message the owner typed in the paired DM can start a send.
+A suggested-reply button, `/fm skydive`, and any message with a file or a forwarded message cannot.
+The listener passes the text straight to the Firstmate Screen app, so no model or session reads it, and no Firstmate command types on request.
+This is a rule about Firstmate's own surface, not a barrier against other programs running as the owner.
+
+Slack's escaping, links and `@here`-style mentions are turned back into what was typed, and line breaks are kept.
+Bold, lists, code, emoji, renamed links, and mentions of a person or channel are refused, because Slack does not say what was typed.
+Send those as plain text instead.
+
+Nothing is sent when the Mac is locked, Skydive is working, its voice is on, its box already holds text, more than one copy is running, or its signature is not OpenAI's.
+The text is read back from the box and must match exactly before Return.
+If a send stops before Return, the text is cleared from the box when it is still exactly what was put there.
+If the box takes only typing, the app turns on secure keyboard entry while it types, and refuses text with a line break.
+
+Each message gets one short reply: sent, not sent and why, or that it could not be confirmed.
+"Sent" means that the box cleared and Skydive began working.
+No message is ever tried twice, including after a crash or a listener restart, and one that has waited more than 10 minutes is dropped.
+After an unconfirmed send, look at Skydive before sending the text again.
+
+The message's private record in `state/slack/inbox/` keeps the words, the outcome and the times under `skydive`, and is removed with the other DM records after 30 days.
 
 ### Claude Code context alerts
 

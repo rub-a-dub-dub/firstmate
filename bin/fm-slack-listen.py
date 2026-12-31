@@ -49,6 +49,7 @@ BIN = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(BIN))
 from fm_slack_commands import command_files, render as render_commands
+import fm_skydive_typing as skydive
 
 MAX_AGE = 90
 SKEW = 300
@@ -83,6 +84,7 @@ SUGGESTION_ID = re.compile(r"[0-9a-f]{32}")
 SUGGESTION_VALUE = re.compile(r"([0-9a-f]{32}):(0|[1-9][0-9]?)")
 CLICK_GONE = "That suggested reply is no longer available. Send the text as a message if you still need it."
 CLICK_USED = "That suggestion was already used. Send the text as a message if you need it again."
+TYPE_IT_YOURSELF = "Send !skydive as your own message in this chat. Nothing was typed into Skydive."
 CLICK_PENDING = ("A click on this suggestion is already being handled."
                  " If it isn't accepted, you can try again.")
 LINK = re.compile(r"<((?:https?://|mailto:|tel:)[^<>|\s]+)(?:\|[^<>]*)?>")
@@ -231,7 +233,10 @@ class Pairing:
                 or not (text.strip() or shared)):
             return fields, "unsupported"
         clean = re.sub(r"&(?:amp|lt|gt);", lambda match: ENTITIES[match[0]], LINK.sub(r"\1", text))
-        if shared:
+        if skydive.is_command(text):
+            # Only this path, a message the owner typed, can fill this field.
+            fields["skydive"] = skydive.request(event)
+        elif shared:
             # Only the live bridge uses this metadata. It never enters the inbox.
             fields["files"] = shared
         fields.update(thread_ts=thread, text=clean)
@@ -681,6 +686,18 @@ class Inbox:
             self.transition(record, self.enabled())
             return True
 
+    def advance_typing(self, number, expected, state, enable=None, **fields):
+        """Durably move a !skydive record on, or return None if it is elsewhere."""
+        with self.locked():
+            record = self.get(number)
+            if (not record or record["skydive"].get("state") != expected
+                    or (enable is not None and self.enabled() != enable)):
+                return None
+            record["state"] = "read"
+            record["skydive"].update(fields, state=state)
+            self.put(record)
+            return record
+
     @staticmethod
     def delivery_expired(record):
         return "wake_due" in record and time.time() - record["saved_at"] >= QUEUE_MAX_AGE
@@ -715,8 +732,8 @@ class Inbox:
     def can_wake(self, number):
         enabled = self.enabled()
         record = self.get(number) if enabled else None
-        return (record and record["state"] == "saved" and not self.uncollectable(record, enabled)
-                and self.enabled() == enabled)
+        return (record and record["state"] == "saved" and "skydive" not in record
+                and not self.uncollectable(record, enabled) and self.enabled() == enabled)
 
     def unanswered(self):
         enabled = self.enabled()
@@ -737,7 +754,8 @@ class Inbox:
             if not isinstance(record, dict) or record.get("n") != number:
                 continue
             if (record.get("generation") != enabled[0] or record.get("channel") != pairing.dm
-                    or record.get("user") != pairing.owner or record.get("state") not in ("saved", "read")):
+                    or record.get("user") != pairing.owner or record.get("state") not in ("saved", "read")
+                    or "skydive" in record):
                 continue
             text, timestamp = record.get("text"), record.get("slack_ts")
             # A suggestion click is answered on the bot message that carried
@@ -784,6 +802,8 @@ class Inbox:
             record = self.get(number)
             if not record or record["state"] != "saved":
                 raise Refused("Slack message is unavailable or was already read.")
+            if "skydive" in record:
+                raise Refused("That Slack message is for Skydive only.")
             reason = self.uncollectable(record, enabled)
             if self.enabled() != enabled:
                 raise Refused("Slack switched off during collection.")
@@ -808,7 +828,7 @@ class Inbox:
         enabled = self.enabled()
         record = self.get(number) if enabled else None
         if (not isinstance(record, dict) or record.get("generation") != enabled[0]
-                or record.get("state") != "read"):
+                or record.get("state") != "read" or "skydive" in record):
             raise Refused("Slack message is unavailable or was not collected.")
         return self.presented(record)
 
@@ -1195,6 +1215,9 @@ class Bridge:
             return None, CLICK_GONE
         if offer["used"] is not None:
             return None, CLICK_USED
+        if skydive.is_command(offer["suggestions"][index][0]):
+            # The offered words are Firstmate's, not the owner's.
+            return None, TYPE_IT_YOURSELF
         note = self.pending_note(offer_id)
         if note:
             return None, note
@@ -1239,7 +1262,7 @@ class Bridge:
             if not reason:
                 reason = self.refusal(message)
             if reason and reason != "offline-unreported":
-                message = {**message, "text": ""}
+                message = {key: value for key, value in message.items() if key != "skydive"} | {"text": ""}
             record = self.save(message, reason)
         # Any failed save raises before this line, leaving Slack free to retry.
         await socket.send(json.dumps({"envelope_id": envelope_id}))
@@ -1269,6 +1292,8 @@ class Bridge:
             text = payload["text"].lstrip()
             if text.rstrip() in ("", "help"):
                 reply = slash_help()
+            elif skydive.is_command("!" + text):
+                reply = TYPE_IT_YOURSELF
             else:
                 trigger = payload.get("trigger_id")
                 identity = ("trigger:" + trigger if isinstance(trigger, str) and trigger
@@ -1332,6 +1357,8 @@ class Bridge:
         if not self.enabled():
             return
         number = str(record["n"])
+        if "skydive" in record and record["state"] in ("saved", "read"):
+            return await self.type_into_skydive(number)
         if record["state"] != "saved":
             await self.effects("react", number, "warning")
             return
@@ -1377,9 +1404,56 @@ class Bridge:
         elif not self.expire_delivery(record):
             return self.inbox.retry(number, self.enable)
 
+    def typing_on(self):
+        return (self.inbox.marker.parent / skydive.SWITCH).is_file()
+
+    def attempt_typing(self, number, words):
+        # Runs in a thread that outlives a cancelled delivery, so the outcome
+        # is saved here. An error in between leaves the attempt unconfirmed.
+        outcome, reason = skydive.send(self.inbox.root, words)
+        self.inbox.advance_typing(number, "attempting", "done", outcome=outcome, reason=reason,
+                                  finished_at=time.time())
+
+    async def type_into_skydive(self, number):
+        record = self.inbox.get(number)
+        if not record:
+            return
+        request = record["skydive"]
+        if record["state"] == "saved":
+            if self.expire_delivery(record):
+                return
+            reason = request.get("refused")
+            if not self.typing_on():
+                reason = skydive.REASONS["off"]
+            elif not reason and now() - Decimal(record["slack_ts"]) > skydive.MAX_AGE:
+                reason = skydive.REASONS["old"]
+            elif not reason and Pairing.load(self.inbox.pair_path) != self.pairing:
+                reason = skydive.REASONS["bridge"]
+            if reason:
+                self.inbox.advance_typing(number, None, "done", outcome=skydive.NOT_SENT, reason=reason)
+            elif self.inbox.advance_typing(number, None, "attempting", self.enable, attempted_at=time.time()):
+                # The words can be typed from here on, and never a second time:
+                # nothing below, and no restart, returns a record to "saved".
+                with suppress(OSError):
+                    await asyncio.to_thread(self.attempt_typing, number, request["text"])
+        # A record still "attempting" lost its result, here or in an earlier process.
+        self.inbox.advance_typing(number, "attempting", "done", outcome=skydive.UNCONFIRMED, reason=None)
+        record = self.inbox.get(number)
+        if not record or record["skydive"].get("state") != "done":
+            return
+        outcome = record["skydive"]["outcome"]
+        # --notice keeps the success check off a message that was not sent.
+        await self.effects("post", "reply", number, *(() if outcome == skydive.SENT else ("--notice",)),
+                           body=skydive.reply(outcome, record["skydive"]["reason"]))
+        if self.enabled():
+            self.inbox.advance_typing(number, "done", "replied")
+            if outcome != skydive.SENT:
+                await self.effects("react", number, "warning")
+
     async def local_reply(self, text, ready):
         if text == "!help":
-            return ("Use !status, !help, or !mirror on/off. For Firstmate skills, use ! in place of / "
+            typing = "Use !skydive <text> to type into Skydive on the Mac. " if self.typing_on() else ""
+            return (typing + "Use !status, !help, or !mirror on/off. For Firstmate skills, use ! in place of / "
                     "(for example, !bearings). Harness controls such as clearing the session or changing "
                     "the model are available at the terminal.")
         if text == "!status":
@@ -1516,6 +1590,12 @@ class Bridge:
         # A turn admitted but not yet handed to the session is taken up again
         # by this process, unless it was sent before the fence a sleep raised.
         # A listener that resumed from an interruption claims none of them.
+        skydive.clean(self.inbox.root)
+        for record in self.inbox.records():
+            # The previous process stopped before it reported this attempt.
+            if (record["generation"] == self.enable[0] and "skydive" in record
+                    and record["skydive"].get("state") in ("attempting", "done")):
+                queue.put_nowait(record)
         for record in self.uncollected():
             if self.inbox.marked(record["n"], "waked"):
                 continue

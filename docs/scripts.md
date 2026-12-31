@@ -204,6 +204,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-skydive.sh`          | Watch Skydive from a paired owner DM thread, stop the watch, or print one local reading ([contract](configuration.md#skydive-watch)) |
 | `fm-slack-listen.py`     | The Socket Mode listener and read-once private inbox behind the Slack bridge: admit the owner's DMs, `/fm` slash commands, and suggested-reply clicks, wake the session, print one saved record, reprint a collected one, list the retained DMs with no recorded answer, and expire saved records, suggested-reply offers, and downloaded images after 30 days |
 | `fm-screen.sh`           | Take one picture of this Mac's screen, describe it, and post both to the paired owner's Slack DM; also checks and sets up its permissions ([contract](configuration.md#screen-pictures)) |
+| `fm_skydive_typing.py`   | Listener-only module that types an owner's `!skydive` message into Skydive through the same app ([contract](configuration.md#typing-into-skydive)) |
 | `fm-public-followup-lib.sh` | Shared Relay gate, mirrored deliverable validation, open-loop state, locking, and private transport paths |
 | `fm-public-followup.sh`  | Brief, reconcile, and deliver typed public commitments, surface refusals, then rechain or retire retained loops |
 | `fm-public-followup-emit.sh` | Validate and report one typed terminal work result into its owning home, or stage it when that home is remote |
