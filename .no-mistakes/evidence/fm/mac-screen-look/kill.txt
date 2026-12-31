@@ -1,14 +1,6 @@
-== unanswered before
-UNANSWERED SLACK DMS: handle oldest first
-Slack DM 1 (read, age 0s): what is on my screen?
-$ bin/fm-screen.sh look 1
-while describing, local pictures: ['display-1.png']
-SIGKILL whole group -> -9
-pictures left after 0.16s: []
-== local pictures left:
-lock
-== unanswered after
-UNANSWERED SLACK DMS: handle oldest first
-Slack DM 1 (read, age 2s): what is on my screen?
-== requests Slack received
-(none)
+while describing:
+local pictures left: 1
+SIGKILL sent to the whole process group
+local pictures left: 0
+--- Slack received:
+(nothing)

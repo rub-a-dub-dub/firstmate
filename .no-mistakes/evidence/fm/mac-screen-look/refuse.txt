@@ -1,0 +1,19 @@
+# message saved, not collected
+$ bash bin/fm-screen.sh look 1
+fm-screen: the Slack message must be collected with read first
+exit 1
+# no such message
+$ bash bin/fm-screen.sh look 9
+fm-screen: could not read or update local Slack state
+exit 1
+# message from someone else
+$ bash bin/fm-screen.sh look 1
+fm-screen: saved message does not match the active Slack pairing
+exit 1
+# bridge off
+$ bash bin/fm-screen.sh look 1
+fm-screen: Slack bridge is off
+exit 1
+captures requested: 0
+--- Slack received:
+(nothing)

@@ -1,0 +1,22 @@
+# app not installed
+$ bash bin/fm-screen.sh look 1
+fm-screen: the Firstmate Screen app is not installed. Run fm-screen.sh setup.
+exit 1
+# real build step only; 'setup' would raise a permission prompt on the operator's Mac
+$ python3 -B -c import sys,runpy; m=runpy.run_path('bin/fm-screen.py'); print('built:', m['build']()); print('rebuilt with same source:', m['build']())
+built: True
+rebuilt with same source: False
+exit 0
+Identifier=dev.firstmate.screen
+Signature=adhoc
+TeamIdentifier=not set
+$ bash bin/fm-screen.sh check
+Screen Recording: MISSING - Screen Recording is off for Firstmate Screen. Turn it on in System Settings > Privacy & Security > Screen & System Audio Recording.
+Slack file uploads: on.
+exit 1
+$ bash bin/fm-screen.sh look 1
+fm-screen: Screen Recording is off for Firstmate Screen. Turn it on in System Settings > Privacy & Security > Screen & System Audio Recording.
+exit 1
+local pictures left: 0
+--- Slack received:
+{"method": "auth.test", "payload": {}}

@@ -1,0 +1,16 @@
+unanswered before:
+UNANSWERED SLACK DMS: handle oldest first
+Slack DM 1 (read, age 1798685737s): what's on my screen?
+$ bash bin/fm-screen.sh look 1
+Posted the picture.
+exit 0
+local pictures left: 0
+unanswered after:
+--- Slack received:
+{"method": "files.getUploadURLExternal", "payload": {"filename": "display-1.png", "length": "85506"}}
+{"method": "upload", "payload": "<85506 PNG bytes>"}
+{"method": "files.completeUploadExternal", "payload": {"files": [{"id": "F1", "title": "Display 1"}], "channel_id": "DTEST", "thread_ts": "999.000001", "blocks": "[{\"type\": \"section\", \"text\": {\"type\": \"plain_text\", \"text\": \"A browser window is open to orders.example.test, showing the Synthetic Garden Supply order list: order 1041 (Terracotta pots) and order 1042 (Blue watering can) are marked Shipped, and order 1043 (Tulip bulbs) is marked Needs delivery date. A floating Skydive box at the lower right, overlapping the window, reads: \\\"I filled in 2 of the 3 orders. Which delivery date should I use for order 1043?\\\"\", \"emoji\": false}}]"}}
+{"method": "reactions.add", "payload": {"channel": "DTEST", "timestamp": "1000.000001", "name": "white_check_mark"}}
+{"method": "reactions.remove", "payload": {"channel": "DTEST", "timestamp": "1000.000001", "name": "eyes"}}
+{"method": "reactions.remove", "payload": {"channel": "DTEST", "timestamp": "1000.000001", "name": "warning"}}
+posted picture is byte-identical to the captured whole screen

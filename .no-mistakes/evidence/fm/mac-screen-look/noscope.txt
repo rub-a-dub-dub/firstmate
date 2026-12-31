@@ -1,15 +1,15 @@
-== unanswered before
-UNANSWERED SLACK DMS: handle oldest first
-Slack DM 1 (read, age 0s): what is on my screen?
-$ bin/fm-screen.sh look 1
+$ bash bin/fm-screen.sh check
+Screen Recording: on for Firstmate Screen.
+Slack file uploads: MISSING - add the files:write bot scope and reinstall the Slack app.
+exit 1
+$ bash bin/fm-screen.sh look 1
 Posted the description without a picture.
-exit=3
-== local pictures left:
-lock
-== unanswered after
-== requests Slack received
-{"method": "files.getUploadURLExternal", "payload": {"filename": "display-1.png", "length": "40142"}}
-{"method": "chat.postMessage", "payload": {"channel": "DTEST", "text": "Safari is in front, with a menu bar that also reads \"SYNTHETIC TEST SCREEN\", showing a page titled \"Example Books \u2014 March entries\". It lists three entries: Rent, Unit 4 for $1,200.00 (Posted), Plumbing repair for $310.00 (Posted), and Management fee for $96.00 (Draft). A Skydive message box at the lower right says: \"I entered 11 of 12 rows. Row 7 has no vendor name. Which vendor should I use?\"\n\nThe picture is not attached. The Firstmate Slack app needs the files:write scope and a reinstall.", "mrkdwn": false, "unfurl_links": false, "unfurl_media": false, "link_names": false, "thread_ts": "1798683198.000000"}}
-{"method": "reactions.add", "payload": {"channel": "DTEST", "timestamp": "1798683198.000001", "name": "white_check_mark"}}
-{"method": "reactions.remove", "payload": {"channel": "DTEST", "timestamp": "1798683198.000001", "name": "eyes"}}
-{"method": "reactions.remove", "payload": {"channel": "DTEST", "timestamp": "1798683198.000001", "name": "warning"}}
+exit 3
+local pictures left: 0
+--- Slack received:
+{"method": "auth.test", "payload": {}}
+{"method": "files.getUploadURLExternal", "payload": {"filename": "display-1.png", "length": "85506"}}
+{"method": "chat.postMessage", "payload": {"channel": "DTEST", "text": "A browser window is open to orders.example.test, showing the \"Synthetic Garden Supply - Order list\" page. It lists order 1041 (Terracotta pots) and order 1042 (Blue watering can) as Shipped, and order 1043 (Tulip bulbs) as \"Needs delivery date\". A floating Skydive box at the lower right reads: \"I filled in 2 of the 3 orders. Which delivery date should I use for order 1043?\"\n\nThe picture is not attached. The Firstmate Slack app needs the files:write scope and a reinstall.", "mrkdwn": false, "unfurl_links": false, "unfurl_media": false, "link_names": false, "thread_ts": "999.000001"}}
+{"method": "reactions.add", "payload": {"channel": "DTEST", "timestamp": "1000.000001", "name": "white_check_mark"}}
+{"method": "reactions.remove", "payload": {"channel": "DTEST", "timestamp": "1000.000001", "name": "eyes"}}
+{"method": "reactions.remove", "payload": {"channel": "DTEST", "timestamp": "1000.000001", "name": "warning"}}
