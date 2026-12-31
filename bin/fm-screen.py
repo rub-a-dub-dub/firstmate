@@ -13,14 +13,18 @@ look <dm-number> [--about skydive]
     stdout reports a post, only deleting the local pictures failed.
 check
     Say which owner permission is missing, without prompting. Exit 1 if any is.
+    Accessibility counts only while config/skydive-typing exists.
 setup
-    Build and install the helper app, then ask macOS for Screen Recording.
-    The only command that can cause a permission prompt.
+    Build and install the helper app, then ask macOS for Screen Recording and,
+    while config/skydive-typing exists, for Accessibility. The only command
+    that can cause a permission prompt.
 
-The helper app (fm-screen-helper.swift) holds Screen Recording so the terminal
-does not have to. It is started through LaunchServices, which makes macOS
-attribute the request to the app. Its ad hoc signature changes with every
-build and the grant goes with it, so setup rebuilds only when its source did.
+The helper app (fm-screen-helper.swift and fm-screen-typing.swift) holds these
+permissions so the terminal does not have to. It is started through
+LaunchServices, which makes macOS attribute the request to the app. Its ad hoc
+signature changes with every build and both grants go with it, so setup
+rebuilds only when its source did.
+Only the Slack listener can ask it to type (fm_skydive_typing.py).
 
 Pictures live in a private directory under state/screen. A separate process
 removes it when this one ends for any reason, SIGKILL included; anything left
@@ -45,15 +49,18 @@ import subprocess
 import sys
 import tempfile
 
+from fm_skydive_typing import APP, SWITCH, launch
+
 BIN = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("FM_HOME") or BIN.parent)
 SCRATCH = HOME / "state" / "screen"
-APP = Path.home() / "Applications" / "Firstmate Screen.app"
-SOURCES = (BIN / "fm-screen-helper.swift", BIN / "fm-screen-helper.plist")
+CONFIG = Path(os.environ.get("FM_CONFIG_OVERRIDE") or HOME / "config")
+SOURCES = (BIN / "fm-screen-helper.swift", BIN / "fm-screen-typing.swift", BIN / "fm-screen-helper.plist")
 TOOLS = Path("/Library/Developer/CommandLineTools")
 MODEL = "opus"
 TEXT_LIMIT = 2500
-SETTINGS = "System Settings > Privacy & Security > Screen & System Audio Recording"
+PRIVACY = "System Settings > Privacy & Security"
+SETTINGS = f"{PRIVACY} > Screen & System Audio Recording"
 REFUSALS = {
     "permission": f"Screen Recording is off for Firstmate Screen. Turn it on in {SETTINGS}.",
     "locked": "the screen is locked, so no picture was taken.",
@@ -113,16 +120,11 @@ def scratch():
 def helper(request, work):
     if not APP.is_dir():
         raise Refused("the Firstmate Screen app is not installed. Run fm-screen.sh setup.")
-    try:
-        subprocess.run(["open", "-W", "-n", "-g", str(APP), "--args", request, str(work)],
-                       stdin=subprocess.DEVNULL, capture_output=True, timeout=30, check=False)
-        result = json.loads((work / "result.json").read_text())
-        (work / "result.json").unlink()
-        status = result["status"]
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
-        raise Refused("the Firstmate Screen app did not answer.") from None
-    if status != "ok":
-        raise Refused(REFUSALS.get(status, "the Firstmate Screen app failed."))
+    result = launch(request, work)
+    if result is None:
+        raise Refused("the Firstmate Screen app did not answer.")
+    if result["status"] != "ok":
+        raise Refused(REFUSALS.get(result["status"], "the Firstmate Screen app failed."))
     return result
 
 
@@ -194,16 +196,31 @@ def look(args):
     return posted.returncode
 
 
+def typing_on():
+    return (CONFIG / SWITCH).is_file()
+
+
 def check():
     missing = False
+    accessibility = None
     try:
         with scratch() as work:
-            if helper("check", work).get("granted") is not True:
+            result = helper("check", work)
+            accessibility = result.get("accessibility") is True
+            if result.get("granted") is not True:
                 raise Refused(REFUSALS["permission"])
         print("Screen Recording: on for Firstmate Screen.")
     except Refused as error:
         missing = True
         print(f"Screen Recording: MISSING - {error}")
+    if not typing_on():
+        print("Accessibility: not needed. Typing into Skydive is switched off.")
+    elif accessibility:
+        print("Accessibility: on for Firstmate Screen.")
+    else:
+        missing = True
+        print("Accessibility: MISSING - " + ("could not check." if accessibility is None else
+              f"turn on Firstmate Screen in {PRIVACY} > Accessibility."))
     access = slack("picture-access")
     if access.returncode == 0:
         print("Slack file uploads: on.")
@@ -233,11 +250,14 @@ def build():
         staged = Path(temp) / APP.name
         for folder in ("MacOS", "Resources"):
             (staged / "Contents" / folder).mkdir(parents=True)
-        shutil.copyfile(SOURCES[1], staged / "Contents" / "Info.plist")
+        shutil.copyfile(SOURCES[2], staged / "Contents" / "Info.plist")
+        # Swift runs top-level code only from a file with this name.
+        main = Path(temp) / "main.swift"
+        shutil.copyfile(SOURCES[0], main)
         (staged / stamp).write_text(digest + "\n")
         for command in (
             ["xcrun", "swiftc", "-O", "-swift-version", "5", "-o",
-             str(staged / "Contents" / "MacOS" / "firstmate-screen"), str(SOURCES[0])],
+             str(staged / "Contents" / "MacOS" / "firstmate-screen"), str(main), str(SOURCES[1])],
             ["codesign", "--force", "--sign", "-", str(staged)],
         ):
             try:
@@ -255,14 +275,18 @@ def build():
 
 def setup():
     print(f"Installed {APP}." if build() else f"{APP} is already up to date.")
-    with scratch() as work:
-        granted = helper("request-access", work).get("granted") is True
-    if granted:
-        print("Screen Recording is on for Firstmate Screen.")
-    else:
-        print(f"Turn on Firstmate Screen in {SETTINGS}.\n"
-              "If it is already listed as on after a rebuild, remove it there and run setup again:"
-              " macOS ties the permission to the exact build.")
+    wanted = [("Screen Recording", "request-access", "granted", SETTINGS)]
+    if typing_on():
+        wanted.append(("Accessibility", "request-accessibility", "accessibility", f"{PRIVACY} > Accessibility"))
+    off = False
+    for name, request, field, pane in wanted:
+        with scratch() as work:
+            granted = helper(request, work).get(field) is True
+        off = off or not granted
+        print(f"{name} is on for Firstmate Screen." if granted else f"Turn on Firstmate Screen in {pane}.")
+    if off:
+        print("If it is already listed as on after a rebuild, remove it there and run setup again:"
+              " macOS ties each permission to the exact build.")
     print("For pictures in Slack, also add the files:write bot scope and reinstall the Slack app.\n"
           "Then run fm-screen.sh check.")
     return 0

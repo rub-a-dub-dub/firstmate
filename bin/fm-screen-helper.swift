@@ -1,14 +1,19 @@
-// Firstmate Screen: the one program that holds macOS Screen Recording for
-// bin/fm-screen.sh, which builds it, installs it and is its only caller.
+// Firstmate Screen: the one program that holds macOS Screen Recording and
+// Accessibility for Firstmate. bin/fm-screen.sh builds it, installs it and asks
+// it for pictures; bin/fm_skydive_typing.py asks it to type into Skydive.
 //
 // Usage (through LaunchServices only): <request> <directory>
-//   check               report the Screen Recording grant; never prompts
-//   request-access      ask macOS for the grant; may prompt
+//   check               report both grants; never prompts
+//   request-access      ask macOS for Screen Recording; may prompt
+//   request-accessibility  ask macOS for Accessibility; may prompt
 //   displays            one PNG of each awake, active display
 //   displays-and-skydive  the same, plus one PNG per display holding only
 //                       Skydive's windows, taken at the same moment
+//   send                type the directory's one file, named text, into
+//                       Skydive and press Return once; the file is removed
+//                       before anything is typed, so no text is used twice
 // The requests are fixed words. The directory must already exist, belong to
-// this user, be private and be empty; result.json is written there last.
+// this user, be private and otherwise be empty; result.json is written last.
 // It refuses to act when macOS holds another program responsible for it, so a
 // terminal's own grant is never borrowed. It never wakes or unlocks the Mac.
 import AppKit
@@ -30,11 +35,11 @@ func finish(_ directory: URL, _ result: [String: Any]) -> Never {
     exit(result["status"] as? String == "ok" ? 0 : 1)
 }
 
-func privateEmptyDirectory(_ path: String) -> URL? {
+func privateDirectory(_ path: String, holding names: [String]) -> URL? {
     var info = stat()
     guard path.hasPrefix("/"), lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
           info.st_uid == getuid(), info.st_mode & 0o077 == 0,
-          (try? FileManager.default.contentsOfDirectory(atPath: path))?.isEmpty == true
+          (try? FileManager.default.contentsOfDirectory(atPath: path)) == names
     else { return nil }
     return URL(fileURLWithPath: path, isDirectory: true)
 }
@@ -49,10 +54,7 @@ func responsibleProcess() -> pid_t? {
 }
 
 func awakeDisplays() throws -> [CGDirectDisplayID] {
-    let session = CGSessionCopyCurrentDictionary() as? [String: Any]
-    if session == nil || session?["CGSSessionScreenIsLocked"] as? Bool == true {
-        throw Refused(reason: "locked")
-    }
+    if screenLocked() { throw Refused(reason: "locked") }
     var count: UInt32 = 0
     var displays = [CGDirectDisplayID](repeating: 0, count: 32)
     guard CGGetActiveDisplayList(32, &displays, &count) == .success else {
@@ -109,11 +111,28 @@ func capture(into directory: URL, withSkydive: Bool) async throws -> [[String: S
     return results
 }
 
+@MainActor func send(from directory: URL) -> Delivery {
+    // One send at a time, even if an earlier caller has gone away.
+    let lock = open(directory.deletingLastPathComponent().appendingPathComponent("lock").path,
+                    O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+    guard lock >= 0, flock(lock, LOCK_EX | LOCK_NB) == 0 else { return Delivery(status: "busy") }
+    guard AXIsProcessTrusted() else { return Delivery(status: "accessibility") }
+    if screenLocked() { return Delivery(status: "locked") }
+    let file = directory.appendingPathComponent("text")
+    guard let words = try? String(contentsOf: file, encoding: .utf8), !words.isEmpty,
+          unlink(file.path) == 0 else { return Delivery(status: "no_text") }
+    let (box, reason) = SkydiveBox.find()
+    guard let box else { return Delivery(status: reason) }
+    return deliver(words, to: box)
+}
+
 umask(0o077)
 let arguments = CommandLine.arguments
 guard arguments.count == 3,
-      ["check", "request-access", "displays", "displays-and-skydive"].contains(arguments[1]),
-      let directory = privateEmptyDirectory(arguments[2]) else { exit(2) }
+      ["check", "request-access", "request-accessibility", "displays", "displays-and-skydive", "send"]
+        .contains(arguments[1]),
+      let directory = privateDirectory(arguments[2], holding: arguments[1] == "send" ? ["text"] : [])
+else { exit(2) }
 let request = arguments[1]
 
 let responsible = responsibleProcess()
@@ -123,17 +142,27 @@ if own == false { finish(directory, ["status": "not_responsible"]) }
 // ScreenCaptureKit needs a window-server connection, which this opens.
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-// Exit before the caller's 30-second timeout; never linger past it.
-DispatchQueue.main.asyncAfter(deadline: .now() + 25) { exit(3) }
+// Exit before the caller's 30-second timeout; never linger past it. Not on the
+// main queue, which a send keeps busy. Exiting also ends secure keyboard entry.
+DispatchQueue.global().asyncAfter(deadline: .now() + 25) { exit(3) }
 
 Task { @MainActor in
     let granted = CGPreflightScreenCaptureAccess()
-    var report: [String: Any] = ["granted": granted, "own_permission": own as Any? ?? "unknown"]
+    var report: [String: Any] = ["granted": granted, "accessibility": AXIsProcessTrusted(),
+                                 "own_permission": own as Any? ?? "unknown"]
     if request == "check" {
         report["status"] = "ok"
     } else if request == "request-access" {
         report["granted"] = granted || CGRequestScreenCaptureAccess()
         report["status"] = "ok"
+    } else if request == "request-accessibility" {
+        let prompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary
+        report["accessibility"] = AXIsProcessTrustedWithOptions(prompt)
+        report["status"] = "ok"
+    } else if request == "send" {
+        let delivery = send(from: directory)
+        report["status"] = delivery.status
+        report["left"] = delivery.left
     } else if !granted {
         // Asking ScreenCaptureKit for anything here would prompt.
         report["status"] = "permission"

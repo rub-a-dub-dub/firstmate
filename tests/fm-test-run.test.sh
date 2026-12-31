@@ -467,6 +467,18 @@ test_changed_dependency_selection_and_unmapped_failure() {
   git -C "$repo" add bin/fm-skydive.swift
   git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm skydive-probe-change
 
+  printf '#!/usr/bin/env bash\n' | tee "$repo/tests/fm-screen.test.sh" >"$repo/tests/fm-slack-listener.test.sh"
+  chmod +x "$repo/tests/fm-screen.test.sh" "$repo/tests/fm-slack-listener.test.sh"
+  : >"$repo/bin/fm_skydive_typing.py"
+  git -C "$repo" add tests/fm-screen.test.sh tests/fm-slack-listener.test.sh bin/fm_skydive_typing.py
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm skydive-typing-fixture
+  printf '\n' >>"$repo/bin/fm_skydive_typing.py"
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD | sort | tr '\n' ' ')
+  [ "$listed" = "tests/fm-screen.test.sh tests/fm-slack-listener.test.sh " ] \
+    || fail "Skydive typing must select the screen and listener suites: $listed"
+  git -C "$repo" add bin/fm_skydive_typing.py
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm skydive-typing-change
+
   printf '\n' >>"$repo/src/unmapped.ts"
   set +e
   (cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) >"$tmp/out" 2>"$tmp/err"
