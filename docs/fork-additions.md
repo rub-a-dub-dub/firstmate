@@ -111,6 +111,8 @@ To turn it off, switch off **Firstmate Screen** in the same settings pane.
 
 Reference: [Screen pictures](configuration.md#screen-pictures).
 
+To build this into your own project without the rest of Firstmate, give your agent the [screen pictures recipe](recipes/screen-pictures.md).
+
 ## Skydive watch
 
 **What it does.**

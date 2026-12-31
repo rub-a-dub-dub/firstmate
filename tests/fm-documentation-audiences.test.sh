@@ -135,7 +135,42 @@ MD
   pass "local links resolve while dates, versions, commands, and incident prose remain semantically reviewed"
 }
 
+test_recipe_files_must_exist_at_a_fixed_version() {
+  local repo="$TMP_ROOT/recipe" sha=0123456789abcdef0123456789abcdef01234567
+  local url=https://github.com/rub-a-dub-dub/firstmate/blob
+  mkdir -p "$repo/docs/recipes" "$repo/bin"
+  git -C "$repo" init -q
+  printf '%s\n' '[Setup](docs/setup.md) [Policy](docs/policy.md)' > "$repo/README.md"
+  printf '%s\n' '# Page' | tee "$repo/docs/setup.md" "$repo/docs/policy.md" "$repo/docs/evidence.md" >/dev/null
+  printf '%s\n' 'tool' > "$repo/bin/tool.py"
+  write_fixture_inventory "$repo"
+  python3 - "$repo/docs/documentation-audiences.json" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    data = json.load(handle)
+data["surfaces"].append({"path": "docs/recipes/one.md", "audience": "public-product"})
+with open(sys.argv[1], "w", encoding="utf-8") as handle:
+    json.dump(data, handle)
+PY
+  printf '%s\n' "[tool]($url/$sha/bin/tool.py) \`bin/tool.py\` $url/main/docs/recipes/one.md" \
+    > "$repo/docs/recipes/one.md"
+  git -C "$repo" add .
+  "$CHECK" --root "$repo" >/dev/null || fail "a recipe naming present files was rejected"
+
+  printf '%s\n' "[tool]($url/main/bin/tool.py)" > "$repo/docs/recipes/one.md"
+  run_expect_failure "not at a full commit id" "$CHECK" --root "$repo"
+  printf '%s\n' "[tool]($url/$sha/bin/tool.py)" > "$repo/docs/recipes/one.md"
+  rm "$repo/bin/tool.py"
+  run_expect_failure "no longer exists: bin/tool.py" "$CHECK" --root "$repo"
+  printf '%s\n' "Take \`bin/tool.py\`." > "$repo/docs/recipes/one.md"
+  run_expect_failure "no longer exists: bin/tool.py" "$CHECK" --root "$repo"
+  pass "a recipe fails when a file it names is gone or its link can move"
+}
+
 test_repository_inventory_passes
 test_duplicate_and_setup_classification_fail
 test_required_pointer_fails
 test_local_links_and_no_keyword_heuristic
+test_recipe_files_must_exist_at_a_fixed_version

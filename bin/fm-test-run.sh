@@ -1320,6 +1320,10 @@ tests_reading_changed_path() {
 # Never expands to the complete suite.
 families_for_changed_path() {
   local path=$1 fixture_ref capture_ref
+  # The documentation check fails when a recipe names a file that is gone.
+  if grep -rqF -- "$path" "$ROOT/docs/recipes" 2>/dev/null; then
+    printf '%s\n' "__script__:fm-documentation-audiences.test.sh"
+  fi
   case "$path" in
     bin/fm-remote*|bin/fm-secondmate*)
       printf '%s\n' "__script__:fm-remote-inherit-generation.test.sh"

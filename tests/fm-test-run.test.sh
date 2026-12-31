@@ -805,6 +805,15 @@ AGENTS.md|fm-documentation-audiences fm-task-delivery
 .agents/skills/bearings/assets/board-template.html|fm-bearings-board fm-bearings-board-render
 .tasks.toml|fm-tasks-axi
 EOF
+  # Deleting a file that a recipe names selects the check that reads recipes.
+  mkdir -p "$repo/docs/recipes"
+  printf '%s\n' "Take \`bin/fm-lifted.py\`." >"$repo/docs/recipes/one.md"
+  printf '\n' >"$repo/bin/fm-lifted.py"
+  git -C "$repo" add .
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm recipe
+  rm "$repo/bin/fm-lifted.py"
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) || fail "recipe file selection failed"
+  assert_contains "$listed" "tests/fm-documentation-audiences.test.sh" "a deleted recipe file selects the documentation check"
   rm -rf "$tmp"
   pass "changed tracked text and tool settings select the suites that read them"
 }
