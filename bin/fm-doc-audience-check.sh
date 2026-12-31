@@ -7,8 +7,7 @@
 #
 # The inventory owns classification and setup routing.
 # This check validates structure only and does not keyword-lint prose.
-# A recipe under docs/recipes/ must name only files that still exist, and link
-# them at a full commit id so a reader's copy cannot change.
+# A recipe under docs/recipes/ must name only files that still exist.
 set -eu
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -30,10 +29,16 @@ MARKDOWN_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
 HTML_LINK_RE = re.compile(r"\b(?:href|src)=[\"']([^\"']+)[\"']", re.IGNORECASE)
 RECIPES = "docs/recipes/"
 RECIPE_LINK_RE = re.compile(
-    r"https://(?:github\.com/rub-a-dub-dub/firstmate/(?:blob|tree|raw)"
-    r"|raw\.githubusercontent\.com/rub-a-dub-dub/firstmate)/([^/\s)]+)/([^\s)#?]+)"
+    r"https://github\.com/rub-a-dub-dub/firstmate/blob/[^/\s)]+/([^\s)#?]+)"
 )
-RECIPE_NAME_RE = re.compile(r"`((?:bin|docs|tests)/[^`\s]+)`")
+RECIPE_NAME_RE = re.compile(
+    r"(?<![^\s`])(?:\./)?("
+    r"(?:assets|bin|docs|skills|tests"
+    r"|\.(?:agents|claude|codex|cursor|github|greptile|grok|omp|opencode|pi))/[^\s`:;,#|&)\"']*\w"
+    r"|(?:AGENTS|CLAUDE|CONTRIBUTING|GROK_BOT|VISION|README(?:\.[\w-]+)?)\.md\b"
+    r"|LICENSE\b|\.(?:gitattributes|gitignore|no-mistakes\.yaml|tasks\.toml)\b"
+    r")"
+)
 REQUIRED_TRACKED_PATTERNS = ["*.md", "*.mdx", "*.rst", "*.txt", "docs/examples/*"]
 
 
@@ -148,12 +153,7 @@ def markdown_anchors(path: Path) -> set[str]:
 def check_recipe(root: Path, path: str) -> None:
     text = (root / path).read_text(encoding="utf-8")
     named = set(RECIPE_NAME_RE.findall(text))
-    for ref, target in RECIPE_LINK_RE.findall(text):
-        target = unquote(target)
-        # The prompt a reader pastes links to the recipe itself, which has no commit id yet.
-        if target != path and not re.fullmatch(r"[0-9a-f]{40}", ref):
-            fail(f"recipe {path} links {target} at {ref}, not at a full commit id")
-        named.add(target)
+    named.update(unquote(target) for target in RECIPE_LINK_RE.findall(text))
     for target in sorted(named):
         if not (root / target).exists():
             fail(f"recipe {path} names a file that no longer exists: {target}")
