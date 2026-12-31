@@ -100,8 +100,14 @@ class ScreenTest(unittest.TestCase):
                 if fixture.during:
                     fixture.during(method)
                 error = fixture.errors.get(method)
-                result = {"ok": False, "error": error} if isinstance(error, str) else {"ok": True}
-                if result["ok"]:
+                if error == "drop":
+                    self.close_connection = True
+                    return
+                if isinstance(error, dict):
+                    result = error
+                else:
+                    result = {"ok": False, "error": error} if isinstance(error, str) else {"ok": True}
+                if result.get("ok") and not isinstance(error, dict):
                     if method == "files.getUploadURLExternal":
                         number = sum(call[0] == method for call in fixture.calls)
                         origin = f"http://127.0.0.1:{self.server.server_port}"
@@ -224,17 +230,6 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual(["Display 1", "Display 2"],
                          [item["title"] for item in self.sent("files.completeUploadExternal")[0]["files"]])
 
-    def test_skydive_only_is_opt_in_and_never_falls_back_to_the_whole_screen(self):
-        self.helper(displays=2, skydive=[2])
-        self.screen("look", "1", "--about", "skydive", "--skydive-only")
-        self.assertEqual([PNG + b"skydive2"], self.sent("upload"))
-        self.calls.clear()
-        self.helper(skydive=[])
-        self.screen("look", "1", "--about", "skydive", "--skydive-only", code=3)
-        self.assertEqual([], self.sent("upload"))
-        self.assertIn("Skydive has no windows", self.sent("chat.postMessage")[0]["text"])
-        self.screen("look", "1", "--skydive-only", code=2)
-
     def test_refused_captures_post_nothing_and_say_why(self):
         for status, words in (("permission", "Screen Recording is off"), ("locked", "locked"),
                               ("asleep", "asleep"), ("not_responsible", "its own program"),
@@ -261,9 +256,10 @@ class ScreenTest(unittest.TestCase):
     def test_failed_upload_posts_the_description_and_the_reason(self):
         for method, error, words in (
             ("files.getUploadURLExternal", "missing_scope", "files:write scope and a reinstall"),
-            ("upload", 500, "http_500"), ("files.completeUploadExternal", "internal_error", "internal_error"),
+            ("upload", 500, "http_500"), ("files.completeUploadExternal", "invalid_channel", "invalid_channel"),
+            ("files.completeUploadExternal", 429, "http_429"),
         ):
-            with self.subTest(method):
+            with self.subTest(method, error=error):
                 self.calls.clear()
                 self.errors = {method: error}
                 self.screen("look", "1", code=3)
@@ -272,6 +268,39 @@ class ScreenTest(unittest.TestCase):
                 self.assertIn(words, post["text"])
                 self.assertEqual("999.000001", post["thread_ts"])
                 self.assertIs(post["mrkdwn"], False)
+
+    def test_unconfirmed_share_posts_only_a_note_that_the_picture_may_be_there(self):
+        # Slack documents that internal_error and fatal_error can follow partial success.
+        for error in ("drop", 500, 503, "internal_error", "fatal_error", {}, {"ok": True, "files": []}):
+            with self.subTest(error=error):
+                self.calls.clear()
+                self.errors = {"files.completeUploadExternal": error}
+                self.assertIn("may already be in the thread", self.screen("look", "1", code=4).stdout)
+                post, = self.sent("chat.postMessage")
+                self.assertIn("may already be in this thread", post["text"])
+                self.assertNotIn("A browser is open.", post["text"])
+                self.assertNotIn("not attached", post["text"])
+                self.assertEqual("999.000001", post["thread_ts"])
+        self.errors["chat.postMessage"] = "internal_error"
+        self.screen("look", "1", code=4)
+        queued, = (self.home / "state/slack/pending-posts").glob("*.json")
+        self.assertNotIn("A browser is open.", queued.read_text())
+
+    def test_bridge_switched_after_the_reply_keeps_its_result(self):
+        for method, error, code in (("files.completeUploadExternal", None, 0),
+                                    ("files.completeUploadExternal", "drop", 4),
+                                    ("chat.postMessage", None, 3)):
+            with self.subTest(method, error=error):
+                (self.home / "state/slack/generation").write_text("1\n")
+                self.errors = {method: error}
+                if code == 3:
+                    self.errors["upload"] = 500
+
+                def switch(called):
+                    if called == method:
+                        (self.home / "state/slack/generation").write_text("2\n")
+                self.during = switch
+                self.screen("look", "1", code=code)
 
     def test_unconfirmed_text_is_queued_without_the_picture(self):
         self.errors = {"files.getUploadURLExternal": "missing_scope", "chat.postMessage": "internal_error"}

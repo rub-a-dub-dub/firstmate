@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Screen pictures for the paired Slack owner, dispatched by bin/fm-screen.sh.
 
-look <dm-number> [--about skydive [--skydive-only]]
+look <dm-number> [--about skydive]
     Take one picture of each awake display, describe it, and reply to that
     collected owner DM with the description and the picture. With --about
-    skydive the describing step also sees Skydive's windows alone;
-    --skydive-only posts that image instead of the whole screen.
+    skydive the describing step also sees Skydive's windows alone.
     Exit 0: picture posted. Exit 3: only text was posted, with the reason in
-    it. Exit 1: nothing was posted, with the reason on stderr; a reply Slack
-    did not confirm says it is queued for retry, so do not send it again.
+    it. Exit 4: Slack did not confirm the picture, which may already be in the
+    thread; a short note there says so, so do not send it again.
+    Exit 1: nothing was posted, with the reason on stderr; a reply Slack did
+    not confirm says it is queued for retry, so do not send it again. If
+    stdout reports a post, only deleting the local pictures failed.
 check
     Say which owner permission is missing, without prompting. Exit 1 if any is.
 setup
@@ -179,21 +181,17 @@ def look(args):
     with scratch() as work:
         found = pictures(helper("displays-and-skydive" if args.about else "displays", work), work)
         text = describe(found, args.about, work)
-        images = [only if args.skydive_only else screen for screen, only in found]
-        images = [image for image in images if image]
         if text is None:
             text = "I couldn't describe the screen this time."
-        if not images:
-            text += "\n\nNo picture is attached, because Skydive has no windows on the screen."
-        posted = slack("picture", args.message, *(part for image in images for part in ("--image", image)),
+        posted = slack("picture", args.message, *(part for screen, _ in found for part in ("--image", screen)),
                        text=text)
-    if posted.returncode not in (0, 3):
-        raise Refused(slack_error(posted))
-    if posted.returncode == 3 or not images:
-        print("Posted the description without a picture.")
-        return 3
-    print("Posted the picture.")
-    return 0
+        if posted.returncode not in (0, 3, 4):
+            raise Refused(slack_error(posted))
+        print({0: "Posted the picture.",
+               3: "Posted the description without a picture.",
+               4: "Slack did not confirm the picture. It may already be in the thread, so do not send it again.",
+               }[posted.returncode])
+    return posted.returncode
 
 
 def check():
@@ -277,15 +275,12 @@ def main():
     looking = commands.add_parser("look")
     looking.add_argument("message", metavar="dm-number")
     looking.add_argument("--about", choices=("skydive",))
-    looking.add_argument("--skydive-only", action="store_true")
     commands.add_parser("check")
     commands.add_parser("setup")
     args = parser.parse_args()
     if args.command == "look":
         if not re.fullmatch(r"[1-9][0-9]{0,17}", args.message):
             parser.error("expected a positive local message number")
-        if args.skydive_only and not args.about:
-            parser.error("--skydive-only requires --about skydive")
     os.umask(0o077)
     try:
         if subprocess.run(["uname", "-s"], capture_output=True, text=True, check=False).stdout.strip() != "Darwin":

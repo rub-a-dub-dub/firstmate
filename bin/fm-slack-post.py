@@ -28,11 +28,13 @@ slash-root <generation> <dm>
     listener's notice about one whose receipt it lost, from stdin to the
     paired DM, and print its confirmed root timestamp. Do not retry an
     unconfirmed post: the listener requires a receipt to admit the turn.
-picture <n> [--check] [--image PATH]... | picture-access
+picture <n> --check | picture <n> --image PATH... | picture-access
     Private fm-screen.sh entry points. Reply to a collected owner DM with the
-    literal text on stdin and up to 20 PNG files, in one message. If Slack does
+    literal text on stdin and 1 to 20 PNG files, in one message. If Slack does
     not take the pictures, post the text through the ordinary outbox with the
-    reason, and exit 3. --check validates the DM without contacting Slack.
+    reason, and exit 3. If Slack may have shared them without confirming it,
+    post only a short note saying so, and exit 4.
+    --check validates the DM without contacting Slack.
     picture-access exits 0 when the bot credential has files:write and 3 when
     it does not.
 ask open <hold|review|decision|credential|blocker>:<occurrence>
@@ -178,6 +180,8 @@ CANVAS_PENDING = "Bearings will appear here."
 FILE_ID = re.compile(r"F[A-Z0-9]+")
 PICTURE_LIMIT = 20
 PNG = b"\x89PNG\r\n\x1a\n"
+UNKNOWN_OUTCOMES = {"unconfirmed_response", "invalid_response", "api_refused",
+                    "internal_error", "fatal_error"}
 CANVAS_ID = re.compile(r"F[A-Z0-9]+")
 # Slack refuses a second channel canvas while the DM already carries one.
 CANVAS_EXISTS_ERRORS = {"channel_canvas_already_exists", "free_team_canvas_tab_already_exists"}
@@ -194,6 +198,10 @@ class DeliveryError(Exception):
         super().__init__(reason)
         self.retry_after = retry_after
         self.queued = True
+
+
+class UnknownOutcome(DeliveryError):
+    """Slack may have completed the operation without confirming it."""
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -518,14 +526,20 @@ class Slack:
         files = [self.upload(path, job) for path in images]
         # plain_text keeps words read off the screen from becoming Slack
         # formatting, links or mentions; initial_comment would format them.
-        result = self.api("files.completeUploadExternal", {
-            "files": files, "channel_id": job["channel"], "thread_ts": job["thread_ts"],
-            "blocks": json.dumps([{"type": "section", "text": {**plain_text(text), "emoji": False}}]),
-        }, job)
+        try:
+            result = self.api("files.completeUploadExternal", {
+                "files": files, "channel_id": job["channel"], "thread_ts": job["thread_ts"],
+                "blocks": json.dumps([{"type": "section", "text": {**plain_text(text), "emoji": False}}]),
+            }, job)
+        except DeliveryError as error:
+            reason = str(error)
+            if reason in UNKNOWN_OUTCOMES or re.fullmatch(r"http_[^4].*", reason):
+                raise UnknownOutcome(reason) from None
+            raise
         shared = result.get("files")
         if (not isinstance(shared, list) or not all(isinstance(item, dict) for item in shared)
                 or {item.get("id") for item in shared} != {item["id"] for item in files}):
-            raise DeliveryError("invalid_upload_receipt")
+            raise UnknownOutcome("invalid_upload_receipt")
 
     def picture(self, n, images):
         text = sys.stdin.read().strip()
@@ -533,40 +547,49 @@ class Slack:
             raise Refusal("picture text must be 1 to 3000 characters")
         # Uploads can be slow, so they never hold the posting lock.
         job = self.picture_job(n)
-        failure = None
-        if images:
-            try:
-                self.share_pictures(images, text, job)
-            except DeliveryError as error:
-                failure = str(error)
+        failure, code = None, 0
+        try:
+            self.share_pictures(images, text, job)
+        except UnknownOutcome as error:
+            failure, code = str(error), 4
+            text = ("Slack did not confirm the picture and its description. They may already be in this"
+                    " thread. If they are not, ask me again.")
+        except DeliveryError as error:
+            failure, code = str(error), 3
+            reason = ("The Firstmate Slack app needs the files:write scope and a reinstall."
+                      if failure == "missing_scope" else f"Slack did not accept it ({failure}).")
+            text += f"\n\nThe picture is not attached. {reason}"
+        if failure:
+            job["parts"] = list(split_at_breaks(escape(text), LIMIT))
+        try:
+            self.finish_picture(job, failure)
+        except (DeliveryError, Refusal, OSError, ValueError) as error:
+            if code == 3 and job["sent"] < len(job["parts"]):
+                raise
+            print(f"fm-slack-post: follow-up not finished: {error}", file=sys.stderr)
+        if failure:
+            print(f"fm-slack-post: picture not confirmed: {failure}", file=sys.stderr)
+        return code
+
+    def finish_picture(self, job, failure):
         self.pending.mkdir(parents=True, exist_ok=True)
         with (self.state / "posting.lock").open("a", encoding="utf-8") as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-            if images and not failure:
+            if failure:
+                self.record({"kind": "picture", "target": job["target"],
+                             "time": int(time.time()), "error": failure})
+            else:
                 # Slack returns no message timestamp for a shared file, so the
                 # receipt that marks this DM answered carries the DM's own.
                 self.record({"kind": "post", "target": job["target"], "thread_ts": job["thread_ts"],
                              "time": int(time.time()), "reply_to": job["answers"], "ts": job["reaction_ts"]})
-            else:
-                if failure:
-                    self.record({"kind": "picture", "target": job["target"],
-                                 "time": int(time.time()), "error": failure})
-                    reason = ("The Firstmate Slack app needs the files:write scope and a reinstall."
-                              if failure == "missing_scope" else f"Slack did not accept it ({failure}).")
-                    text += f"\n\nThe picture is not attached. {reason}"
-                job["parts"] = list(split_at_breaks(escape(text), LIMIT))
             path = self.pending / f"{time.time_ns():024d}-{uuid4().hex}.json"
             replace_json(path, job)
             try:
                 self.deliver(path, job)
             except DeliveryError as error:
                 self.defer(path, job, error)
-                # Once the text is up, only the reaction is waiting to retry.
-                if job["sent"] < len(job["parts"]):
-                    raise
-        if failure:
-            print(f"fm-slack-post: picture not posted: {failure}", file=sys.stderr)
-        return 3 if failure else 0
+                raise
 
     def record(self, log):
         with (self.state / "outbox.jsonl").open("a", encoding="utf-8") as stream:
@@ -1475,8 +1498,8 @@ def parse_args():
         context.add_argument("home", type=Path)
         context.add_argument("chain", nargs=argparse.REMAINDER)
     args = parser.parse_args()
-    if args.command == "picture" and len(args.images) > PICTURE_LIMIT:
-        parser.error("a post supports up to 20 pictures")
+    if args.command == "picture" and not args.check and not 1 <= len(args.images) <= PICTURE_LIMIT:
+        parser.error("a post needs 1 to 20 pictures")
     if args.message is not None:
         args.target = f"msg:{args.message}"
     elif args.command == "post":
