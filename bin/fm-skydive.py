@@ -44,6 +44,13 @@ def classify(sample):
     return UNKNOWN
 
 
+def pend(watch, reason, stop, now):
+    watch["pending"] = {
+        "id": uuid.uuid4().hex, "reason": reason,
+        "start": watch.pop("start", watch["opened"]), "stop": stop, "detected": now,
+    }
+
+
 def observe(watch, sample, now):
     """Persist the transition and its pending wake together before publishing."""
     state = classify(sample)
@@ -64,17 +71,12 @@ def observe(watch, sample, now):
     elif state == "Stopped" and "start" in watch:
         quiet = watch.setdefault("quiet", now)
         if now - quiet < QUIET:
-            state = "Working"
-
-    stopped = state == "Stopped" and "start" in watch
-    if stopped or quit_app:
-        start = watch.pop("start", watch["opened"])
-        quiet = watch.pop("quiet", now)
-        end = quiet if stopped else now
-        watch["pending"] = {
-            "id": uuid.uuid4().hex, "reason": "quit" if quit_app else "stopped",
-            "start": start, "stop": end, "detected": now,
-        }
+            state = previous
+        else:
+            pend(watch, "stopped", watch.pop("quiet"), now)
+    if quit_app:
+        watch.pop("quiet", None)
+        pend(watch, "quit", now, now)
     watch.update(state=state, checked=now)
     if state != previous:
         watch["dirty"] = True
@@ -132,10 +134,13 @@ def finish(bridge, watch, path, reason):
 def tick(bridge, path, watch, reading, now):
     publish(watch, path)
     observe(watch, reading, now)
+    busy = "quiet" in watch or (watch["state"] != UNKNOWN and ("start" in watch or "unsure" in watch))
+    expired = now >= watch["opened"] + LIMIT and not busy
+    if expired and "start" in watch:
+        pend(watch, "unclear", watch["unsure"], now)
     posting.replace_json(path, watch)
     publish(watch, path)
-    busy = "start" in watch or ("unsure" in watch and watch["state"] != UNKNOWN)
-    if now >= watch["opened"] + LIMIT and not busy:
+    if expired:
         finish(bridge, watch, path, "Watch ended after 4 hours")
         return False
     if (watch["dirty"] or now - watch["sent"] >= REFRESH) and now >= watch.get("retry", 0):

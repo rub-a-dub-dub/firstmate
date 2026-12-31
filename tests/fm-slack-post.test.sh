@@ -349,6 +349,45 @@ class PostingTest(unittest.TestCase):
         self.assertIn("Watch ended after 4 hours", self.calls[-1][1]["text"])
         self.assertFalse(sky.path.exists())
 
+    def test_skydive_limit_applies_when_signs_stay_unclear(self):
+        for job_seen in (True, False):
+            with self.subTest(job_seen=job_seen):
+                self.calls.clear()
+                sky = self.skydive()
+                sky.queue.unlink(missing_ok=True)
+                sky.command("watch", 1)
+                if job_seen:
+                    self.assertTrue(sky.tick(1002, sky.work))
+                self.assertTrue(sky.tick(15000, sky.missing))
+                self.assertTrue(sky.tick(15006, sky.missing))
+                self.assertFalse(sky.queue.exists())
+                self.assertFalse(sky.tick(15400, sky.missing))
+                self.assertFalse(sky.path.exists())
+                self.assertIn("Watch ended after 4 hours", self.calls[-1][1]["text"])
+                if job_seen:
+                    wake, = sky.queue.read_text().splitlines()
+                    self.assertIn("skydive-unclear dm=1 thread=1000.000001 "
+                                  "start=1002 stop=15000 detected=15400", wake)
+                else:
+                    self.assertFalse(sky.queue.exists())
+
+    def test_skydive_idle_after_unclear_signs_is_not_working(self):
+        sky = self.skydive()
+        sky.command("watch", 1)
+        sky.tick(1002, sky.work)
+        sky.tick(15380, sky.missing)
+        before = len(self.calls)
+        sky.tick(15386, sky.missing)
+        self.assertTrue(sky.tick(15396, sky.idle))
+        self.assertTrue(sky.tick(15400, sky.idle))
+        self.assertFalse(sky.queue.exists())
+        self.assertFalse(sky.tick(15406, sky.idle))
+        self.assertEqual(sky.cards()[before:],
+                         ["Skydive: Can't tell", "Skydive: Stopped (looks stopped)"])
+        wake, = sky.queue.read_text().splitlines()
+        self.assertIn("skydive-stopped dm=1 thread=1000.000001 "
+                      "start=1002 stop=15396 detected=15406", wake)
+
     def test_skydive_unclear_signs_get_a_short_grace(self):
         sky = self.skydive()
         sky.command("watch", 1)

@@ -4029,6 +4029,7 @@ A new request moves the watch to its thread and marks the old card.
 The watcher recovers an interrupted sampler and the card shows its last check time.
 The watch ends after four hours or when the bridge is disabled.
 A job still running at four hours finishes and raises its wake first.
+If the signs have settled at “Can't tell” by then, the watch ends and raises `skydive-unclear` when a job was seen but no stop was confirmed.
 The final card edit is tried once, so an old card can keep its last state if Slack refuses the edit.
 
 The sampler checks about every two seconds and edits the same card on a change or every five minutes.
@@ -4036,12 +4037,14 @@ Unclear window signs keep the previous state for about six seconds, then yield �
 Ten seconds of quiet after work looks like a stop, but a slow page or a pause can look the same.
 Resumed work restores “Working” without a ping.
 
-On `check: skydive-stopped` or `check: skydive-quit`, send one reply in the originating DM thread.
+On `check: skydive-stopped`, `check: skydive-quit` or `check: skydive-unclear`, send one reply in the originating DM thread.
 The wake gives the local DM number, thread timestamp and Unix seconds for start, stop and detection.
 For a quit without observed work, start is the watch start.
+For `skydive-unclear`, stop is when the signs became unclear.
 If `bin/fm-screen.sh` exists, use its help to send the Skydive picture and description to that DM.
 Otherwise use `bin/fm-slack.sh post reply <dm-number>` to ping the owner in words.
 Say that Skydive looks stopped or quit and avoid claiming that the job succeeded.
+For `skydive-unclear`, say that the watch ended and you can't tell whether the job stopped.
 
 ## Trusted external process-event adapters (config/extensions.d)
 
