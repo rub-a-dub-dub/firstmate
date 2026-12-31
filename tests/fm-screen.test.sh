@@ -5,8 +5,9 @@
 # fakes and Slack is a loopback server. On macOS we also build and sign the app
 # in a fixture with a throwaway keychain. fm-screen-typing.swift runs
 # against a scripted box and a throwaway window of its own, and
-# with CI or FM_TEST_PANEL=1 against a floating panel. Nothing here captures a
-# screen, prompts for a permission, types into another app or posts anywhere.
+# with CI or FM_TEST_PANEL=1 against a floating panel. Its Continue press runs
+# against a stand-in panel outside every display. Nothing here captures a screen,
+# prompts for a permission, types into or presses another app, or posts anywhere.
 set -eu
 
 # shellcheck source=tests/lib.sh
@@ -62,6 +63,8 @@ if request == "send" and not fake.get("silent"):
     with open(os.environ["FAKE_LOG"], "a") as log:
         log.write(json.dumps({"typed": draft.read_text(), "private": stat.S_IMODE(draft.stat().st_mode)}) + "\\n")
     draft.unlink()
+if request == "continue" and not fake.get("silent"):
+    (work / "once").unlink()
 if fake.get("silent") or fake.get("dies"):
     sys.exit(0)
 if request.startswith("displays") and result["status"] == "ok":
@@ -342,6 +345,172 @@ for (insert, words, working) in [(true, "Line one\n\nLine \"two\" -- \u{e9}", fa
     let result = deliver(words, to: real, confirm: 1)
     check(result == Delivery(status: "ok") && real.sent.count == 1 && same(real.sent[0], words),
           "\(result) \(real.sent) \(real.log)")
+}
+
+// Continue: one press of the one right button, only while Skydive says it paused for usage.
+final class Paused: PausedPanel {
+    var locked = false, working: Bool? = false, seen = PanelLook(), presses = 0, claims = 0
+    var after: (Paused) -> Void = { $0.seen.paused = false; $0.seen.buttons = []; $0.working = true }
+    init() { seen.hasBox = true; seen.paused = true; seen.buttons = [(true, true)] }
+    func look() -> PanelLook { seen }
+    func pressContinue() -> Int { check(claims == 1, "pressed before it was claimed"); presses += 1; after(self); return -25204 }
+    func pause() { usleep(1000) }
+}
+func press(claimed: Bool = true, _ change: (Paused) -> Void = { _ in }) -> (Delivery, Paused) {
+    let panel = Paused()
+    change(panel)
+    let result = resume(panel, claim: { panel.claims += 1; return claimed }, confirm: 0.05)
+    check(JSONSerialization.isValidJSONObject(result.detail), "\(result.detail)")
+    return (result, panel)
+}
+var (pressed, panel) = press()
+check(pressed.status == "ok" && panel.presses == 1 && pressed.detail["press"] as? Int == -25204, "\(pressed)")
+for (reason, change) in [
+    ("locked", { $0.locked = true }), ("unknown_state", { $0.working = nil }), ("unreadable", { $0.seen.complete = false }),
+    ("no_box", { $0.seen.hasBox = false }), ("not_paused", { $0.seen.paused = false }), ("no_button", { $0.seen.buttons = [] }),
+    ("no_button", { $0.seen.buttons = [(false, true)] }), ("several_buttons", { $0.seen.buttons.append((true, true)) }),
+    ("no_press", { $0.seen.buttons = [(true, false)] })] as [(String, (Paused) -> Void)] {
+    (pressed, panel) = press(change)
+    check(pressed.status == reason && panel.presses == 0 && panel.claims == 0, "\(reason): \(pressed)")
+}
+(pressed, panel) = press(claimed: false)
+check(pressed.status == "withdrawn" && panel.presses == 0, "\(pressed)")
+// A paused job may already count as working, and either sign may be the one that goes.
+for change in [{ $0.working = true }, { $0.after = { $0.seen.buttons = []; $0.working = true } },
+               { $0.after = { $0.seen.paused = false; $0.working = true } }] as [(Paused) -> Void] {
+    (pressed, panel) = press(change)
+    check(pressed.status == "ok" && panel.presses == 1, "\(pressed)")
+}
+// Anything less is unconfirmed, and never pressed again.
+for after in [{ _ in }, { $0.working = true }, { $0.seen.paused = false; $0.seen.buttons = [] },
+              { $0.seen.paused = false; $0.working = nil }, { $0.seen.buttons = [(false, true)]; $0.working = true },
+              { $0.seen = PanelLook(); $0.seen.complete = false; $0.working = true }] as [(Paused) -> Void] {
+    (pressed, panel) = press { $0.after = after }
+    check(pressed.status == "unconfirmed" && panel.presses == 1 && pressed.detail["after"] != nil, "\(pressed)")
+}
+print("passed")
+"""
+
+# Shaped like a paused Skydive, built with AppKit and with SwiftUI. It is outside
+# every display and never takes the keyboard, so it can run on a Mac in use.
+STANDIN = r"""
+import AppKit
+import SwiftUI
+
+func check(_ ok: Bool, _ what: String, line: Int = #line) {
+    if !ok { print("line \(line): \(what)"); exit(1) }
+}
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+let bar = NSMenu()
+bar.addItem(withTitle: "App", action: nil, keyEquivalent: "").submenu = NSMenu(title: "App")
+let item = bar.addItem(withTitle: "Session", action: nil, keyEquivalent: "")
+let menu = NSMenu(title: "Session")
+menu.autoenablesItems = false
+item.submenu = menu
+app.mainMenu = bar
+let stop = menu.addItem(withTitle: "Stop Skydive", action: nil, keyEquivalent: "")
+app.finishLaunching()
+let panel = NSPanel(contentRect: NSRect(x: -30000, y: -30000, width: 400, height: 300),
+                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+panel.title = "Skydive Launcher"
+let field = NSTextView(frame: NSRect(x: 0, y: 0, width: 160, height: 40))
+field.setAccessibilityLabel("Instructions")
+
+var pressed: [String] = []
+final class Target: NSObject {
+    @objc func press(_ sender: NSButton) { hit(sender.title) }
+}
+let target = Target()
+func hit(_ name: String) {
+    pressed.append(name)
+    if name == "Continue" { stop.isEnabled = true; show([], []) }
+}
+func button(_ title: String, enabled: Bool = true) -> NSButton {
+    let button = NSButton(title: title, target: target, action: #selector(Target.press(_:)))
+    button.isEnabled = enabled
+    return button
+}
+func show(_ texts: [String], _ buttons: [NSView]) {
+    let row = NSView(frame: NSRect(x: 0, y: 50, width: 400, height: 200))
+    for view in texts.map({ NSTextField(labelWithString: $0) }) + buttons { row.addSubview(view) }
+    let content = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+    content.addSubview(field)
+    content.addSubview(row)
+    panel.contentView = content
+}
+/// The real SkydiveBox on this process, whether or not this Mac's screen is locked.
+final class Own: PausedPanel {
+    let real: SkydiveBox
+    init(_ real: SkydiveBox) { self.real = real }
+    var locked: Bool { false }
+    var working: Bool? { real.working }
+    func look() -> PanelLook { real.look() }
+    func pressContinue() -> Int { real.pressContinue() }
+    func pause() { real.pause() }
+}
+func attempt() -> Delivery {
+    pressed = []
+    stop.isEnabled = false
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+    guard let real = SkydiveBox(getpid()) else { print("no box"); exit(1) }
+    let result = resume(Own(real), claim: { true }, confirm: 1)
+    let saved = String(decoding: try! JSONSerialization.data(withJSONObject: result.detail), as: UTF8.self)
+    for text in ["weekly", "49", "Approve", "purchase", "Launcher", "Instructions", "secret"] {
+        check(!saved.contains(text), saved)
+    }
+    return result
+}
+let line = "Paused \u{b7} 49% of weekly limit left"
+panel.orderFrontRegardless()
+check(NSScreen.screens.allSatisfy { !$0.frame.intersects(panel.frame) }, "the stand-in is on a display")
+
+for texts in [[line], ["Paused", "49% of weekly limit left"], ["Paused", "\u{b7}", "49% of weekly limit left"], ["secret", line]] {
+    show(texts, [button("Stop"), button("Continue")])
+    let result = attempt()
+    check(result.status == "ok" && pressed == ["Continue"], "\(texts): \(result) \(pressed)")
+}
+let approval = "Approve this purchase to continue?"
+let described = button("Continue")
+described.setAccessibilityLabel("Approve purchase")
+for (reason, texts, buttons) in [
+    ("not_paused", [approval], [button("Continue")]),
+    ("not_paused", ["Paused"], [button("Continue")]),
+    ("not_paused", ["49% of weekly limit left"], [button("Continue")]),
+    ("not_paused", ["secret " + line], [button("Continue")]),
+    ("not_paused", ["Paused", approval, "49% of weekly limit left"], [button("Continue")]),
+    ("not_paused", ["49% of weekly limit left", "Paused"], [button("Continue")]),
+    ("no_button", [line], [button("Approve")]), ("no_button", [line], [button("Continue", enabled: false)]),
+    ("no_button", [line], [button("Continue purchase")]), ("no_button", [line], [described]),
+    ("several_buttons", [line, approval], [button("Continue"), button("Continue")]),
+] as [(String, [String], [NSButton])] {
+    show(texts, buttons)
+    let result = attempt()
+    check(result.status == reason && pressed.isEmpty, "\(reason): \(result) \(pressed)")
+}
+// "Paused" about one thing and the usage shown somewhere else are not the pause.
+show(["Paused", approval], [button("Continue")])
+panel.contentView!.addSubview(NSTextField(labelWithString: "49% of weekly limit left"))
+check(attempt().status == "not_paused" && pressed.isEmpty, "two separate texts counted as the pause")
+// The owner's own draft is not Skydive saying that it paused.
+field.string = line
+show([approval], [button("Continue")])
+check(attempt().status == "not_paused" && pressed.isEmpty, "a draft counted as the pause")
+field.string = ""
+
+struct Pause: View {
+    let text: String
+    var body: some View {
+        VStack { HStack { Text(text); Button("Continue") { hit("Continue") } } }
+    }
+}
+for (text, status) in [(line, "ok"), (approval, "not_paused")] {
+    show([], [])
+    let host = NSHostingView(rootView: Pause(text: text))
+    host.frame = NSRect(x: 0, y: 50, width: 400, height: 200)
+    panel.contentView!.addSubview(host)
+    let result = attempt()
+    check(result.status == status && pressed.count == (status == "ok" ? 1 : 0), "SwiftUI: \(result) \(pressed)")
 }
 print("passed")
 """
@@ -835,6 +1004,11 @@ class ScreenTest(unittest.TestCase):
             self.message(10, skydive={"text": "words 10", "outcome": outcome, "state": "replied", "detail": {"joined": True}})
             self.screen("look", "9", "--about", "skydive")
             self.assertIn("words 9", self.logged("claude")[-1]["prompt"])
+        # A press of Continue goes on with the same job, and has no words to compare.
+        self.message(11, skydive={"continue": True, "outcome": "sent", "state": "replied"})
+        for number, words in ((9, True), (11, False)):
+            self.screen("look", str(number), "--about", "skydive")
+            self.assertEqual(words, "words 9" in self.logged("claude")[-1]["prompt"])
         # A request to watch has no words of its own, so it still gets a description.
         sent(10)
         self.screen("look", "1", "--about", "skydive")
@@ -1248,6 +1422,22 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual("not-sent", self.send()[0])
         self.assertEqual([], self.logged("open"))
 
+    def test_continue_makes_one_attempt_and_reports_only_what_is_known(self):
+        self.assertEqual(("sent", None, None), self.send(None))
+        launch, = self.logged("open")
+        self.assertEqual(("continue", 0o700), (launch["open"], launch["mode"]))
+        self.assertEqual([], self.logged("typed"))
+        for status in ("unreadable", "not_paused", "no_button", "several_buttons", "no_press", "withdrawn", "no_box"):
+            outcome, reason, detail = self.send(None, status=status, detail={"panel": {}})
+            self.assertEqual(("not-sent", typing.REASONS[status], status), (outcome, reason, detail["check"]))
+        for fake in ({"status": "unconfirmed"}, {"dies": True}):
+            self.assertEqual("unconfirmed", self.send(None, **fake)[0])
+        # An app that is too old for this request leaves the file, so nothing was pressed.
+        outcome, reason, _ = self.send(None, silent=True)
+        self.assertEqual("not-sent", outcome)
+        self.assertIn("needs an update", reason)
+        self.assertEqual(1, len(self.logged("open")))
+
     def engine(self, source):
         (self.home / "main.swift").write_text(source)
         subprocess.run([shutil.which("swiftc"), "-swift-version", "5", "-o", str(self.home / "engine"),
@@ -1260,6 +1450,10 @@ class ScreenTest(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc"), "needs macOS and swiftc")
     def test_typing_engine_against_a_scripted_box_and_a_throwaway_window(self):
         self.assertEqual("passed", self.engine(ENGINE))
+
+    @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc"), "needs macOS and swiftc")
+    def test_continue_is_pressed_only_on_a_paused_stand_in(self):
+        self.assertEqual("passed", self.engine(STANDIN))
 
     # Its panel holds the keyboard for a few seconds, so it never runs unasked on a Mac in use.
     @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc")
@@ -1281,7 +1475,7 @@ class ScreenTest(unittest.TestCase):
         shared.mkdir()
         shared.chmod(0o755)
         for args in ((), ("check",), ("capture", private), ("check", shared), ("check", "relative"),
-                     ("check", private, "extra"), ("send", private)):
+                     ("check", private, "extra"), ("send", private), ("continue", private)):
             self.assertEqual(2, subprocess.run([binary, *args], timeout=20).returncode, args)
         # Started as an ordinary child it must not use this terminal's grant.
         self.assertEqual(1, subprocess.run([binary, "displays", private], timeout=20).returncode)
@@ -1291,6 +1485,12 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual(1, subprocess.run([binary, "send", private], timeout=20).returncode)
         self.assertEqual({"status": "not_responsible"}, json.loads((private / "result.json").read_text()))
         self.assertTrue((private / "text").exists())
+        for left in private.iterdir():
+            left.unlink()
+        (private / "once").touch()
+        self.assertEqual(1, subprocess.run([binary, "continue", private], timeout=20).returncode)
+        self.assertEqual({"status": "not_responsible"}, json.loads((private / "result.json").read_text()))
+        self.assertTrue((private / "once").exists())
 
 
 unittest.main(verbosity=1)

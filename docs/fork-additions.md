@@ -147,6 +147,7 @@ Reference: [Skydive watch](configuration.md#skydive-watch).
 Send the bot `!skydive` followed by your text, and it types that text into Skydive's box and presses Return once.
 Your words go in exactly as written; no AI reads or changes them first.
 The bot then says whether they were sent and starts a [watch](#skydive-watch) in that thread.
+When Skydive has paused because much of its usage allowance is gone, `!skydive-continue` presses its Continue button once.
 
 **What you need.**
 The Slack and screen picture setups above, and Skydive running on the same Mac.
@@ -167,7 +168,7 @@ If you no longer want the permission, also switch off **Firstmate Screen** under
 
 - Accessibility is a strong permission: it lets the Firstmate Screen app control other apps.
 - Nothing is sent while the Mac is locked or when Skydive's box already holds text.
-- While Skydive is working, your text goes into the job it is doing.
+- While Skydive is working, your text goes into the job it is doing, and a watch already on that job stays in its own thread.
 - Send plain text.
   Bold, lists, code and emoji are refused.
 - If the bot can't confirm a send, look at Skydive before you try again, or it may get the same request twice.

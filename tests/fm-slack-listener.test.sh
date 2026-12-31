@@ -2150,7 +2150,10 @@ async def skydive_typing():
     sends, result = [], [("sent", None, None)]
 
     def send_words(root, text):
-        record = next(r for r in inbox.records() if r.get("skydive", {}).get("text") == text)
+        # No words is a press of Continue. The record says which one it is.
+        record = next(r for r in inbox.records() if (r.get("skydive", {}).get("state") == "attempting"
+                                                     and r["skydive"].get("text") == text))
+        assert ("continue" in record["skydive"]) == (text is None)
         sends.append((text, record["skydive"]["state"], record["state"]))
         if isinstance(result[0], Exception):
             raise result[0]
@@ -2320,23 +2323,73 @@ async def skydive_typing():
         (flags, posted), = replies(n)
         assert flags == () and posted.startswith("Sent to Skydive. I couldn't start watching"), posted
 
-        # Words an agent proposed, or a slash command, cannot start a send.
+        # Continue is a press, once, with the same record and watch, and never words.
+        result[0] = ("sent", None, {"press": 0})
+        for text in ("!skydive-continue", " !Skydive-Continue \n"):
+            n = await dm(text, blocks=rich(words(text)))
+            assert sends[-1] == (None, "attempting", "read") and replies(n) == [((), "Skydive continued.")]
+            assert watches(n) == [("skydive", "watch", str(n), "--sent")]
+            assert outcome(n)["continue"] is True and "text" not in outcome(n) and outcome(n)["detail"] == {"press": 0}
+            assert run(listener, "read", n).returncode and run(listener, "can-wake", n).returncode
+        result[0] = ("sent", None, None)
+        await dm("!skydive continue")
+        assert sends[-1][0] == "continue", "the word is still typed"
+        sent_before = len(sends)
+        for text, fields, why in (
+            ("!skydive-continue now", {}, "takes nothing after it"),
+            ("!skydive-continue\n*yes*", {}, "takes nothing after it"),
+            ("!skydive-continue.", {}, "takes nothing after it"),
+            ("!skydive-continue", {"blocks": rich(words("!skydive-continue"), words("b", bold=True))}, "formatting"),
+            ("!skydive-continue", {"subtype": "file_share", "files": [image("FSKC", "never-continue")]}, "came with a file"),
+            ("!skydive-continue", {"attachments": [{"is_share": True, "text": "old"}]}, "quoted or forwarded"),
+        ):
+            n = await dm(text, **fields)
+            (flags, body), = replies(n)
+            assert flags == ("--notice",) and body.startswith("Continue was not pressed: ") and why in body, body
+            assert not watches(n) and (str(n), "warning") in reactions()
+        for fields in ({"edited": {}}, {"bot_id": "B1"}, {"user": "U999"}, {"app_id": "A123"}):
+            assert await dm("!skydive-continue", **fields) is None
+        for text in ("!skydive-continued", "!skydive-continue-now", "&gt; !skydive-continue", "`!skydive-continue`"):
+            assert "skydive" not in pairing.message(message(text))[0], text
+        (config / "skydive-typing").unlink()
+        n = await dm("!skydive-continue")
+        assert replies(n) == [(("--notice",), "Continue was not pressed: typing into Skydive is switched off.")]
+        (config / "skydive-typing").touch()
+        assert len(sends) == sent_before
+        for given, body in ((("not-sent", "Skydive doesn't say that it paused for usage", {"check": "not_paused"}),
+                             "Continue was not pressed: Skydive doesn't say that it paused for usage."),
+                            (("unconfirmed", None, None), "I couldn't confirm that Skydive continued."),
+                            (OSError("lost"), "I couldn't confirm that Skydive continued.")):
+            result[0] = given
+            again = f"{time.time():.6f}"
+            n = await dm("!skydive-continue", ts=again)
+            (flags, posted), = replies(n)
+            assert flags == ("--notice",) and posted.startswith(body), posted
+            assert len(watches(n)) == (given is not None and body.startswith("I couldn't"))
+            assert await dm("!skydive-continue", ts=again) is None
+        assert len(sends) == sent_before + 3
+        result[0] = ("sent", None, None)
+
+        # Words an agent proposed, or a slash command, cannot start a send or a press.
         offers = inbox.root / "suggested-replies"
         offers.mkdir(mode=0o700, exist_ok=True)
         posted, key = f"{time.time() - 1:.6f}", "a" * 32
         (offers / f"{key}.json").write_text(json.dumps({
             "generation": inbox.enabled()[0], "pairing": pairing.fields(), "ts": posted, "thread_ts": posted,
-            "suggestions": [["!skydive approve", False]], "used": None}))
+            "suggestions": [["!skydive approve", False], ["!skydive-continue", False]], "used": None}))
         click = {"container": {"type": "message", "message_ts": posted, "thread_ts": posted},
                  "actions": [{"type": "button", "value": f"{key}:0", "action_id": "fm_suggest_reply_0",
                               "action_ts": f"{time.time():.6f}"}]}
-        turn, note = bridge.button_message(click)
-        assert turn is None and "own message" in note
-        await socket.frames.put({"type": "slash_commands", "envelope_id": "slashSky", "accepts_response_payload": True,
-                                 "payload": {"command": "/fm", "team_id": "T123", "user_id": "U123",
-                                             "text": "Skydive approve", "trigger_id": "sky"}})
-        ack, _ = await asyncio.wait_for(socket.acks.get(), 3)
-        assert "own message" in ack["payload"]["text"] and not bridge.pending_slashes
+        for index in (0, 1):
+            click["actions"][0].update(value=f"{key}:{index}", action_id=f"fm_suggest_reply_{index}")
+            turn, note = bridge.button_message(click)
+            assert turn is None and "own message" in note
+        for name, text in (("slashSky", "Skydive approve"), ("slashContinue", "skydive-continue")):
+            await socket.frames.put({"type": "slash_commands", "envelope_id": name, "accepts_response_payload": True,
+                                     "payload": {"command": "/fm", "team_id": "T123", "user_id": "U123",
+                                                 "text": text, "trigger_id": name}})
+            ack, _ = await asyncio.wait_for(socket.acks.get(), 3)
+            assert "own message" in ack["payload"]["text"] and not bridge.pending_slashes
 
         # Stopped mid-send: the outcome is still saved, then reported once by the next process.
         started, release = Event(), Event()
@@ -2357,13 +2410,17 @@ async def skydive_typing():
         # Killed mid-send: only "attempting" was saved. A message never begun is not begun late.
         killed = inbox.save(pairing.message(message("!skydive killed"), "Evkilled")[0], inbox.enabled(), None, queued=True)
         inbox.advance_typing(killed["n"], None, "attempting")
+        pressed = inbox.save(pairing.message(message("!skydive-continue"), "Evpressed")[0], inbox.enabled(), None,
+                             queued=True)
+        inbox.advance_typing(pressed["n"], None, "attempting")
         waiting = inbox.save(pairing.message(message("!skydive waiting"), "Evwaiting")[0], inbox.enabled(), None,
                              queued=True)
         sent_before = len(sends)
         bridge = api["Bridge"](inbox, pairing, inbox.enabled(), slack, call)
         socket = SimulatedSocket()
         task = asyncio.create_task(bridge.run_socket(socket))
-        await until(lambda: outcome(cut)["state"] == outcome(killed["n"])["state"] == "replied")
+        await until(lambda: all(outcome(n)["state"] == "replied" for n in (cut, killed["n"], pressed["n"])))
+        assert "couldn't confirm that Skydive continued" in replies(pressed["n"])[0][1]
         assert replies(cut) == [((), "Sent to Skydive.")]
         assert len(watches(cut)) == len(watches(killed["n"])) == 1
         assert "couldn't confirm" in replies(killed["n"])[0][1] and len(replies(killed["n"])) == 1

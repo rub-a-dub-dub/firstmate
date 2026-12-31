@@ -85,7 +85,7 @@ SUGGESTION_ID = re.compile(r"[0-9a-f]{32}")
 SUGGESTION_VALUE = re.compile(r"([0-9a-f]{32}):(0|[1-9][0-9]?)")
 CLICK_GONE = "That suggested reply is no longer available. Send the text as a message if you still need it."
 CLICK_USED = "That suggestion was already used. Send the text as a message if you need it again."
-TYPE_IT_YOURSELF = "Send !skydive as your own message in this chat. Nothing was typed into Skydive."
+TYPE_IT_YOURSELF = "Send that !skydive command as your own message in this chat. Nothing was done in Skydive."
 CLICK_PENDING = ("A click on this suggestion is already being handled."
                  " If it isn't accepted, you can try again.")
 LINK = re.compile(r"<((?:https?://|mailto:|tel:)[^<>|\s]+)(?:\|[^<>]*)?>")
@@ -1431,10 +1431,11 @@ class Bridge:
             if reason:
                 self.inbox.advance_typing(number, None, "done", outcome=skydive.NOT_SENT, reason=reason)
             elif self.inbox.advance_typing(number, None, "attempting", self.enable, attempted_at=time.time()):
-                # The words can be typed from here on, and never a second time:
+                # It can be typed or pressed from here on, and never a second time:
                 # nothing below, and no restart, returns a record to "saved".
+                words = None if "continue" in request else request["text"]
                 with suppress(OSError):
-                    await asyncio.to_thread(self.attempt_typing, number, request["text"])
+                    await asyncio.to_thread(self.attempt_typing, number, words)
         # A record still "attempting" lost its result, here or in an earlier process.
         self.inbox.advance_typing(number, "attempting", "done", outcome=skydive.UNCONFIRMED, reason=None)
         record = self.inbox.get(number)
@@ -1461,7 +1462,8 @@ class Bridge:
 
     async def local_reply(self, text, ready):
         if text == "!help":
-            typing = "Use !skydive <text> to type into Skydive on the Mac. " if self.typing_on() else ""
+            typing = ("Use !skydive <text> to type into Skydive on the Mac, or !skydive-continue to press its "
+                      "Continue button when it has paused for usage. " if self.typing_on() else "")
             return (typing + "Use !status, !help, or !mirror on/off. For Firstmate skills, use ! in place of / "
                     "(for example, !bearings). Harness controls such as clearing the session or changing "
                     "the model are available at the terminal.")

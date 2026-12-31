@@ -1,5 +1,6 @@
 // The typing half of Firstmate Screen: put the owner's words in Skydive's box
-// and press Return once. fm-screen-helper.swift calls it for its send request.
+// and press Return once, or press its Continue button once when it is paused.
+// fm-screen-helper.swift calls it for its send and continue requests.
 //
 // deliver() owns the order of the checks and never repeats a Return. Text can go
 // into Skydive's box while keys do not reach it, above all over Screen Sharing.
@@ -13,8 +14,12 @@
 // is answered. Whether it works is read once, before typing. If it does, only the
 // emptied box can show that Return sent the text, because working proves nothing.
 //
-// EntryBox is everything deliver() needs from an app, so tests drive it without
-// Skydive or an Accessibility grant. SkydiveBox is the real one.
+// resume() owns the checks before Continue. It uses no keyboard and no screen
+// position, only the button's own accessibility press action, and never repeats
+// it: Apple documents that a press which reports an error may still have worked.
+//
+// EntryBox and PausedPanel are everything these two need from an app, so tests
+// drive them without Skydive or an Accessibility grant. SkydiveBox is the real one.
 //
 // Skydive's own names for its window, box and menu items are matched exactly.
 // An update that renames one makes a send refuse; the "Stop Voice" item is the
@@ -194,12 +199,66 @@ func deliver(_ words: String, to box: EntryBox, prepare: TimeInterval = 12, conf
     return unconfirmed(["focus_at_return": atReturn])
 }
 
+/// One reading of Skydive's panel.
+struct PanelLook {
+    /// False when Skydive did not answer everything, so something may be missing here.
+    var complete = true
+    var hasBox = false
+    var paused = false
+    /// Every button named Continue.
+    var buttons: [(enabled: Bool, pressable: Bool)] = []
+    /// Roles, flags and counts. Never a title, a label or a value.
+    var report: [String: Any] = [:]
+}
+
+protocol PausedPanel: AnyObject {
+    var locked: Bool { get }
+    var working: Bool? { get }
+    func look() -> PanelLook
+    /// Ask the one enabled Continue button of the last look to press itself. Returns macOS's result code.
+    func pressContinue() -> Int
+    func pause()
+}
+
+/// `claim` takes the request just before the press and is false if its caller has given up on it.
+func resume(_ panel: PausedPanel, claim: () -> Bool, confirm: TimeInterval = 8) -> Delivery {
+    let working = panel.working
+    // Last of the readings, so nothing is asked of Skydive between it and the press.
+    let before = panel.look()
+    var detail: [String: Any] = ["working": working as Any? ?? "unknown", "panel": before.report]
+    let enabled = before.buttons.filter(\.enabled)
+    let refusal: String? = panel.locked ? "locked"
+        : working == nil ? "unknown_state"
+        : !before.complete ? "unreadable"
+        : !before.hasBox ? "no_box"
+        : !before.paused ? "not_paused"
+        : enabled.isEmpty ? "no_button"
+        : enabled.count > 1 ? "several_buttons"
+        : !enabled[0].pressable ? "no_press"
+        : !claim() ? "withdrawn" : nil
+    if let refusal { return Delivery(status: refusal, detail: detail) }
+
+    detail["press"] = panel.pressContinue()
+    let end = ProcessInfo.processInfo.systemUptime + confirm
+    while true {
+        let after = panel.look(), working = panel.working
+        if after.complete, !after.paused || after.buttons.isEmpty, working == true {
+            return Delivery(status: "ok", detail: detail)
+        }
+        if ProcessInfo.processInfo.systemUptime >= end {
+            detail["after"] = ["working": working as Any? ?? "unknown", "panel": after.report] as [String: Any]
+            return Delivery(status: "unconfirmed", detail: detail)
+        }
+        panel.pause()
+    }
+}
+
 func screenLocked() -> Bool {
     guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return true }
     return session["CGSSessionScreenIsLocked"] as? Bool == true
 }
 
-final class SkydiveBox: EntryBox {
+final class SkydiveBox: EntryBox, PausedPanel {
     static let bundle = "com.openai.sky.dive"
     static let signature = "anchor apple generic and identifier \"\(bundle)\""
         + " and certificate leaf[subject.OU] = \"2DC432GLL2\""
@@ -208,6 +267,7 @@ final class SkydiveBox: EntryBox {
     private let app: AXUIElement
     private let window: AXUIElement
     private let box: AXUIElement
+    private var continueButton: AXUIElement?
 
     /// The box of the one running, genuine Skydive, or the reason there is none.
     static func find() -> (SkydiveBox?, String) {
@@ -241,15 +301,39 @@ final class SkydiveBox: EntryBox {
         self.box = box
     }
 
-    private static func locate(_ app: AXUIElement) -> (AXUIElement, AXUIElement)? {
-        let windows = (value(app, kAXWindowsAttribute) as? [AXUIElement] ?? [])
+    private static func launchers(_ app: AXUIElement) -> [AXUIElement] {
+        (value(app, kAXWindowsAttribute) as? [AXUIElement] ?? [])
             .filter { value($0, kAXTitleAttribute) as? String == "Skydive Launcher" }
+    }
+
+    private static func isBox(_ element: AXUIElement) -> Bool {
+        value(element, kAXRoleAttribute) as? String == kAXTextAreaRole
+            && value(element, kAXDescriptionAttribute) as? String == "Instructions"
+    }
+
+    private static func locate(_ app: AXUIElement) -> (AXUIElement, AXUIElement)? {
+        let windows = launchers(app)
         guard windows.count == 1 else { return nil }
-        let boxes = descendants(windows[0], depth: 10).filter {
-            value($0, kAXRoleAttribute) as? String == kAXTextAreaRole
-                && value($0, kAXDescriptionAttribute) as? String == "Instructions"
-        }
+        let boxes = descendants(windows[0], depth: 10).filter(isBox)
         return boxes.count == 1 ? (windows[0], boxes[0]) : nil
+    }
+
+    /// Explains "no_box" with counts and roles, never text.
+    static func outline() -> [String: Any] {
+        guard let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first
+        else { return [:] }
+        let app = AXUIElementCreateApplication(running.processIdentifier), panels = launchers(app)
+        let parts = panels.flatMap { descendants($0, depth: 10) }
+        return ["windows": (value(app, kAXWindowsAttribute) as? [AXUIElement])?.count as Any? ?? "unreadable",
+                "panels": panels.count, "boxes": parts.filter(isBox).count,
+                "roles": Dictionary(parts.map { (role($0, kAXRoleAttribute), 1) }, uniquingKeysWith: +)]
+    }
+
+    // Only a name in the form macOS uses for roles, so no text can pass as one.
+    private static func role(_ element: AXUIElement, _ name: String) -> String { role(value(element, name)) }
+    private static func role(_ value: CFTypeRef?) -> String {
+        guard let role = value as? String else { return "none" }
+        return role.range(of: "^AX[A-Za-z]{1,40}$", options: .regularExpression) == nil ? "other" : role
     }
 
     private static func value(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
@@ -303,13 +387,8 @@ final class SkydiveBox: EntryBox {
 
     var focusReport: [String: Any] {
         func flag(_ element: AXUIElement, _ name: String) -> Any { Self.value(element, name) as? Bool as Any? ?? "none" }
-        // Only a name in the form macOS uses for roles, so no text can pass as one.
-        func role(_ element: AXUIElement, _ name: String) -> String {
-            guard let role = Self.value(element, name) as? String else { return "none" }
-            return role.range(of: "^AX[A-Za-z]{1,40}$", options: .regularExpression) == nil ? "other" : role
-        }
         func describe(_ element: AXUIElement, _ ours: AXUIElement) -> [String: Any] {
-            ["role": role(element, kAXRoleAttribute), "subrole": role(element, kAXSubroleAttribute),
+            ["role": Self.role(element, kAXRoleAttribute), "subrole": Self.role(element, kAXSubroleAttribute),
              "focused": flag(element, kAXFocusedAttribute), "main": flag(element, kAXMainAttribute),
              "expected": CFEqual(element, ours)]
         }
@@ -321,6 +400,114 @@ final class SkydiveBox: EntryBox {
                 "box": describe(box, box), "window": describe(window, window),
                 "focused_window": named(kAXFocusedWindowAttribute, window),
                 "focused_element": named(kAXFocusedUIElementAttribute, box)]
+    }
+
+    var locked: Bool { screenLocked() }
+
+    // The usage pause, as one text or as "Paused" directly followed by the rest.
+    // Skydive may say "Paused" for another reason, and may show its usage at any
+    // time. macOS leaves plain containers out, so sharing a parent proves nothing.
+    private static let limitLeft = "\\d{1,3}% of [\\w -]{1,30} limit left"
+    private static func reads(_ text: String, _ pattern: String) -> Bool {
+        text.range(of: "^\\s*(?:\(pattern))\\s*$", options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    func look() -> PanelLook {
+        var look = PanelLook()
+        var unread: [String: Int] = [:], roles: [String: Int] = [:], buttons: [[String: Any]] = []
+        var pausedTexts = 0, limitTexts = 0, boxes = 0, elsewhere: [String] = []
+        let limit = ProcessInfo.processInfo.systemUptime + 5
+        continueButton = nil
+
+        func read(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+            var result: CFTypeRef?
+            let error = AXUIElementCopyAttributeValue(element, name as CFString, &result)
+            if error == .success { return result }
+            if [.noValue, .attributeUnsupported].contains(error) { return nil }
+            unread["\(name) \(error.rawValue)", default: 0] += 1
+            // Apps answer some attributes with odd errors, but a child or an answer must not go missing.
+            if name == kAXChildrenAttribute || [.cannotComplete, .invalidUIElement, .apiDisabled].contains(error) {
+                look.complete = false
+            }
+            return nil
+        }
+        func words(_ element: AXUIElement, _ names: [String]) -> [String] {
+            names.compactMap { (read(element, $0) as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        }
+        func examine(_ button: AXUIElement, _ children: [AXUIElement]) {
+            var names = words(button, [kAXTitleAttribute, kAXDescriptionAttribute]), source = "own"
+            if names.isEmpty {
+                source = "child"
+                names = children.filter { read($0, kAXRoleAttribute) as? String == kAXStaticTextRole }
+                    .flatMap { words($0, [kAXValueAttribute]) }
+            }
+            // Every name it has must agree: "Continue" described as something else is another button.
+            let named = !names.isEmpty && names.allSatisfy { $0 == "Continue" }
+            let enabled = read(button, kAXEnabledAttribute) as? Bool
+            var actions: CFArray?
+            let answered = AXUIElementCopyActionNames(button, &actions) == .success
+            let pressable = answered && (actions as? [String] ?? []).contains(kAXPressAction)
+            if named {
+                look.buttons.append((enabled == true, pressable))
+                if enabled == true { continueButton = button }
+            }
+            guard buttons.count < 30 else { return }
+            let partly = names.contains { $0.localizedCaseInsensitiveContains("continue") }
+            buttons.append(["subrole": Self.role(button, kAXSubroleAttribute), "enabled": enabled as Any? ?? "none",
+                            "press": pressable, "continue": named ? source : partly ? "partly" : "no"])
+        }
+        func walk(_ element: AXUIElement, _ depth: Int, inButton: Bool) {
+            guard depth > 0, ProcessInfo.processInfo.systemUptime < limit else {
+                look.complete = false
+                unread["too_much", default: 0] += 1
+                return
+            }
+            let children = read(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+            let role = Self.role(read(element, kAXRoleAttribute))
+            let inside = inButton || role == kAXButtonRole
+            roles[role, default: 0] += 1
+            if role == kAXTextAreaRole {
+                // What is typed in a box is not something that Skydive says.
+                if Self.isBox(element) { boxes += 1 }
+                return
+            }
+            if role == kAXButtonRole { examine(element, children) }
+            var afterPaused = false
+            for child in children {
+                let role = Self.role(read(child, kAXRoleAttribute))
+                let follows = afterPaused
+                afterPaused = false
+                if role == kAXTextAreaRole { continue }
+                for text in words(child, [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute]) {
+                    let whole = Self.reads(text, "Paused\\s*[·•]\\s*\(Self.limitLeft)")
+                    if text.lowercased().hasPrefix("paused") { pausedTexts += 1 }
+                    if text.lowercased().hasSuffix("limit left") { limitTexts += 1 }
+                    if role == kAXStaticTextRole {
+                        if whole || follows && Self.reads(text, "[·•]?\\s*\(Self.limitLeft)") { look.paused = true }
+                        if Self.reads(text, "Paused") || follows && Self.reads(text, "[·•]") { afterPaused = true }
+                    }
+                    let odd = whole ? role != kAXStaticTextRole : text == "Continue" && role != kAXButtonRole
+                    if odd, !inside, elsewhere.count < 10 {
+                        elsewhere.append((whole ? "paused " : "continue ") + role)
+                    }
+                }
+            }
+            for child in children { walk(child, depth - 1, inButton: inside) }
+        }
+
+        let panels = Self.launchers(app)
+        if panels.count == 1 { walk(panels[0], 25, inButton: false) } else { look.complete = false }
+        look.hasBox = boxes == 1
+        look.report = ["complete": look.complete, "panels": panels.count, "boxes": boxes, "paused": look.paused,
+                       "paused_texts": pausedTexts, "limit_texts": limitTexts, "buttons": buttons,
+                       "elsewhere": elsewhere, "roles": roles, "unread": unread]
+        return look
+    }
+
+    func pressContinue() -> Int {
+        guard let continueButton else { return Int(AXError.invalidUIElement.rawValue) }
+        return Int(AXUIElementPerformAction(continueButton, kAXPressAction as CFString).rawValue)
     }
 
     var focusedElsewhere: Bool {
