@@ -1,0 +1,7 @@
+[FAIL] shortened, both copies
+  Slack text : !skydive open <https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef|app.notion.com/p/…> and summarise it
+  rich text  : [{"type": "text", "text": "!skydive open "}, {"type": "link", "url": "https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef", "text": "app.notion.com/p/…"}, {"type": "text", "text": " and summarise it"}]
+  typed      : []
+  Slack reply: ['Not sent to Skydive: it has a link whose text is different from its address.']
+listener exit 75
+failures: 1

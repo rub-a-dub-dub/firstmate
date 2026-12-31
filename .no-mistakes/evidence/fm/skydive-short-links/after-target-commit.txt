@@ -1,0 +1,87 @@
+[PASS] shortened, both copies
+  Slack text : !skydive open <https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef|app.notion.com/p/…> and summarise it
+  rich text  : [{"type": "text", "text": "!skydive open "}, {"type": "link", "url": "https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef", "text": "app.notion.com/p/…"}, {"type": "text", "text": " and summarise it"}]
+  typed      : ['open https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef and summarise it']
+  Slack reply: ['Sent to Skydive.']
+[PASS] shortened, plain text only
+  Slack text : !skydive open <https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef|app.notion.com/p/…>
+  rich text  : (none)
+  typed      : ['open https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef']
+  Slack reply: ['Sent to Skydive.']
+[PASS] shortened, rich text only
+  Slack text : !skydive open <https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef>
+  rich text  : [{"type": "text", "text": "!skydive open "}, {"type": "link", "url": "https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef", "text": "app.notion.com/p/…"}]
+  typed      : ['open https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef']
+  Slack reply: ['Sent to Skydive.']
+[PASS] shortened with https://
+  Slack text : !skydive open <https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef|https://app.notion.com/p/Quart…>
+  rich text  : [{"type": "text", "text": "!skydive open "}, {"type": "link", "url": "https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef", "text": "https://app.notion.com/p/Quart…"}]
+  typed      : ['open https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef']
+  Slack reply: ['Sent to Skydive.']
+[PASS] shortened inside a query with &
+  Slack text : !skydive open <https://x.test/a?b=1&amp;c=2|x.test/a?b=1…>
+  rich text  : [{"type": "text", "text": "!skydive open "}, {"type": "link", "url": "https://x.test/a?b=1&c=2", "text": "x.test/a?b=1…"}]
+  typed      : ['open https://x.test/a?b=1&c=2']
+  Slack reply: ['Sent to Skydive.']
+[PASS] ordinary renamed link
+  Slack text : !skydive open <https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef|this page>
+  rich text  : [{"type": "text", "text": "!skydive open "}, {"type": "link", "url": "https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef", "text": "this page"}]
+  typed      : []
+  Slack reply: ['Not sent to Skydive: it has a link whose text is different from its address.']
+[PASS] another site, shortened
+  Slack text : !skydive open <https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef|app.evil.com/p/…>
+  rich text  : [{"type": "text", "text": "!skydive open "}, {"type": "link", "url": "https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef", "text": "app.evil.com/p/…"}]
+  typed      : []
+  Slack reply: ['Not sent to Skydive: it has a link whose text is different from its address.']
+[PASS] partial host
+  Slack text : !skydive open <https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef|app.notion.co…>
+  rich text  : [{"type": "text", "text": "!skydive open "}, {"type": "link", "url": "https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef", "text": "app.notion.co…"}]
+  typed      : []
+  Slack reply: ['Not sent to Skydive: it has a link whose text is different from its address.']
+[PASS] host tail only
+  Slack text : !skydive open <https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef|notion.com/p/…>
+  rich text  : [{"type": "text", "text": "!skydive open "}, {"type": "link", "url": "https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef", "text": "notion.com/p/…"}]
+  typed      : []
+  Slack reply: ['Not sent to Skydive: it has a link whose text is different from its address.']
+[PASS] path not in address
+  Slack text : !skydive open <https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef|app.notion.com/q/…>
+  rich text  : [{"type": "text", "text": "!skydive open "}, {"type": "link", "url": "https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef", "text": "app.notion.com/q/…"}]
+  typed      : []
+  Slack reply: ['Not sent to Skydive: it has a link whose text is different from its address.']
+[PASS] only an ellipsis
+  Slack text : !skydive open <https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef|…>
+  rich text  : [{"type": "text", "text": "!skydive open "}, {"type": "link", "url": "https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef", "text": "…"}]
+  typed      : []
+  Slack reply: ['Not sent to Skydive: it has a link whose text is different from its address.']
+[PASS] words after ellipsis
+  Slack text : !skydive open <https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef|app.notion.com/p/…cdef>
+  rich text  : [{"type": "text", "text": "!skydive open "}, {"type": "link", "url": "https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef", "text": "app.notion.com/p/…cdef"}]
+  typed      : []
+  Slack reply: ['Not sent to Skydive: it has a link whose text is different from its address.']
+[PASS] different scheme
+  Slack text : !skydive open <https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef|http://app.notion.com/p/…>
+  rich text  : [{"type": "text", "text": "!skydive open "}, {"type": "link", "url": "https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef", "text": "http://app.notion.com/p/…"}]
+  typed      : []
+  Slack reply: ['Not sent to Skydive: it has a link whose text is different from its address.']
+[PASS] prefix with no ellipsis
+  Slack text : !skydive open <https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef|app.notion.com/p/>
+  rich text  : [{"type": "text", "text": "!skydive open "}, {"type": "link", "url": "https://app.notion.com/p/Quarterly-plan-0123456789abcdef0123456789abcdef", "text": "app.notion.com/p/"}]
+  typed      : []
+  Slack reply: ['Not sent to Skydive: it has a link whose text is different from its address.']
+[PASS] login trick: label shows user part of evil address
+  Slack text : !skydive open <https://app.notion.com@evil.test/p/123|app.notion.com…>
+  rich text  : [{"type": "text", "text": "!skydive open "}, {"type": "link", "url": "https://app.notion.com@evil.test/p/123", "text": "app.notion.com…"}]
+  typed      : []
+  Slack reply: ['Not sent to Skydive: it has a link whose text is different from its address.']
+[PASS] look-alike longer host
+  Slack text : !skydive open <https://app.notion.com.evil.test/p/123|app.notion.com…>
+  rich text  : [{"type": "text", "text": "!skydive open "}, {"type": "link", "url": "https://app.notion.com.evil.test/p/123", "text": "app.notion.com…"}]
+  typed      : []
+  Slack reply: ['Not sent to Skydive: it has a link whose text is different from its address.']
+[PASS] unshortened bare link still sent
+  Slack text : !skydive open <http://x.test|x.test>
+  rich text  : [{"type": "text", "text": "!skydive open "}, {"type": "link", "url": "http://x.test", "text": "x.test"}]
+  typed      : ['open x.test']
+  Slack reply: ['Sent to Skydive.']
+listener exit 75
+failures: 0
