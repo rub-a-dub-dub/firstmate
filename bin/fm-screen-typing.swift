@@ -1,9 +1,16 @@
 // The typing half of Firstmate Screen: put the owner's words in Skydive's box
 // and press Return once. fm-screen-helper.swift calls it for its send request.
 //
-// deliver() owns the order of the checks and never repeats a Return. EntryBox
-// is everything it needs from an app, so tests drive it without Skydive or an
-// Accessibility grant. SkydiveBox is the real one.
+// deliver() owns the order of the checks and never repeats a Return. Text can go
+// into Skydive's box while keys do not reach it, above all over Screen Sharing.
+// So one character of the text is selected and typed over with itself, which
+// leaves the text as it was and moves only the selection. Return follows only
+// when that shows that keys arrive. If it does not, Skydive is hidden, brought
+// forward and shown again, which gives its box the keyboard, and asked once more.
+// Every key goes to Skydive's process, never to whatever is in front.
+//
+// EntryBox is everything deliver() needs from an app, so tests drive it without
+// Skydive or an Accessibility grant. SkydiveBox is the real one.
 //
 // Skydive's own names for its window, box and menu items are matched exactly.
 // An update that renames one makes a send refuse; the "Stop Voice" item is the
@@ -22,13 +29,23 @@ protocol EntryBox: AnyObject {
     var focused: Bool { get }
     /// Roles and flags that explain `focused`. Never a title, a label or a value.
     var focusReport: [String: Any] { get }
-    func bringForward()
+    /// The app says that another of its controls has the keyboard.
+    var focusedElsewhere: Bool { get }
+    /// Another app has secure keyboard entry on, as a password box does.
+    var secureElsewhere: Bool { get }
+    /// Hide the app, bring it forward and show it again. Says what came of it.
+    func reopen() -> [String: Bool]
     /// Put the text in without the keyboard, first as an insertion, then as a value.
     func insert(_ text: String)
     func replace(with text: String)
+    /// What is selected in the box, in UTF-16 units.
+    var selection: NSRange? { get }
+    func select(_ range: NSRange)
+    /// These are false when no key was sent.
     func type(_ text: String) -> Bool
+    func pressSelectAll() -> Bool
+    func pressRight() -> Bool
     func pressReturn() -> Bool
-    func secureEntry(_ on: Bool) -> Bool
     func pause()
 }
 
@@ -36,7 +53,7 @@ struct Delivery: Equatable {
     var status: String
     /// Text may still be in the box after a send that stopped before Return.
     var left = false
-    /// Where it stopped and what the box looked like then, without any text.
+    /// How it was sent, or where it stopped and what the box looked like then. Never any text.
     var detail: [String: Any] = [:]
 
     static func == (one: Delivery, other: Delivery) -> Bool {
@@ -49,7 +66,19 @@ func same(_ one: String?, _ other: String) -> Bool {
     one.map { Array($0.utf16) == Array(other.utf16) } ?? false
 }
 
-func deliver(_ words: String, to box: EntryBox, prepare: TimeInterval = 12, confirm: TimeInterval = 8) -> Delivery {
+/// The character to type over with itself, and where it is. A plain letter or
+/// digit if there is one, because an app may change quotes or dashes as they are typed.
+func testCharacter(_ words: String) -> (text: String, range: NSRange)? {
+    guard let found = words.firstIndex(where: { $0.isASCII && ($0.isLetter || $0.isNumber) })
+        // A keyboard event carries at most 20 UTF-16 units.
+        ?? words.firstIndex(where: { !$0.isWhitespace && $0.utf16.count <= 20 }) else { return nil }
+    let text = String(words[found])
+    return (text, NSRange(location: words[..<found].utf16.count, length: text.utf16.count))
+}
+
+/// `pace` stretches the short waits before Return. Tests make them shorter.
+func deliver(_ words: String, to box: EntryBox, prepare: TimeInterval = 12, confirm: TimeInterval = 8,
+             pace: Double = 1) -> Delivery {
     func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
     let limit = now() + prepare
     func wait(_ seconds: TimeInterval, _ ready: () -> Bool) -> Bool {
@@ -60,94 +89,102 @@ func deliver(_ words: String, to box: EntryBox, prepare: TimeInterval = 12, conf
         }
         return true
     }
-    var placed = words
-    var step = "start", method = "none"
-    func ended(_ status: String, left: Bool = false, _ more: [String: Any] = [:]) -> Delivery {
-        let detail: [String: Any] = ["step": step, "method": method, "focus": box.focusReport,
+    var step = "start"
+    // What was done, saved for a sent message too.
+    var done: [String: Any] = ["method": "none"], probes: [String: String] = [:]
+    func ended(_ status: String, _ more: [String: Any] = [:]) -> Delivery {
+        let detail: [String: Any] = ["step": step, "probes": probes, "focus": box.focusReport,
                                      "box_length": box.text.map { $0.utf16.count as Any } ?? "unreadable",
                                      "words_length": words.utf16.count]
-        return Delivery(status: status, left: left, detail: detail.merging(more) { $1 })
+        return Delivery(status: status, detail: done.merging(detail) { $1 }.merging(more) { $1 })
     }
     func stop(_ status: String) -> Delivery {
         // Described first, because clearing the box can change it.
         var result = ended(status)
-        if same(box.text, placed) {
+        if same(box.text, words) {
             box.replace(with: "")
-            _ = wait(0.6) { same(box.text, "") }
+            _ = wait(0.6 * pace) { same(box.text, "") }
         }
         result.left = !same(box.text, "")
         return result
     }
-
-    /// Asks once more, because the first request can come before the app is in front.
-    func focus() -> Bool {
-        if wait(1, { box.focused }) { return true }
-        box.bringForward()
-        return wait(1) { box.focused }
+    // The words may have been sent, so nothing is cleared or tried again.
+    func unconfirmed(_ more: [String: Any] = [:]) -> Delivery {
+        ended("unconfirmed", more.merging(["working": box.working as Any? ?? "unknown"]) { $1 })
     }
 
-    func blocked() -> String? {
+    /// The checks before every key. Text comes last, so nothing is asked of
+    /// Skydive between its answer and the key.
+    func unready(_ keyboard: () -> Bool = { true }) -> String? {
         if let obstacle = box.obstacle() { return obstacle }
-        guard let current = box.text else { return "no_box" }
-        return current.isEmpty ? nil : "draft"
+        guard now() < limit else { return "slow" }
+        guard keyboard() else { return "focus" }
+        return same(box.text, words) ? nil : "mismatch"
     }
 
-    if let reason = blocked() { return ended(reason) }
-    // Before secure entry, which can keep another app from coming forward.
-    box.bringForward()
-    step = "secure"
-    guard box.secureEntry(true) else { return ended("secure_entry") }
-    defer { _ = box.secureEntry(false) }
-    // Coming forward can take a moment, in which the owner may have acted.
-    step = "front"
-    if let reason = blocked() { return ended(reason) }
+    if let obstacle = box.obstacle() { return ended(obstacle) }
+    guard let current = box.text else { return ended("no_box") }
+    guard current.isEmpty else { return ended("draft") }
 
-    // Neither of the first two ways needs the keyboard, so focus is not asked about yet.
     step = "text"
-    method = "insert"
-    box.insert(words)
-    if !wait(0.8, { same(box.text, words) }), same(box.text, "") {
-        method = "value"
-        box.replace(with: words)
-        if !wait(0.8, { same(box.text, words) }), same(box.text, "") {
-            method = "type"
-            // A typed line break could submit, so only plain lines are typed.
-            let breaks: [Unicode.GeneralCategory] = [.control, .lineSeparator, .paragraphSeparator]
-            if words.unicodeScalars.contains(where: { breaks.contains($0.properties.generalCategory) }) {
-                return stop("line_breaks")
-            }
-            // A keyboard event carries at most 20 UTF-16 units.
-            placed = ""
-            var rest = words.unicodeScalars[...]
-            guard focus() else { return stop("focus") }
-            while !rest.isEmpty {
-                var chunk = ""
-                while let next = rest.first, chunk.utf16.count + next.utf16.count <= 20 {
-                    chunk.unicodeScalars.append(next)
-                    rest.removeFirst()
-                }
-                guard now() < limit else { return stop("slow") }
-                guard box.focused, box.type(chunk) else { return stop("focus") }
-                placed += chunk
-            }
-            _ = wait(2) { same(box.text, words) }
+    for (method, put) in [("insert", box.insert), ("value", box.replace(with:))] {
+        done["method"] = method
+        put(words)
+        if wait(0.8 * pace, { same(box.text, words) }) { break }
+        // Putting it in again could repeat text that was taken and sent by its own line break.
+        guard same(box.text, "") else { return stop("mismatch") }
+        guard box.working == false else { return unconfirmed() }
+    }
+    guard same(box.text, words) else { return stop("mismatch") }
+
+    /// Whether keys reach the box: "passed", or the first thing that did not
+    /// happen. `refusal` is set when something changed, which ends the send.
+    var refusal: String?
+    func probe(_ character: (text: String, range: NSRange)) -> String {
+        let end = NSRange(location: words.utf16.count, length: 0)
+        func moved(_ range: NSRange, _ seconds: TimeInterval) -> Bool {
+            let came = wait(seconds * pace) { box.selection == range }
+            refusal = unready()
+            return came && refusal == nil
         }
+        refusal = unready()
+        guard refusal == nil else { return "not_tried" }
+        if box.focusedElsewhere { return "other_focus" }
+        // A key that is only late then changes the text, which stops the send.
+        defer { box.select(end) }
+        box.select(character.range)
+        guard moved(character.range, 0.6) else { return "not_selected" }
+        guard box.type(character.text), moved(NSRange(location: NSMaxRange(character.range), length: 0), 0.7)
+        else { return "no_character" }
+        // Characters can arrive where commands, which Return is, do not.
+        guard box.pressSelectAll(), moved(NSRange(location: 0, length: end.location), 0.5) else { return "no_select_all" }
+        guard box.pressRight(), moved(end, 0.5) else { return "no_arrow" }
+        return "passed"
     }
 
-    guard same(box.text, words) else { return stop("mismatch") }
+    step = "keyboard"
+    guard let character = testCharacter(words) else { return stop("focus") }
+    probes["as_found"] = probe(character)
+    if let refusal { return stop(refusal) }
+    if probes["as_found"] != "passed" {
+        // Coming forward would take the keyboard from a password being typed.
+        if box.secureElsewhere { return stop("secure_elsewhere") }
+        done["reopened"] = box.reopen()
+        probes["reopened"] = probe(character)
+        if let refusal { return stop(refusal) }
+        guard probes["reopened"] == "passed" else { return stop("focus") }
+    }
+
     step = "return"
-    guard focus() else { return stop("focus") }
-    if let obstacle = box.obstacle() { return stop(obstacle) }
-    guard now() < limit else { return stop("slow") }
+    _ = wait(1 * pace) { box.focused }
     let atReturn = box.focusReport
-    guard box.focused else { return stop("focus") }
-    // Last, so nothing is asked of Skydive between this answer and Return.
-    guard same(box.text, words) else { return stop("mismatch") }
+    if let reason = unready({ box.focused }) { return stop(reason) }
     guard box.pressReturn() else { return stop("focus") }
-    // From here the words may have been sent, so nothing is cleared or retried.
     step = "confirm"
-    if wait(confirm, { same(box.text, "") && box.working == true }) { return Delivery(status: "ok") }
-    return ended("unconfirmed", ["focus_at_return": atReturn, "working": box.working as Any? ?? "unknown"])
+    if wait(confirm, { same(box.text, "") && box.working == true }) {
+        return Delivery(status: "ok", detail: done.merging(["probes": probes]) { $1 })
+    }
+    return unconfirmed(["focus_at_return": atReturn])
 }
 
 func screenLocked() -> Bool {
@@ -190,7 +227,8 @@ final class SkydiveBox: EntryBox {
     init?(_ process: pid_t) {
         self.process = process
         app = AXUIElementCreateApplication(process)
-        AXUIElementSetMessagingTimeout(app, 0.6)
+        // On this element it holds for every one this process asks, not only for `app`.
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.6)
         guard let (window, box) = Self.locate(app) else { return nil }
         self.window = window
         self.box = box
@@ -279,13 +317,49 @@ final class SkydiveBox: EntryBox {
                 "focused_element": named(kAXFocusedUIElementAttribute, box)]
     }
 
-    func bringForward() {
+    var focusedElsewhere: Bool {
+        Self.value(app, kAXFocusedUIElementAttribute).map { !CFEqual($0, box) && !CFEqual($0, window) } ?? false
+    }
+    var secureElsewhere: Bool { IsSecureEventInputEnabled() }
+
+    // Bringing Skydive forward without hiding it first did not give its box the
+    // keyboard over Screen Sharing. The times are what worked there, with room to spare.
+    func reopen() -> [String: Bool] {
+        guard let running = NSRunningApplication(processIdentifier: process) else { return [:] }
+        func wait(_ seconds: TimeInterval, _ ready: () -> Bool = { false }) {
+            let end = ProcessInfo.processInfo.systemUptime + seconds
+            while !ready(), ProcessInfo.processInfo.systemUptime < end { pause() }
+        }
+        func front() -> Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == process }
+        running.hide()
+        wait(0.35) { running.isHidden }
+        let hid = running.isHidden
+        wait(0.1)
+        // macOS can ignore activate() from an app the owner did not click.
         AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-        NSRunningApplication(processIdentifier: process)?.activate()
-        // Helps the focus request below, but the panel may not need it.
-        for _ in 0..<20 where Self.value(app, kAXFrontmostAttribute) as? Bool != true { pause() }
-        AXUIElementPerformAction(window, kAXRaiseAction as CFString)
-        AXUIElementSetAttributeValue(box, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        running.activate()
+        wait(0.9, front)
+        for _ in 0..<2 where running.isHidden {
+            running.unhide()
+            wait(0.4) { !running.isHidden }
+        }
+        wait(0.1)
+        wait(1) { Self.locate(app) != nil }
+        return ["hid": hid, "front": front(), "shown": !running.isHidden]
+    }
+
+    var selection: NSRange? {
+        guard let found = Self.value(box, kAXSelectedTextRangeAttribute), CFGetTypeID(found) == AXValueGetTypeID()
+        else { return nil }
+        var range = CFRange()
+        guard AXValueGetValue(found as! AXValue, .cfRange, &range) else { return nil }
+        return NSRange(location: range.location, length: range.length)
+    }
+
+    func select(_ range: NSRange) {
+        var range = CFRange(location: range.location, length: range.length)
+        guard let value = AXValueCreate(.cfRange, &range) else { return }
+        AXUIElementSetAttributeValue(box, kAXSelectedTextRangeAttribute as CFString, value)
     }
 
     func insert(_ text: String) {
@@ -297,14 +371,14 @@ final class SkydiveBox: EntryBox {
     }
 
     // Events go to Skydive's process, never to whatever is in front.
-    private func press(_ key: Int, _ text: String? = nil) -> Bool {
+    private func press(_ key: Int, _ text: String? = nil, _ flags: CGEventFlags = []) -> Bool {
         let events = [true, false].compactMap {
             CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key), keyDown: $0)
         }
         guard events.count == 2 else { return false }
         for event in events {
             // A key held at the Mac must not turn this into a shortcut.
-            event.flags = []
+            event.flags = flags
             if let text {
                 let units = Array(text.utf16)
                 event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
@@ -315,7 +389,8 @@ final class SkydiveBox: EntryBox {
     }
 
     func type(_ text: String) -> Bool { press(kVK_ANSI_A, text) }
+    func pressSelectAll() -> Bool { press(kVK_ANSI_A, nil, .maskCommand) }
+    func pressRight() -> Bool { press(kVK_RightArrow) }
     func pressReturn() -> Bool { press(kVK_Return) }
-    func secureEntry(_ on: Bool) -> Bool { (on ? EnableSecureEventInput() : DisableSecureEventInput()) == noErr }
     func pause() { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05)) }
 }
