@@ -736,9 +736,6 @@ class ScreenTest(unittest.TestCase):
             with (art / name).open("ab") as image:
                 image.write(b"changed")
             self.assertIn("Installed", self.screen("setup", bin_dir=local).stdout)
-        self.icon().unlink()
-        self.assertIn("Installed", self.screen("setup", bin_dir=local).stdout)
-        self.assertTrue(self.icon().is_file())
 
     def test_setup_rebuilds_only_for_changed_source(self):
         shutil.rmtree(self.app.parent)

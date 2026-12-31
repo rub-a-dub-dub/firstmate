@@ -328,10 +328,9 @@ def build():
     """Install the app unless this exact source, signed this way, is already installed."""
     digest = sha256(b"\0".join([*(source.read_bytes() for source in SOURCES),
                                IDENTIFIER.encode(), SIGNER.encode()])).hexdigest()
-    resources = Path("Contents", "Resources")
-    stamp, icon = resources / "source.sha256", resources / "icon.icns"
+    stamp = Path("Contents", "Resources", "source.sha256")
     try:
-        if (APP / stamp).read_text().strip() == digest and (APP / icon).is_file():
+        if (APP / stamp).read_text().strip() == digest:
             return False
     except OSError:
         pass
@@ -344,7 +343,7 @@ def build():
         for folder in ("MacOS", "Resources"):
             (staged / "Contents" / folder).mkdir(parents=True)
         shutil.copyfile(SOURCES[2], staged / "Contents" / "Info.plist")
-        build_icon(Path(temp) / "icon.iconset", staged / icon)
+        build_icon(Path(temp) / "icon.iconset", staged / "Contents" / "Resources" / "icon.icns")
         # Swift runs top-level code only from a file with this name.
         main = Path(temp) / "main.swift"
         shutil.copyfile(SOURCES[0], main)
