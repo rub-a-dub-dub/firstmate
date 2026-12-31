@@ -1,0 +1,18 @@
+[+  0.6s] OWNER SOCKET EVENT: '!skydive Long job'
+[+  1.0s] SLACK chat.postMessage thread 1798748535.207186 'Sent to Skydive.'
+[+  1.0s]   record: 1 sent watched True
+[+  1.2s] SLACK chat.postMessage thread 1798748535.207186 'Skydive: Working · checked 2026-12-31 12:22:15 PST'
+[+  4.0s] OWNER DM 50: 'watch skydive for me'
+[+  4.0s] $ bin/fm-skydive.sh watch 50 
+[+  4.1s] SLACK chat.update thread 2000.000006 'Skydive: Working · checked 2026-12-31 12:22:18 PST · Watch moved'
+[+  4.1s]   exit 0: 
+[+  4.1s] PASS the moved watch is on disk while Slack refuses its status message
+[+  5.4s] SLACK chat.postMessage -> 429
+[+  7.2s] (Skydive goes idle)
+[+ 18.3s] PASS the running job's stop is still raised
+[+ 18.3s] wake: 1798748552	1	check	slack-push	check: skydive-stopped dm=50 thread=1798748538.626168 start=1798748538 stop=1798748542 detected=1798748552
+[+ 18.3s] PASS raised once, in the new thread
+[+ 18.3s] $ bin/fm-skydive.sh stop 
+[+ 18.5s] SLACK chat.postMessage thread 1798748538.626168 'Skydive: Stopped (looks stopped) · checked 2026-12-31 12:22:32 PST · Watch ended'
+[+ 18.5s]   exit 0: 
+[+ 18.5s] RESULT all checks passed

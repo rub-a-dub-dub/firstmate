@@ -1,0 +1,25 @@
+[+  0.1s] OWNER DM 1: 'do you see a `4` on the screenshot and where?'
+[+  0.1s] $ bin/fm-screen.sh look 1 --question - <<< 'do you see a `4` on the screenshot and where?'
+[+  5.8s] SLACK PICTURE POST thread 1798748534.704865 ['Close up', 'Display 1'] 
+    Yes, a lone 4 near the upper right. It is large and dark, sitting on the plain light background to the right of the white "Synthetic notes: garden plan" window.
+[+  5.8s]   exit 0: Posted the picture.
+[+  5.8s] PASS answer comes first and says where
+[+  5.8s] PASS a close-up precedes the whole picture
+[+  5.8s] (the screen now shows 9 and 'kitchen plan')
+[+  5.8s] OWNER DM 2: 'and what is the heading of the notes?'
+[+  5.8s] $ bin/fm-screen.sh look 2 --question - --recent <<< 'and what is the heading of the notes?'
+[+  6.0s] SLACK download /private/F2
+[+ 10.4s] SLACK PICTURE POST thread 1798748540.428456 ['Close up', 'Display 1'] 
+    The heading is "Synthetic notes: garden plan". It is in bold at the top of the white notes panel on the left.
+    
+    From the picture taken at 12:22 PM.
+[+ 10.5s]   exit 0: Posted the picture.
+[+ 10.5s] PASS follow-up in a new DM answers from the picture just taken
+[+ 10.5s] PASS follow-up took no new picture
+[+ 10.5s] OWNER DM 3: 'look again, do you see a 4 now?'
+[+ 10.5s] $ bin/fm-screen.sh look 3 --question - <<< 'look again, do you see a 4 now?'
+[+ 15.8s] SLACK PICTURE POST thread 1798748545.079820 ['Close up', 'Display 1'] 
+    No, I don't see a 4. There is a lone 9 near the upper right, to the right of the kitchen plan notes, and it's the only number on the screen.
+[+ 15.8s]   exit 0: Posted the picture.
+[+ 15.8s] PASS look again takes a new picture and sees no 4
+[+ 15.8s] RESULT all checks passed

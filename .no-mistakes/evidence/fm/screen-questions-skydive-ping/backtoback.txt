@@ -1,0 +1,31 @@
+[+  0.6s] OWNER SOCKET EVENT: '!skydive Open the garden page.'
+[+  1.0s] SLACK chat.postMessage thread 1798748535.207152 'Sent to Skydive.'
+[+  1.1s]   record: 1 sent watched True
+[+  1.2s] SLACK chat.postMessage thread 1798748535.207152 'Skydive: Working · checked 2026-12-31 12:22:15 PST'
+[+  4.1s] OWNER SOCKET EVENT: '!skydive What is 2+2?'
+[+  4.3s] SLACK chat.update thread 2000.000006 'Skydive: Stopped (looks stopped) · checked 2026-12-31 12:22:17 PST · Watch moved'
+[+  4.4s] SLACK chat.postMessage thread 1798748538.678765 'Sent to Skydive.'
+[+  4.4s]   record: 2 sent watched True
+[+  4.4s] PASS the first job is raised when the second message replaces it
+[+  5.5s] SLACK chat.postMessage thread 1798748538.678765 'Skydive: Working · checked 2026-12-31 12:22:20 PST'
+[+ 16.3s] PASS the second job raises its own ping
+[+ 16.3s] wakes:
+    1798748538	1	check	slack-push	check: skydive-stopped dm=1 thread=1798748535.207152 start=1798748535 stop=1798748535 detected=1798748538
+    1798748550	2	check	slack-push	check: skydive-stopped dm=2 thread=1798748538.678765 start=1798748538 stop=1798748540 detected=1798748550
+[+ 16.3s] $ bin/fm-screen.sh look 1 --about skydive 
+[+ 16.4s] SLACK chat.update thread 2000.000012 'Skydive: Stopped (looks stopped) · checked 2026-12-31 12:22:30 PST · Watch ended'
+[+ 16.6s] SLACK chat.postMessage thread 1798748535.207152 'That job stopped. Another message was sent to Skydive since, so the screen no longer shows this one reliably.'
+[+ 16.7s]   exit 3: Posted a line without a picture: another message was sent to Skydive since.
+[+ 16.7s] PASS late look at the first posts words only: no picture, no judgement
+[+ 16.7s] $ bin/fm-screen.sh look 2 --about skydive 
+[+ 22.4s] SLACK PICTURE POST thread 1798748538.678765 ['Close up', 'Display 1'] 
+    Skydive answered 4. Its message says: "2 + 2 = 4. Done." Skydive looks finished, and its box is ready for a new request.
+[+ 22.4s]   exit 0: Posted the picture.
+[+ 22.4s] PASS look at the second judges the screen
+[+ 22.4s] PASS watch over
+[+ 22.4s] OWNER SOCKET EVENT: '!skydive too early'
+[+ 22.5s] SLACK chat.postMessage thread 1798748557.001449 'Not sent to Skydive: Skydive is working.'
+[+ 22.5s]   record: 3 not-sent watched None
+[+ 22.5s] PASS a message Skydive refused starts no watch
+[+ 35.6s] PASS and raises no ping
+[+ 35.6s] RESULT all checks passed

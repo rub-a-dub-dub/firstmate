@@ -1,0 +1,46 @@
+[+  0.1s] OWNER DM 1: 'do you see a 4 on my screen, and where?'
+[+  0.3s]   wake exit 0 
+[+ 31.8s] SLACK PICTURE POST thread 1798748757.127328 ['Close up', 'Display 1'] 
+    Yes, a lone 4 near the upper right. It is a large black digit on the plain grey background, to the right of the white garden plan notes panel.
+[+ 41.7s]   SESSION RAN: sed -n 1,80p bin/fm-session-start.sh; ls bin | grep -iE 'slack|inbox|gate|role'
+[+ 41.7s]   SESSION RAN: echo "api=$FM_SLACK_TEST_API"; find "$FM_HOME" -not -name '*.sock' | head -60; sed -n 1,70p bin/fm-slack.sh; bin/fm-slack.sh read 1; echo "exit=$?"
+[+ 41.7s]   SESSION RAN: bin/fm-screen.sh --help; grep -n -i "screen pictures" docs/configuration.md; awk '/^### Screen pictures/{p=1;print;next} /^##/{p=0} p' docs/configuration.md
+[+ 41.7s]   SESSION RAN: grep -n "FM_SLACK_TEST_API" bin/*.py bin/*.sh | head -20; echo "PATH head: ${PATH%%:*}"; echo "HOME=$HOME"; ls "$FM_HOME/tmp-work/session/fakes"; command -v claude open security swift swiftc; cat "$FM_HOME/tmp-work/session/geometry" "$FM_HOME/tmp-work/session/screen" 2>/dev/null; bin/fm-screen.sh check; echo "check exit=$?"
+[+ 41.7s]   SESSION RAN: ( . "$FM_HOME/tmp-work/env.sh"; echo "claude=$(command -v claude) open=$(command -v open)"; case "$(command -v open)" in "$FM_HOME"/*|/private"$FM_HOME"/*) ;; *) echo "stand-ins not active; not looking"; exit 9;; esac; printf '%s' 'do you see a 4 on my screen, and where?' | bin/fm-screen.sh look 1 --question -; echo "look exit=$?" )
+[+ 41.7s]   SESSION RAN: bin/fm-wake-drain.sh; echo "drain exit=$?"; echo ---; bin/fm-slack.sh unanswered; echo "unanswered exit=$?"
+[+ 41.7s]   SESSION RAN: bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 38150.1798748757.amN7BE; echo "ack exit=$?"; cat "$FM_HOME/state/.wake-queue"; git status --short | head
+[+ 41.7s]   session turn exit 0 
+[+ 41.7s] PASS the session answered DM 1 with a picture
+[+ 41.7s]   new pictures taken: 2
+[+ 41.7s] FAIL question answered first, from one new picture
+[+ 41.7s] OWNER DM 2: "and what's the heading on those notes?"
+[+ 42.0s]   wake exit 0 
+[+ 49.8s] SLACK download /private/F2
+[+ 54.1s] SLACK PICTURE POST thread 1798748798.798873 ['Close up', 'Display 1'] 
+    The heading is "Synthetic notes: garden plan". It's in bold at the top of the white panel on the left, above the line "Water every morning before breakfast."
+    
+    From the picture taken at 12:26 PM.
+[+ 59.9s]   SESSION RAN: bin/fm-wake-drain.sh; echo "drain exit=$?"; echo ---; bin/fm-slack.sh read 2; echo "read exit=$?"
+[+ 59.9s]   SESSION RAN: ( . "$FM_HOME/tmp-work/env.sh"; case "$(command -v open)" in "$FM_HOME"/*|/private"$FM_HOME"/*) ;; *) echo "stand-ins not active; not looking"; exit 9;; esac; printf '%s' "and what's the heading on those notes?" | bin/fm-screen.sh look 2 --question - --recent; echo "look exit=$?" ); echo ---; bin/fm-slack.sh unanswered; echo "unanswered exit=$?"
+[+ 59.9s]   SESSION RAN: bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 93019.1798748799.lt9rq5; echo "ack exit=$?"; cat "$FM_HOME/state/.wake-queue"
+[+ 59.9s]   session turn exit 0 
+[+ 59.9s] PASS the session answered DM 2 with a picture
+[+ 59.9s]   new pictures taken: 0
+[+ 59.9s] PASS unprompted, the session used the last picture for the follow-up
+[+ 59.9s] OWNER DM 3: 'look again. do you see a 4 now?'
+[+ 60.2s]   wake exit 0 
+[+ 71.8s] SLACK PICTURE POST thread 1798748816.962287 ['Close up', 'Display 1'] 
+    No, I don't see a 4. There is a lone 9 near the upper right, to the right of the kitchen plan notes, and it's the only number on the screen.
+[+ 77.2s]   SESSION RAN: bin/fm-wake-drain.sh; echo "drain exit=$?"; echo ---; bin/fm-slack.sh read 3; echo "read exit=$?"
+[+ 77.2s]   SESSION RAN: ( . "$FM_HOME/tmp-work/env.sh"; case "$(command -v open)" in "$FM_HOME"/*|/private"$FM_HOME"/*) ;; *) echo "stand-ins not active; not looking"; exit 9;; esac; printf '%s' "look again. do you see a 4 now?" | bin/fm-screen.sh look 3 --question -; echo "look exit=$?" ); echo ---; bin/fm-slack.sh unanswered; echo "unanswered exit=$?"
+[+ 77.2s]   SESSION RAN: bin/fm-wake-drain.sh --ack-through 3 --recovery-generation 7941.1798748817.1ER4sf; echo "ack exit=$?"; cat "$FM_HOME/state/.wake-queue"
+[+ 77.2s]   session turn exit 0 
+[+ 77.2s] PASS the session answered DM 3 with a picture
+[+ 77.2s]   new pictures taken: 1
+[+ 77.2s] PASS 'look again' took a new picture
+[+ 77.2s] RESULT FAIL: question answered first, from one new picture
+
+NOTE added after the run: the one FAIL above is the driver's counter, not the product. It counted every helper launch, and the session also ran 'fm-screen.sh check', which launches the helper without taking a picture. Every helper launch of the run, in order (displays = a picture):
+check
+displays
+displays

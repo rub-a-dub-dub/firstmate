@@ -1,0 +1,21 @@
+[+  0.1s] OWNER DM 1: "what's here?"
+[+  0.1s] $ bin/fm-screen.sh look 1 --question - <<< 'What is the heading of the notes?'
+[+  5.0s] SLACK PICTURE POST thread 1798748534.707044 ['Close up', 'Display 1'] 
+    The heading is "Synthetic notes: garden plan". It is in bold at the top of the white notes page on the left.
+[+  5.0s]   exit 0: Posted the picture.
+[+  5.0s] PASS first picture posted
+[+  5.0s] OWNER DM 2: 'look again'
+[+  5.0s] $ bin/fm-screen.sh look 2 --question - <<< 'look again: what is the heading?'
+[+  9.4s] SLACK files.completeUploadExternal -> not_allowed
+[+  9.4s] SLACK chat.postMessage thread 1798748539.656397 'The heading is "Synthetic notes: kitchen plan". It is in bold at the top of the white page on the left, although the three lines below it are about gardening: tomatoes, watering, and compost and a hose.\n\nThe picture is not attached. Slack did not accept it (not_allowed).'
+[+  9.4s]   exit 3: Posted the description without a picture.
+[+  9.4s] PASS refused upload is reported as text only
+[+  9.4s] OWNER DM 3: 'do you see a 9?'
+[+  9.4s] $ bin/fm-screen.sh look 3 --question - --recent <<< 'do you see a 9, and where?'
+[+ 14.0s] SLACK PICTURE POST thread 1798748544.009533 ['Close up', 'Display 1'] 
+    Yes, a lone 9 near the upper right. It is large and dark, sitting on the pale background to the right of the white kitchen plan notes window.
+    
+    This is a new picture: the last picture may not have reached Slack.
+[+ 14.0s]   exit 0: Posted the picture.
+[+ 14.0s] PASS follow-up never falls back to the older picture, and says why it is new
+[+ 14.0s] RESULT all checks passed

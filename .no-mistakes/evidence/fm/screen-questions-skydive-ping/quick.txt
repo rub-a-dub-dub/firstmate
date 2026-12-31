@@ -1,0 +1,17 @@
+[+  0.6s] OWNER SOCKET EVENT: '!skydive What is 2+2? Just answer.'
+[+  1.0s] SLACK chat.postMessage thread 1798748535.206996 'Sent to Skydive.'
+[+  1.1s]   record: 1 sent watched True
+[+  1.1s] (Skydive's geometry is idle at every sample: the job was never seen working)
+[+  1.2s] SLACK chat.postMessage thread 1798748535.206996 'Skydive: Working · checked 2026-12-31 12:22:15 PST'
+[+ 12.0s] SLACK chat.update thread 2000.000006 'Skydive: Stopped (looks stopped) · checked 2026-12-31 12:22:26 PST · Watch ended'
+[+ 12.1s] PASS a job no sample saw still raises skydive-stopped
+[+ 12.1s] wake: 1798748546	1	check	slack-push	check: skydive-stopped dm=1 thread=1798748535.206996 start=1798748535 stop=1798748535 detected=1798748546
+[+ 12.1s] PASS wake carries none of the owner's words
+[+ 12.1s] $ bin/fm-screen.sh look 1 --about skydive 
+[+ 17.7s] SLACK PICTURE POST thread 1798748535.206996 ['Close up', 'Display 1'] 
+    Skydive answered 4. Its message says: "2 + 2 = 4. Done." That is what you asked for, and Skydive looks finished. Its box is showing the empty "Ask Skydive to do something" field, ready for a new request.
+[+ 17.7s]   exit 0: Posted the picture.
+[+ 17.7s] PASS reply starts with the outcome of what was asked
+[+ 17.7s] PASS the watch ended by itself
+[+ 17.7s] PASS exactly one ping
+[+ 17.7s] RESULT all checks passed
