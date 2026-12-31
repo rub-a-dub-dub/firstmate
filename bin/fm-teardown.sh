@@ -1875,8 +1875,34 @@ task_output_pr_merged() {
   worktree_in_merged_pr "$PR_URL" "$MERGED_PR_HEAD" || content_in_default
 }
 
-task_output_proof() {  # prints "merged", or why this close keeps the task's output
-  local base unmerged branch
+task_output_merged() {
+  local base unmerged
+  if [ -n "$PR_URL" ] && task_output_pr_merged; then
+    return 0
+  fi
+  [ "$MODE" = local-only ] && base=${BASE_BRANCH:-$(default_branch)} \
+    && unmerged=$(commits_outside_local_branch "$base") && [ -z "$unmerged" ]
+}
+
+# Reaping the shell inside interactive treehouse get can return the slot and
+# reset HEAD to main. Prove the original tip while the task branch is checked
+# out, then require that branch to still name the same commit after the reap.
+task_output_list_tip() {
+  local config="$CONFIG/task-output-cleanup" branch tip
+  [ "$KIND" = ship ] && [ "$FORCE" != --force ] || return 1
+  [ "$TEARDOWN_BACKLOG_APPLIES" = 1 ] && [ "$BACKLOG_TRANSITION" = close ] || return 1
+  [ -f "$config" ] && [ ! -L "$config" ] || return 1
+  printf 'list\n' | cmp -s - "$config" || printf list | cmp -s - "$config" || return 1
+  fm_treehouse_pool_slot "$PROJ" "$WT" || return 1
+  branch=$(meta_value "$META" branch)
+  branch=${branch:-fm/$ID}
+  [ "$(git -C "$WT" symbolic-ref --quiet HEAD 2>/dev/null)" = "refs/heads/$branch" ] || return 1
+  tip=$(git -C "$WT" rev-parse --verify HEAD 2>/dev/null) || return 1
+  task_output_merged && printf '%s\n' "$tip"
+}
+
+task_output_proof() {  # prints "merged", "list", or why this close keeps the task's output
+  local branch checkout checkout_status=0
   branch=$(meta_value "$META" branch)
   branch=${branch:-fm/$ID}
   if [ "$KIND" != ship ]; then
@@ -1889,17 +1915,20 @@ task_output_proof() {  # prints "merged", or why this close keeps the task's out
     echo "backlog item retained for the captain"
   elif [ -z "$DISK_CLEANUP_WORKTREE" ]; then
     echo "no worktree to prove the work merged"
-  elif [ "$(git -C "$WT" symbolic-ref --quiet HEAD 2>/dev/null)" != "refs/heads/$branch" ]; then
-    echo "checkout is no longer on task branch $branch, so it cannot prove the work merged"
-  elif [ -n "$PR_URL" ] && task_output_pr_merged; then
-    echo merged
-  elif [ "$MODE" = local-only ] && base=${BASE_BRANCH:-$(default_branch)} \
-    && unmerged=$(commits_outside_local_branch "$base") && [ -z "$unmerged" ]; then
-    echo merged
-  elif [ -n "$PR_URL" ]; then
-    echo "recorded PR not verified as merged"
   else
-    echo "no recorded PR or local landing proves the work merged"
+    checkout=$(git -C "$WT" symbolic-ref --quiet HEAD 2>/dev/null) || checkout_status=$?
+    if [ "$checkout_status" = 1 ] && [ -n "$TASK_OUTPUT_LIST_TIP" ] \
+      && [ "$(git -C "$WT" rev-parse --verify "refs/heads/$branch" 2>/dev/null)" = "$TASK_OUTPUT_LIST_TIP" ]; then
+      echo list
+    elif [ "$checkout" != "refs/heads/$branch" ]; then
+      echo "checkout is no longer on task branch $branch, so it cannot prove the work merged"
+    elif task_output_merged; then
+      echo merged
+    elif [ -n "$PR_URL" ]; then
+      echo "recorded PR not verified as merged"
+    else
+      echo "no recorded PR or local landing proves the work merged"
+    fi
   fi
 }
 
@@ -4128,7 +4157,9 @@ if [ "$BACKEND" = hc ] && [ "$TEARDOWN_WINDOWLESS" != 1 ] &&
   HC_KEEP_CLOSED=1
 fi
 
+TASK_OUTPUT_LIST_TIP=
 if [ "$KIND" != secondmate ] && teardown_owns_worktree; then
+  TASK_OUTPUT_LIST_TIP=$(task_output_list_tip) || TASK_OUTPUT_LIST_TIP=
   reap_task_worktree_processes worktree "$WT" "$TASK_TMP"
 elif [ "$KIND" != secondmate ]; then
   reap_task_worktree_processes tasktmp "$TASK_TMP"
@@ -4483,12 +4514,12 @@ else
   echo "teardown $ID complete (window ${T:-none}; pool slot $WT left to task $TEARDOWN_SLOT_REASSIGNED_TO${TEARDOWN_SLOT_REASSIGNED_HOME:+ (home $TEARDOWN_SLOT_REASSIGNED_HOME)}, which it was reassigned to)"
 fi
 backlog_refresh_reminder
-if [ "${TASK_OUTPUT_PROOF:-}" = merged ]; then
+if [ "${TASK_OUTPUT_PROOF:-}" = merged ] || [ "${TASK_OUTPUT_PROOF:-}" = list ]; then
   teardown_release_locks 0 || true
   # Its own session, because a harness can reap teardown's process group as soon
   # as the tool call returns.
   if FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
-    FM_CONFIG_OVERRIDE="$CONFIG" python3 -I -c '
+    FM_CONFIG_OVERRIDE="$CONFIG" FM_DISK_TASK_OUTPUT="$TASK_OUTPUT_PROOF" python3 -I -c '
 import subprocess, sys
 null = subprocess.DEVNULL
 subprocess.Popen(sys.argv[1:], stdin=null, stdout=null, stderr=null, start_new_session=True)

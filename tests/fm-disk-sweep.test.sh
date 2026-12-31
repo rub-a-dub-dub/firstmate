@@ -753,6 +753,8 @@ test_output_modes() {
   [ -z "$(ls -A "$scratch")" ] || fail "cleanup left scratch files: $(ls -A "$scratch")"
 
   printf 'delete\n' > "$home/config/task-output-cleanup"
+  FM_DISK_TASK_OUTPUT=list run_sweep "$dir" --clean-task-output closed >/dev/null || fail "listing proof failed after mode change"
+  [ -d "$task/env" ] || fail "a listing proof authorized deletion after the mode changed"
   run_sweep "$dir" --task-output --apply >/dev/null 2>&1 && fail "listing accepted --apply"
   out=$(TMPDIR="$scratch" run_sweep "$dir" --task-output) || fail "listing failed"
   assert_contains "$out" "archived/env" "archive missed"

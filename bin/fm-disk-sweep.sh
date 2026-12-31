@@ -13,11 +13,12 @@
 #                                             List or remove one merged task's output.
 #
 # config/task-output-cleanup opts in to merged ship output listing or cleanup
-# (docs/configuration.md). Teardown passes its merge proof to --cleanup-task in
-# FM_DISK_TASK_OUTPUT: "merged", or the reason to record for keeping the output.
+# (docs/configuration.md). Teardown passes its merge proof to both task modes in
+# FM_DISK_TASK_OUTPUT: "merged", "list" for a listing-only proof, or a keep reason.
 # --clean-task-output takes that proof as given, so only teardown calls it, for
 # merged work, detached and after its last lock is released. It refuses a task
-# with a live record, removes output only when the config says "delete", and
+# with a live record, removes output only when the config says "delete", does
+# nothing for a "list" proof unless the config still says "list", and
 # stops after one total budget of 15 minutes, recording what is left as skipped.
 # --task-output never removes anything. The daily watcher sweep always measures
 # the home and its tasks for size warnings and never removes task data. Output
@@ -699,6 +700,9 @@ task_totals() {
 
 clean_task_output() {
   local rc=0
+  # A listing-only proof must never authorize removal if the config changes
+  # between teardown and the detached process reading it.
+  if [ "${FM_DISK_TASK_OUTPUT:-}" = list ] && [ "$OUTPUT_MODE" != list ]; then return 0; fi
   if [ "$OUTPUT_MODE" = delete ]; then APPLY=1; fi
   task_output "$TASK_ID" || rc=1
   task_totals
@@ -711,7 +715,8 @@ cleanup_task() {
   worktree_real=$(real_dir "$TASK_WORKTREE" 2>/dev/null || true)
   cleanup_temp_for_task "$TASK_ID" "$worktree_real"
   cleanup_derived_for_task "$worktree_real"
-  if [ -n "$OUTPUT_MODE" ] && [ "${FM_DISK_TASK_OUTPUT:-}" != merged ]; then
+  if [ -n "$OUTPUT_MODE" ] && [ "${FM_DISK_TASK_OUTPUT:-}" != merged ] \
+    && [ "${FM_DISK_TASK_OUTPUT:-}:$OUTPUT_MODE" != list:list ]; then
     reason=${FM_DISK_TASK_OUTPUT:-no merge proof from teardown}
     printf '%s\tmode=task-output\tkept=%s\treason=%s\n' "$(epoch_now)" "$TASK_ID" "$reason" \
       2>/dev/null >> "$STATE/disk-sweep.log" || true

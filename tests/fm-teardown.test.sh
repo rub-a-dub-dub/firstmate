@@ -978,6 +978,43 @@ test_task_output_requires_checkout_merged_after_squash() {
   pass "task output counts as merged only when the checkout holds nothing unmerged"
 }
 
+test_task_output_when_treehouse_returns_during_reap() {
+  local case_dir head name
+  for name in list delete changed-tip; do
+    case_dir=$(make_case "output-reap-$name")
+    seed_listed_task_output "$case_dir" no-mistakes
+    head=$(setup_squash_rebased_history "$case_dir" rebased)
+    write_meta "$case_dir" no-mistakes ship "$(move_case_to_pool_slot "$case_dir" 1)"
+    add_gh_pr_merged_for_head "$case_dir" "$head"
+    append_pr_meta_url "$case_dir"
+    [ "$name" != delete ] || printf 'delete\n' > "$case_dir/config/task-output-cleanup"
+    # When the worker shell exits, its interactive treehouse get returns the
+    # slot during the process scan, leaving the task branch at its old tip.
+    cat > "$case_dir/fakebin/lsof" <<'SH'
+#!/bin/bash
+case "$1" in
+  -a)
+    git -C "$FM_HOME/pool/1/repo" checkout -q --detach origin/main || exit 1
+    if [ "$FM_TEST_REAP_CASE" = changed-tip ]; then
+      git -C "$FM_HOME/pool/1/repo" update-ref refs/heads/fm/task-x1 refs/remotes/origin/main || exit 1
+    fi ;;
+  -nP) printf 'n/dev/null\n' ;;
+esac
+SH
+    FM_HOME="$case_dir" FM_TEST_REAP_CASE="$name" run_teardown "$case_dir" \
+      > "$case_dir/stdout" 2> "$case_dir/stderr" || fail "output-reap-$name: $(cat "$case_dir/stderr")"
+    if [ "$name" = list ]; then
+      assert_grep 'started in the background' "$case_dir/stdout" "output-reap-list: $(cat "$case_dir/state/disk-sweep.log")"
+      wait_for_output_step "$case_dir" || fail "output-reap-list: $(cat "$case_dir/state/disk-sweep.log")"
+      assert_grep 'would remove=Python virtual environment' "$case_dir/state/disk-sweep.log" "missing listing"
+      assert_present "$case_dir/data/task-x1/env/pyvenv.cfg" "list removed output"
+    else
+      assert_task_output_kept "$case_dir" "output-reap-$name" 'checkout is no longer on task branch'
+    fi
+  done
+  pass "a slot returned during reap can list merged output only for the unchanged task tip"
+}
+
 test_task_output_is_kept_when_a_close_is_retried_after_return() {
   local name case_dir head rc
   for name in followup landed local-pushed; do
@@ -7078,6 +7115,7 @@ test_task_output_step_runs_detached_after_locks_are_released
 test_failed_task_output_step_leaves_teardown_result_unchanged
 test_teardown_deletes_task_output_only_for_merged_work
 test_task_output_requires_checkout_merged_after_squash
+test_task_output_when_treehouse_returns_during_reap
 test_task_output_is_kept_when_a_close_is_retried_after_return
 test_teardown_closes_a_gerrit_task_with_its_change_url_as_a_note
 test_teardown_closes_a_gitlab_task_with_its_merge_request_url_as_a_note
