@@ -9,6 +9,10 @@
 // forward and shown again, which gives its box the keyboard, and asked once more.
 // Every key goes to Skydive's process, never to whatever is in front.
 //
+// Skydive takes text while it works, which is how a question it stopped to ask
+// is answered. Whether it works is read once, before typing. If it does, only the
+// emptied box can show that Return sent the text, because working proves nothing.
+//
 // EntryBox is everything deliver() needs from an app, so tests drive it without
 // Skydive or an Accessibility grant. SkydiveBox is the real one.
 //
@@ -21,7 +25,7 @@ import Carbon
 import Security
 
 protocol EntryBox: AnyObject {
-    /// A reason not to type now, such as "working", or nil.
+    /// A reason not to type now, such as "locked", or nil. Working is not one, but not knowing is.
     func obstacle() -> String?
     var working: Bool? { get }
     var text: String? { get }
@@ -125,6 +129,8 @@ func deliver(_ words: String, to box: EntryBox, prepare: TimeInterval = 12, conf
     if let obstacle = box.obstacle() { return ended(obstacle) }
     guard let current = box.text else { return ended("no_box") }
     guard current.isEmpty else { return ended("draft") }
+    guard let joined = box.working else { return ended("unknown_state") }
+    if joined { done["joined"] = true }
 
     step = "text"
     for (method, put) in [("insert", box.insert), ("value", box.replace(with:))] {
@@ -133,7 +139,8 @@ func deliver(_ words: String, to box: EntryBox, prepare: TimeInterval = 12, conf
         if wait(0.8 * pace, { same(box.text, words) }) { break }
         // Putting it in again could repeat text that was taken and sent by its own line break.
         guard same(box.text, "") else { return stop("mismatch") }
-        guard box.working == false else { return unconfirmed() }
+        // In a running job nothing would show that, so there only text without one is safe.
+        guard joined ? !words.contains(where: \.isNewline) : box.working == false else { return unconfirmed() }
     }
     guard same(box.text, words) else { return stop("mismatch") }
 
@@ -181,7 +188,7 @@ func deliver(_ words: String, to box: EntryBox, prepare: TimeInterval = 12, conf
     if let reason = unready({ box.focused }) { return stop(reason) }
     guard box.pressReturn() else { return stop("focus") }
     step = "confirm"
-    if wait(confirm, { same(box.text, "") && box.working == true }) {
+    if wait(confirm, { same(box.text, "") && (joined || box.working == true) }) {
         return Delivery(status: "ok", detail: done.merging(["probes": probes]) { $1 })
     }
     return unconfirmed(["focus_at_return": atReturn])
@@ -277,8 +284,7 @@ final class SkydiveBox: EntryBox {
 
     func obstacle() -> String? {
         if screenLocked() { return "locked" }
-        guard let items = session, let working else { return "unknown_state" }
-        if working { return "working" }
+        guard let items = session, working != nil else { return "unknown_state" }
         if Self.item("Stop Voice", in: items) != nil { return "voice" }
         guard let (_, current) = Self.locate(app), CFEqual(current, box) else { return "no_box" }
         return nil

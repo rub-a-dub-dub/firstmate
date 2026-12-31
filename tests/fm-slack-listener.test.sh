@@ -2295,7 +2295,7 @@ async def skydive_typing():
         assert await dm(again["text"], ts=again["ts"]) is None
         assert [row[0] for row in sends].count("twice") == 1
 
-        for given, body in ((("not-sent", "Skydive is working", {"check": "working"}), "Not sent to Skydive: Skydive is working."),
+        for given, body in ((("not-sent", "the Mac is locked", {"check": "locked"}), "Not sent to Skydive: the Mac is locked."),
                             (("unconfirmed", None, {"check": "unconfirmed"}), "I couldn't confirm it was sent"),
                             (OSError("lost"), "I couldn't confirm it was sent")):
             result[0] = given
@@ -2304,6 +2304,11 @@ async def skydive_typing():
             assert flags == ("--notice",) and posted.startswith(body), posted
             assert len(watches(n)) == (given[0] != "not-sent" if isinstance(given, tuple) else 1)
             assert outcome(n).get("detail") == (given[2] if isinstance(given, tuple) else None)
+        # Sent into a running job, which the record and the reply both say.
+        result[0] = ("sent", None, {"method": "insert", "joined": True})
+        n = await dm("!skydive yes, go on")
+        assert replies(n) == [((), "Sent to Skydive while it was working.")] and outcome(n)["detail"]["joined"]
+        assert watches(n) == [("skydive", "watch", str(n), "--sent")]
         result[0] = ("sent", None, None)
 
         # A watch that starts on a later try is a started watch. One that never does is said.

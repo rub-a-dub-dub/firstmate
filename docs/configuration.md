@@ -3939,6 +3939,7 @@ It takes one picture of each awake display, has a separate one-shot Claude call 
 Add `--about skydive` after OpenAI's Skydive stops, so the description also quotes its message and says whether it looks finished, waiting for an answer, paused for usage, stopped, or unclear.
 When `<dm-number>` is a [`!skydive` message](#typing-into-skydive) that was sent, or may have been, the command reads that message's words from its private record and compares the screen with them, so the reply can start with "Skydive answered 4".
 If a later `!skydive` message than that one was sent, or may have been, the screen may belong to the later one: the command posts only a line saying so, with no picture, and exits 3.
+A later message that went into the job that was already running does not count.
 Any other message, such as a request to watch Skydive, has no words to compare, so it always gets a picture and description of the current screen.
 That description is a reading of the picture, not proof that work was done.
 
@@ -4004,24 +4005,26 @@ When Slack shows only the start of a long link, ending in `…`, Skydive gets th
 Bold, lists, code, emoji, links with any other text, and mentions of a person or channel are refused, because Slack does not say what was typed.
 Send those as plain text instead.
 
-Nothing is sent when the Mac is locked, Skydive is working, its voice is on, its box already holds text, more than one copy is running, or its signature is not OpenAI's.
+Nothing is sent when the Mac is locked, Skydive's voice is on, its box already holds text, more than one copy is running, or its signature is not OpenAI's.
+A message is also sent while Skydive is working, so it can answer a question that a running job stopped to ask.
 The text is read back from the box and must match exactly before Return.
 If a send stops before Return, the text is cleared from the box when it is still exactly what was put there.
 The text goes in without the keyboard, but Return needs it, and Skydive's box can lack it, above all while the Mac is used over Apple Screen Sharing.
 So the app first selects one character of the text and types the same one over it, then selects all and moves to the end, which shows whether keys arrive and leaves the text as it was.
-If they do not arrive, the app hides Skydive, brings it forward and shows it again, then checks once more, so Skydive can blink and ends up in front.
+If they do not arrive, the app hides Skydive, brings it forward and shows it again, then checks once more, so Skydive can blink and ends up in front, even in the middle of a job.
 Return is pressed only after that check passes and while Skydive reports that its box has the keyboard; otherwise nothing is sent.
 Keys go only to Skydive, never to whichever app is in front.
 While another app has secure keyboard entry on, as a password box does, Skydive is not brought forward, so the send is refused unless keys already reach its box.
 
 Each message gets one short reply: sent, not sent and why, or that it could not be confirmed.
 "Sent" means that the box cleared and Skydive began working.
+"Sent to Skydive while it was working" means that it was working before the text went in and that the box then cleared; it does not show that Skydive has read the message.
 No message is ever tried twice, including after a crash or a listener restart.
 After an unconfirmed send, look at Skydive before sending the text again.
 A sent or unconfirmed message also starts the [Skydive watch](#skydive-watch) in its thread; if the watch can't start, the reply says so.
 
 The message's private record in `state/slack/inbox/` keeps the words, the outcome and the times under `skydive`.
-`detail` there says how the text went in, what each keyboard check found and whether Skydive was hidden and shown again.
+`detail` there says how the text went in, what each keyboard check found and whether Skydive was hidden and shown again, with `joined` when Skydive was already working.
 For a send the app refused or could not confirm, it adds the check that stopped it, text lengths, and the roles and flags of Skydive's box, window and focused element.
 It never holds text from Skydive.
 The record is removed with the other DM records after 30 days.

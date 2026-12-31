@@ -52,7 +52,9 @@ REASONS = {
     "signature": "the running Skydive isn't signed by OpenAI",
     "no_box": "I couldn't find Skydive's text box",
     "unknown_state": "I couldn't tell whether Skydive is working",
-    "working": "Skydive is working",
+    # Only from an app built before it could send then.
+    "working": "Skydive is working, and the Firstmate Screen app needs an update to send then."
+               " Run fm-screen.sh setup at the Mac",
     "voice": "Skydive's voice is on",
     "draft": "Skydive's box already has text in it",
     "focus": "Skydive's box didn't keep the keyboard",
@@ -177,7 +179,8 @@ def send(root, words):
     """One attempt: (outcome, reason or None, detail). Never call it twice for one message.
 
     detail says how the app sent it or which check stopped it, with its
-    description of the focus then. The app puts no text from Skydive in it.
+    description of the focus then. "joined" there means that Skydive was already
+    working, so the words went into that job. The app puts no text from Skydive in it.
     """
     if sys.platform != "darwin":
         return NOT_SENT, "typing into Skydive works only on macOS", {"check": "macos"}
@@ -209,9 +212,15 @@ def send(root, words):
             detail)
 
 
-def reply(outcome, reason):
+def joined(request):
+    """Whether a saved request went into a job that was already running, or may have."""
+    return bool((request.get("detail") or {}).get("joined"))
+
+
+def reply(request):
+    outcome, reason = request["outcome"], request["reason"]
     if outcome == SENT:
-        return "Sent to Skydive."
+        return "Sent to Skydive while it was working." if joined(request) else "Sent to Skydive."
     if outcome == NOT_SENT:
         return f"Not sent to Skydive: {reason}."
     return "I couldn't confirm it was sent to Skydive. Look at Skydive before you send it again."
