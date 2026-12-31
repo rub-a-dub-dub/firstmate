@@ -4000,7 +4000,8 @@ This is a rule about Firstmate's own surface, not a barrier against other progra
 After a sent or unconfirmed message, the [screen check](#screen-pictures) that follows a stop gives its words to the separate one-shot Claude call, to compare the screen with them.
 
 Slack's escaping, links and `@here`-style mentions are turned back into what was typed, and line breaks are kept.
-Bold, lists, code, emoji, renamed links, and mentions of a person or channel are refused, because Slack does not say what was typed.
+When Slack shows only the start of a long link, ending in `…`, Skydive gets the full address.
+Bold, lists, code, emoji, links with any other text, and mentions of a person or channel are refused, because Slack does not say what was typed.
 Send those as plain text instead.
 
 Nothing is sent when the Mac is locked, Skydive is working, its voice is on, its box already holds text, more than one copy is running, or its signature is not OpenAI's.

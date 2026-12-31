@@ -28,6 +28,7 @@ SENT, NOT_SENT, UNCONFIRMED = "sent", "not-sent", "unconfirmed"
 
 COMMAND = re.compile(r"\s*!skydive(?:\s|$)", re.IGNORECASE)
 MARKUP = re.compile(r"<([^<>]*)>")
+HOST = re.compile(r"(https?://)[^/?#\\]+/")
 BROADCAST = re.compile(r"!(here|channel|everyone)(?:\|.*)?", re.DOTALL)
 # Without Slack's structured copy, these may be its formatting or typed characters.
 AMBIGUOUS = re.compile(r"[*_~`•]|:[^\s:]+:|^\s*(?:>|\d+\.\s)", re.MULTILINE)
@@ -76,6 +77,14 @@ def link(url, label):
         return url
     if url.rstrip("/") in (scheme + label.rstrip("/") for scheme in ("http://", "https://", "mailto:", "tel:")):
         return label
+    # Slack may cut a long address short, ending it with one "…". The whole host
+    # must still show, so that the label cannot pass for another site.
+    host = HOST.match(url)
+    if host and label.endswith("…"):
+        shown = label[:-1]
+        for start in (0, host.end(1)):
+            if url.startswith(shown, start) and host.end() <= start + len(shown) < len(url):
+                return url
     raise Unclear(RENAMED_LINK)
 
 
