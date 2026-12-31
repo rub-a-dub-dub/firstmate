@@ -44,6 +44,7 @@ LIST_LIMIT = 50  # Slack's canvas tables stop at 300 cells.
 START_WINDOW = 30 * 60
 GRACE = 30 * 60
 RESULTS = {"ok": "Done", "needs-you": "Needs you", "failed": "Failed"}
+ENDED = {"missed": "missed, never started", "unfinished": "not finished in time", "skipped": "taken off the list"}
 WEEKDAYS = [name.lower() for name in calendar.day_name]
 ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 CHECK_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -277,7 +278,7 @@ def advance(data, routines, ids, added, now):
         del runs[:-HISTORY]
         if "check" not in routine:
             data["wakes"][f"routine-due:{routine['id']}:{day}"] = (
-                f"check: routine-due {routine['id']}: {routine['title']} is due. {routine['what']}")
+                f"check: routine-due {routine['id']}: {routine['title']} is due. {closing(routine, day)} {routine['what']}")
 
 
 def remind(data, home, routine, now):
@@ -292,7 +293,8 @@ def remind(data, home, routine, now):
         run.update(reminders=count + 1, reminded=now)
         data["wakes"][f"routine-late:{routine['id']}:{run['day']}:{waiting}:{count + 1}"] = (
             f"check: routine-late {routine['id']}: {routine['title']} was due {when(run['due'])}"
-            f" and has not {waiting}" + ("" if count == 0 else "; the owner is told next"))
+            f" and has not {waiting}" + ("" if count == 0 else "; the owner is told next")
+            + f". {closing(routine, run['day'])}")
     elif not run.get("told"):
         run["told"] = now
         detail = (f"was due {when(run['due'])} and has not started" if run["state"] == "due"
@@ -311,6 +313,10 @@ def tell(data, home, routine, run, text):
         return
     data["messages"].append({"name": f"{time.time_ns():024d}-routine-{routine['id']}", "generation": generation,
                              "target": f"routine:{routine['id']}:{run['day']}", "text": text})
+
+
+def closing(routine, day):
+    return f"Pipe the result to `bin/fm-routines.sh finish {routine['id']} {day} ok|needs-you|failed`."
 
 
 def settle_wakes(data, routine):
@@ -518,28 +524,30 @@ def start(data, home, routine, _, now):
     print(routine["what"])
     if "found" in run:
         print(f"Its check reported: {run['found']}")
-    print(f"When it is done: fm-routines.sh finish {routine['id']} ok|needs-you|failed, with the result on standard input")
+    print(closing(routine, run["day"]))
     return 0
 
 
 def finish(data, home, routine, arguments, now):
+    day, state = arguments
     text = sys.stdin.read().strip()
     if not text or len(text) > 12000:
         raise Problem("the result on standard input must be 1 to 12000 characters")
-    run = open_run(data, routine)
-    runs = data["routines"][routine["id"]]["runs"]
-    if run is None and runs and runs[-1]["state"] in RESULTS:
-        print(f"Already finished: {routine['title']}, {runs[-1]['state']}. This result was not recorded.")
-        return 0
-    if run and run["state"] == "due":
-        told = next((earlier for earlier in reversed(runs[:-1]) if "noticed" in earlier), None)
-        if told and told["state"] == "unfinished":
-            raise Problem(f"the run due {when(told['due'])} ran out of time and is closed as not finished;"
-                          f" this result would go to the run due {when(run['due'])}, so start that one first")
-    if run is None or (run["state"] == "due" and arguments[0] != "failed"):
-        raise Problem(f"{routine['title']} is not running; start it first")
-    conclude(data, home, routine, run, arguments[0], text, now)
-    print(f"Finished: {routine['title']}, {arguments[0]}. Next due {when(next_run(routine, now, data['routines'][routine['id']]))}.")
+    entry = data["routines"][routine["id"]]
+    run = next((run for run in entry["runs"] if run["day"] == day), None)
+    current = open_run(data, routine)
+    if run is None or run is not current:
+        if run and (run["state"], run.get("text")) == (state, text):
+            print(f"Already finished: {routine['title']}, {day}, {state}.")
+            return 0
+        ended = (f"the {day} run of {routine['title']} already ended: {ENDED.get(run['state'], run['state'])}" if run
+                 else f"{routine['title']} has no run dated {day}")
+        other = f"; the open run is {current['day']}" if current else ""
+        raise Problem(f"{ended}{other}. This result was not recorded")
+    if run["state"] == "due" and state != "failed":
+        raise Problem(f"the {day} run of {routine['title']} is not running; start it first")
+    conclude(data, home, routine, run, state, text, now)
+    print(f"Finished: {routine['title']}, {day}, {state}. Next due {when(next_run(routine, now, entry))}.")
     return 0
 
 
@@ -561,7 +569,7 @@ def checked(data, home, routine, arguments, now):
     found = (trouble + output).strip()
     run.update(state="running", started=now, reminders=0, found=found)
     data["wakes"][f"routine-due:{routine['id']}:{day}"] = (
-        f"check: routine-due {routine['id']}: {routine['title']} needs a look. {found}")
+        f"check: routine-due {routine['id']}: {routine['title']} needs a look. {closing(routine, day)} {found}")
     return 0
 
 

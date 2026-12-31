@@ -466,7 +466,7 @@ test_routines_stanza_follows_the_list() {
     out=$(FM_HOME="$home" "$RENDER" --harness "$harness")
     assert_contains "$out" "check: routine-due <id>" "$harness was not told about a due routine"
     assert_contains "$out" "check: routine-late <id>" "$harness was not told about a late routine"
-    assert_contains "$out" "bin/fm-routines.sh finish <id> ok|needs-you|failed" "$harness was not told to record a result"
+    assert_contains "$out" "bin/fm-routines.sh finish <id> <YYYY-MM-DD> ok|needs-you|failed" "$harness was not told to record a result"
   done
   out=$(FM_HOME="$home" "$RENDER" --harness claude --read-only 1)
   assert_not_contains "$out" "fm-routines.sh" "a read-only session was told to run routines"

@@ -2228,8 +2228,8 @@ class PostingTest(unittest.TestCase):
         self.assertEqual(start["text"], "*Running now: Skill board review*\n\nLook over the skill board.\n\n"
                                         "It can take up to 30 minutes. I'll post the result in this thread.")
         root = json.loads((self.state / "threads.json").read_text())["routine:board:2026-12-28"]
-        self.routines("finish", "board", "ok", moment=self.MONDAY + 60, body="Two fixes accepted.\n")
-        self.routines("finish", "board", "failed", moment=self.MONDAY + 65, body="Again.")
+        self.routines("finish", "board", "2026-12-28", "ok", moment=self.MONDAY + 60, body="Two fixes accepted.\n")
+        self.routines("finish", "board", "2026-12-28", "ok", moment=self.MONDAY + 65, body="Two fixes accepted.")
         self.command("drain")
         self.command("drain")
         _, result = self.posts()
@@ -2240,8 +2240,8 @@ class PostingTest(unittest.TestCase):
         self.enable()
         self.set_routines({}, added=self.MONDAY - 3600)
         self.routines("sweep", moment=self.MONDAY)
-        self.routines("finish", "board", "failed", moment=self.MONDAY + 60, body="The board is offline.")
-        self.routines("finish", "board", "failed", moment=self.MONDAY + 65, body="Again.")
+        self.routines("finish", "board", "2026-12-28", "failed", moment=self.MONDAY + 60, body="The board is offline.")
+        self.routines("finish", "board", "2026-12-28", "failed", moment=self.MONDAY + 65, body="The board is offline.")
         self.command("drain")
         self.command("drain")
         post, = self.posts()
@@ -2252,7 +2252,7 @@ class PostingTest(unittest.TestCase):
         self.set_routines({}, added=self.MONDAY - 3600)
         self.behaviors = {1: (500, {})}
         self.routines("start", "board", moment=self.MONDAY)
-        self.routines("finish", "board", "needs-you", moment=self.MONDAY + 60, body="Pick one.")
+        self.routines("finish", "board", "2026-12-28", "needs-you", moment=self.MONDAY + 60, body="Pick one.")
         self.command("drain", success=False)
         self.command("drain")
         self.assertEqual(len(self.calls), 1)
@@ -2301,7 +2301,7 @@ class PostingTest(unittest.TestCase):
         for day, result in enumerate(("ok", "failed", "needs-you")):
             moment = self.MONDAY + day * self.DAY
             self.routines("start", "board", moment=moment)
-            self.routines("finish", "board", result, moment=moment + 60, body=f"Result {day}.")
+            self.routines("finish", "board", f"2026-12-{28 + day}", result, moment=moment + 60, body=f"Result {day}.")
             self.command("drain")
         post, = self.posts()
         self.assertEqual(post["text"], "*Needs you: Skill board review*\n\nResult 2.")
@@ -2321,7 +2321,7 @@ class PostingTest(unittest.TestCase):
         self.assertEqual(late["text"], "*Late: Skill board review*\n\nThis was due Mon Dec 28 at 5:40 PM and has not"
                                        " started. I'll post here when it's done.")
         self.routines("start", "board", moment=self.MONDAY + 301 * 60)
-        self.routines("finish", "board", "ok", moment=self.MONDAY + 302 * 60, body="Caught up.")
+        self.routines("finish", "board", "2026-12-28", "ok", moment=self.MONDAY + 302 * 60, body="Caught up.")
         self.command("drain")
         self.assertEqual(self.posts()[1]["thread_ts"], "2000.000001")
 
@@ -2332,7 +2332,7 @@ class PostingTest(unittest.TestCase):
         self.enable(2)
         self.command("drain")
         self.marker.unlink()
-        self.routines("finish", "board", "ok", moment=self.MONDAY + 60, body="Fine.")
+        self.routines("finish", "board", "2026-12-28", "ok", moment=self.MONDAY + 60, body="Fine.")
         self.enable(3)
         self.command("drain")
         self.assertEqual(self.calls, [])
@@ -2378,7 +2378,7 @@ class PostingTest(unittest.TestCase):
 
         # A result is a change of state, so the next check publishes it.
         self.routines("start", "board", moment=self.MONDAY)
-        self.routines("finish", "board", "needs-you", moment=self.MONDAY + 60,
+        self.routines("finish", "board", "2026-12-28", "needs-you", moment=self.MONDAY + 60,
                       body="**Pick** a fix: https://example.com/a token=abc\nDetails.")
         self.calls.clear()
         self.elapse_canvas_check()

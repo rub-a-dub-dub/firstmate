@@ -351,8 +351,8 @@ fi
 if [ "$READ_ONLY" -eq 0 ] && [ -e "$CONFIG/routines.json" ]; then
   # shellcheck disable=SC2016  # backticks are literal markdown
   printf '%s\n' \
-    '- Routines: on `check: routine-due <id>` or `check: routine-late <id>`, run `bin/fm-routines.sh start <id>`, do the work it prints, then pipe the result, in plain English for the owner, to `bin/fm-routines.sh finish <id> ok|needs-you|failed`.' \
-    '  A routine is not done until its result is recorded; if it will not be done, pipe the reason to `bin/fm-routines.sh finish <id> failed`, started or not.' \
+    '- Routines: on `check: routine-due <id>` or `check: routine-late <id>`, run `bin/fm-routines.sh start <id>`, do the work it prints, then pipe the result, in plain English for the owner, to `bin/fm-routines.sh finish <id> <YYYY-MM-DD> ok|needs-you|failed`, exactly as the wake and `start` print it with the date of the run.' \
+    '  A routine is not done until its result is recorded; if it will not be done, pipe the reason to `bin/fm-routines.sh finish <id> <YYYY-MM-DD> failed`, started or not.' \
     '  These commands send the direct messages and update the canvas, so post nothing else about the run.' \
     '  On `check: routines-list`, fix the named mistake in `config/routines.json` and confirm with `bin/fm-routines.sh list`; on `check: routines-error`, repair what it names.'
 fi

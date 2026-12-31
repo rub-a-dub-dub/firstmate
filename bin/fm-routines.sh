@@ -25,17 +25,18 @@ usage() {
   cat <<'EOF'
 Usage: fm-routines.sh list
        fm-routines.sh start <id>
-       fm-routines.sh finish <id> ok|needs-you|failed   (result on standard input)
+       fm-routines.sh finish <id> <YYYY-MM-DD> ok|needs-you|failed   (result on standard input)
 
 list shows each routine, its state, and any mistake in config/routines.json.
 start begins the due run and prints what to do. A working routine's DM is
 posted for you, and its thread is remembered.
-finish records the result, in plain English the owner can read. It is posted in
-that thread; a quiet routine posts only when the result is needs-you or the
+finish records the result of the run due on that date, in plain English the
+owner can read. Every wake and start print the command with the date filled in.
+A run that already ended takes no other result. The result is posted in the
+run's thread; a quiet routine posts only when the result is needs-you or the
 owner was already told it was late.
 Work that will not be done is recorded as failed, with the reason; that is the
-one result a due run takes without start. After a run that was closed as not
-finished, the next one needs start first, so a late result cannot land on it.
+one result a due run takes without start.
 Repeating any of them changes nothing and posts nothing.
 EOF
 }
@@ -117,9 +118,9 @@ case "${1:-}:$#" in
   -h:*|--help:*) usage ;;
   list:1) routines list ;;
   start:2) routines start "$2" ;;
-  finish:3)
-    case "$3" in
-      ok|needs-you|failed) routines finish "$2" "$3" ;;
+  finish:4)
+    case "$4" in
+      ok|needs-you|failed) routines finish "$2" "$3" "$4" ;;
       *) usage >&2; exit 2 ;;
     esac
     ;;

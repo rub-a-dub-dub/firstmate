@@ -91,13 +91,17 @@ class RoutinesTest(unittest.TestCase):
         self.assertRegex(wake, r"^check: routine-due board: .*Look at the board\.$")
         self.assertEqual(self.sweep("2026-12-31 17:46"), [])
         self.assertEqual(self.queued(), [wake])
-        self.assertIn("start it first", self.run_at("2026-12-31 17:47", "finish", "board", "ok", body="x", code=1).stderr)
+        self.assertIn("start it first", self.run_at("2026-12-31 17:47", "finish", "board", "2026-12-31", "ok", body="x", code=1).stderr)
         self.assertIn("Look at the board.", self.run_at("2026-12-31 17:47", "start", "board").stdout)
         self.assertIn("Already running", self.run_at("2026-12-31 17:48", "start", "board").stdout)
-        self.run_at("2026-12-31 17:50", "finish", "board", "ok", body="", code=1)
+        self.run_at("2026-12-31 17:50", "finish", "board", "2026-12-31", "ok", body="", code=1)
         self.assertEqual(self.runs(), [("2026-12-31", "running")])
-        self.run_at("2026-12-31 17:50", "finish", "board", "ok", body="All clear.")
-        self.assertIn("Already finished", self.run_at("2026-12-31 17:51", "finish", "board", "failed", body="No.").stdout)
+        self.run_at("2026-12-31 17:50", "finish", "board", "2026-12-31", "ok", body="All clear.")
+        self.assertIn("Already finished", self.run_at("2026-12-31 17:51", "finish", "board", "2026-12-31", "ok",
+                                                      body="All clear.").stdout)
+        for result, body in (("failed", "No."), ("ok", "Something else.")):
+            self.assertIn("already ended: ok", self.run_at("2026-12-31 17:51", "finish", "board", "2026-12-31", result,
+                                                           body=body, code=1).stderr)
         self.assertIn("Nothing to start", self.run_at("2026-12-31 17:52", "start", "board").stdout)
         self.assertEqual(self.sweep("2027-01-01 17:39"), [])
         self.assertEqual(self.runs(), [("2026-12-31", "ok")])
@@ -111,7 +115,7 @@ class RoutinesTest(unittest.TestCase):
         self.set_list(self.routine())
         self.sweep("2026-12-28 17:41")
         self.run_at("2026-12-28 17:42", "start", "board")
-        self.run_at("2026-12-28 17:50", "finish", "board", "ok", body="Fine.")
+        self.run_at("2026-12-28 17:50", "finish", "board", "2026-12-28", "ok", body="Fine.")
         # Closed from Monday night until Friday morning.
         self.assertEqual(len(self.sweep("2027-01-01 08:00")), 1)
         self.assertEqual(self.runs(), [("2026-12-28", "ok"), ("2026-12-29", "missed"),
@@ -129,34 +133,67 @@ class RoutinesTest(unittest.TestCase):
         self.assertIn("routine-due", self.sweep("2026-12-29 18:21")[0])
         self.assertEqual(self.runs(), [("2026-12-28", "unfinished"), ("2026-12-29", "due")])
 
+    def command(self, name, day):
+        return f"bin/fm-routines.sh finish {name} {day} ok|needs-you|failed"
+
     def test_a_late_result_never_lands_on_the_next_run(self):
         self.set_list(self.routine())
         self.sweep("2026-12-28 17:41")
         self.run_at("2026-12-29 17:20", "start", "board")
-        # The finish itself can be what overtakes the run, or a sweep before it,
-        # or a gap that also leaves missed days between the two.
-        for swept, moment, due in ((None, "2026-12-29 18:22", "Tue Dec 29"),
-                                   ("2026-12-29 18:21", "2026-12-29 18:25", "Tue Dec 29"),
-                                   (None, "2027-01-01 08:00", "Thu Dec 31")):
-            if swept:
-                before = (self.state / "routines" / "runs.json").read_text()
-                self.sweep(swept)
+        # The finish itself can be what overtakes the run, or a gap that also
+        # leaves missed days between the two, or a sweep before it.
+        for moment, current in (("2026-12-29 18:22", "2026-12-29"), ("2027-01-01 08:00", "2026-12-31"),
+                                ("2026-12-29 18:25", "2026-12-29")):
+            if moment == "2026-12-29 18:25":
+                self.sweep("2026-12-29 18:21")
             for result in ("failed", "ok", "needs-you"):
                 with self.subTest(moment=moment, result=result):
-                    error = self.run_at(moment, "finish", "board", result, body="Monday.", code=1).stderr
-                    self.assertIn("due Mon Dec 28 at 5:40 PM", error)
-                    self.assertIn(f"due {due} at 5:40 PM", error)
-                    self.assertIn("start that one first", error)
-            if swept:
-                self.assertEqual(self.runs(), [("2026-12-28", "unfinished"), ("2026-12-29", "due")])
-                (self.state / "routines" / "runs.json").write_text(before)
-        self.sweep("2026-12-29 18:21")
-        self.run_at("2026-12-29 18:26", "start", "board")
-        self.run_at("2026-12-29 18:27", "finish", "board", "failed", body="Offline.")
+                    error = self.run_at(moment, "finish", "board", "2026-12-28", result, body="Monday.", code=1).stderr
+                    self.assertIn("2026-12-28 run of Review the board already ended: not finished in time", error)
+                    self.assertIn(f"the open run is {current}", error)
+        self.assertEqual(self.runs(), [("2026-12-28", "unfinished"), ("2026-12-29", "due")])
+        # Its own date closes the next run, started or not.
+        self.run_at("2026-12-29 18:26", "finish", "board", "2026-12-29", "failed", body="Offline.")
         self.assertEqual(self.runs(), [("2026-12-28", "unfinished"), ("2026-12-29", "failed")])
-        self.sweep("2026-12-30 17:41")
-        self.run_at("2026-12-30 17:42", "finish", "board", "failed", body="Still offline.")
-        self.assertEqual(self.runs()[-1], ("2026-12-30", "failed"))
+        error = self.run_at("2026-12-29 18:27", "finish", "board", "2026-12-27", "ok", body="x", code=1).stderr
+        self.assertIn("no run dated 2026-12-27", error)
+        self.assertNotIn("open run", error)
+
+    def test_a_late_result_never_lands_on_the_next_check(self):
+        self.set_list(self.routine("brew", kind="quiet", check="brew", at="09:00", minutes=30))
+        self.check("brew", 'cat "$(dirname "$0")/brew.out"')
+        out = self.state / "brew.out"
+        for day, following, found, state in (("2026-12-29", "2026-12-30", "second", "running"),
+                                             ("2026-12-31", "2027-01-01", "", "ok")):
+            out.write_text("first\n")
+            self.sweep(f"{day} 09:01")
+            out.write_text(found)
+            self.sweep(f"{following} 09:01")
+            for result in ("ok", "failed"):
+                with self.subTest(day=day, result=result):
+                    error = self.run_at(f"{following} 09:05", "finish", "brew", day, result, body="Late.", code=1).stderr
+                    self.assertIn("not finished in time", error)
+                    self.assertEqual(f"the open run is {following}" in error, state == "running")
+                    self.assertEqual(self.runs("brew")[-2:], [(day, "unfinished"), (following, state)])
+            if state == "running":
+                self.assertIn(found, self.run_at(f"{following} 09:06", "start", "brew").stdout)
+                self.run_at(f"{following} 09:07", "finish", "brew", following, "ok", body="Seen.")
+
+    def test_every_wake_and_start_give_the_command_for_their_run(self):
+        self.set_list(self.routine(), self.routine("brew", kind="quiet", check="brew", at="17:40", minutes=30))
+        self.check("brew", "echo news")
+        board, brew = self.command("board", "2026-12-28"), self.command("brew", "2026-12-28")
+        due, found = self.sweep("2026-12-28 17:41")
+        self.assertIn(board, due)
+        self.assertIn(brew, found)
+        for moment in ("2026-12-28 18:12", "2026-12-28 18:43"):
+            late = self.sweep(moment)
+            self.assertEqual([board in late[0], brew in late[1]], [True, True])
+        # Started after midnight, it is still the run of the day it was due.
+        self.assertIn(board, self.run_at("2026-12-29 00:10", "start", "board").stdout)
+        self.assertIn(board, self.run_at("2026-12-29 00:11", "start", "board").stdout)
+        self.assertIn(board, self.sweep("2026-12-29 01:11")[0])
+        self.assertIn(brew, self.run_at("2026-12-29 01:12", "start", "brew").stdout)
 
     def test_the_next_run_can_be_one_already_waiting(self):
         self.set_list(self.routine())
@@ -169,7 +206,7 @@ class RoutinesTest(unittest.TestCase):
              str(BIN), str(self.config), str(self.state)], text=True, capture_output=True, check=True,
             env={**self.env, "FM_ROUTINES_NOW": str(at("2026-12-29 17:45"))}).stdout
         self.assertIn("| Running now | Tue Dec 29 at 5:40 PM |", rendered)
-        finished = self.run_at("2026-12-29 17:50", "finish", "board", "ok", body="Fine.").stdout
+        finished = self.run_at("2026-12-29 17:50", "finish", "board", "2026-12-28", "ok", body="Fine.").stdout
         self.assertIn("Next due Tue Dec 29 at 5:40 PM.", finished)
         self.assertIn("routine-due board", self.sweep("2026-12-29 17:51")[0])
         self.assertIn("next: Wed Dec 30 at 5:40 PM", self.run_at("2026-12-29 17:52", "list").stdout)
@@ -200,9 +237,9 @@ class RoutinesTest(unittest.TestCase):
                       self.routine("monthly", every="monthly", day=31, at="09:00"), added="2027-01-31 10:00")
         self.assertEqual(self.sweep("2027-01-31 12:00"), [])
         self.assertIn("weekly", self.sweep("2027-02-01 09:01")[0])
-        self.run_at("2027-02-01 09:02", "finish", "weekly", "failed", body="Holiday.")
+        self.run_at("2027-02-01 09:02", "finish", "weekly", "2027-02-01", "failed", body="Holiday.")
         self.assertEqual(self.sweep("2027-02-07 23:00"), [])
-        self.run_at("2027-02-08 09:01", "finish", "weekly", "failed", body="Holiday.")
+        self.run_at("2027-02-08 09:01", "finish", "weekly", "2027-02-08", "failed", body="Holiday.")
         self.assertIn("monthly", "".join(self.sweep("2027-02-28 09:01")))
         self.assertEqual(self.runs("monthly"), [("2027-02-28", "due")])
 
@@ -210,7 +247,7 @@ class RoutinesTest(unittest.TestCase):
         self.set_list(self.routine(at="09:00"))
         self.sweep("2026-12-29 09:01")
         self.run_at("2026-12-29 09:02", "start", "board")
-        self.run_at("2026-12-29 09:03", "finish", "board", "ok", body="Fine.")
+        self.run_at("2026-12-29 09:03", "finish", "board", "2026-12-29", "ok", body="Fine.")
         self.set_list(self.routine(at="17:00"))
         self.assertEqual(self.sweep("2026-12-29 17:01"), [])
         self.assertEqual(len(self.sweep("2026-12-30 17:01")), 1)
@@ -218,7 +255,7 @@ class RoutinesTest(unittest.TestCase):
     def finish_board(self, day, moment="09:02"):
         self.sweep(f"{day} 09:01")
         self.run_at(f"{day} {moment}", "start", "board")
-        self.run_at(f"{day} {moment}", "finish", "board", "ok", body="Fine.")
+        self.run_at(f"{day} {moment}", "finish", "board", day, "ok", body="Fine.")
 
     def test_a_changed_schedule_does_not_reach_back(self):
         weekly = {"every": "weekly", "day": "monday", "at": "09:00"}
@@ -276,7 +313,7 @@ class RoutinesTest(unittest.TestCase):
         self.sweep("2026-12-28 17:41")
         self.assertEqual(self.sweep("2026-12-28 18:10"), [])
         first, = self.sweep("2026-12-28 18:12")
-        self.assertRegex(first, "routine-late board: .* has not started$")
+        self.assertRegex(first, "routine-late board: .* has not started\\. ")
         self.assertEqual(self.sweep("2026-12-28 18:30"), [])
         # A sleeping Mac must not run the remaining steps together.
         second, = self.sweep("2026-12-29 03:00")
@@ -286,7 +323,7 @@ class RoutinesTest(unittest.TestCase):
         # Starting begins the time to finish, with its own two reminders.
         self.run_at("2026-12-29 09:30", "start", "board")
         self.assertEqual(self.sweep("2026-12-29 10:29"), [])
-        self.assertRegex(self.sweep("2026-12-29 10:31")[0], "routine-late board: .* has not finished$")
+        self.assertRegex(self.sweep("2026-12-29 10:31")[0], "routine-late board: .* has not finished\\. ")
         self.assertEqual(len(self.sweep("2026-12-29 11:02")), 1)
         self.assertEqual(self.sweep("2026-12-29 12:00"), [])
 
@@ -347,7 +384,7 @@ class RoutinesTest(unittest.TestCase):
         self.assertEqual(self.runs("ci"), [("2026-12-29", "due")])
         self.assertIn("exit status 3", self.sweep("2026-12-29 09:06")[0])
         self.assertEqual((self.state / "brew.log").read_text(), "run\n")
-        self.run_at("2026-12-29 09:07", "finish", "ci", "failed", body="Could not look.")
+        self.run_at("2026-12-29 09:07", "finish", "ci", "2026-12-29", "failed", body="Could not look.")
         (self.state / "brew.out").write_text("codex 2 is out\n")
         wake, = [wake for wake in self.sweep("2026-12-30 09:01") if "brew" in wake]
         self.assertRegex(wake, "^check: routine-due brew: .*codex 2 is out$")
@@ -355,7 +392,7 @@ class RoutinesTest(unittest.TestCase):
         self.assertIn("codex 2 is out", self.run_at("2026-12-30 09:02", "start", "brew").stdout)
         # Left alone, it is late like any other run.
         self.assertIn("routine-late brew", "".join(self.sweep("2026-12-30 09:35")))
-        self.run_at("2026-12-30 09:36", "finish", "brew", "ok", body="Noted.")
+        self.run_at("2026-12-30 09:36", "finish", "brew", "2026-12-30", "ok", body="Noted.")
 
     def test_undecodable_check_output_does_not_hold_up_the_others(self):
         self.set_list(self.routine("broken", kind="quiet", check="broken", at="09:00"),
@@ -365,7 +402,7 @@ class RoutinesTest(unittest.TestCase):
         for locale in ("C", "en_US.UTF-8"):
             with self.subTest(locale=locale):
                 wake, = self.sweep("2026-12-29 09:01", LC_ALL=locale)
-                self.assertIn("broken needs a look. cut", wake)
+                self.assertRegex(wake, "broken needs a look\\. .* cut")
                 self.assertEqual(self.sweep("2026-12-29 09:06", LC_ALL=locale), [])
                 self.assertEqual(self.runs("healthy"), [("2026-12-29", "ok")])
                 (self.state / "routines" / "runs.json").unlink()
