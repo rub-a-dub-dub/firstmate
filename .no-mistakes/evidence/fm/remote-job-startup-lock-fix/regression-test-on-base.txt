@@ -1,0 +1,12 @@
+ok - fake /proc starttime is a stable single-line token parsed after the last )
+ok - token changes when the starttime changes (pid reuse)
+ok - malformed /proc stat data and pids are rejected
+ok - ps lstart is the fallback when /proc is absent
+ok - pre-update bare lstart still verifies; drifted and dead cookies do not
+ok - C and ambient cookies verify with localized ps and proc identity
+/var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T//fm-basecheck.KGGr49/tests/fm-remote-job-process-start.test.sh: line 216: 79763 Killed: 9               nohup env HOME="$account_home" FM_ROOT_OVERRIDE="$root" FM_REMOTE_JOB_STATE_ROOT="$FM_REMOTE_JOB_STATE" FM_REMOTE_JOB_PLATFORM_OVERRIDE="${FM_REMOTE_JOB_PLATFORM_OVERRIDE:-}" "$worker" >> "$FM_REMOTE_JOB_STATE/logs/$FM_REMOTE_JOB_LABEL.log" 2>&1 < /dev/null
+ok - a dead owner with a stale heartbeat yields exactly one replacement
+/var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T//fm-basecheck.KGGr49/tests/fm-remote-job-process-start.test.sh: line 209: 80249 Killed: 9               nohup env HOME="$account_home" FM_ROOT_OVERRIDE="$root" FM_REMOTE_JOB_STATE_ROOT="$FM_REMOTE_JOB_STATE" FM_REMOTE_JOB_PLATFORM_OVERRIDE="${FM_REMOTE_JOB_PLATFORM_OVERRIDE:-}" "$worker" >> "$FM_REMOTE_JOB_STATE/logs/$FM_REMOTE_JOB_LABEL.log" 2>&1 < /dev/null
+not ok - ensure failed: remote job worker did not report ready after startup
+/var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T//fm-basecheck.KGGr49/tests/lib.sh: line 401: 97049 Killed: 9               nohup env HOME="$account_home" FM_ROOT_OVERRIDE="$root" FM_REMOTE_JOB_STATE_ROOT="$FM_REMOTE_JOB_STATE" FM_REMOTE_JOB_PLATFORM_OVERRIDE="${FM_REMOTE_JOB_PLATFORM_OVERRIDE:-}" "$worker" >> "$FM_REMOTE_JOB_STATE/logs/$FM_REMOTE_JOB_LABEL.log" 2>&1 < /dev/null
+exit 1

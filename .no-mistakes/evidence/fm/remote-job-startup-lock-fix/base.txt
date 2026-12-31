@@ -1,0 +1,23 @@
+
+== [base] SIGKILL worker while publishing lock owner, wait past 10s, run a remote command
+   worker exit=137
+   lock: .command.bZTHRw .pid.7bWQVS .start.cBxXC0 
+error: remote job worker did not report ready after startup
+   exit=64 after 90s
+error: remote job worker did not report ready after startup
+   exit=64 after 95s
+   lock: .command.bZTHRw .pid.7bWQVS .start.cBxXC0 
+   log: rmdir: /private/var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T/fm-lock.nM28ni/s1/worker.lock: Directory not empty
+   log: remote-job-worker: cannot acquire or safely reclaim worker ownership
+
+== [base] SIGKILL worker while publishing quarantine during shutdown, then run a remote command
+   worker exit=137
+   lock: .quarantine.aKQS6Q command pid start 
+error: remote job worker did not report ready after startup
+   exit=64 after 102s
+   lock: .quarantine.aKQS6Q 
+
+== [base] SIGTERM worker while publishing lock owner: it releases its own lock
+   worker exit=143
+   lock: .command.KUmunJ .pid.gAWTy6 .start.fApLVt 
+driver exit=0

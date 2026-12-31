@@ -1,0 +1,5 @@
+
+== [base] SIGTERM worker while publishing lock owner: it releases its own lock
+   worker exit=143
+   lock: .command.sAdXX1 .pid.GuX9Re .start.3cQuDR 
+driver exit=0

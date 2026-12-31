@@ -1,0 +1,43 @@
+
+== [fixed] SIGKILL worker while publishing lock owner, wait past 10s, run a remote command
+   worker exit=137
+   lock: .command.8Mt1hu .pid.02XTd0 .start.LlF8IV 
+remote says: first
+   exit=0 after 2s
+remote says: second
+   exit=0 after 2s
+   lock: command pid start 
+driver exit=0
+
+== [fixed] SIGKILL worker while publishing quarantine during shutdown, then run a remote command
+   worker exit=137
+   lock: .quarantine.DAjFlw command pid start 
+remote says: after-quarantine
+   exit=0 after 2s
+   lock: command pid start 
+driver exit=0
+
+== [fixed] SIGTERM worker while publishing lock owner: it releases its own lock
+   worker exit=143
+   lock: (absent)
+chmod: /private/var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T/fm-lock.EEmY4q/s3/worker.lock/.pid.LSTuUn: No such file or directory
+chmod: /private/var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T/fm-lock.EEmY4q/s3/worker.lock/.start.1WU26S: No such file or directory
+chmod: /private/var/folders/cb/p8qzyhfj06b4kdd0kj2nshb80000gn/T/fm-lock.EEmY4q/s3/worker.lock/.command.Hk8yVS: No such file or directory
+driver exit=0
+
+== [fixed] guard: a fresh (under 10s) lock with temp files is not reclaimed early
+   at +6s: unchanged=yes
+   lock: .command.JC5BZP .pid.bWaDJE .start.o0SyYy 
+   taken over at +11s by new worker: yes
+   lock: command pid start 
+~/.no-mistakes/evidence/01MB5D255V0Q4R42R0GRX7AS69/drive-scenario.sh: line 22: 66003 Killed: 9               PATH=$T/shim:$PATH KIND=$1 SIG=$2 FM_ROOT_OVERRIDE=$R $R/bin/fm-remote-job-worker.sh --serve
+driver exit=0
+
+== [fixed] guard: live owner's old lock with in-flight temp files is untouched by a second worker
+   second worker exit=0
+   unchanged=yes owner alive=yes still owner=yes
+   lock: .command.a1B2c3 .pid.a1B2c3 .quarantine.a1B2c3 .start.a1B2c3 command pid start 
+remote says: live-owner
+   exit=0 after 2s
+~/.no-mistakes/evidence/01MB5D255V0Q4R42R0GRX7AS69/drive-scenario.sh: line 22: 65600 Killed: 9               PATH=$T/shim:$PATH KIND=$1 SIG=$2 FM_ROOT_OVERRIDE=$R $R/bin/fm-remote-job-worker.sh --serve
+driver exit=0
