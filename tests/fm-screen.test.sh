@@ -690,7 +690,7 @@ class ScreenTest(unittest.TestCase):
                     self.errors = {}
                     before = len(self.logged("open"))
                     said = self.recent(follow_up)
-                    self.assertIn("This is a new picture: Slack did not confirm the last picture.", said)
+                    self.assertIn("This is a new picture: the last picture may not have reached Slack.", said)
                     self.assertEqual(before + 1, len(self.logged("open")))
                     # The new picture is one that a follow-up can use.
                     self.assertIn("From the picture taken at ", self.recent(follow_up))
@@ -717,6 +717,30 @@ class ScreenTest(unittest.TestCase):
         self.screen("look", "3", "--about", "skydive", "--question", "-", question="is it blue?")
         self.assertIn("is it blue?", self.logged("claude")[-1]["prompt"])
         self.assertNotIn("secret-words", self.logged("claude")[-1]["prompt"])
+
+    def test_stopped_skydive_is_not_judged_once_a_newer_message_was_sent(self):
+        def sent(n, outcome="sent"):
+            self.message(n, skydive={"text": f"words {n}", "outcome": outcome, "state": "replied"})
+        sent(9)
+        for outcome in ("sent", "unconfirmed"):
+            with self.subTest(outcome):
+                self.calls.clear()
+                sent(10, outcome)
+                self.screen("look", "9", "--about", "skydive", code=3)
+                post, = self.sent("chat.postMessage")
+                self.assertEqual("999.000001", post["thread_ts"])
+                self.assertIn("Another message was sent to Skydive since", post["text"])
+                self.assertEqual([], self.sent("upload"))
+        self.assertEqual(([], []), (self.logged("open"), self.logged("claude")))
+        # The newest message is judged, and one that never reached Skydive does not count.
+        self.screen("look", "10", "--about", "skydive")
+        sent(10, "not-sent")
+        self.screen("look", "9", "--about", "skydive")
+        self.assertEqual(["words 10", "words 9"],
+                         [re.search(r"words \d+", call["prompt"])[0] for call in self.logged("claude")])
+        # A request to watch has no words of its own, so it still gets a description.
+        sent(10)
+        self.screen("look", "1", "--about", "skydive")
 
     def test_two_displays_and_skydive_windows(self):
         self.helper(displays=2, skydive=[2])

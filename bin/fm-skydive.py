@@ -53,13 +53,6 @@ def pend(watch, reason, stop, now):
     watch["dm"] = watch.get("asked", watch["dm"])
 
 
-def stopped(watch, stop, now):
-    """Report a job that ended while its watch is being replaced or reused."""
-    watch.pop("quiet", None)
-    pend(watch, "stopped", stop, now)
-    watch["state"] = "Stopped"
-
-
 def begin(watch, request, dm, message_ts, start, now):
     """Make a !skydive message the job, already started: it can end unseen between samples."""
     for key in ("quiet", "unsure"):
@@ -125,12 +118,23 @@ def publish(watch, path):
     if not event:
         return
     payload = (f"check: skydive-{event['reason']} dm={event.get('dm', watch['dm'])} thread={watch['thread_ts']}"
-               f" start={event['start']} stop={event['stop']} detected={event['detected']}"
-               + (f" newer={event['newer']}" if "newer" in event else ""))
+               f" start={event['start']} stop={event['stop']} detected={event['detected']}")
     subprocess.run([BIN / "fm-procevent-slack.sh", "skydive", event["id"], payload,
                     str(watch["generation"])], check=True)
     del watch["pending"]
     posting.replace_json(path, watch)
+
+
+def hand_over(watch, path, now, stop, ended, kept):
+    """Raise a started, unreported job before another job or watch replaces it, unless that one keeps it."""
+    if "start" in watch and not kept:
+        seen = stop if ended else watch.get("unsure", stop)
+        if "quiet" in watch:
+            ended, seen = True, watch.pop("quiet")
+        pend(watch, "stopped" if ended else "unclear", min(seen, stop), now)
+        watch["state"] = "Stopped" if ended else UNKNOWN
+    posting.replace_json(path, watch)
+    publish(watch, path)
 
 
 def show(bridge, watch, ending=""):
@@ -261,12 +265,8 @@ def command(bridge, args, binary):
                 if old.get("dm") != args.dm:
                     start = int(request.get("attempted_at", now))
                     if old:
-                        if old.get("start", start) < start:
-                            stopped(old, min(old.get("quiet", start), start), now)
-                        if "pending" in old:
-                            old["pending"]["newer"] = args.dm
-                            posting.replace_json(path, old)
-                        publish(old, path)
+                        hand_over(old, path, now, start, ended=request["outcome"] == "sent",
+                                  kept=old.get("start", start) >= start)
                     if same:
                         watch = old
                         if not old.get("once"):
@@ -297,9 +297,7 @@ def command(bridge, args, binary):
             if old:
                 publish(old, path)
                 observe(old, reading, now)
-                if "quiet" in old:
-                    stopped(old, old["quiet"], now)
-                posting.replace_json(path, old)
+                hand_over(old, path, now, now, ended=False, kept=classify(reading) == "Working")
         if old:
             finish(bridge, old, path, "Watch moved" if args.action == "watch" else "Watch ended")
         if args.action == "watch":

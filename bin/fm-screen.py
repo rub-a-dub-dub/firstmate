@@ -11,7 +11,8 @@ look <dm-number> [--question -] [--recent] [--about skydive]
     is none, or a later one did not surely reach Slack, it takes a new one and
     says why. Leave it out to look again.
     With --about skydive the describing step also sees Skydive's windows alone.
-    For a sent !skydive message, its own words are then the question.
+    For a sent !skydive message, its own words are then the question. If a
+    later one was sent too, only a line saying so is posted, with no picture.
     Exit 0: picture posted. Exit 3: only text was posted, with the reason in
     it. Exit 4: Slack did not confirm the picture, which may already be in the
     thread; a short note there says so, so do not send it again.
@@ -113,6 +114,8 @@ SKYDIVE = """Skydive is a computer-use assistant that shows its messages in floa
 anywhere on the screen. It has just gone quiet. Say in two or three plain sentences what is on the
 screen. Quote any Skydive message exactly, or say that none is showing. Then say whether Skydive
 looks finished, waiting for an answer, paused for usage, stopped, or unclear."""
+SUPERSEDED = ("That job stopped. Another message was sent to Skydive since, so the screen no longer shows"
+              " this one reliably.")
 QUESTION = """Answer the owner's question about the screen, quoted below as a JSON string. Start with
 the plain answer, such as "Yes, a lone 4 near the upper right" or "No, I don't see one". Then add only
 what helps, in at most three sentences. If the pictures don't settle it, say so."""
@@ -206,11 +209,17 @@ def skydive_request(number):
     """(what a !skydive message asked, whether it was surely sent), or None for any other message."""
     try:
         request = json.loads((HOME / "state" / "slack" / "inbox" / f"{number}.json").read_text()).get("skydive") or {}
-    except ValueError:
+    except (FileNotFoundError, ValueError):
         return None
     if request.get("outcome") not in (SENT, UNCONFIRMED) or not request.get("text"):
         return None
     return request["text"][:QUESTION_LIMIT], request["outcome"] == SENT
+
+
+def newer_request(number):
+    """Whether a later !skydive message reached Skydive, or may have."""
+    return any(int(path.stem) > int(number) and skydive_request(path.stem)
+               for path in (HOME / "state" / "slack" / "inbox").glob("[0-9]*.json"))
 
 
 def instructions(about, question, asked):
@@ -326,6 +335,12 @@ def look(args):
     if allowed.returncode:
         raise Refused(slack_error(allowed))
     asked = skydive_request(args.message) if args.about and not question else None
+    if asked and newer_request(args.message):
+        posted = slack("post", "reply", args.message, text=SUPERSEDED)
+        if posted.returncode:
+            raise Refused(slack_error(posted))
+        print("Posted a line without a picture: another message was sent to Skydive since.")
+        return 3
     with scratch() as work:
         found, note = None, ""
         if args.recent:

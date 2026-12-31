@@ -390,7 +390,7 @@ class PostingTest(unittest.TestCase):
         self.assertFalse(sky.tick(1018, sky.idle))
         first, second = sky.queue.read_text().splitlines()
         self.assertTrue(first.endswith("skydive-stopped dm=3 thread=1000.000003 start=998 stop=1004"
-                                       " detected=1006 newer=4"), first)
+                                       " detected=1006"), first)
         self.assertTrue(second.endswith("skydive-stopped dm=4 thread=1000.000003 start=1005 stop=1008"
                                         " detected=1018"), second)
         self.assertEqual(1, len(self.posts()))
@@ -423,7 +423,7 @@ class PostingTest(unittest.TestCase):
         sky.command("watch", 4, sent=True, now=1007)
         wake, = sky.queue.read_text().splitlines()
         self.assertTrue(wake.endswith("skydive-stopped dm=3 thread=1000.000003 start=998 stop=1005"
-                                      " detected=1006 newer=4"), wake)
+                                      " detected=1006"), wake)
         self.assertRegex(self.calls[-1][1]["text"], "looks stopped.*Watch moved")
         sky.tick(1008, sky.idle)
         self.assertFalse(sky.tick(1018, sky.idle))
@@ -443,8 +443,44 @@ class PostingTest(unittest.TestCase):
         wake, = sky.queue.read_text().splitlines()
         self.assertIn("skydive-stopped dm=3 thread=1000.000003 start=1001 stop=1004", wake)
 
-    def test_skydive_request_from_another_thread_reports_only_a_job_gone_quiet(self):
+    def test_skydive_message_reports_an_unreadable_job_before_it(self):
+        for thread in ("1000.000003", "1000.000004"):
+            for outcome, wake in (("sent", "skydive-stopped dm=3 thread=1000.000003 start=998 stop=1015"),
+                                  ("unconfirmed", "skydive-unclear dm=3 thread=1000.000003 start=998 stop=1004")):
+                with self.subTest(thread=thread, outcome=outcome):
+                    sky = self.skydive()
+                    sky.path.unlink(missing_ok=True)
+                    sky.queue.unlink(missing_ok=True)
+                    self.sent_message(3)
+                    self.sent_message(4, outcome, at=1015.5, thread_ts=thread)
+                    sky.command("watch", 3, sent=True)
+                    sky.tick(1002, sky.work)
+                    sky.tick(1004, sky.missing)
+                    sky.tick(1012, sky.missing)
+                    sky.command("watch", 4, sent=True, now=1016)
+                    first, = sky.queue.read_text().splitlines()
+                    self.assertTrue(first.endswith(wake + " detected=1016"), first)
+                    sky.tick(1018, sky.idle)
+                    self.assertFalse(sky.tick(1028, sky.idle))
+                    self.assertIn(f"skydive-stopped dm=4 thread={thread} start=1015 stop=1018",
+                                  sky.queue.read_text().splitlines()[1])
+
+    def test_skydive_new_request_in_the_thread_reports_an_unreadable_job(self):
+        sky = self.skydive()
+        self.message(5, thread_ts="1000.000001")
+        sky.command("watch", 1)
+        sky.tick(1002, sky.work)
+        sky.command("watch", 5, now=1006, sample=False)
+        wake, = sky.queue.read_text().splitlines()
+        self.assertTrue(wake.endswith("skydive-unclear dm=1 thread=1000.000001 start=1002 stop=1006 detected=1006"),
+                        wake)
+        self.assertEqual(5, json.loads(sky.path.read_text())["dm"])
+
+    def test_skydive_request_from_another_thread_reports_any_job_not_clearly_working(self):
         for name, seen, reading, stop in (("quiet", "idle", "idle", 1004), ("just ended", "work", "idle", 1006),
+                                          ("quiet, then unreadable", "idle", "missing", 1004),
+                                          ("unreadable", "work", "missing", 1006),
+                                          ("still unreadable", "missing", "missing", 1004),
                                           ("working", "work", "work", None), ("resumed", "idle", "work", None)):
             with self.subTest(name):
                 sky = self.skydive()
@@ -457,7 +493,8 @@ class PostingTest(unittest.TestCase):
                 sky.command("watch", 1, now=1006, sample=getattr(sky, reading))
                 if stop:
                     wake, = sky.queue.read_text().splitlines()
-                    self.assertTrue(wake.endswith(f"skydive-stopped dm=3 thread=1000.000003 start=998 stop={stop}"
+                    reason = "unclear" if "unreadable" in name and seen != "idle" else "stopped"
+                    self.assertTrue(wake.endswith(f"skydive-{reason} dm=3 thread=1000.000003 start=998 stop={stop}"
                                                   " detected=1006"), wake)
                     continue
                 self.assertFalse(sky.queue.exists())

@@ -37,7 +37,7 @@ picture-last <n> --into DIR | picture-access
     post only a short note saying so, and exit 4.
     --close-up adds one more picture, shown first. --taken records the file
     IDs of the --image pictures in state/slack/pictures.json for that thread,
-    or that the picture was not confirmed, so an older one is not used for it.
+    or that the picture was refused or not confirmed, so an older one is not used for it.
     --check validates the DM without contacting Slack.
     picture-last downloads the pictures last recorded for that DM's thread, or
     else the newest recorded in the paired DM, when taken within the hour, as
@@ -568,7 +568,7 @@ class Slack:
         if not last:
             return None, "there is no picture from the last hour in this DM"
         if not last["files"]:
-            return None, "Slack did not confirm the last picture"
+            return None, "the last picture may not have reached Slack"
         # The listener owns fetching a Slack image.
         spec = importlib.util.spec_from_file_location("listener", Path(__file__).with_name("fm-slack-listen.py"))
         listener = importlib.util.module_from_spec(spec)
