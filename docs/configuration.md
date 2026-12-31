@@ -3927,7 +3927,7 @@ The pairing and Keychain items stay available for the next attended enable.
 
 ### Screen pictures
 
-`bin/fm-screen.sh look <dm-number>` answers a collected owner message such as "what's on my screen?" on macOS.
+`bin/fm-screen.sh look <dm-number>` answers a collected owner message such as "what's on my screen?" on macOS 14 or later.
 It takes one picture of each awake display, has a separate one-shot Claude call describe them, and posts the description with the pictures as one reply in that message's thread.
 Add `--about skydive` after OpenAI's Skydive stops, so the description also quotes its message and says whether it looks finished, waiting for an answer, paused for usage, stopped, or unclear.
 That description is a reading of the picture, not proof that work was done.
