@@ -1,0 +1,11 @@
+Mac screen locked during run: False
+
+## Test letter wipes the message once
+   [owner] !skydive Yes, approve the March invoice
+   [bot] Not sent to Skydive: the text in Skydive's box didn't match yours. Some of it may still be in the box.
+   [Skydive box] after: text='Y' sent so far=[]
+   saved check detail: {"check": "mismatch", "wiped": null, "probes": {"as_found": "no_character"}, "box_length": 1}
+   outcome before this change: not-sent | left in box: 'Y'
+   PASS baseline reproduces the report: not sent, one character left
+
+All checks passed (base)

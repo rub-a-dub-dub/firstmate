@@ -1,0 +1,91 @@
+Mac screen locked during run: False
+
+## Test letter wipes the message once
+   [owner] !skydive Yes, approve the March invoice
+   [bot] Sent to Skydive.
+   [Skydive box] after: text='' sent so far=['Yes, approve the March invoice']
+   saved check detail: {"check": null, "wiped": {"as_found": "no_character"}, "probes": {"as_found": "passed"}, "box_length": null}
+   PASS sent exactly once, whole, box empty
+   PASS one plain 'sent' reply, no report of the first wipe
+
+## Test letter wipes the message every time
+   [owner] !skydive Yes, approve the March invoice
+   [bot] Not sent to Skydive: my keyboard check replaced your text in Skydive's box twice, so I took it out again.
+   [Skydive box] after: text='' sent so far=[]
+   PASS nothing sent and the box is cleared
+   PASS owner is told once, after the second failure
+
+## Other text in the box, Skydive idle: Replace it and send mine
+   [Skydive box] before: text='half-written note <!channel> *do not lose*' sent so far=[]
+   [owner] !skydive Yes, approve the March invoice
+   [bot] Not sent to Skydive: its box already has text in it. Skydive has stopped.
+      | 'Not sent to Skydive: its box already has text in it. Skydive has stopped.'
+      | 'half-written note <!channel> *do not lose*'
+      buttons: [Replace it and send mine] / [Leave it]
+   [Skydive box] while asking: text='half-written note <!channel> *do not lose*' sent so far=[]
+   PASS other text untouched, nothing sent
+   PASS the exact text is shown as plain text
+   PASS says Skydive has stopped
+   PASS the two agreed choices
+   PASS the text is not kept on disk
+   [owner clicks] Replace it and send mine
+   [bot] Sent to Skydive.
+   [Skydive box] after Replace: text='' sent so far=['Yes, approve the March invoice']
+   PASS replaced and sent once, whole
+   [owner clicks] Replace it and send mine
+   [bot] You already answered that, so nothing more was done in Skydive.
+   [Skydive box] after clicking Replace a second time: text='new draft' sent so far=['Yes, approve the March invoice']
+   PASS a used button clears and sends nothing
+
+## Other text in the box, Skydive working: Leave it
+   [owner] !skydive Yes, approve the March invoice
+   [bot] Not sent to Skydive: its box already has text in it. Skydive may be working.
+      | 'Not sent to Skydive: its box already has text in it. Skydive may be working.'
+      | 'leftover Y'
+      buttons: [Replace it and send mine] / [Leave it]
+   PASS says Skydive may be working
+   [owner clicks] Leave it
+   [bot] Left as it is. Your message was not sent.
+   [Skydive box] after Leave: text='leftover Y' sent so far=[]
+   PASS box unchanged, nothing sent
+
+## Text changes before the answer: asked again
+   [owner] !skydive Yes, approve the March invoice
+   [bot] Not sent to Skydive: its box already has text in it. Skydive has stopped.
+      | 'Not sent to Skydive: its box already has text in it. Skydive has stopped.'
+      | 'first draft'
+      buttons: [Replace it and send mine] / [Leave it]
+   [owner clicks] Replace it and send mine
+   [bot] The text in Skydive's box changed, so I didn't clear it or send yours. Skydive has stopped.
+      | "The text in Skydive's box changed, so I didn't clear it or send yours. Skydive has stopped."
+      | 'first draft, now longer'
+      buttons: [Replace it and send mine] / [Leave it]
+   [Skydive box] after Replace on the old question: text='first draft, now longer' sent so far=[]
+   PASS changed text not cleared, nothing sent
+   PASS asked again showing the new text
+   [owner clicks] Replace it and send mine
+   [bot] That choice no longer works, so nothing was done in Skydive.
+   [Skydive box] after clicking the old question again: text='first draft, now longer' sent so far=[]
+   PASS the old question can no longer clear anything
+   [owner clicks] Replace it and send mine
+   [bot] Sent to Skydive.
+   [Skydive box] after Replace on the new question: text='' sent so far=['Yes, approve the March invoice']
+   PASS the new yes replaces and sends once
+
+## No yes, no clearing: another person's click, and the words typed as a reply
+   [owner] !skydive Yes, approve the March invoice
+   [bot] Not sent to Skydive: its box already has text in it. Skydive has stopped.
+      | 'Not sent to Skydive: its box already has text in it. Skydive has stopped.'
+      | 'precious'
+      buttons: [Replace it and send mine] / [Leave it]
+   [someone else clicks] Replace it and send mine
+   [owner] Replace it and send mine
+   [Skydive box] after both: text='precious' sent so far=[]
+   PASS neither one clears or sends
+   PASS the typed reply goes to the session as an ordinary message
+   [owner clicks] Replace it and send mine
+   [bot] Sent to Skydive.
+   [Skydive box] after the owner's own click an hour later: text='' sent so far=['Yes, approve the March invoice']
+   PASS the owner's click still works after an hour when the text is the same
+
+All checks passed (head)
