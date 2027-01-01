@@ -4007,7 +4007,8 @@ Slack's escaping, links and `@here`-style mentions are turned back into what was
 When Slack shows only the start of a long link, ending in `…`, Skydive gets the full address.
 Lists are sent with the numbers and bullets that Slack shows, one item to a line, and bold and italics are sent as plain words.
 Slack delivers each message twice, as text and as structured blocks, and the words in both must agree; only list markers, the marks for bold and italics, and the blank lines and spaces around the line breaks of a message with a list may differ.
-Code, quotes, crossed-out text, emoji, links with any other text, and mentions of a person or channel are refused, and the reply names what was found and what to do.
+Code, quotes, crossed-out or underlined text, emoji, color codes, dates that Slack changed, links with any other text, and mentions of a person or channel are refused, and the reply names what was found and what to do.
+Anything else that Slack changed is refused with a request to send it as plain text.
 The command itself must be plain text at the start of the message, not bold or inside a list.
 
 Nothing is sent when the Mac is locked, Skydive's voice is on, more than one copy is running, or its signature is not OpenAI's.
