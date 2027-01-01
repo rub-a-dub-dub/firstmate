@@ -2149,7 +2149,8 @@ async def skydive_typing():
     slack.history = []
     sends, result = [], [("sent", None, None)]
 
-    def send_words(root, text):
+    def send_words(root, text, agreed=None):
+        assert agreed is None, "an ordinary message replaces nothing"
         # No words is a press of Continue. The record says which one it is.
         record = next(r for r in inbox.records() if (r.get("skydive", {}).get("state") == "attempting"
                                                      and r["skydive"].get("text") == text))
@@ -2157,7 +2158,7 @@ async def skydive_typing():
         sends.append((text, record["skydive"]["state"], record["state"]))
         if isinstance(result[0], Exception):
             raise result[0]
-        return result[0]
+        return *result[0], None
 
     def outcome(n):
         return inbox.get(n)["skydive"]
@@ -2400,10 +2401,10 @@ async def skydive_typing():
         # Stopped mid-send: the outcome is still saved, then reported once by the next process.
         started, release = Event(), Event()
 
-        def slow(root, text):
+        def slow(root, text, agreed=None):
             started.set()
             assert release.wait(10)
-            return "sent", None, None
+            return "sent", None, None, None
 
         with patch.object(typing, "send", slow):
             records = await send(socket, event("cut", message("!skydive cut")))
@@ -2440,11 +2441,211 @@ async def skydive_typing():
     await asyncio.gather(task, return_exceptions=True)
     (config / "skydive-typing").unlink()
 
+async def skydive_box():
+    """Other text in Skydive's box: shown once, kept nowhere, and replaced only on the owner's own answer."""
+    global readiness
+    typing = api["skydive"]
+    readiness = ("held", True)
+    effects.clear()
+    slack.history = []
+    (config / "skydive-typing").touch()
+    sends, results, lose = [], [], []
+    secret = "zebra <!channel> *now* draft"
+
+    def send_words(root, text, agreed=None):
+        sends.append((text, agreed))
+        return results.pop(0)
+
+    def draft(found=secret, check="draft", **detail):
+        return "not-sent", typing.REASONS[check], {"check": check, **detail}, found
+
+    async def dispatch(script, *args, body=None):
+        if script != "fm-slack.sh" or args[0] not in ("post", "react", "skydive-box"):
+            return await call(script, *args, body=body)
+        assert "zebra" not in " ".join(args)
+        if args[0] == "skydive-box" and lose:
+            raise lose.pop()
+        done = await asyncio.to_thread(subprocess.run, [sys.executable, "-sE", str(poster), *args], input=body or "",
+                                       capture_output=True, text=True, env=loopback, timeout=20)
+        assert "zebra" not in done.stdout + done.stderr
+        return done.stdout.encode() if done.returncode == 0 else None
+
+    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), slack, dispatch)
+    socket = SimulatedSocket()
+    task = asyncio.create_task(bridge.run_socket(socket))
+    await asyncio.wait_for(socket.received.wait(), 3)
+    count, first_wake = 0, len(wakes())
+
+    def posted(thread, start=0):
+        return [payload for payload, _ in api_posts[start:] if payload.get("thread_ts") == thread]
+
+    async def admit(envelope):
+        """The saved turn, once the listener is done with it."""
+        before = {record["n"] for record in inbox.records()}
+        await send(socket, envelope)
+        new = [record["n"] for record in inbox.records() if record["n"] not in before]
+        if not new:
+            return None
+        await until(lambda: (inbox.get(new[0]).get("skydive") or {}).get("state") == "replied")
+        return inbox.get(new[0])
+
+    async def dm(text, **fields):
+        nonlocal count
+        count += 1
+        return await admit(event(f"box{count}", message(text, **fields)))
+
+    async def ask(text="!skydive send mine", **fields):
+        results.append(draft(**fields))
+        record = await dm(text)
+        question = posted(record["thread_ts"])[-1]
+        return record, question
+
+    async def click(question, index, **fields):
+        nonlocal count
+        count += 1
+        ts = next(ts for payload, ts in api_posts if payload is question)
+        button = question["blocks"][-1]["elements"][index]
+        start = len(api_posts)
+        turn = await admit({"type": "interactive", "envelope_id": f"boxClick{count}", "payload": {
+            "type": "block_actions", "api_app_id": pairing.app, "team": {"id": pairing.workspace},
+            "user": {"id": pairing.owner}, "channel": {"id": pairing.dm},
+            "container": {"type": "message", "message_ts": ts, "channel_id": pairing.dm},
+            "message": {"ts": ts, "thread_ts": question["thread_ts"], "blocks": question["blocks"]},
+            "actions": [{**button, "action_ts": f"{time.time():.6f}"}], **fields}})
+        if turn:
+            # The turn is closed before its result is posted.
+            await until(lambda: posted(question["thread_ts"], start))
+            target = inbox.get(turn["skydive"]["for"])
+            await until(lambda: inbox.get(target["n"])["skydive"]["state"] == "replied")
+        return turn, [payload["text"] for payload in posted(question["thread_ts"], start)]
+
+    def kept():
+        return [path for path in state.rglob("*") if path.is_file() and b"zebra" in path.read_bytes()]
+
+    with patch.object(typing, "send", send_words):
+        # The text is shown once as plain text, with the working state, and only its fingerprint is saved.
+        for working, said in ((True, "Skydive is working."), (False, "Skydive has stopped."),
+                              ("unknown", "I couldn't tell whether Skydive is working.")):
+            record, question = await ask(working=working)
+            assert question["text"].endswith(said) and "zebra" not in question["text"], question
+            assert question["blocks"][1]["text"] == {"type": "plain_text", "text": secret, "emoji": False}
+            assert len(posted(record["thread_ts"])) == 1, "one reply, not two"
+            assert record["skydive"]["box"]["length"] == len(secret) and not kept(), kept()
+        assert "didn't match yours" in (await ask(check="mismatch", working=False))[1]["text"]
+
+        # The owner's click sends the saved words, once, with the fingerprint of what was shown.
+        record, question = await ask("!skydive  exact words ")
+        results.append(("sent", None, {"replaced": True}, None))
+        turn, said = await click(question, 0)
+        assert sends[-1][0] == " exact words " and sends[-1][1]["hash"] == record["skydive"]["box"]["hash"]
+        assert said == ["Sent to Skydive."] and turn["source"] == "button", said
+        assert ("skydive", "watch", str(record["n"]), "--sent") in [args for _, args, _ in effects]
+        before = len(sends)
+        for index in (0, 1):
+            assert (await click(question, index))[1] == [typing.USED]
+        assert len(sends) == before
+
+        # A typed reply in the thread does the same, and "Leave it" changes nothing.
+        record, question = await ask()
+        results.append(("sent", None, None, None))
+        await dm("replace it and send  mine.", thread_ts=record["thread_ts"])
+        await until(lambda: posted(record["thread_ts"])[-1]["text"] == "Sent to Skydive.")
+        for typed in (False, True):
+            record, question = await ask()
+            before = len(sends)
+            if typed:
+                await dm("Leave it", thread_ts=record["thread_ts"])
+                await until(lambda: posted(record["thread_ts"])[-1]["text"] == typing.LEFT)
+            else:
+                assert (await click(question, 1))[1] == [typing.LEFT]
+            assert (await click(question, 0))[1] == [typing.USED] and len(sends) == before
+        # No reader hands a choice to an agent, and the same words elsewhere are an ordinary message.
+        choices = [record["n"] for record in inbox.records() if "choice" in (record.get("skydive") or {})]
+        assert choices and all(run(listener, verb, n).returncode for n in choices for verb in ("read", "show", "can-wake"))
+        assert "skydive" not in bridge.typed_choice(pairing.message(message("Leave it"))[0])
+
+        # Changed text is not cleared: the owner is asked again, and only the new question counts.
+        record, question = await ask()
+        results.append(draft("zebra two", working=False))
+        _, said = await click(question, 0)
+        assert len(said) == 1 and "changed, so I didn't clear it" in said[0], said
+        second = posted(record["thread_ts"])[-1]
+        assert second["blocks"][1]["text"]["text"] == "zebra two" and not kept()
+        before = len(sends)
+        assert (await click(question, 0))[1] == [typing.GONE] and len(sends) == before
+        results.append(("not-sent", "the Mac is locked", {"check": "locked", "replaced": True}, None))
+        assert (await click(second, 0))[1] == [
+            "Not sent to Skydive: the Mac is locked. The text you agreed to replace was cleared."]
+
+        # Too late, or after a newer !skydive message. Continue is not one.
+        record, question = await ask()
+        record["skydive"]["box"]["asked_at"] -= typing.CHOICE_AGE + 1
+        inbox.put(record)
+        assert (await click(question, 0))[1] == [typing.LATE]
+        record, question = await ask()
+        results.append(("sent", None, None, None))
+        await dm("!skydive-continue")
+        results.append(("sent", None, None, None))
+        assert (await click(question, 0))[1] == ["Sent to Skydive."]
+        record, question = await ask()
+        results.append(("sent", None, None, None))
+        await dm("!skydive newer")
+        before = len(sends)
+        assert (await click(question, 0))[1] == [typing.NEWER] and len(sends) == before
+
+        # Switched off, another person, a made-up value, and an agent's own button all replace nothing.
+        record, question = await ask()
+        (config / "skydive-typing").unlink()
+        assert (await click(question, 0))[1] == ["Not sent to Skydive: typing into Skydive is switched off."]
+        (config / "skydive-typing").touch()
+        before = len(sends)
+        assert (await click(question, 0, user={"id": "U999"}))[0] is None
+        forged = deepcopy(question)
+        forged["blocks"][-1]["elements"][0]["value"] = f"{record['n']}:{'0' * 32}"
+        api_posts.append((forged, f"{time.time():.6f}"))
+        assert (await click(forged, 0))[1] == [typing.GONE]
+        offered = {"text": "Replace it and send mine", "thread_ts": record["thread_ts"], "source": "button"}
+        with patch.object(inbox, "save", lambda fields, *args, **kwargs: seen.append(fields)):
+            seen = []
+            bridge.save({**pairing.owner_record(f"{time.time():.6f}", None), **offered, "button": ["a" * 32, 0]})
+        assert "skydive" not in seen[0] and len(sends) == before
+
+        # Slack did not take the question: the owner hears that, the text is not queued, and no choice is left open.
+        for failure in (asyncio.TimeoutError(), OSError("lost")):
+            lose.append(failure)
+            results.append(draft())
+            record = await dm("!skydive unseen")
+            reply, = posted(record["thread_ts"])
+            assert "already has text in it" in reply["text"] and "couldn't show you" in reply["text"], reply
+            assert record["skydive"]["box"]["answer"] == "unasked" and not kept()
+            await dm("Leave it", thread_ts=record["thread_ts"])
+            await until(lambda: posted(record["thread_ts"])[-1]["text"] == typing.GONE)
+
+        # Stopped while replacing: reported as unconfirmed by the next process, and never tried again.
+        record, question = await ask()
+        box = record["skydive"]["box"]
+        assert inbox.answer_box(record["n"], box["token"], "replace", f"{time.time():.6f}", inbox.enabled()) is None
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        before = len(sends)
+        bridge = api["Bridge"](inbox, pairing, inbox.enabled(), slack, dispatch)
+        socket = SimulatedSocket()
+        task = asyncio.create_task(bridge.run_socket(socket))
+        await until(lambda: "couldn't confirm" in posted(record["thread_ts"])[-1]["text"])
+        await until(lambda: inbox.get(record["n"])["skydive"]["state"] == "replied")
+        assert (await click(question, 0))[1] == [typing.USED] and len(sends) == before
+    assert len(wakes()) == first_wake, "neither choice reaches the session"
+    assert not results and not kept()
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    (config / "skydive-typing").unlink()
+
 try:
     asyncio.run(skydive_typing())
     asyncio.run(lane_c_closes_the_turn())
     asyncio.run(slash_commands())
     asyncio.run(slash_receipt_loss())
+    asyncio.run(skydive_box())
 finally:
     api_server.shutdown()
     api_server.server_close()

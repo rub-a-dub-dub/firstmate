@@ -10,6 +10,13 @@
 // forward and shown again, which gives its box the keyboard, and asked once more.
 // Every key goes to Skydive's process, never to whatever is in front.
 //
+// A box that gets the keyboard can select all of its text, and a letter typed
+// then replaces everything. So an arrow key, which can only move the selection,
+// has to arrive before that letter is sent. If the letter still replaces the
+// text, deliver() clears it and starts over, once. It clears nothing else that
+// it did not put there, except text whose salted hash the caller passes because
+// the owner agreed to lose it. Any other text is given back as `found`.
+//
 // Skydive takes text while it works, which is how a question it stopped to ask
 // is answered. Whether the text joins a running job is decided by one reading,
 // before any text goes in: Skydive's "Stop Skydive" menu item can turn on while
@@ -30,6 +37,7 @@
 import AppKit
 import ApplicationServices
 import Carbon
+import CryptoKit
 import Security
 
 protocol EntryBox: AnyObject {
@@ -67,6 +75,8 @@ struct Delivery: Equatable {
     var left = false
     /// How it was sent, or where it stopped and what the box looked like then. Never any text.
     var detail: [String: Any] = [:]
+    /// Text in the box that is not ours, for the owner only. Never saved.
+    var found: String?
 
     static func == (one: Delivery, other: Delivery) -> Bool {
         one.status == other.status && one.left == other.left
@@ -88,22 +98,69 @@ func testCharacter(_ words: String) -> (text: String, range: NSRange)? {
     return (text, NSRange(location: words[..<found].utf16.count, length: text.utf16.count))
 }
 
-/// `pace` stretches the short waits before Return. Tests make them shorter.
-func deliver(_ words: String, to box: EntryBox, prepare: TimeInterval = 12, confirm: TimeInterval = 8,
-             pace: Double = 1) -> Delivery {
-    func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
-    let limit = now() + prepare
-    func wait(_ seconds: TimeInterval, _ ready: () -> Bool) -> Bool {
-        let end = now() + seconds
-        while !ready() {
-            if now() >= end { return false }
-            box.pause()
-        }
-        return true
+/// Text that the owner agreed to lose, known only by its salted hash and its length in UTF-16 units.
+struct Agreed: Decodable {
+    var salt: String, hash: String, length: Int
+
+    func matches(_ text: String) -> Bool {
+        text.utf16.count == length
+            && SHA256.hash(data: Data((salt + text).utf8)).map { String(format: "%02x", $0) }.joined() == hash
     }
+}
+
+private func uptime() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+private func waited(_ seconds: TimeInterval, on box: EntryBox, _ ready: () -> Bool) -> Bool {
+    let end = uptime() + seconds
+    while !ready() {
+        if uptime() >= end { return false }
+        box.pause()
+    }
+    return true
+}
+
+private func emptied(_ box: EntryBox, _ pace: Double) -> Bool {
+    box.replace(with: "")
+    return waited(0.6 * pace, on: box) { same(box.text, "") }
+}
+
+/// `agreed` is the text in the box that may be cleared first. `pace` stretches
+/// the short waits before Return. Tests make them shorter.
+func deliver(_ words: String, to box: EntryBox, replacing agreed: Agreed? = nil, prepare: TimeInterval = 12,
+             confirm: TimeInterval = 8, pace: Double = 1) -> Delivery {
+    let limit = uptime() + prepare
+    var notes: [String: Any] = [:]
+    // Skydive can look busy because of text in its box, so a job counts as
+    // running only if the readings before and after clearing it agree.
+    var busy = true
+    // The box is read last, so nothing else is asked between that and clearing it.
+    if let agreed, box.obstacle() == nil, let working = box.working,
+       let current = box.text, !current.isEmpty, agreed.matches(current) {
+        guard emptied(box, pace) else { return Delivery(status: "not_cleared", left: true) }
+        notes["replaced"] = true
+        busy = working
+    }
+    func attempt() -> Delivery {
+        var result = deliverOnce(words, to: box, busy: busy, limit: limit, confirm: confirm, pace: pace)
+        result.detail.merge(notes) { $1 }
+        return result
+    }
+    let first = attempt()
+    guard first.status == "wiped" else { return first }
+    notes["wiped"] = first.detail["probes"]
+    busy = first.detail["joined"] as? Bool == true
+    return attempt()
+}
+
+/// One try, from an empty box. "wiped" means that the test character replaced the text and was cleared.
+private func deliverOnce(_ words: String, to box: EntryBox, busy: Bool, limit: TimeInterval, confirm: TimeInterval,
+                         pace: Double) -> Delivery {
+    func wait(_ seconds: TimeInterval, _ ready: () -> Bool) -> Bool { waited(seconds, on: box, ready) }
     var step = "start"
     // What was done, saved for a sent message too.
     var done: [String: Any] = ["method": "none"], probes: [String: String] = [:]
+    var joined = false, filled = false
+    let character = testCharacter(words)
     func ended(_ status: String, _ more: [String: Any] = [:]) -> Delivery {
         let detail: [String: Any] = ["step": step, "probes": probes, "focus": box.focusReport,
                                      "box_length": box.text.map { $0.utf16.count as Any } ?? "unreadable",
@@ -113,11 +170,24 @@ func deliver(_ words: String, to box: EntryBox, prepare: TimeInterval = 12, conf
     func stop(_ status: String) -> Delivery {
         // Described first, because clearing the box can change it.
         var result = ended(status)
-        if same(box.text, words) {
-            box.replace(with: "")
-            _ = wait(0.6 * pace) { same(box.text, "") }
+        let current = box.text
+        // This try saw the box empty and then saw all of its text there, and Return was not pressed.
+        let leftover = filled && !same(current, words) && character.map { same(current, $0.text) } == true
+        if leftover, status == "mismatch" { result.status = "wiped" }
+        if leftover || same(current, words) {
+            if !emptied(box, pace), result.status == "wiped" { result.status = "not_cleared" }
+        } else if status == "mismatch", let current, !current.isEmpty {
+            result = other(result, current)
         }
         result.left = !same(box.text, "")
+        return result
+    }
+    /// Entering text can make an idle Skydive look busy, so that alone is not reported as working.
+    func other(_ result: Delivery, _ text: String) -> Delivery {
+        var result = result
+        let working = box.working
+        result.found = text
+        result.detail["working"] = working == true && !joined ? "unknown" : working as Any? ?? "unknown"
         return result
     }
     // The words may have been sent, so nothing is cleared or tried again.
@@ -129,15 +199,16 @@ func deliver(_ words: String, to box: EntryBox, prepare: TimeInterval = 12, conf
     /// Skydive between its answer and the key.
     func unready(_ keyboard: () -> Bool = { true }) -> String? {
         if let obstacle = box.obstacle() { return obstacle }
-        guard now() < limit else { return "slow" }
+        guard uptime() < limit else { return "slow" }
         guard keyboard() else { return "focus" }
         return same(box.text, words) ? nil : "mismatch"
     }
 
     if let obstacle = box.obstacle() { return ended(obstacle) }
+    guard let working = box.working else { return ended("unknown_state") }
+    joined = working && busy
     guard let current = box.text else { return ended("no_box") }
-    guard current.isEmpty else { return ended("draft") }
-    guard let joined = box.working else { return ended("unknown_state") }
+    guard current.isEmpty else { return other(ended("draft"), current) }
     if joined { done["joined"] = true }
 
     step = "text"
@@ -151,26 +222,45 @@ func deliver(_ words: String, to box: EntryBox, prepare: TimeInterval = 12, conf
         guard joined ? !words.contains(where: \.isNewline) : box.working == false else { return unconfirmed() }
     }
     guard same(box.text, words) else { return stop("mismatch") }
+    filled = true
 
     /// Whether keys reach the box: "passed", or the first thing that did not
     /// happen. `refusal` is set when something changed, which ends the send.
     var refusal: String?
     func probe(_ character: (text: String, range: NSRange)) -> String {
+        let after = NSRange(location: NSMaxRange(character.range), length: 0)
         let end = NSRange(location: words.utf16.count, length: 0)
         func moved(_ range: NSRange, _ seconds: TimeInterval) -> Bool {
             let came = wait(seconds * pace) { box.selection == range }
             refusal = unready()
             return came && refusal == nil
         }
+        /// The character stays selected for a moment. Getting the keyboard, or a late arrow, can change that.
+        func selected() -> Bool {
+            for _ in 0..<3 {
+                box.select(character.range)
+                guard moved(character.range, 0.6) else { return false }
+                if !wait(0.2 * pace, { box.selection != character.range }) {
+                    refusal = unready()
+                    return refusal == nil
+                }
+            }
+            return false
+        }
         refusal = unready()
         guard refusal == nil else { return "not_tried" }
         if box.focusedElsewhere { return "other_focus" }
-        // A key that is only late then changes the text, which stops the send.
         defer { box.select(end) }
-        box.select(character.range)
-        guard moved(character.range, 0.6) else { return "not_selected" }
-        guard box.type(character.text), moved(NSRange(location: NSMaxRange(character.range), length: 0), 0.7)
-        else { return "no_character" }
+        // The first arrow can be spent on a box that selected everything just before it came.
+        var arrives = false
+        for _ in 0..<2 where !arrives {
+            guard selected() else { return "not_selected" }
+            arrives = box.pressRight() && moved(after, 0.7)
+            guard refusal == nil else { return "no_key" }
+        }
+        guard arrives else { return "no_key" }
+        guard selected() else { return "not_selected" }
+        guard box.type(character.text), moved(after, 0.7) else { return "no_character" }
         // Characters can arrive where commands, which Return is, do not.
         guard box.pressSelectAll(), moved(NSRange(location: 0, length: end.location), 0.5) else { return "no_select_all" }
         guard box.pressRight(), moved(end, 0.5) else { return "no_arrow" }
@@ -178,7 +268,7 @@ func deliver(_ words: String, to box: EntryBox, prepare: TimeInterval = 12, conf
     }
 
     step = "keyboard"
-    guard let character = testCharacter(words) else { return stop("focus") }
+    guard let character else { return stop("focus") }
     probes["as_found"] = probe(character)
     if let refusal { return stop(refusal) }
     if probes["as_found"] != "passed" {

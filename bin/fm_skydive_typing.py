@@ -11,13 +11,21 @@ send() makes one attempt; a confirmed press counts as "sent" too. The
 listener's saved DM record owns the rest: it holds the words, the state of the
 attempt, its times, how it was sent and any check that stopped it. It is
 written before the app starts, and expires with every other DM record.
+
+Text that someone else left in Skydive's box is the owner's to decide about.
+send() hands it back once, for question_blocks() to show in Slack, and only
+fingerprint() of it is saved. The owner's yes is a click or a typed reply that
+the listener admitted, and sends the saved words with that fingerprint, so the
+app clears the box only if it still holds the text that was shown.
 """
 
+from hashlib import sha256
 from html import unescape
 import json
 import os
 from pathlib import Path
 import re
+from secrets import token_hex
 import shutil
 import subprocess
 import sys
@@ -63,6 +71,8 @@ REASONS = {
     "focus": "Skydive's box didn't keep the keyboard",
     "secure_elsewhere": "another app is using secure keyboard entry, such as a password box",
     "mismatch": "the text in Skydive's box didn't match yours",
+    "wiped": "my keyboard check replaced your text in Skydive's box twice, so I took it out again",
+    "not_cleared": "I couldn't clear Skydive's box. Look at it before you send this again",
     "slow": "Skydive took too long to take the text",
     "no_text": "the Firstmate Screen app couldn't read the text",
     "unreadable": "I couldn't read all of Skydive's panel",
@@ -72,6 +82,19 @@ REASONS = {
     "no_press": "Skydive's Continue button doesn't let another app press it",
     "withdrawn": "the Firstmate Screen app was too late",
 }
+
+# What the owner can answer about other text in the box.
+CHOICES = {"replace": "Replace it and send mine", "leave": "Leave it"}
+CHOICE_ACTION = re.compile(r"fm_skydive_(replace|leave)")
+CHOICE_VALUE = re.compile(r"([1-9][0-9]{0,17}):([0-9a-f]{32})")
+CHOICE_AGE = 30 * 60
+GONE = "That choice no longer works, so nothing was done in Skydive."
+USED = "You already answered that, so nothing more was done in Skydive."
+LATE = "Those choices stopped working after 30 minutes, so nothing was done in Skydive."
+NEWER = "You sent a newer !skydive message after that question, so nothing was done in Skydive."
+LEFT = "Left as it is. Your message was not sent."
+# Slack takes 3,000 UTF-16 units in one text, and a character can need two.
+SHOWN = 1500
 
 
 class Unclear(Exception):
@@ -201,8 +224,12 @@ def clean(root):
         shutil.rmtree(stale, ignore_errors=True)
 
 
-def send(root, words):
-    """One attempt: (outcome, reason or None, detail). Never call it twice for one message.
+def send(root, words, agreed=None):
+    """One attempt: (outcome, reason or None, detail, found).
+
+    Call it again for one message only after the owner agreed to replace other
+    text in the box, with that text's fingerprint as agreed. found is such
+    text, or None. It is for the owner alone: never save, log or print it.
 
     words is None to press Continue instead. detail says how the app did it or
     which check stopped it, with its description of the focus or the panel
@@ -210,17 +237,19 @@ def send(root, words):
     went into that job. The app puts no text from Skydive in it.
     """
     if sys.platform != "darwin":
-        return NOT_SENT, "typing into Skydive works only on macOS", {"check": "macos"}
+        return NOT_SENT, "typing into Skydive works only on macOS", {"check": "macos"}, None
     if not APP.is_dir():
-        return NOT_SENT, REASONS["app"], {"check": "app"}
+        return NOT_SENT, REASONS["app"], {"check": "app"}, None
     folder = root / SWITCH
     folder.mkdir(mode=0o700, exist_ok=True)
     clean(root)
-    name, file = ("continue", "once") if words is None else ("send", "text")
+    name, file = ("continue", "once") if words is None else ("replace" if agreed else "send", "text")
     with tempfile.TemporaryDirectory(prefix="send-", dir=folder, ignore_cleanup_errors=True) as temp:
         draft = Path(temp) / file
         with os.fdopen(os.open(draft, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as handle:
             handle.write((words or "").encode())
+        if agreed:
+            (Path(temp) / "agreed").write_text(json.dumps({key: agreed[key] for key in ("salt", "hash", "length")}))
         result = launch(name, Path(temp))
         if result is None:
             # The app removes the file before it types or presses. Removing it
@@ -228,16 +257,63 @@ def send(root, words):
             try:
                 draft.unlink()
             except FileNotFoundError:
-                return UNCONFIRMED, None, {"check": "no_answer"}
-            return NOT_SENT, REASONS["app"], {"check": "app"}
+                return UNCONFIRMED, None, {"check": "no_answer"}, None
+            return NOT_SENT, REASONS["app"], {"check": "app"}, None
     status = result["status"]
     if status == "ok":
-        return SENT, None, result.get("detail") or None
+        return SENT, None, result.get("detail") or None, None
     detail = {"check": status, "left": result.get("left"), **(result.get("detail") or {})}
     if status not in REASONS:
-        return UNCONFIRMED, None, detail
-    return (NOT_SENT, REASONS[status] + (". Some of it may still be in the box" if result.get("left") else ""),
-            detail)
+        return UNCONFIRMED, None, detail, None
+    left = result.get("left") and status != "not_cleared"
+    return (NOT_SENT, REASONS[status] + (". Some of it may still be in the box" if left else ""), detail,
+            result.get("found") or None)
+
+
+def fingerprint(text):
+    """What is saved about text in the box: enough for the app to know it again, and not the text."""
+    salt = token_hex(16)
+    return {"salt": salt, "hash": sha256((salt + text).encode()).hexdigest(),
+            "length": len(text.encode("utf-16-le")) // 2}
+
+
+def choice(text):
+    """Which choice a typed reply names, or None."""
+    said = " ".join(text.split()).rstrip(".!").casefold()
+    return next((name for name, label in CHOICES.items() if label.casefold() == said), None)
+
+
+def question(request, again):
+    """The line above text found in the box. again means that the owner had agreed to replace other text."""
+    detail = request["detail"]
+    if detail["check"] == "draft":
+        line = ("The text in Skydive's box changed, so I didn't clear it or send yours."
+                if again and not detail.get("replaced") else
+                "Not sent to Skydive: its box already has text in it.")
+    else:
+        line = "Not sent to Skydive: the text in its box didn't match yours."
+    if detail.get("replaced"):
+        line += " The text you agreed to replace was cleared."
+    working = {True: "Skydive is working.", False: "Skydive has stopped."}.get(
+        detail.get("working"), "I couldn't tell whether Skydive is working.")
+    return f"{line} {working}"
+
+
+def question_blocks(number, token, line, found):
+    """Plain text throughout, so nothing in the box can format, mention anyone or become a link."""
+    def plain(text):
+        return {"type": "plain_text", "text": text, "emoji": False}
+    note = "You can also reply here with either choice. They work for 30 minutes."
+    if len(found) > SHOWN:
+        note = f"Shortened: this is the first {SHOWN:,} of {len(found):,} characters. {note}"
+    return [
+        {"type": "section", "text": plain(line)},
+        {"type": "section", "text": plain(found[:SHOWN] if found[:SHOWN].strip() else "(only spaces or line breaks)")},
+        {"type": "context", "elements": [plain(note)]},
+        {"type": "actions", "elements": [
+            {"type": "button", "text": plain(label), "action_id": f"fm_skydive_{name}", "value": f"{number}:{token}"}
+            for name, label in CHOICES.items()]},
+    ]
 
 
 def joined(request):
@@ -252,7 +328,10 @@ def reply(request):
             return "Skydive continued."
         return "Sent to Skydive while it was working." if joined(request) else "Sent to Skydive."
     if outcome == NOT_SENT:
-        return f"Continue was not pressed: {reason}." if pressing else f"Not sent to Skydive: {reason}."
+        if pressing:
+            return f"Continue was not pressed: {reason}."
+        cleared = (request.get("detail") or {}).get("replaced")
+        return f"Not sent to Skydive: {reason}." + (" The text you agreed to replace was cleared." if cleared else "")
     if pressing:
         return "I couldn't confirm that Skydive continued. Look at Skydive before you send this again."
     return "I couldn't confirm it was sent to Skydive. Look at Skydive before you send it again."

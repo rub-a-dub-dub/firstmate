@@ -4006,7 +4006,8 @@ When Slack shows only the start of a long link, ending in `…`, Skydive gets th
 Bold, lists, code, emoji, links with any other text, and mentions of a person or channel are refused, because Slack does not say what was typed.
 Send those as plain text instead.
 
-Nothing is sent when the Mac is locked, Skydive's voice is on, its box already holds text, more than one copy is running, or its signature is not OpenAI's.
+Nothing is sent when the Mac is locked, Skydive's voice is on, more than one copy is running, or its signature is not OpenAI's.
+When its box already holds text, [you are asked about it](#other-text-in-skydives-box) instead.
 A message is also sent while Skydive is working, so it can answer a question that a running job stopped to ask.
 An installed Firstmate Screen app from before this was possible refuses then and says that it needs an update; run `bin/fm-screen.sh setup` at the Mac again.
 Whether the message joins a running job is decided by one reading of Skydive's "Stop Skydive" menu item, taken before any text goes in, because that item can turn on while text is being entered with no job running.
@@ -4014,7 +4015,11 @@ In two rare cases that reading is out of date: a job that ends, or one that star
 The text is read back from the box and must match exactly before Return.
 If a send stops before Return, the text is cleared from the box when it is still exactly what was put there.
 The text goes in without the keyboard, but Return needs it, and Skydive's box can lack it, above all while the Mac is used over Apple Screen Sharing.
-So the app first selects one character of the text and types the same one over it, then selects all and moves to the end, which shows whether keys arrive and leaves the text as it was.
+So the app first selects one character of the text and presses the right arrow key, which can only move the selection.
+Once that arrives, it types the same character over the selected one, then selects all and moves to the end, which shows that every kind of key arrives and leaves the text as it was.
+The arrow comes first because a box that has just received the keyboard can select all of its text, and a typed character would then replace everything.
+If that character replaces the text anyway, the app clears it and starts over once, with every check; it does so only when this send had found the box empty, then saw the whole message in it, and has not pressed Return.
+If it happens again, the box is cleared and the reply says so.
 If they do not arrive, the app hides Skydive, brings it forward and shows it again, then checks once more, so Skydive can blink and ends up in front, even in the middle of a job.
 Return is pressed only after that check passes and while Skydive reports that its box has the keyboard; otherwise nothing is sent.
 Keys go only to Skydive, never to whichever app is in front.
@@ -4023,7 +4028,7 @@ While another app has secure keyboard entry on, as a password box does, Skydive 
 Each message gets one short reply: sent, not sent and why, or that it could not be confirmed.
 "Sent" means that the box cleared and Skydive began working.
 "Sent to Skydive while it was working" means that it was working before the text went in and that the box then cleared; it does not show that Skydive has read the message.
-No message is ever tried twice, including after a crash or a listener restart.
+No message is tried again once Return may have been pressed, including after a crash or a listener restart.
 After an unconfirmed send, look at Skydive before sending the text again.
 A sent or unconfirmed message also starts the [Skydive watch](#skydive-watch) in its thread, or goes on with the watch of the job it joined; if the watch can't start, the reply says so.
 
@@ -4031,7 +4036,29 @@ The message's private record in `state/slack/inbox/` keeps the words, the outcom
 `detail` there says how the text went in, what each keyboard check found and whether Skydive was hidden and shown again, with `joined` when Skydive was already working.
 For a send the app refused or could not confirm, it adds the check that stopped it, text lengths, and the roles and flags of Skydive's box, window and focused element.
 It never holds text from Skydive.
+`box` there is the fingerprint, time and answer of a question about [other text in the box](#other-text-in-skydives-box).
 The record is removed with the other DM records after 30 days.
+
+#### Other text in Skydive's box
+
+When the box holds text that this send did not put there, or no longer matches the message, nothing is sent and that text stays.
+The bot posts one reply in the thread of the `!skydive` message with the text it found, whether Skydive is working, and two buttons.
+You can also type either choice as a reply in that thread.
+
+- **Replace it and send mine** reads the box again, clears it only if it still holds exactly the text you were shown, and sends your original words with all the usual checks.
+  If the text has changed, nothing is cleared and you are asked again with the new text.
+  If the box is empty by then, your words are just sent.
+- **Leave it** changes nothing.
+
+If a send stops after the agreed text was cleared, the reply says that it was cleared.
+Each question takes one answer, and stops working after 30 minutes or once you send a newer `!skydive` message; a later answer gets a reply saying why nothing was done.
+Only the paired owner's own click or typed reply counts, and the listener carries it out itself, so neither choice reaches the session and no Firstmate command can replace text.
+
+The text is posted as plain text, so nothing in it can format, mention anyone or become a link preview, and anything past 1,500 characters is left out with a note.
+It stays in Slack under the workspace's own retention.
+On the Mac it passes from the Firstmate Screen app to the listener in a private temporary file that is deleted as soon as it is read; only a salted hash and the length are kept.
+If Slack does not confirm that reply, it is not queued: a short reply says that the text could not be shown, and its buttons do nothing.
+An installed Firstmate Screen app from before this was possible only reports that the box has text in it; run `bin/fm-screen.sh setup` at the Mac again.
 
 #### Continue after a usage pause
 
