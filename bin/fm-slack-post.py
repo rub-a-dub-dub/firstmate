@@ -28,6 +28,11 @@ slash-root <generation> <dm>
     listener's notice about one whose receipt it lost, from stdin to the
     paired DM, and print its confirmed root timestamp. Do not retry an
     unconfirmed post: the listener requires a receipt to admit the turn.
+skydive-box <n>
+    Private listener entry point. Show the owner other text found in
+    Skydive's box, with the two choices about it, in saved !skydive message
+    <n>'s thread. The text comes as JSON on stdin and is posted once, as plain
+    text. It is never queued, because a queued job would keep it on disk.
 picture <n> --check | picture <n> [--close-up PATH] [--taken EPOCH] --image PATH...
 picture-last <n> --into DIR | picture-access
     Private fm-screen.sh entry points. Reply to a collected owner DM with the
@@ -149,7 +154,7 @@ from uuid import uuid4
 # Even a disabled invocation must leave the checkout untouched.
 sys.dont_write_bytecode = True
 from fm_slack_bearings import render as render_bearings
-from fm_skydive_typing import typing_on
+from fm_skydive_typing import question_blocks, typing_on
 from fm_slack_commands import command_files as bundled_command_files
 from fm_slack_commands import render as render_commands
 from fm_slack_format import LIMIT, escape, render, split_at_breaks
@@ -376,6 +381,22 @@ class Slack:
         job = {"generation": generation, "channel": channel, "target": "slash-root",
                "sent": 0, "parts": [payload["text"]]}
         print(self.attempt("post", payload, job, None))
+
+    def skydive_box(self, n, line, found):
+        generation, pairing = self.generation(), self.pairing()
+        _, _, parent = self.message(n, generation, pairing)
+        token = read_json(self.state / "inbox" / f"{n}.json")["skydive"]["box"]["token"]
+        # Notifications show only this line, so the text stays inside its plain block.
+        payload = {"channel": pairing["SLACK_DM_CHANNEL_ID"], "thread_ts": parent, "text": escape(line),
+                   "blocks": question_blocks(n, token, line, found), "mrkdwn": False,
+                   "unfurl_links": False, "unfurl_media": False, "link_names": False}
+        job = {"generation": generation, "pairing": pairing, "channel": payload["channel"],
+               "target": f"msg:{n}", "sent": 0, "parts": [payload["text"]]}
+        try:
+            self.attempt("post", payload, job, parent)
+        except DeliveryError as error:
+            error.queued = False
+            raise
 
     def submit(self, args):
         generation = self.generation()
@@ -1620,6 +1641,7 @@ def parse_args():
     slash_root = commands.add_parser("slash-root")
     slash_root.add_argument("generation", type=message_number)
     slash_root.add_argument("dm")
+    commands.add_parser("skydive-box").add_argument("message", type=message_number)
     commands.add_parser("mirror").add_argument("mode", choices=("on", "off"))
     ask = commands.add_parser("ask")
     ask.add_argument("action", choices=("open", "close", "retire"))
@@ -1720,6 +1742,10 @@ def main():
             return 3 if problem else 0
         if args.command == "slash-root":
             bridge.slash_root(args.generation, args.dm, sys.stdin.read())
+            return 0
+        if args.command == "skydive-box":
+            body = json.load(sys.stdin)
+            bridge.skydive_box(args.message, body["line"], body["found"])
             return 0
         if args.command == "drain":
             bridge.schedule_bearings()

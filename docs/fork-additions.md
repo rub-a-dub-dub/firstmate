@@ -184,7 +184,9 @@ If you no longer want the permission, also switch off **Firstmate Screen** under
 **What to watch out for.**
 
 - Accessibility is a strong permission: it lets the Firstmate Screen app control other apps.
-- Nothing is sent while the Mac is locked or when Skydive's box already holds text.
+- Nothing is sent while the Mac is locked.
+- If Skydive's box already holds other text, the bot shows you that text in Slack and asks whether to replace it and send yours, or leave it.
+  It never clears that text without your yes.
 - While Skydive is working, your text goes into the job it is doing, and a watch already on that job stays in its own thread.
 - Send plain text.
   Bold, lists, code and emoji are refused.
