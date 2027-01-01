@@ -3338,6 +3338,8 @@ The top level holds the list `watches`.
 - A missing run is reported once a day until one finishes.
 - When GitHub gave no complete answer for a watch for 24 hours, the check says that instead, once a day.
 - The first look at a watch leaves failures older than a day alone.
+- Each look reads the newest 100 finished runs for each event, counting every workflow in the repository.
+  When more finished since the last look, such as after a long pause, the check says once that older ones were not checked.
 - A mistake in the file stops the whole check and is reported once.
 
 See [`docs/examples/ci-watch.json`](examples/ci-watch.json) for a nightly run and a main branch to copy from.

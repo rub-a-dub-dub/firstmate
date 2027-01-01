@@ -29,7 +29,6 @@ printf '%s\n' "\$*" >> '$HOME_DIR/gh.log'
 repo=\${2#repos/}; repo=\${repo%%/actions/*}; event=\${2#*event=}; event=\${event%%&*}
 file='$HOME_DIR/answers'/\${repo##*/}-\$event
 [ ! -e "\$file.down" ] || { echo '{"message":"Server Error"}'; exit 1; }
-page=\${2##*&page=}; [ "\$page" = 1 ] || file=\$file-\$page
 [ -e "\$file" ] && cat "\$file" || echo '{"total_count":0,"workflow_runs":[]}'
 SH
   chmod 0755 "$HOME_DIR/bin/gh"
@@ -38,7 +37,7 @@ SH
 # run <id> <event> <conclusion> <finished-epoch> [<workflow> [<title>]]
 run() {
   jq -nc --argjson id "$1" --arg event "$2" --arg result "$3" --argjson at "$4" --arg name "${5:-CI}" --arg title "${6:-a change}" '
-    {id: $id, name: $name, event: $event, status: "completed", conclusion: $result, head_branch: "main",
+    {id: $id, name: $name, path: ".github/workflows/ci.yml", event: $event, status: "completed", conclusion: $result, head_branch: "main",
      display_title: $title, created_at: ($at - 300 | todateiso8601), updated_at: ($at | todateiso8601), html_url: "https://example.invalid/runs/\($id)"}'
 }
 
@@ -68,7 +67,7 @@ test_a_failed_run_is_reported_once() {
   says 'ci-watch: main: Audit run on main finished: timed_out - a change https://example.invalid/runs/2' "second failed run"
   check $((NOW + 2 * HOUR))
   says '' "both already reported"
-  assert_grep 'repos/example/library/actions/runs?event=push&status=completed&per_page=100&branch=main&page=1' "$HOME_DIR/gh.log" "the wrong runs were asked for"
+  assert_grep 'repos/example/library/actions/runs?event=push&status=completed&per_page=100&branch=main' "$HOME_DIR/gh.log" "the wrong runs were asked for"
   pass "each failed run on a branch is reported once"
 }
 
@@ -87,7 +86,6 @@ test_scheduled_runs() {
   says 'ci-watch: nightly: CI run on main finished: cancelled - a change https://example.invalid/runs/2' "nightly report"
   check $((NOW + HOUR))
   says '' "already reported"
-  assert_grep 'repos/example/app/actions/workflows/ci.yml/runs?event=schedule' "$HOME_DIR/gh.log" "the named workflow was not asked for"
   pass "a scheduled run that did not pass is reported once"
 }
 
@@ -169,33 +167,58 @@ test_what_does_not_fit_comes_next() {
   pass "a long list is spread over several looks without losing any"
 }
 
-# page <number> <first-id> <finished-epoch> [<failed-id>]: a full page of runs, a
-# minute apart, newest first.
-page() {
-  local file="$HOME_DIR/answers/library-push"
-  [ "$1" = 1 ] || file="$file-$1"
-  jq -n --argjson first "$2" --argjson at "$3" --argjson failed "${4:-0}" '
-    {total_count: 250, workflow_runs: [range(100) | ($at - . * 60) as $at | ($first - .) as $id
-      | {id: $id, name: "CI", event: "push", status: "completed", conclusion: (if $id == $failed then "failure" else "success" end),
-         head_branch: "main", display_title: "a change", created_at: ($at - 300 | todateiso8601), updated_at: ($at | todateiso8601),
-         html_url: "https://example.invalid/runs/\($id)"}]}' > "$file"
+# full_page <repo-name> <event> <newest-finished-epoch> [<failed-id>]: 100 runs of
+# other.yml with ids 1200 down to 1101, a minute apart.
+full_page() {
+  jq -n --arg event "$2" --argjson at "$3" --argjson failed "${4:-0}" '
+    {total_count: 250, workflow_runs: [range(100) | ($at - . * 60) as $at | (1200 - .) as $id
+      | {id: $id, name: "Other", path: ".github/workflows/other.yml", event: $event, status: "completed",
+         conclusion: (if $id == $failed then "failure" else "success" end), head_branch: "main", display_title: "a change",
+         created_at: ($at - 300 | todateiso8601), updated_at: ($at | todateiso8601), html_url: "https://example.invalid/runs/\($id)"}]}' \
+    > "$HOME_DIR/answers/$1-$2"
 }
 
-test_a_long_pause_loses_no_failure() {
-  local later=$((NOW + 20 * HOUR))
+test_too_many_runs_are_said_once() {
+  local later=$((NOW + 20 * HOUR)) many='too many runs to read all of them, so older ones were not checked'
   new_home pause "$MAIN"
   check $NOW
-  page 1 1300 $later
-  page 2 1200 $((later - 6000)) 1150
-  : > "$HOME_DIR/gh.log"
+  full_page library push $later 1150
   check $later
-  says 'ci-watch: main: CI run on main finished: failure - a change https://example.invalid/runs/1150' "a failure on the second page"
-  # Once everything was read, older pages are not read again.
-  page 1 1300 $((later - 5 * HOUR))
-  : > "$HOME_DIR/gh.log"
+  says "ci-watch: main: $many; main: Other run on main finished: failure - a change https://example.invalid/runs/1150" "a full page after a pause"
   check $((later + HOUR))
-  [ "$(wc -l < "$HOME_DIR/gh.log")" -eq 1 ] || fail "runs from before the last look were read again"
-  pass "a pause with more runs than one page loses no failure"
+  says '' "said already"
+  # These 100 runs took 99 minutes, so they reach back to a look an hour before.
+  full_page library push $((later + 2 * HOUR))
+  check $((later + 2 * HOUR))
+  says '' "a full page that reaches back to the last look"
+  pass "more runs than one look can read are said once"
+}
+
+test_too_many_runs_restart_the_missing_run_wait() {
+  new_home unsure "$NIGHTLY"
+  check $NOW
+  full_page app schedule $((NOW + 40 * HOUR))
+  check $((NOW + 40 * HOUR))
+  says 'ci-watch: nightly: too many runs to read all of them, so older ones were not checked' "a nightly run that may be among the unread ones"
+  check $((NOW + 69 * HOUR))
+  says '' "29 hours later"
+  check $((NOW + 71 * HOUR))
+  says 'ci-watch: nightly: no finished run for over 30 hours' "31 hours later"
+  pass "a run that may be among the unread ones is not called missing"
+}
+
+test_only_named_workflows_count() {
+  new_home workflows '{"name":"main","repo":"example/library","workflows":["release.yml","audit.yml"]}'
+  answer library push \
+    "$(run 1 push failure $NOW Release | jq -c '.path = ".github/workflows/release.yml"')" \
+    "$(run 2 push failure $NOW Audit | jq -c '.path = ".github/workflows/audit.yml@main"')" \
+    "$(run 3 push failure $NOW Other | jq -c '.path = ".github/workflows/pre-release.yml"')"
+  check $NOW
+  assert_contains "$OUT" 'runs/1' "a named workflow was left out"
+  assert_contains "$OUT" 'runs/2' "a named workflow with a ref in its path was left out"
+  assert_not_contains "$OUT" 'runs/3' "another workflow was reported"
+  [ "$(wc -l < "$HOME_DIR/gh.log")" -eq 1 ] || fail "one event took more than one request"
+  pass "only the named workflows are reported, with one request for the event"
 }
 
 test_a_long_link_is_whole() {
@@ -308,7 +331,9 @@ fm_test_run \
   test_an_error_document_is_not_an_answer \
   test_old_failures_are_left_alone \
   test_what_does_not_fit_comes_next \
-  test_a_long_pause_loses_no_failure \
+  test_too_many_runs_are_said_once \
+  test_too_many_runs_restart_the_missing_run_wait \
+  test_only_named_workflows_count \
   test_a_long_link_is_whole \
   test_github_is_asked_at_most_every_interval \
   test_a_slow_repository_does_not_starve_the_others \
