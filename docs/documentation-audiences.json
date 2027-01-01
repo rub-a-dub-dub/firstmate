@@ -522,6 +522,10 @@
       "audience": "maintainer-architecture"
     },
     {
+      "path": "docs/recipes/screen-pictures.md",
+      "audience": "public-product"
+    },
+    {
       "path": "docs/remote-secondmates.md",
       "audience": "operator-current"
     },

@@ -135,7 +135,47 @@ MD
   pass "local links resolve while dates, versions, commands, and incident prose remain semantically reviewed"
 }
 
+test_recipe_files_must_exist() {
+  local repo="$TMP_ROOT/recipe" named sha=0123456789abcdef0123456789abcdef01234567
+  local url=https://github.com/rub-a-dub-dub/firstmate/blob
+  mkdir -p "$repo/docs/recipes" "$repo/bin"
+  git -C "$repo" init -q
+  printf '%s\n' '[Setup](docs/setup.md) [Policy](docs/policy.md)' > "$repo/README.md"
+  printf '%s\n' '# Page' | tee "$repo/docs/setup.md" "$repo/docs/policy.md" "$repo/docs/evidence.md" >/dev/null
+  printf '%s\n' 'tool' > "$repo/bin/tool.py"
+  write_fixture_inventory "$repo"
+  python3 - "$repo/docs/documentation-audiences.json" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    data = json.load(handle)
+data["surfaces"].append({"path": "docs/recipes/one.md", "audience": "public-product"})
+with open(sys.argv[1], "w", encoding="utf-8") as handle:
+    json.dump(data, handle)
+PY
+  printf '%s\n' "[tool]($url/$sha/bin/tool.py) \`bin/tool.py --flag\` /usr/bin/openssl. Run bin/tool.py." \
+    > "$repo/docs/recipes/one.md"
+  printf '%s\n' "\`bin/fm-*.py\` \`bin/fm-*\` \`.agents/skills/<name>/SKILL.md\` \`bin/fm-a.{py,sh}\`" \
+    >> "$repo/docs/recipes/one.md"
+  git -C "$repo" add .
+  "$CHECK" --root "$repo" >/dev/null || fail "a recipe naming present files was rejected"
+
+  rm "$repo/bin/tool.py"
+  for named in "[tool]($url/$sha/bin/tool.py)" "Take \`bin/tool.py\`." "Run \`bin/tool.py --flag\`." \
+    "Run \`python3 ./bin/tool.py\`."; do
+    printf '%s\n' "$named" > "$repo/docs/recipes/one.md"
+    run_expect_failure "no longer exists: bin/tool.py" "$CHECK" --root "$repo"
+  done
+  for named in .agents/skills/x/SKILL.md AGENTS.md; do
+    printf '%s\n' "Take \`$named\`." > "$repo/docs/recipes/one.md"
+    run_expect_failure "no longer exists: $named" "$CHECK" --root "$repo"
+  done
+  pass "a recipe fails when a file it names is gone"
+}
+
 test_repository_inventory_passes
 test_duplicate_and_setup_classification_fail
 test_required_pointer_fails
 test_local_links_and_no_keyword_heuristic
+test_recipe_files_must_exist
