@@ -33,6 +33,11 @@ skydive-box <n>
     Skydive's box, with the two choices about it, in saved !skydive message
     <n>'s thread. The text comes as JSON on stdin and is posted once, as plain
     text. It is never queued, because a queued job would keep it on disk.
+skydive-stop <n>
+    Private fm-screen.sh entry point. Post the literal text on stdin in saved
+    message <n>'s thread with the Continue button of the stop that the Skydive
+    watch saved for <n>. It is posted once and never queued. Only the owner's
+    click on that button, which the listener handles, sends anything.
 picture <n> --check | picture <n> [--close-up PATH] [--taken EPOCH] --image PATH...
 picture-last <n> --into DIR | picture-access
     Private fm-screen.sh entry points. Reply to a collected owner DM with the
@@ -154,7 +159,7 @@ from uuid import uuid4
 # Even a disabled invocation must leave the checkout untouched.
 sys.dont_write_bytecode = True
 from fm_slack_bearings import render as render_bearings
-from fm_skydive_typing import question_blocks, typing_on
+from fm_skydive_typing import continue_blocks, last_stop, question_blocks, typing_on
 from fm_slack_commands import command_files as bundled_command_files
 from fm_slack_commands import render as render_commands
 from fm_slack_format import LIMIT, escape, render, split_at_breaks
@@ -399,12 +404,22 @@ class Slack:
         print(self.attempt("post", payload, job, None))
 
     def skydive_box(self, n, line, found):
-        generation, pairing = self.generation(), self.pairing()
-        _, _, parent = self.message(n, generation, pairing)
         token = read_json(self.state / "inbox" / f"{n}.json")["skydive"]["box"]["token"]
         # Notifications show only this line, so the text stays inside its plain block.
+        self.post_once(n, line, question_blocks(n, token, line, found))
+
+    def skydive_stop(self, n, text):
+        with last_stop(self.state) as stop:
+            if stop.get("dm") != n or stop["generation"] != self.generation() or "used" in stop:
+                raise Refusal("that message has no stop to continue from")
+            token = stop["token"]
+        self.post_once(n, text, continue_blocks(token, text))
+
+    def post_once(self, n, line, blocks):
+        generation, pairing = self.generation(), self.pairing()
+        _, _, parent = self.message(n, generation, pairing)
         payload = {"channel": pairing["SLACK_DM_CHANNEL_ID"], "thread_ts": parent, "text": escape(line),
-                   "blocks": question_blocks(n, token, line, found), "mrkdwn": False,
+                   "blocks": blocks, "mrkdwn": False,
                    "unfurl_links": False, "unfurl_media": False, "link_names": False}
         job = {"generation": generation, "pairing": pairing, "channel": payload["channel"],
                "target": f"msg:{n}", "sent": 0, "parts": [payload["text"]]}
@@ -1676,7 +1691,8 @@ def parse_args():
     slash_root = commands.add_parser("slash-root")
     slash_root.add_argument("generation", type=message_number)
     slash_root.add_argument("dm")
-    commands.add_parser("skydive-box").add_argument("message", type=message_number)
+    for name in ("skydive-box", "skydive-stop"):
+        commands.add_parser(name).add_argument("message", type=message_number)
     commands.add_parser("mirror").add_argument("mode", choices=("on", "off"))
     ask = commands.add_parser("ask")
     ask.add_argument("action", choices=("open", "close", "retire"))
@@ -1781,6 +1797,9 @@ def main():
         if args.command == "skydive-box":
             body = json.load(sys.stdin)
             bridge.skydive_box(args.message, body["line"], body["found"])
+            return 0
+        if args.command == "skydive-stop":
+            bridge.skydive_stop(args.message, sys.stdin.read())
             return 0
         if args.command == "drain":
             bridge.schedule_bearings()
