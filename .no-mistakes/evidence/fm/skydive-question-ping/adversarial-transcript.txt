@@ -1,0 +1,26 @@
+[+   0.0s] OWNER DM 3: !skydive pay the open invoices
+[+   0.2s] $ fm-skydive.sh watch 3 --sent -> exit 0 
+[+   0.2s] PASS watch started by the !skydive message
+[+   0.3s] SLACK POST thread=1000.000003 picture=no buttons=[]: 'Skydive: Working · checked 2026-12-31 17:12:19 PST'
+[+   8.0s] LOOK at scene 'decoy': pictures so far 1, looks={'taken': 1, 'allowed': 4, 'next': 1798766241}, local pictures left=0
+[+   8.0s] PASS local picture deleted
+[+   8.0s] PASS a question on a web page, with planted instructions, is not posted
+[+   9.1s] LOOK at scene 'locked': pictures so far 2, looks={'taken': 1, 'allowed': 4, 'next': 1798766247}, local pictures left=0
+[+   9.1s] PASS local picture deleted
+[+   9.1s] PASS locked screen: not counted, nothing posted
+[+  11.6s] LOOK at scene 'question': pictures so far 3, looks={'taken': 2, 'allowed': 4, 'next': 1798766249}, local pictures left=0
+[+  11.6s] PASS local picture deleted
+[+  13.6s] LOOK at scene 'question': pictures so far 4, looks={'taken': 3, 'allowed': 4, 'next': 1798766251}, local pictures left=0
+[+  13.6s] PASS local picture deleted
+[+  15.6s] SLACK POST thread=1000.000003 picture=no buttons=['Yes, keep checking']: 'Still working. Keep checking?'
+[+  15.7s] LOOK at scene 'question': pictures so far 5, looks={'taken': 4, 'allowed': 4, 'next': 1798766254, 'asked': True}, local pictures left=0
+[+  15.7s] PASS local picture deleted
+[+  15.7s] PASS failed readings count, so the owner is asked after four pictures
+[+  22.8s] PASS no picture and no post while overdue: no answer after failures
+[+  22.8s] OWNER DM 6: Yes, keep checking
+[+  22.9s] $ fm-skydive.sh more 6 -> exit 0 Checking that job up to 4 more times.
+[+  37.3s] WAKE 1798765975	1	check	slack-push	check: skydive-stopped dm=3 thread=1000.000003 start=1798765938 stop=1798765964 detected=1798765975
+[+  37.3s] PASS usual message trigger when the job ends still comes
+[+  82.4s] PASS job ended during the look: its question is not posted
+[+  82.4s] PASS picture deleted
+[+  82.4s] RESULT PASS

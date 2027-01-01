@@ -1,0 +1,10 @@
+[+   0.0s] OWNER DM 3: Watch Skydive for me
+[+   0.3s] $ fm-skydive.sh watch 3 -> exit 0 
+[+   0.3s] PASS watch on request
+[+   0.4s] SLACK POST thread=1000.000003 picture=no buttons=[]: 'Skydive: Working · checked 2026-12-31 17:12:17 PST'
+[+ 308.6s] PASS first picture 309s after the start, untouched clock
+[+ 317.4s] PASS just working: nothing posted
+[+ 317.4s] PASS picture deleted
+[+ 601.3s] FAIL second picture 293s after the first
+[+ 601.3s] RESULT FAIL second picture 293s after the first
+[+ 601.3s] $ fm-skydive.sh stop -> exit 0 

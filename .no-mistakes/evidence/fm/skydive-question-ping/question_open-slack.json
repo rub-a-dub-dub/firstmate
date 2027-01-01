@@ -1,0 +1,27 @@
+[
+ {
+  "text": "Skydive: Working \u00b7 checked 2026-12-31 17:13:58 PST",
+  "pics": [],
+  "buttons": [],
+  "thread": "1000.000003",
+  "at": 1798766038.2698681
+ },
+ {
+  "text": "Skydive is asking you something.\n\n\"Should I pay invoice INV-204 to Acme Paper for $12.00?\" Choices: Approve / Decline. It concerns an invoice shown as Unpaid on the books.example.test/invoices page open in the browser.",
+  "pics": [
+   "F1"
+  ],
+  "buttons": [],
+  "thread": "1000.000003",
+  "at": 1798766045.739452
+ },
+ {
+  "text": "To answer from Slack, start your message with !skydive. If you answered at the Mac, press the button so I keep checking.",
+  "pics": [],
+  "buttons": [
+   "I answered it, keep checking"
+  ],
+  "thread": "1000.000003",
+  "at": 1798766045.86538
+ }
+]

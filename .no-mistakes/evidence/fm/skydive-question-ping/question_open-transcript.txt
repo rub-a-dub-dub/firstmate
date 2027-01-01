@@ -1,0 +1,18 @@
+[+   0.1s] OWNER DM 3: !skydive pay the open invoices
+[+   0.1s] $ fm-skydive.sh watch 3 --sent -> exit 0 
+[+   0.1s] PASS watch started by the !skydive message
+[+   0.3s] SLACK POST thread=1000.000003 picture=no buttons=[]: 'Skydive: Working · checked 2026-12-31 17:13:58 PST'
+[+   7.8s] SLACK POST thread=1000.000003 picture=yes buttons=[]: 'Skydive is asking you something.\n\n"Should I pay invoice INV-204 to Acme Paper for $12.00?" Choices: Approve / Decline. It concerns an invoice shown as Unpaid on the books.example.test/invoices page open in the browser.'
+[+   7.9s] SLACK POST thread=1000.000003 picture=no buttons=['I answered it, keep checking']: 'To answer from Slack, start your message with !skydive. If you answered at the Mac, press the button so I keep checking.'
+[+   7.9s] LOOK at scene 'question': pictures so far 1, looks={'taken': 1, 'allowed': 4, 'next': 1798766340, 'question': True}, local pictures left=0
+[+   7.9s] PASS local picture deleted
+[+   7.9s] PASS question posted with its picture
+[+   7.9s] PASS the posted picture is the screen
+[+   7.9s] PASS line on how to answer, with its button
+[+  15.1s] PASS no picture and no post while overdue: question open
+[+  25.4s] PASS no picture and no post while overdue: panel grows
+[+  35.6s] PASS no picture and no post while overdue: panel moved
+[+  45.9s] PASS no picture and no post while overdue: idle blip
+[+  56.1s] PASS no picture and no post while overdue: probe fails
+[+  56.1s] RESULT PASS
+[+  56.2s] $ fm-skydive.sh stop -> exit 0 

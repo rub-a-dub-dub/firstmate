@@ -1,0 +1,12 @@
+[+   0.0s] OWNER DM 3: Watch Skydive for me
+[+   0.2s] $ fm-skydive.sh watch 3 -> exit 0 
+[+   0.2s] PASS watch on request
+[+   0.3s] SLACK POST thread=1000.000003 picture=no buttons=[]: 'Skydive: Working · checked 2026-12-31 17:22:37 PST'
+[+ 301.9s] PASS first look began 301s after the start, clock untouched
+[+ 307.2s] SLACK POST thread=1000.000003 picture=yes buttons=[]: 'Skydive is asking you something.\n\n"Should I pay invoice INV-204 to Acme Paper for $12.00?" Choices: Approve, Decline. It concerns an invoice shown as Unpaid on the Invoices page open in the browser.'
+[+ 307.3s] SLACK POST thread=1000.000003 picture=no buttons=['I answered it, keep checking']: 'To answer from Slack, start your message with !skydive. If you answered at the Mac, press the button so I keep checking.'
+[+ 307.3s] PASS question and picture posted in the owner's thread
+[+ 319.0s] WAKE 1798766876	1	check	slack-push	check: skydive-stopped dm=3 thread=1000.000003 start=1798766557 stop=1798766865 detected=1798766876
+[+ 319.0s] PASS usual message trigger when the job ends still comes
+[+ 319.0s] RESULT PASS
+[+ 319.1s] $ fm-skydive.sh stop -> exit 0 

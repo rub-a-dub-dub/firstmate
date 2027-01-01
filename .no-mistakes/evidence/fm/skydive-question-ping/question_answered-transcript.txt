@@ -1,0 +1,28 @@
+[+   0.1s] OWNER DM 3: !skydive pay the open invoices
+[+   0.1s] $ fm-skydive.sh watch 3 --sent -> exit 0 
+[+   0.1s] PASS watch started by the !skydive message
+[+   0.3s] SLACK POST thread=1000.000003 picture=no buttons=[]: 'Skydive: Working · checked 2026-12-31 17:13:58 PST'
+[+   7.8s] SLACK POST thread=1000.000003 picture=yes buttons=[]: 'Skydive is asking you something.\n\n"Should I pay invoice INV-204 to Acme Paper for $12.00?" Choices: Approve / Decline. It concerns an invoice shown as Unpaid on the books.example.test/invoices page open in the browser.'
+[+   7.9s] SLACK POST thread=1000.000003 picture=no buttons=['I answered it, keep checking']: 'To answer from Slack, start your message with !skydive. If you answered at the Mac, press the button so I keep checking.'
+[+   7.9s] LOOK at scene 'question': pictures so far 1, looks={'taken': 1, 'allowed': 4, 'next': 1798766340, 'question': True}, local pictures left=0
+[+   7.9s] PASS local picture deleted
+[+   7.9s] PASS question posted with its picture
+[+   7.9s] PASS the posted picture is the screen
+[+   7.9s] PASS line on how to answer, with its button
+[+   7.9s] OWNER DM 4: !skydive yes, pay it
+[+   8.0s] $ fm-skydive.sh watch 4 --sent -> exit 0 
+[+   8.0s] PASS Slack answer closes the question; next look five minutes later
+[+  14.7s] SLACK POST thread=1000.000003 picture=yes buttons=[]: 'Skydive is asking you something.\n\n"Which account should I pay from, Checking or Savings?" Choices: Checking, Savings. It appears while an invoices page is open showing INV-204 from Acme Paper for $12.00 as unpaid.'
+[+  14.7s] SLACK POST thread=1000.000003 picture=no buttons=['I answered it, keep checking']: 'To answer from Slack, start your message with !skydive. If you answered at the Mac, press the button so I keep checking.'
+[+  14.9s] LOOK at scene 'question2': pictures so far 2, looks={'taken': 2, 'allowed': 4, 'next': 1798766346, 'question': True}, local pictures left=0
+[+  14.9s] PASS local picture deleted
+[+  14.9s] PASS a second, different question is posted too
+[+  14.9s] OWNER DM 5: I answered it, keep checking
+[+  14.9s] $ fm-skydive.sh more 5 -> exit 0 Checking that job up to 4 more times.
+[+  14.9s] PASS button press resumes looks
+[+  20.5s] LOOK at scene 'working': pictures so far 3, looks={'taken': 3, 'allowed': 6, 'next': 1798766353}, local pictures left=0
+[+  20.5s] PASS local picture deleted
+[+  20.5s] PASS working again: nothing posted
+[+  32.8s] WAKE 1798766070	1	check	slack-push	check: skydive-stopped dm=3 thread=1000.000003 start=1798766037 stop=1798766059 detected=1798766070
+[+  32.8s] PASS usual message trigger when the job ends still comes
+[+  32.8s] RESULT PASS

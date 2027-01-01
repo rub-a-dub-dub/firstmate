@@ -1,0 +1,10 @@
+[+   0.0s] OWNER DM 3: !skydive pay the open invoices
+[+   0.1s] $ fm-skydive.sh watch 3 --sent -> exit 0 
+[+   0.1s] PASS watch started by the !skydive message
+[+   0.3s] SLACK POST thread=1000.000003 picture=no buttons=[]: 'Skydive: Working · checked 2026-12-31 17:22:37 PST'
+[+ 301.7s] PASS second look began 300s after the first, clock untouched in between
+[+ 306.6s] PASS two pictures, nothing posted
+[+ 306.6s] PASS pictures deleted
+[+ 319.0s] WAKE 1798766876	1	check	slack-push	check: skydive-stopped dm=3 thread=1000.000003 start=1798766557 stop=1798766865 detected=1798766876
+[+ 319.0s] PASS usual message trigger when the job ends still comes
+[+ 319.0s] RESULT PASS

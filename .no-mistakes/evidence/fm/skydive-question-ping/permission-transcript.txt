@@ -1,0 +1,44 @@
+[+   0.0s] OWNER DM 3: !skydive pay the open invoices
+[+   0.1s] $ fm-skydive.sh watch 3 --sent -> exit 0 
+[+   0.1s] PASS watch started by the !skydive message
+[+   0.3s] SLACK POST thread=1000.000003 picture=no buttons=[]: 'Skydive: Working · checked 2026-12-31 17:12:18 PST'
+[+   7.8s] LOOK at scene 'working': pictures so far 1, looks={'taken': 1, 'allowed': 4, 'next': 1798766241}, local pictures left=0
+[+   7.8s] PASS local picture deleted
+[+   7.8s] PASS nothing posted
+[+  13.6s] LOOK at scene 'working': pictures so far 2, looks={'taken': 2, 'allowed': 4, 'next': 1798766247}, local pictures left=0
+[+  13.6s] PASS local picture deleted
+[+  13.6s] PASS nothing posted
+[+  20.5s] LOOK at scene 'working': pictures so far 3, looks={'taken': 3, 'allowed': 4, 'next': 1798766254}, local pictures left=0
+[+  20.5s] PASS local picture deleted
+[+  20.5s] PASS nothing posted
+[+  27.0s] SLACK POST thread=1000.000003 picture=no buttons=['Yes, keep checking']: 'Still working. Keep checking?'
+[+  27.3s] LOOK at scene 'working': pictures so far 4, looks={'taken': 4, 'allowed': 4, 'next': 1798766260, 'asked': True}, local pictures left=0
+[+  27.3s] PASS local picture deleted
+[+  27.3s] PASS asked after four pictures, with a button
+[+  34.4s] PASS no picture and no post while overdue: no answer
+[+  41.5s] PASS no picture and no post while overdue: still no answer
+[+  41.5s] OWNER DM 5: yes
+[+  41.6s] $ fm-skydive.sh more 5 -> exit 1 fm-skydive: the job in that thread is no longer running
+[+  41.6s] PASS a yes in another thread is refused
+[+  41.6s] OWNER DM 6: Yes, keep checking
+[+  41.7s] $ fm-skydive.sh more 6 -> exit 0 Checking that job up to 4 more times.
+[+  41.7s] PASS yes accepted
+[+  41.8s] $ fm-skydive.sh more 6 -> exit 1 fm-skydive: that job is not waiting to hear whether to keep checking
+[+  41.8s] PASS the same yes does not count twice
+[+  49.2s] LOOK at scene 'working': pictures so far 5, looks={'taken': 5, 'allowed': 8, 'next': 1798766281}, local pictures left=0
+[+  49.2s] PASS local picture deleted
+[+  49.2s] PASS nothing more posted
+[+  54.8s] LOOK at scene 'working': pictures so far 6, looks={'taken': 6, 'allowed': 8, 'next': 1798766288}, local pictures left=0
+[+  54.8s] PASS local picture deleted
+[+  54.8s] PASS nothing more posted
+[+  61.2s] LOOK at scene 'working': pictures so far 7, looks={'taken': 7, 'allowed': 8, 'next': 1798766294}, local pictures left=0
+[+  61.2s] PASS local picture deleted
+[+  61.2s] PASS nothing more posted
+[+  67.2s] SLACK POST thread=1000.000003 picture=no buttons=['Yes, keep checking']: 'Still working. Keep checking?'
+[+  67.5s] LOOK at scene 'working': pictures so far 8, looks={'taken': 8, 'allowed': 8, 'next': 1798766301, 'asked': True}, local pictures left=0
+[+  67.5s] PASS local picture deleted
+[+  67.5s] PASS asks again after four more (eight in all)
+[+  74.6s] PASS no picture and no post while overdue: no second answer
+[+  86.3s] WAKE 1798766024	1	check	slack-push	check: skydive-stopped dm=3 thread=1000.000003 start=1798765938 stop=1798766014 detected=1798766024
+[+  86.3s] PASS usual message trigger when the job ends still comes
+[+  86.3s] RESULT PASS
