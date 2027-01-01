@@ -3995,7 +3995,7 @@ To turn it on:
 The switch is read for each message, so removing the file turns typing off at once.
 While it is off, a `!skydive` message gets a reply saying so and still never reaches the session.
 
-Skydive receives the words exactly as typed, with no prefix or sign that they came from Slack, and they can say anything, including an approval.
+Skydive receives the words as typed, with no prefix or sign that they came from Slack, and they can say anything, including an approval.
 The single exception is [one fixed line](#the-done-and-question-buttons) at the end of a message that starts a new job.
 Only a new, unedited message the owner typed in the paired DM can start a send; the owner's yes about [other text in the box](#other-text-in-skydives-box) sends that same message.
 A suggested-reply button, `/fm skydive`, and any message with a file or a forwarded message cannot.
@@ -4005,8 +4005,10 @@ After a sent or unconfirmed message, the [screen check](#screen-pictures) that f
 
 Slack's escaping, links and `@here`-style mentions are turned back into what was typed, and line breaks are kept.
 When Slack shows only the start of a long link, ending in `…`, Skydive gets the full address.
-Bold, lists, code, emoji, links with any other text, and mentions of a person or channel are refused, because Slack does not say what was typed.
-Send those as plain text instead.
+Lists are sent with the numbers and bullets that Slack shows, one item to a line, and bold and italics are sent as plain words.
+Slack delivers each message twice, as text and as structured blocks, and the words in both must agree; only list markers, the marks for bold and italics, and the blank lines and spaces around the line breaks of a message with a list may differ.
+Code, quotes, crossed-out text, emoji, links with any other text, and mentions of a person or channel are refused, and the reply names what was found and what to do.
+The command itself must be plain text at the start of the message, not bold or inside a list.
 
 Nothing is sent when the Mac is locked, Skydive's voice is on, more than one copy is running, or its signature is not OpenAI's.
 When its box already holds text, [you are asked about it](#other-text-in-skydives-box) instead.

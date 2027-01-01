@@ -9,7 +9,8 @@ button when it has paused for usage.
 There is deliberately no command line here: only a message the listener itself
 admitted from Slack can start either, so no agent has a verb that types or presses.
 
-request() recovers the exact words from a Slack event or says why it cannot.
+request() recovers the exact words from a Slack event or says why it cannot. Lists
+keep the numbers and bullets that Slack shows; bold and italics leave only the words.
 send() makes one attempt; a confirmed press counts as "sent" too. The
 listener's saved DM record owns the rest: it holds the words, the state of the
 attempt, its times, how it was sent and any check that stopped it. It is
@@ -68,8 +69,26 @@ BROADCAST = re.compile(r"!(here|channel|everyone)(?:\|.*)?", re.DOTALL)
 AMBIGUOUS = re.compile(r"[*_~`•]|:[^\s:]+:|^\s*(?:>|\d+\.\s)", re.MULTILINE)
 
 FORMATTED = "Slack changed its formatting or an emoji, so I can't tell exactly what you typed. Send it as plain text"
-MENTIONED = "it mentions a person or channel, and Slack doesn't say how you typed that"
-RENAMED_LINK = "it has a link whose text is different from its address"
+MENTIONED = ("it mentions a person or channel, and Slack doesn't say how you typed that."
+             " Write the name without the mention")
+RENAMED_LINK = "it has a link whose text is different from its address. Send the address itself"
+IN_LIST = "!skydive is inside a list. Put it on a line of its own, before the list"
+# Slack's names for what is refused, in its structured copy.
+REFUSED = {
+    "rich_text_preformatted": "it has a code block. Send that part as plain text",
+    "rich_text_quote": "it has a quote. Send that part as plain text",
+    "code": "it has text in code style. Send that part as plain text",
+    "strike": "it has crossed-out text. Take it out, or send it as plain text",
+    "underline": "it has underlined text. Send that part as plain text",
+    "emoji": "it has an emoji. Take it out",
+    "color": "it has a color code, which Slack changed. Take it out",
+    "date": "it has a date that Slack changed. Write it in words",
+    "user": MENTIONED, "usergroup": MENTIONED, "channel": MENTIONED,
+}
+# Where Slack's text copy can have a mark of its own: these stand for bold, italics, a bullet and a number.
+# Slack documents none of its list marks there, so any number or bullet does; the words must still agree.
+MARKS = {"\1": re.compile(r"\*"), "\2": re.compile("_"),
+         "\3": re.compile("[\u2022\u25e6\u25aa]\ufe0e? ?"), "\4": re.compile(r"(?:\d+|[a-z]+)\. ?")}
 REASONS = {
     "off": "typing into Skydive is switched off",
     "empty": "there was nothing after !skydive",
@@ -164,29 +183,112 @@ def decoded(text):
     return re.sub(r"&(?:amp|lt|gt);", lambda match: unescape(match[0]), MARKUP.sub(plain, text))
 
 
+def marker(style, indent, number):
+    """The bullet or number that Slack shows. It changes with the level, and starts over at the fourth."""
+    level = indent % 3
+    if style == "bullet":
+        return "\u2022\u25e6\u25aa"[level]
+    if level == 0:
+        return f"{number}."
+    name = ""
+    if level == 1:
+        while number:
+            number, letter = divmod(number - 1, 26)
+            name = chr(ord("a") + letter) + name
+    else:
+        for value, letters in ((1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"),
+                               (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i")):
+            count, number = divmod(number, value)
+            name += letters * count
+    return name + "."
+
+
+def section(part):
+    """One paragraph or list item: its words, and the same with MARKS where bold or italics start and end."""
+    if part["type"] != "rich_text_section":
+        raise Unclear(REFUSED.get(part["type"], FORMATTED))
+    words = form = ""
+    for item in part["elements"]:
+        if item["type"] == "text":
+            text = item["text"]
+        elif item["type"] == "link":
+            text = link(item["url"], item.get("text"))
+        elif item["type"] == "broadcast":
+            text = "@" + item["range"]
+        else:
+            raise Unclear(REFUSED.get(item["type"], FORMATTED))
+        styles = {name for name, on in (item.get("style") or {}).items() if on}
+        for name in sorted(styles - {"bold", "italic"}):
+            raise Unclear(REFUSED.get(name, FORMATTED))
+        if any(mark in text for mark in MARKS):
+            raise Unclear(FORMATTED)
+        words += text
+        # Slack doesn't say which mark comes first when text is both.
+        mark = {0: "", 1: "\1" if "bold" in styles else "\2", 2: "\1\2\1"}[len(styles)]
+        core = text.strip()
+        if mark and core:
+            # A mark can be on either side of a space at the end, and around each line.
+            before, after = text[:text.index(core)], text[text.index(core) + len(core):]
+            core = re.sub(r"[^\S\n]*\n\s*", lambda gap: mark + gap[0] + mark, core)
+            text = ((mark if before and "\n" not in before else "") + before + mark + core
+                    + mark + after + (mark if after and "\n" not in after else ""))
+        form += text
+    return words, form
+
+
 def structured(blocks):
-    """The same message from Slack's rich text, which also names its formatting."""
-    words = []
+    """The message from Slack's rich text, which also names its formatting.
+
+    (the words, with each list item on its own line behind its number or bullet,
+    the same with MARKS in place of what Slack may have added, whether it has a list)
+    """
+    words = form = ""
+    lists = after = False
     for block in blocks:
         if block["type"] != "rich_text":
             raise Unclear(FORMATTED)
-        for section in block["elements"]:
-            if section["type"] != "rich_text_section":
-                raise Unclear(FORMATTED)
-            for item in section["elements"]:
-                if any((item.get("style") or {}).values()):
-                    raise Unclear(FORMATTED)
-                if item["type"] == "text":
-                    words.append(item["text"])
-                elif item["type"] == "link":
-                    words.append(link(item["url"], item.get("text")))
-                elif item["type"] == "broadcast":
-                    words.append("@" + item["range"])
-                elif item["type"] in ("user", "usergroup", "channel"):
-                    raise Unclear(MENTIONED)
-                else:
-                    raise Unclear(FORMATTED)
-    return "".join(words)
+        for part in block["elements"]:
+            listed = part["type"] == "rich_text_list"
+            if listed or after:
+                form += "\n"
+                # Text before a list can already end its own line.
+                if words and (after or not words.endswith("\n")):
+                    words += "\n"
+            after = listed
+            if not listed:
+                text, marked = section(part)
+                words, form = words + text, form + marked
+                continue
+            lists = True
+            if part.get("border"):
+                # Slack draws a list inside a quote this way.
+                raise Unclear(REFUSED["rich_text_quote"])
+            indent, first = part.get("indent") or 0, (part.get("offset") or 0) + 1
+            mark = {"bullet": "\3", "ordered": "\4"}[part["style"]]
+            rows = [section(item) for item in part["elements"]]
+            words += "\n".join(f"{'    ' * indent}{marker(part['style'], indent, number)} {text}"
+                               for number, (text, _) in enumerate(rows, first))
+            form += "\n".join(mark + marked for _, marked in rows)
+    return words, form, lists
+
+
+def one_break(text):
+    """Text with no blank lines, and no spaces around its line breaks. Slack's two copies of a list differ in those."""
+    def gap(match):
+        before, _, rest = match[0].partition("\n")
+        return re.sub(r"\s", "", before) + "\n" + re.sub(r"\s", "", rest)
+    return re.sub("[\\s\1\2]*\n[\\s\1\2]*", gap, f"\n{text}\n")
+
+
+def agrees(text, form):
+    """Whether text is form, with or without a mark at each of its MARKS."""
+    ends = {0}
+    for piece in re.split("([\1-\4])", form):
+        if piece in MARKS:
+            ends |= {found.end() for end in ends if (found := MARKS[piece].match(text, end))}
+        else:
+            ends = {end + len(piece) for end in ends if text.startswith(piece, end)}
+    return len(text) in ends
 
 
 def request(event):
@@ -207,11 +309,16 @@ def asked(event):
         pressing = CONTINUE.match(event["text"])
         if pressing and event["text"][pressing.end():].strip():
             return {"refused": REASONS["extra"]}
-        words = decoded(event["text"])
         blocks = event.get("blocks")
+        # First, because only the structured copy names what is refused.
+        shown, form, lists = structured(blocks) if blocks else (None, None, False)
+        words = decoded(event["text"])
         if blocks:
-            if structured(blocks) != words:
+            if not (agrees(one_break(words), one_break(form)) if lists else agrees(words, form)):
                 raise Unclear(FORMATTED)
+            words = shown
+            if not is_command(words):
+                raise Unclear(IN_LIST if lists else FORMATTED)
         elif AMBIGUOUS.search(words):
             raise Unclear(FORMATTED)
     except Unclear as error:

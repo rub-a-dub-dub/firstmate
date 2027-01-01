@@ -570,6 +570,7 @@ final class Window: Scripted {
 }
 _ = NSApplication.shared
 for (insert, words, working) in [(true, "Line one\n\nLine \"two\" -- \u{e9}", false), (false, "a\nb", false),
+                                 (true, "1. One\n    \u{25e6} Two\n        \u{25aa} Three\n\u{2022} Four", false),
                                  (true, "Line one\nLine two", true), (false, "ab", true)] {
     let real = Window()
     real.takesInsert = insert

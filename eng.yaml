@@ -59,7 +59,7 @@ checks:
         row_sha256: "6205f1a8d43ce867e2f9ab35636083000f7f0bd28da6ea1a13293ccba0b2b958"
         expected: kept
       - id: exact-words
-        row_sha256: "d7068ca2df55e195dc63be7dec30626e3ba97285cbdc43fde7c8f32bac7a8769"
+        row_sha256: "6a644aad6f696457dd11a688fb25542094aedcc884e7acf8cad43bc638179bb1"
         expected: kept
       - id: one-line
         row_sha256: "bea10ddfab192da6348f37a3a18295ea812b3627aa178935abdbd994993c7a55"
