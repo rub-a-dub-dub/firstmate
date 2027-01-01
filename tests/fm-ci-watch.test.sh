@@ -59,10 +59,10 @@ says() { [ "$OUT" = "$1" ] || fail "$2: expected '$1', got '$OUT'"; }
 
 test_a_failed_run_is_reported_once() {
   new_home failed "$MAIN"
-  answer library push "$(run 1 push failure $NOW Release $'two\nlines')"
-  check $NOW
+  answer library push "$(run 1 push failure "$NOW" Release $'two\nlines')"
+  check "$NOW"
   says 'ci-watch: main: Release run on main finished: failure - two lines https://example.invalid/runs/1' "first failed run"
-  answer library push "$(run 2 push timed_out $NOW Audit)" "$(run 1 push failure $NOW Release)"
+  answer library push "$(run 2 push timed_out "$NOW" Audit)" "$(run 1 push failure "$NOW" Release)"
   check $((NOW + HOUR))
   says 'ci-watch: main: Audit run on main finished: timed_out - a change https://example.invalid/runs/2' "second failed run"
   check $((NOW + 2 * HOUR))
@@ -73,16 +73,16 @@ test_a_failed_run_is_reported_once() {
 
 test_passing_and_cancelled_runs_are_quiet() {
   new_home quiet "$MAIN"
-  answer library push "$(run 1 push cancelled $NOW)" "$(run 2 push success $NOW)" "$(run 3 push skipped $NOW)"
-  check $NOW
+  answer library push "$(run 1 push cancelled "$NOW")" "$(run 2 push success "$NOW")" "$(run 3 push skipped "$NOW")"
+  check "$NOW"
   says '' "passing, cancelled and skipped runs"
   pass "passing, cancelled and skipped runs are not failures"
 }
 
 test_scheduled_runs() {
   new_home nightly "$NIGHTLY"
-  answer app schedule "$(run 1 schedule success $((NOW - HOUR)))" "$(run 2 schedule cancelled $NOW)"
-  check $NOW
+  answer app schedule "$(run 1 schedule success $((NOW - HOUR)))" "$(run 2 schedule cancelled "$NOW")"
+  check "$NOW"
   says 'ci-watch: nightly: CI run on main finished: cancelled - a change https://example.invalid/runs/2' "nightly report"
   check $((NOW + HOUR))
   says '' "already reported"
@@ -92,7 +92,7 @@ test_scheduled_runs() {
 test_a_missing_run_is_reported_daily() {
   local late='ci-watch: nightly: no finished run for over 30 hours'
   new_home missing "$NIGHTLY"
-  check $NOW
+  check "$NOW"
   says '' "first look"
   check $((NOW + 29 * HOUR))
   says '' "29 hours"
@@ -113,7 +113,7 @@ test_a_missing_run_is_reported_daily() {
 test_an_unreadable_github_is_reported() {
   local blind='ci-watch: nightly: GitHub could not be read for over 24 hours'
   new_home blind "$NIGHTLY" "$MAIN"
-  check $NOW
+  check "$NOW"
   : > "$HOME_DIR/answers/app-schedule.down"
   check $((NOW + 24 * HOUR))
   says '' "24 hours"
@@ -132,7 +132,7 @@ test_an_unreadable_github_is_reported() {
 
 test_an_error_document_is_not_an_answer() {
   new_home document "$MAIN"
-  check $NOW
+  check "$NOW"
   printf '{"message":"Not Found"}\n' > "$HOME_DIR/answers/library-push"
   check $((NOW + 25 * HOUR))
   says 'ci-watch: main: GitHub could not be read for over 24 hours' "an answer without runs"
@@ -142,11 +142,11 @@ test_an_error_document_is_not_an_answer() {
 test_old_failures_are_left_alone() {
   new_home old "$MAIN"
   answer library push "$(run 1 push failure $((NOW - 25 * HOUR)))" "$(run 2 push failure $((NOW - 23 * HOUR)))"
-  check $NOW
+  check "$NOW"
   assert_contains "$OUT" 'runs/2' "a failure from the last day was left out"
   assert_not_contains "$OUT" 'runs/1' "an old failure was reported on the first look"
   printf '{"schema":"fm-ci-watch-v1","seen":[2]}\n' > "$HOME_DIR/state/.ci-watch.json"
-  check $NOW
+  check "$NOW"
   says '' "a record that holds only carried-over run ids"
   pass "failures from before the watch, or carried over from another record, are not reported"
 }
@@ -154,7 +154,7 @@ test_old_failures_are_left_alone() {
 test_what_does_not_fit_comes_next() {
   local i runs=() seen='' round
   new_home many "$MAIN"
-  for i in 1 2 3 4 5 6 7 8 9 10 11 12; do runs+=("$(run $((100 + i)) push failure $NOW Release "$(printf 'x%.0s' {1..80})")"); done
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12; do runs+=("$(run $((100 + i)) push failure "$NOW" Release "$(printf 'x%.0s' {1..80})")"); done
   answer library push "${runs[@]}"
   for round in 1 2 3; do
     check $((NOW + round))
@@ -181,7 +181,7 @@ full_page() {
 test_too_many_runs_are_said_once() {
   local later=$((NOW + 20 * HOUR)) many='too many runs to read all of them, so older ones were not checked'
   new_home pause "$MAIN"
-  check $NOW
+  check "$NOW"
   full_page library push $later 1150
   check $later
   says "ci-watch: main: $many; main: Other run on main finished: failure - a change https://example.invalid/runs/1150" "a full page after a pause"
@@ -196,7 +196,7 @@ test_too_many_runs_are_said_once() {
 
 test_too_many_runs_restart_the_missing_run_wait() {
   new_home unsure "$NIGHTLY"
-  check $NOW
+  check "$NOW"
   full_page app schedule $((NOW + 40 * HOUR))
   check $((NOW + 40 * HOUR))
   says 'ci-watch: nightly: too many runs to read all of them, so older ones were not checked' "a nightly run that may be among the unread ones"
@@ -210,10 +210,10 @@ test_too_many_runs_restart_the_missing_run_wait() {
 test_only_named_workflows_count() {
   new_home workflows '{"name":"main","repo":"example/library","workflows":["release.yml","audit.yml"]}'
   answer library push \
-    "$(run 1 push failure $NOW Release | jq -c '.path = ".github/workflows/release.yml"')" \
-    "$(run 2 push failure $NOW Audit | jq -c '.path = ".github/workflows/audit.yml@main"')" \
-    "$(run 3 push failure $NOW Other | jq -c '.path = ".github/workflows/pre-release.yml"')"
-  check $NOW
+    "$(run 1 push failure "$NOW" Release | jq -c '.path = ".github/workflows/release.yml"')" \
+    "$(run 2 push failure "$NOW" Audit | jq -c '.path = ".github/workflows/audit.yml@main"')" \
+    "$(run 3 push failure "$NOW" Other | jq -c '.path = ".github/workflows/pre-release.yml"')"
+  check "$NOW"
   assert_contains "$OUT" 'runs/1' "a named workflow was left out"
   assert_contains "$OUT" 'runs/2' "a named workflow with a ref in its path was left out"
   assert_not_contains "$OUT" 'runs/3' "another workflow was reported"
@@ -224,15 +224,15 @@ test_only_named_workflows_count() {
 test_a_long_link_is_whole() {
   local link=https://github.com/example-organization/customer-facing-website-with-a-long-name/actions/runs/53123627845
   new_home link "$MAIN"
-  answer library push "$(run 1 push failure $NOW | jq -c --arg link "$link" '.html_url = $link')"
-  check $NOW
+  answer library push "$(run 1 push failure "$NOW" | jq -c --arg link "$link" '.html_url = $link')"
+  check "$NOW"
   [ "${OUT##* }" = "$link" ] || fail "the link was changed: $OUT"
   pass "a long link to a run is not cut"
 }
 
 test_github_is_asked_at_most_every_interval() {
   new_home interval "$NIGHTLY"
-  check $NOW 600
+  check "$NOW" 600
   check $((NOW + 599)) 600
   [ "$(wc -l < "$HOME_DIR/gh.log")" -eq 1 ] || fail "GitHub was asked again within the interval"
   check $((NOW + 600)) 600
@@ -246,9 +246,9 @@ test_a_slow_repository_does_not_starve_the_others() {
   # shellcheck disable=SC2016  # Expanded by the fake gh.
   sed -i.bak '2a\
 case "$2" in *example/slow*) sleep 30 ;; esac' "$HOME_DIR/bin/gh"
-  answer library push "$(run 1 push failure $NOW)"
+  answer library push "$(run 1 push failure "$NOW")"
   # Five seconds leave two for the whole look, which the slow one uses up.
-  FM_CHECK_TIMEOUT=5 check $NOW
+  FM_CHECK_TIMEOUT=5 check "$NOW"
   says '' "the slow repository came first"
   FM_CHECK_TIMEOUT=5 check $((NOW + 1))
   assert_contains "$OUT" 'runs/1' "the other repository was never reached"
@@ -259,7 +259,7 @@ test_settings() {
   local config status
   new_home settings "$MAIN"
   rm "$HOME_DIR/config/ci-watch.json"
-  check $NOW
+  check "$NOW"
   says '' "no settings"
   assert_absent "$HOME_DIR/gh.log" "GitHub was asked without settings"
   ! FM_HOME="$HOME_DIR" PATH="$HOME_DIR/bin:$PATH" "$CHECK" arm >/dev/null 2>&1 || fail "armed without settings"
@@ -274,7 +274,7 @@ test_settings() {
     printf '%s\n' "$config" > "$HOME_DIR/config/ci-watch.json"
     ! FM_HOME="$HOME_DIR" PATH="$HOME_DIR/bin:$PATH" "$CHECK" arm >/dev/null 2>&1 || fail "armed with $config"
   done
-  check $NOW
+  check "$NOW"
   says 'ci-watch: config/ci-watch.json: watch names must be unique' "broken settings"
   check $((NOW + HOUR))
   says '' "broken settings are said once"
