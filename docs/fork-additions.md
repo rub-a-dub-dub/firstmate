@@ -196,8 +196,8 @@ If you no longer want the permission, also switch off **Firstmate Screen** under
 - If Skydive's box already holds other text, the bot shows you that text in Slack and asks whether to replace it and send yours, or leave it.
   It never clears that text without your yes.
 - While Skydive is working, your text goes into the job it is doing, and a watch already on that job stays in its own thread.
-- Send plain text.
-  Bold, lists, code and emoji are refused.
+- Lists go through with their numbers and bullets, and bold and italics as plain words.
+  Code, quotes, crossed-out text, emoji and mentions are refused, and the bot says which one it found.
 - If the bot can't confirm a send, look at Skydive before you try again, or it may get the same request twice.
 - Skydive may blink and come to the front while the text goes in.
 - **Continue** sends once for each stop, and not after you sent something newer, after a newer stop, or once Skydive is working again.

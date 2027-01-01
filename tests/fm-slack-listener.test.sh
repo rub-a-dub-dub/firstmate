@@ -2134,6 +2134,19 @@ def rich(*items, kind="rich_text_section"):
     return [{"type": "rich_text", "elements": [{"type": kind, "elements": list(items)}]}]
 
 
+def listing(style, *items, **fields):
+    """Slack's list. An item is its text or a list of pieces."""
+    return {"type": "rich_text_list", "style": style, "indent": 0, "border": 0, **fields, "elements": [
+        {"type": "rich_text_section", "elements": [words(item)] if isinstance(item, str) else item} for item in items]}
+
+
+def parts(*elements):
+    """Rich text from lists, and from text between them."""
+    return [{"type": "rich_text", "elements": [
+        {"type": "rich_text_section", "elements": [words(part)]} if isinstance(part, str) else part
+        for part in elements]}]
+
+
 def words(text, **style):
     return {"type": "text", "text": text, **({"style": style} if style else {})}
 
@@ -2241,6 +2254,75 @@ async def skydive_typing():
         assert run(listener, "can-wake", n).returncode
         assert f"Slack DM {n} " not in run(listener, "unanswered").stdout
 
+        checking("lists, bold and italics leave the same words")
+        steps = parts("!skydive Do this:\n", listing("ordered", "Open A", "Check:"),
+                      listing("bullet", "the date", "the total", indent=1), listing("bullet", "in dollars", indent=2),
+                      listing("ordered", "Stop", offset=2), "\nThen tell me.")
+        sent = ("Do this:\n1. Open A\n2. Check:\n    \u25e6 the date\n    \u25e6 the total\n"
+                "        \u25aa in dollars\n3. Stop\n\nThen tell me.")
+        both = {"bold": True, "italic": True}
+        for text, blocks, exact in (
+            # Blank lines, indentation and the marks themselves can differ between Slack's copies.
+            ("!skydive Do this:\n1. Open A\n2. Check:\n    \u25e6 the date\n    \u25e6 the total\n"
+             "        \u25aa\ufe0e in dollars\n3. Stop\n\nThen tell me.", steps, sent),
+            ("!skydive Do this:\n\n1. Open A\n2. Check:\n\u2022 the date\n\u2022 the total\n\u2022 in dollars\n"
+             "1. Stop\nThen tell me.", steps, sent),
+            ("!skydive\n\u2022 a\n\u2022 b", parts("!skydive\n", listing("bullet", "a", "b")), "\u2022 a\n\u2022 b"),
+            ("!skydive\n\u2022 a\nb", parts("!skydive", listing("bullet", "a"), "b"), "\u2022 a\nb"),
+            ("!skydive x\n5. a\n    d. b\n    e. c\n        iv. d\n        v. e",
+             parts("!skydive x", listing("ordered", "a", offset=4), listing("ordered", "b", "c", indent=1, offset=3),
+                   listing("ordered", "d", "e", indent=2, offset=3)),
+             "x\n5. a\n    d. b\n    e. c\n        iv. d\n        v. e"),
+            # Typed marks stay, inside a list and out of one.
+            ("!skydive 2*3 _x_ *y* \u2022 z", rich(words("!skydive 2*3 _x_ *y* \u2022 z")), "2*3 _x_ *y* \u2022 z"),
+            ("!skydive x\n\u2022 1. *a*\n\u2022 *b*",
+             parts("!skydive x\n", listing("bullet", "1. *a*", [words("b", bold=True)])), "x\n\u2022 1. *a*\n\u2022 b"),
+            ("!skydive *now* _or_ *_never_* ok",
+             rich(words("!skydive "), words("now ", bold=True), words("or", italic=True), words(" "),
+                  words("never", **both), words(" ok")), "now or never ok"),
+            ("!skydive *now *or", rich(words("!skydive "), words("now ", bold=True), words("or")), "now or"),
+            ("!skydive *see <https://x.test/a>*\n*b* *2*",
+             rich(words("!skydive "), words("see ", bold=True),
+                  {"type": "link", "url": "https://x.test/a", "style": {"bold": True}}, words("\nb", bold=True),
+                  words(" "), words("2", bold=True)), "see https://x.test/a\nb 2"),
+            ("!skydive x\n\u2022 *a*\n\u2022 b", parts("!skydive x\n", listing("bullet", [words("a ", bold=True)], "b")),
+             "x\n\u2022 a \n\u2022 b"),
+            ("!skydive *x: *\n\u2022 *a *\n\u2022 * b*", [{"type": "rich_text", "elements": [
+                {"type": "rich_text_section", "elements": [words("!skydive "), words("x: ", bold=True)]},
+                listing("bullet", [words("a ", bold=True)], [words(" b", bold=True)])]}],
+             "x: \n\u2022 a \n\u2022  b"),
+        ):
+            before = len(sends)
+            n = await dm(text, blocks=blocks)
+            assert [row[0] for row in sends[before:]] == [exact], (text, sends[before:], replies(n))
+        # Spaces beside a break or a mark never matter: before, inside and after the style, with and without a list.
+        bold = {"bold": True}
+        for pieces, exact, copies in (
+            ([words("a "), words("x", **bold)], "a x", ("a *x*", "a* x*", "a * x*", "a  *x*")),
+            ([words("a \n"), words("x", **bold)], "a \nx", ("a \n*x*", "a\n*x*", "a\n *x*", "a\n* x*")),
+            ([words("a"), words(" \nx", **bold)], "a \nx", ("a \n*x*", "a* *\n*x*", "a* \nx*", "a\n*x*")),
+            ([words("x: \ngo", **bold)], "x: \ngo",
+             ("*x: *\n*go*", "*x:* \n*go*", "*x: \ngo*", "*x:*\n* go*", "*x:\ngo*")),
+            ([words("x: \n\n go", **bold)], "x: \n\n go", ("*x: *\n\n* go*", "*x:* \n \n *go*", "*x:\n\ngo*")),
+            ([words("x: \n", **bold), words("go")], "x: \ngo", ("*x: *\ngo", "*x:* \ngo", "*x: \n*go", "*x:*\n go")),
+            ([words("x: \n", **bold)], "x: \n", ("*x: *\n", "*x:* \n", "*x: \n*", "*x:*\n")),
+            ([words("x ", **bold), words("b")], "x b", ("*x* b", "*x *b", "*x * b")),
+            ([words("x", **bold), words(" * b")], "x * b", ("*x* * b", "*x * * b")),
+            ([words("x: \ngo ", bold=True, italic=True), words("b")], "x: \ngo b",
+             ("*_x: _*\n*_go_* b", "_*x:*_ \n_*go *_b", "*_x: \ngo _*b")),
+            ([words("a \n b")], "a \n b", ("a\nb", "a \nb", "a\n b")),
+        ):
+            for copy in copies:
+                for listed in (False, True):
+                    blocks = rich(words("!skydive "), *pieces)
+                    if listed:
+                        blocks[0]["elements"].append(listing("bullet", [words("i ", **bold)], "j"))
+                    text = f"!skydive {copy}" + ("\n\u2022 *i *\n\u2022 j" if listed else "")
+                    wanted = exact + ("\n" * (not exact.endswith("\n")) + "\u2022 i \n\u2022 j" if listed else "")
+                    before = len(sends)
+                    n = await dm(text, blocks=blocks)
+                    assert [row[0] for row in sends[before:]] == [wanted], (text, sends[before:], replies(n))
+
         checking("words that can't be recovered are refused")
         # A phone may capitalise it, a break may follow it, and Slack may omit blocks.
         for text, sent in (("!Skydive go", "go"), ("!skydive\ngo\non", "go\non"),
@@ -2280,12 +2362,38 @@ async def skydive_typing():
         for text, fields, why in (
             *renamed,
             ("!skydive", {}, "nothing after"),
-            ("!skydive *now*", {"blocks": rich(words("!skydive "), words("now", bold=True))}, "formatting"),
+            # Only the marks may differ, and only where Slack's other copy has the formatting.
+            ("!skydive *now*", {"blocks": rich(words("!skydive now"))}, "exactly what you typed"),
+            ("!skydive *not*", {"blocks": rich(words("!skydive "), words("now", bold=True))}, "exactly what you typed"),
+            ("!skydive _now_", {"blocks": rich(words("!skydive "), words("now", bold=True))}, "exactly what you typed"),
+            ("!skydive *x go*", {"blocks": rich(words("!skydive "), words("x \ngo", bold=True))}, "exactly what you typed"),
+            ("!skydive *x*\n*go*", {"blocks": rich(words("!skydive "), words("x\n\ngo", bold=True))},
+             "exactly what you typed"),
+            ("!skydive *go*\n*x*", {"blocks": rich(words("!skydive "), words("x \ngo", bold=True))},
+             "exactly what you typed"),
+            ("!skydive *ab c*", {"blocks": rich(words("!skydive "), words("a b c", bold=True))}, "exactly what you typed"),
+            ("!skydive x y\n\u2022 a", {"blocks": parts("!skydive x\ny", listing("bullet", "a"))},
+             "exactly what you typed"),
+            ("!skydive x\n\u2022 a\n\u2022 c", {"blocks": parts("!skydive x\n", listing("bullet", "a", "b"))},
+             "exactly what you typed"),
+            ("!skydive x\n\u2022 a\n\u2022 b", {"blocks": parts("!skydive x\n", listing("bullet", "a"))},
+             "exactly what you typed"),
+            ("!skydive x\n1. a b", {"blocks": parts("!skydive x\n", listing("ordered", "ab"))}, "exactly what you typed"),
+            ("!skydive x\n2. a", {"blocks": parts("!skydive x\n", listing("bullet", "a"))}, "exactly what you typed"),
+            ("!skydive a\nb", {"blocks": parts(listing("bullet", "!skydive a", "b"))}, "inside a list"),
             ("!skydive *now*", {}, "formatting"),
-            ("!skydive :tada:", {"blocks": rich(words("!skydive "), {"type": "emoji", "name": "tada"})}, "emoji"),
+            ("!skydive :tada:", {"blocks": rich(words("!skydive "), {"type": "emoji", "name": "tada"})}, "it has an emoji"),
+            ("!skydive `a`", {"blocks": rich(words("!skydive "), words("a", code=True))}, "it has text in code style"),
+            ("!skydive ~a~", {"blocks": rich(words("!skydive "), words("a", strike=True))}, "it has crossed-out text"),
+            ("!skydive ```a```", {"blocks": rich(words("!skydive a"), kind="rich_text_preformatted")},
+             "it has a code block"),
+            ("!skydive x\n&gt; \u2022 a", {"blocks": parts("!skydive x\n", listing("bullet", "a", border=1))},
+             "it has a quote"),
+            ("!skydive x\n\u2022 <@U777>", {"blocks": parts(
+                "!skydive x\n", listing("bullet", [{"type": "user", "user_id": "U777"}]))}, "mentions a person"),
             ("!skydive a", {"blocks": rich(words("!skydive b"))}, "exactly what you typed"),
             ("!skydive a", {"blocks": [{"type": "rich_text"}]}, "exactly what you typed"),
-            ("!skydive a", {"blocks": rich(words("!skydive a"), kind="rich_text_quote")}, "formatting"),
+            ("!skydive a", {"blocks": rich(words("!skydive a"), kind="rich_text_quote")}, "it has a quote"),
             ("!skydive ask <@U777>", {"blocks": rich(words("!skydive ask "), {"type": "user", "user_id": "U777"})},
              "mentions a person"),
             ("!skydive <https://x.test|this page>", {}, "different from its address"),
@@ -2837,6 +2945,23 @@ async def skydive_stop():
             await dm(text)
             before = len(sends)
             assert (await click(button))[1] == [typing.NEWER] and len(sends) == before
+        # A list typed while Continue is showing goes out whole. One that is refused leaves Continue as it was.
+        result[0] = ("sent", None, None, None)
+        button = stopped(await dm("!skydive a job"), "5")
+        before = len(sends)
+        refused = await dm("!skydive Go on:\n1. <@U777>", blocks=parts(
+            "!skydive Go on:\n", listing("ordered", [{"type": "user", "user_id": "U777"}])))
+        assert "mentions a person" in refused["skydive"]["reason"] and len(sends) == before
+        turn, said = await click(button)
+        assert said == ["Sent to Skydive."] and sends[before:] == [("continue", str(turn["n"]))], (said, sends[before:])
+        button = stopped(turn, "6")
+        with typing.last_stop(inbox.root) as stop:
+            stop["stop"] -= 2
+        listed = await dm("!skydive Go on:\n1. Save\n    \u25e6 as PDF\n2. *Stop*", blocks=parts(
+            "!skydive Go on:\n", listing("ordered", "Save"), listing("bullet", "as PDF", indent=1),
+            listing("ordered", [words("Stop", bold=True)], offset=1)))
+        assert sends[before + 1:] == [("Go on:\n1. Save\n    \u25e6 as PDF\n2. Stop", str(listed["n"]))], sends[before:]
+        assert (await click(button))[1] == [typing.NEWER] and len(sends) == before + 2
 
         checking("a restart never repeats Continue")
         result[0] = ("sent", None, None, None)
