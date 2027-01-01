@@ -1,0 +1,8 @@
+[  0.6s] OWNER DM: !skydive Book the table
+[  9.7s] Slack chat.postMessage thread=1798792366.642058: Sent to Skydive.
+[  9.9s] Slack chat.postMessage thread=1798792366.642058: Skydive: Working · checked 2027-01-01 00:32:55 PST
+[ 10.1s] killed the watch: no runner left
+[ 10.1s] PASS window still up just after the crash
+[ 70.4s] PASS window closed by itself 60s after the watch crashed
+[ 70.4s] SCENARIO PASSED
+[ 70.5s] Slack chat.update thread=-: Skydive: Working · checked 2027-01-01 00:32:55 PST · Watch ended

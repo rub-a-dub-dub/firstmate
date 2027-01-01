@@ -1,0 +1,23 @@
+[  0.6s] OWNER DM: !skydive Read the invoice, but don’t click anything
+[  3.6s] Slack chat.postMessage thread=1798792514.506359: Sent to Skydive without the button line, because you said not to click.
+[  3.6s] PASS line left out, and the reply says so: Sent to Skydive without the button line, because you said not to click.
+[  3.6s] OWNER DM: !skydive Just answer me and do nothing on the Mac
+[  3.8s] Slack chat.postMessage thread=1798792514.506359: Skydive: Working · checked 2027-01-01 00:35:17 PST
+[  6.7s] Slack chat.update thread=-: Skydive: Stopped (looks stopped) · checked 2027-01-01 00:35:19 PST · Watch moved
+[  6.8s] Slack chat.postMessage thread=1798792517.578543: Sent to Skydive without the button line, because you said to do nothing on the Mac.
+[  6.8s] PASS line left out, and the reply says so: Sent to Skydive without the button line, because you said to do nothing on the Mac.
+[  6.8s] PASS no window was opened for either
+[  6.8s] OWNER DM: !skydive Click Save, then stop
+[  7.9s] Slack chat.postMessage thread=1798792517.578543: Skydive: Working · checked 2027-01-01 00:35:21 PST
+[ 10.1s] Slack chat.update thread=-: Skydive: Stopped (looks stopped) · checked 2027-01-01 00:35:21 PST · Watch moved
+[ 10.1s] Slack chat.postMessage thread=1798792520.748812: Skydive: Working · checked 2027-01-01 00:35:24 PST
+[ 10.2s] Slack chat.postMessage thread=1798792520.748812: Sent to Skydive.
+[ 10.8s] PASS near miss: a message that merely says click still gets the line
+[ 10.9s] swapped in the app built from the base commit
+[ 10.9s] OWNER DM: !skydive Book the table
+[ 22.3s] Slack chat.update thread=-: Skydive: Stopped (looks stopped) · checked 2027-01-01 00:35:34 PST · Watch moved
+[ 22.3s] Slack chat.postMessage thread=1798792524.803461: Sent to Skydive without the button line, because I couldn't show the buttons.
+[ 22.4s] PASS an app without the window: words still sent, no false promise: Sent to Skydive without the button line, because I couldn't show the buttons.
+[ 22.4s] PASS nothing left behind
+[ 22.4s] SCENARIO PASSED
+[ 22.4s] Slack chat.postMessage thread=1798792524.803461: Skydive: Working · checked 2027-01-01 00:35:36 PST · Watch ended

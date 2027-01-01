@@ -1,0 +1,14 @@
+[  0.6s] OWNER DM: !skydive Book the table
+[  6.8s] Slack chat.postMessage thread=1798792366.641639: Sent to Skydive.
+[  6.9s] Slack chat.postMessage thread=1798792366.641639: Skydive: Working · checked 2027-01-01 00:32:52 PST
+[  7.4s] OWNER DM: watch Skydive for me
+[  7.6s] Slack chat.update thread=-: Skydive: Working · checked 2027-01-01 00:32:53 PST · Watch moved
+[  9.1s] Slack chat.postMessage thread=1798792373.440381: Skydive: Working · checked 2027-01-01 00:32:55 PST
+[ 10.7s] PASS watch moved to another thread while Skydive works: the window stays
+[ 15.9s] Slack PICTURE thread=1798792373.440381: Skydive clicked Question. /  / It asks: "Approve the 7 pm table?" (stand-in description)
+[ 16.0s] Slack chat.postMessage thread=1798792373.440381: To answer from Slack, start your message with !skydive. If you answered at the Mac, press the button so I keep checking.
+[ 16.0s] PASS Question is posted in the new thread
+[ 39.4s] PASS Done while it still looks busy: one ping after 21.0s: check: skydive-stopped dm=2 thread=1798792373.440381 start=1798792373 stop=1798792385 detected=1798792405 clicked=done
+[ 39.8s] PASS window closed
+[ 39.8s] SCENARIO PASSED
+[ 39.9s] Slack chat.update thread=-: Skydive: Working · checked 2027-01-01 00:33:25 PST · Watch ended

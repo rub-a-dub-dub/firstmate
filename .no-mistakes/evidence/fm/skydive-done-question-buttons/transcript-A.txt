@@ -1,0 +1,28 @@
+[  0.6s] OWNER DM: !skydive Follow the run page <https://www.notion.so/run-sheet>
+[  4.2s] Slack chat.postMessage thread=1798792326.375649: Sent to Skydive.
+[  4.4s] Slack chat.postMessage thread=1798792326.375649: Skydive: Working · checked 2027-01-01 00:32:10 PST
+[  4.8s] PASS Skydive's box sent the exact words, then the line last: "Follow the run page https://www.notion.so/run-sheet\n\nWhen you're done, click Done in the Firstmate window. If you have a question for me, click Question there instead."
+[  4.8s] PASS reply: Sent to Skydive.
+[  4.8s] PASS saved words leave the line out
+[  4.8s] window as seen by another process: {'bounds': {'Height': 136, 'Width': 320, 'X': 16, 'Y': 866}, 'layer': 25, 'onscreen': True, 'owner': 'Firstmate Screen', 'pid': 59935}
+[  4.8s] in its own process: {'active': False, 'folder': '$LAB/home/state/slack/skydive-typing/buttons-1', 'key': False, 'level': 25, 'note': '', 'pid': 59935, 'tree': ['AXButton Done', 'AXButton Question'], 'visible': True, 'window': 6515}
+[  4.8s] PASS window is above normal and floating windows (layer 25)
+[  4.9s] PASS keyboard focus stayed with the front app (com.google.Chrome)
+[  4.9s] PASS accessibility tree exposes both buttons to a computer-use agent
+[  6.1s] PASS a real mouse click did not take the keyboard either
+[ 11.3s] Slack PICTURE thread=1798792326.375649: Skydive clicked Question. /  / It asks: "Approve the 7 pm table?" (stand-in description)
+[ 11.3s] PASS question picture posted 5.6s after the click
+[ 11.3s] PASS posted in the job's own thread
+[ 11.3s] Slack chat.postMessage thread=1798792326.375649: To answer from Slack, start your message with !skydive. If you answered at the Mac, press the button so I keep checking.
+[ 11.4s] PASS no stop ping, and the window stays
+[ 11.4s] PASS the click typed, answered and approved nothing
+[ 11.4s] OWNER DM in thread 1798792326.375649: !skydive Yes, approve it
+[ 14.8s] Slack chat.postMessage thread=1798792326.375649: Sent to Skydive while it was working.
+[ 14.9s] PASS an answer into the running job has no line: 'Yes, approve it'
+[ 14.9s] PASS reply: Sent to Skydive while it was working.
+[ 15.0s] PASS the job keeps its one window
+[ 21.7s] PASS woken 6.2s after Done: check: skydive-stopped dm=1 thread=1798792326.375649 start=1798792326 stop=1798792343 detected=1798792347 clicked=done
+[ 21.7s] Slack chat.update thread=-: Skydive: Stopped (looks stopped) · checked 2027-01-01 00:32:27 PST · Watch ended
+[ 21.9s] PASS window closed with its job
+[ 34.9s] PASS exactly one ping
+[ 34.9s] SCENARIO PASSED
