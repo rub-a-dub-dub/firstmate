@@ -32,6 +32,9 @@ LOOKS = 4
 NO_PICTURE = 6
 KEEP_CHECKING = "Still working. Keep checking?"
 YES = "Yes, keep checking"
+HOW_TO_ANSWER = ("To answer from Slack, start your message with !skydive."
+                 " If you answered at the Mac, press the button so I keep checking.")
+ANSWERED = "I answered it, keep checking"
 UNKNOWN = "Can't tell"
 GONE = "Not running"
 
@@ -112,24 +115,12 @@ def observe(watch, sample, now):
 #   taken, allowed  pictures so far, and how many the owner has allowed
 #   next            when the next turn is due, at least EVERY seconds after the last one began
 #   turn            the turn that is running; "looking" is set until it starts, if it takes a picture
-#   sizes           the sizes of Skydive's windows when the last turn began
 #   question        set from when Skydive's question is posted until it is answered
 #   asked           the owner was asked whether to keep checking, and has not said yes
 
 
-def sizes(reading):
-    """Skydive's windows without their places or its display overlays, or None when its panel isn't there."""
-    if not reading:
-        return None
-    screens, windows = reading
-    displays = [screen[2:] for screen in screens]
-    found = sorted([layer, *size] for layer, _, _, *size in windows
-                   if layer != GEOMETRY["activity"] and size not in displays)
-    return found if sum(width == GEOMETRY["width"] for _, width, _ in found) == 1 else None
-
-
 def answered(watch, now):
-    """Something went into the job, so a question is answered and a picture from before it is out of date."""
+    """The owner answered, so no question is open and a picture from before that is out of date."""
     looks = watch.get("looks", {})
     if "asked" not in looks and ("question" in looks or "turn" in looks):
         for key in ("question", "turn"):
@@ -146,9 +137,6 @@ def due(watch, reading, now):
     if "start" not in watch:
         return None
     looks = watch.setdefault("looks", {"taken": 0, "allowed": LOOKS, "next": watch["start"] + EVERY})
-    seen = sizes(reading)
-    if seen and seen != looks.get("sizes", seen):
-        answered(watch, now)
     if "turn" not in looks and ("question" in looks or "asked" in looks):
         return None
     if now < looks["next"] or classify(reading) != "Working":
@@ -156,7 +144,7 @@ def due(watch, reading, now):
     # A turn still open here was cut off, perhaps before it posted what it had to.
     for key in ("question", "asked"):
         looks.pop(key, None)
-    looks.update(turn=now, next=now + EVERY, sizes=seen, looking=looks["taken"] < looks["allowed"])
+    looks.update(turn=now, next=now + EVERY, looking=looks["taken"] < looks["allowed"])
     # Counted before it is taken, so that a restart cannot take it twice.
     looks["taken"] += looks["looking"]
     return now
@@ -319,6 +307,7 @@ def confirm_asking(bridge, path, turn):
 
 def take_turn(bridge, path, turn):
     """Look once if a picture is left, and ask the owner whether to go on after the last one."""
+    told = False
     with during(bridge, path, turn) as watch:
         if not watch:
             return
@@ -336,17 +325,29 @@ def take_turn(bridge, path, turn):
             # It says on stdout that it posted, even if it then failed to delete the picture.
             elif result.returncode not in (0, 3, 4, 5) and not result.stdout and not queued(result):
                 looks.pop("question", None)
-        if "question" in looks or looks["taken"] < looks["allowed"] or not at_work(watch):
+            told = "question" in looks and result.stdout.startswith("Posted")
+        go_on = "question" not in looks and looks["taken"] >= looks["allowed"] and at_work(watch)
+        if go_on:
+            looks["asked"] = True
+        else:
             del looks["turn"]
-            return
-        looks["asked"] = True
-    posted = subprocess.run([BIN / "fm-slack.sh", "post", "reply", dm, "--notice", "--suggest-reply", YES],
-                            input=KEEP_CHECKING, capture_output=True, text=True, check=False)
+    if told:
+        offer(dm, HOW_TO_ANSWER, ANSWERED)
+    if not go_on:
+        return
+    posted = offer(dm, KEEP_CHECKING, YES)
     with during(bridge, path, turn) as watch:
         if watch:
             del watch["looks"]["turn"]
-            if posted.returncode and not queued(posted):
+            if not posted:
                 watch["looks"].pop("asked", None)
+
+
+def offer(dm, text, reply):
+    """Post a line with one suggested reply, and return whether Slack has it or will get it."""
+    posted = subprocess.run([BIN / "fm-slack.sh", "post", "reply", dm, "--notice", "--suggest-reply", reply],
+                            input=text, capture_output=True, text=True, check=False)
+    return not posted.returncode or queued(posted)
 
 
 def queued(result):
@@ -354,18 +355,21 @@ def queued(result):
     return "queued for retry" in result.stderr
 
 
-def allow_more(bridge, path, watch, dm):
-    """The owner's yes, in the job's own thread, allows the next few pictures."""
+def allow_more(bridge, path, watch, dm, now):
+    """The owner's yes, or word that they answered, in the job's own thread allows the next few pictures."""
     state, _, thread = bridge.message(dm, bridge.generation(), bridge.pairing())
     if state != "read":
         raise posting.Refusal("collect the owner DM first")
     if watch.get("thread_ts") != thread or "start" not in watch or "quiet" in watch:
         raise posting.Refusal("the job in that thread is no longer running")
     looks = watch.get("looks", {})
-    if "asked" not in looks:
+    if "question" in looks:
+        answered(watch, now)
+    elif "asked" in looks:
+        del looks["asked"]
+    else:
         raise posting.Refusal("that job is not waiting to hear whether to keep checking")
-    del looks["asked"]
-    looks["allowed"] += LOOKS
+    looks["allowed"] = looks["taken"] + LOOKS
     posting.replace_json(path, watch)
     print(f"Checking that job up to {LOOKS} more times.")
 
@@ -463,7 +467,7 @@ def command(bridge, args, binary):
             if old and old is not watch:
                 close(bridge, old, "Watch moved")
         elif args.action == "more":
-            allow_more(bridge, path, old, args.dm)
+            allow_more(bridge, path, old, args.dm, int(time.time()))
         elif old:
             finish(bridge, old, path, "Watch ended")
 

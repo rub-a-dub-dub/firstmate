@@ -39,6 +39,8 @@ sys.path.insert(0, str(BIN))
 sys.dont_write_bytecode = True
 import fm_skydive_typing as typing
 
+HOW_TO_ANSWER = ("To answer from Slack, start your message with !skydive."
+                 " If you answered at the Mac, press the button so I keep checking.")
 PNG = b"\x89PNG\r\n\x1a\n"
 SCREEN = PNG + b"\0\0\0\rIHDR" + (3000).to_bytes(4, "big") + (2000).to_bytes(4, "big") + b"screen"
 PAIRING = """SLACK_WORKSPACE_ID=TTEST
@@ -1020,14 +1022,14 @@ class ScreenTest(unittest.TestCase):
     def watching(self, n=1, **fields):
         """A watched job that started at 1000, with the real watch, picture command and posting."""
         sky = SimpleNamespace(path=self.home / "state/slack/skydive.json", turns=[])
-        sky.display = display = [0, 0, 1920, 1080]
+        display = [0, 0, 1920, 1080]
         panel = [104, 1526, 2, 509, 150]
         sky.idle = [[display], [[104, 1526, 2, 509, 116]]]
         sky.work = [[display], [panel, [106, *display]]]
-        # One sample lacks the panel or the activity overlay, or lists the windows in another order.
+        # One sample lacks the panel.
         sky.blip = [[display], [[106, *display]]]
-        sky.bare = [[display], [panel]]
-        sky.reordered = [[display], [[106, *display], panel]]
+        sky.moved = [[display], [[104, 40, 600, 509, 150], [106, *display]]]
+        sky.another = [[display], [panel, [106, *display], [0, 300, 300, 600, 400]]]
         sky.typed = [[display], [[104, 1526, 2, 509, 184], [106, *display]]]
 
         def call(name, *args, now=None):
@@ -1055,7 +1057,13 @@ class ScreenTest(unittest.TestCase):
             call("take_turn", call, sky.path, number)
             self.assertEqual([], list(self.scratch.glob("watch-*")))
 
-        sky.command, sky.tick, sky.turn = command, tick, turn
+        def answer(now, outcome="sent"):
+            """The owner sends a !skydive message into the job."""
+            self.message(4, skydive={"text": "yes", "outcome": outcome, "state": "replied", "attempted_at": now - 1,
+                                     "detail": {"joined": True}})
+            command("watch", 4, now, sent=True)
+
+        sky.command, sky.tick, sky.turn, sky.answer = command, tick, turn, answer
         sky.take = lambda number: call("take_turn", call, sky.path, number)
         sky.looks = lambda: json.loads(sky.path.read_text())["looks"]
         sky.refusal = lambda *args: self.assertRaisesRegex(Exception, *args)
@@ -1072,8 +1080,10 @@ class ScreenTest(unittest.TestCase):
 
     def told(self):
         """Everything posted to Slack, leaving out edits of the status message."""
-        return [call[1]["text"] for call in self.calls if call[0] == "chat.postMessage"] + [
-            json.loads(complete["blocks"])[0]["text"]["text"] for complete in self.sent("files.completeUploadExternal")]
+        return [call[1]["text"] for call in self.calls if call[0] == "chat.postMessage"] + self.questions()
+
+    def questions(self):
+        return [json.loads(complete["blocks"])[0]["text"]["text"] for complete in self.sent("files.completeUploadExternal")]
 
     def pictures_taken(self):
         return len(self.logged("open"))
@@ -1105,15 +1115,21 @@ class ScreenTest(unittest.TestCase):
         sky = self.watching()
         self.asking()
         sky.turn(1300)
-        said, = self.told()
-        self.assertEqual('Skydive is asking you something.\n\nSkydive says "Approve $12?"', said)
+        self.assertEqual([HOW_TO_ANSWER, 'Skydive is asking you something.\n\nSkydive says "Approve $12?"'], self.told())
+        # The picture comes first, then the line with its one button.
+        self.assertEqual("chat.postMessage", [call[0] for call in self.calls][-1])
+        line, = self.sent("chat.postMessage")
+        self.assertEqual("1000.000003", line["thread_ts"])
+        button, = line["blocks"][-1]["elements"]
+        self.assertEqual("I answered it, keep checking", button["text"]["text"])
         complete, = self.sent("files.completeUploadExternal")
         self.assertEqual("1000.000003", complete["thread_ts"])
         self.assertEqual([SCREEN + b"1"], self.sent("upload"))
-        # Neither a sample with a part missing nor another order is an answer.
-        for now, reading in ((1302, sky.work), (1304, sky.bare), (1600, sky.blip), (1602, sky.reordered), (1604, False), (9000, sky.work)):
+        # Nothing that Skydive's windows do is an answer.
+        for now, reading in ((1302, sky.typed), (1304, sky.idle), (1306, sky.work), (1400, sky.moved), (1402, sky.another),
+                             (1600, sky.blip), (1602, sky.work), (1604, False), (1702, sky.work), (9000, sky.work)):
             self.assertIsNone(sky.tick(now, reading))
-        self.assertEqual(1, self.pictures_taken())
+        self.assertEqual((1, 2), (self.pictures_taken(), len(self.told())))
         # Its words went to the owner's thread and nowhere else.
         kept = self.wakes() + "".join(path.read_text(errors="replace") for path in (self.home / "state").rglob("*")
                                       if path.is_file())
@@ -1124,49 +1140,84 @@ class ScreenTest(unittest.TestCase):
         sky.tick(9020, sky.idle)
         self.assertIn("skydive-stopped dm=3 thread=1000.000003 start=1000 stop=9010", self.wakes())
 
-    def test_answer_at_the_mac_or_from_slack_starts_the_looks_again(self):
-        def at_the_mac(sky):
-            sky.tick(1400, sky.typed)
-
-        def idle_for_a_moment(sky):
-            sky.tick(1400, sky.idle)
-            sky.tick(1402)
-
-        def from_slack(sky, outcome="sent"):
-            self.message(4, skydive={"text": "yes", "outcome": outcome, "state": "replied", "attempted_at": 1399,
-                                     "detail": {"joined": True}})
-            sky.command("watch", 4, 1400, sent=True)
-
-        def unconfirmed(sky):
-            from_slack(sky, "unconfirmed")
-
-        for answer in (at_the_mac, idle_for_a_moment, from_slack, unconfirmed):
-            with self.subTest(answer.__name__):
+    def test_answer_from_slack_starts_the_looks_again(self):
+        for outcome in ("sent", "unconfirmed"):
+            with self.subTest(outcome):
                 self.log.unlink(missing_ok=True)
                 sky = self.watching()
                 self.asking()
                 sky.turn(1300)
-                answer(sky)
+                sky.answer(1400, outcome)
                 self.assertIsNone(sky.tick(1600))
                 self.assertIsNone(sky.tick(1699))
                 sky.turn(1700)
                 # It still counts as the same job, and a second question is posted too.
-                self.assertEqual((2, 2), (sky.looks()["taken"], len(self.told())))
+                self.assertEqual((2, 2), (sky.looks()["taken"], len(self.questions())))
                 sky.path.unlink()
-                (self.home / "state/slack/inbox/4.json").unlink(missing_ok=True)
+                (self.home / "state/slack/inbox/4.json").unlink()
+
+    def test_saying_it_was_answered_allows_four_more_pictures(self):
+        sky = self.watching()
+        self.asking()
+        sky.turn(1300)
+        self.message(5, thread_ts="1000.000003", source="button", button=["offer", 0])
+        self.message(6, thread_ts="1000.000009")
+        with sky.refusal("no longer running"):
+            sky.command("more", 6, 1400)
+        sky.command("more", 5, 1400)
+        with sky.refusal("not waiting"):
+            sky.command("more", 5, 1401)
+        self.calls.clear()
+        self.asking(asking=False)
+        self.assertIsNone(sky.tick(1699))
+        for now in (1700, 2000, 2300):
+            sky.turn(now)
+        self.assertEqual([], self.told())
+        sky.turn(2600)
+        self.assertEqual((["Still working. Keep checking?"], 5), (self.told(), self.pictures_taken()))
+
+    def test_line_after_a_question_comes_only_with_the_question(self):
+        for name, errors, lines in (
+                ("words only", {"files.getUploadURLExternal": "missing_scope"}, 1),
+                ("unconfirmed", {"files.completeUploadExternal": "internal_error"}, 0),
+                ("line refused", {"chat.postMessage": "channel_not_found"}, 1)):
+            with self.subTest(name):
+                self.log.unlink(missing_ok=True)
+                sky = self.watching()
+                self.asking()
+                self.errors = errors
+                sky.turn(1300)
+                self.errors = {}
+                self.assertEqual(lines, self.told().count(HOW_TO_ANSWER))
+                # The question stays open and is not posted again.
+                for now in (1600, 1900, 9000):
+                    self.assertIsNone(sky.tick(now))
+                self.assertEqual(1, self.pictures_taken())
+                sky.path.unlink()
 
     def test_picture_from_before_an_answer_is_not_posted(self):
         sky = self.watching()
         self.asking()
         number = sky.tick(1300)
-        self.message(4, skydive={"text": "yes", "outcome": "sent", "state": "replied", "attempted_at": 1310,
-                                 "detail": {"joined": True}})
-        sky.command("watch", 4, 1311, sent=True)
+        sky.answer(1311)
         sky.take(number)
         self.assertEqual([], self.told())
         self.assertIsNone(sky.tick(1610))
         sky.turn(1611)
-        self.assertEqual(1, len(self.told()))
+        self.assertEqual(1, len(self.questions()))
+
+    def test_answer_while_slack_has_the_picture(self):
+        sky = self.watching()
+        self.asking()
+        number = sky.tick(1300)
+        self.during = lambda method: method == "files.completeUploadExternal" and sky.answer(1310)
+        sky.take(number)
+        self.during = None
+        # There is nothing left to answer, so no line follows.
+        self.assertEqual(self.questions(), self.told())
+        self.assertIsNone(sky.tick(1609))
+        sky.turn(1610)
+        self.assertEqual(2, len(self.questions()))
 
     def four_looks(self):
         sky = self.watching()
@@ -1229,10 +1280,10 @@ class ScreenTest(unittest.TestCase):
             sky.turn(now)
         self.asking()
         sky.turn(2200)
-        self.assertEqual(1, len(self.told()))
-        self.assertIsNone(sky.tick(2300, sky.typed))
+        self.assertEqual([HOW_TO_ANSWER, *self.questions()], self.told())
+        sky.answer(2300)
         sky.turn(2600)
-        self.assertEqual("Still working. Keep checking?", self.told()[0])
+        self.assertEqual([HOW_TO_ANSWER, "Still working. Keep checking?", *self.questions()], self.told())
         self.assertEqual(4, self.pictures_taken())
 
     def test_a_restart_neither_repeats_nor_forgets_a_look(self):
@@ -1249,9 +1300,9 @@ class ScreenTest(unittest.TestCase):
         self.assertIsNone(sky.tick(1899))
         self.assertEqual([], self.told())
         sky.turn(1900)
-        self.assertEqual((3, 1), (sky.looks()["taken"], len(self.told())))
-        # Skydive went on by itself before the cut-off look was made up for.
-        sky.tick(1902, sky.typed)
+        self.assertEqual((3, 1), (sky.looks()["taken"], len(self.questions())))
+        # The same after an answer, when Skydive is no longer asking.
+        sky.answer(1902)
         sky.tick(2202)
         saved = json.loads(sky.path.read_text())
         saved["looks"].update(question=True, allowed=8)
@@ -1259,10 +1310,10 @@ class ScreenTest(unittest.TestCase):
         self.asking(asking=False)
         sky.turn(2502)
         sky.turn(2802)
-        self.assertEqual((6, 1), (sky.looks()["taken"], len(self.told())))
+        self.assertEqual((6, 1), (sky.looks()["taken"], len(self.questions())))
         # One that comes back after its turn was given up changes nothing.
         sky.take(number)
-        self.assertEqual((6, 1), (sky.looks()["taken"], len(self.told())))
+        self.assertEqual((6, 1), (sky.looks()["taken"], len(self.questions())))
 
     def test_job_that_ends_during_a_look_gets_only_its_usual_message(self):
         sky = self.watching()
@@ -1322,7 +1373,7 @@ class ScreenTest(unittest.TestCase):
         away.rename(self.app)
         self.helper()
         sky.turn(2500)
-        self.assertEqual((1, 1), (sky.looks()["taken"], len(self.told())))
+        self.assertEqual((1, 1), (sky.looks()["taken"], len(self.questions())))
 
     def test_pictures_that_were_or_may_have_been_taken_count_when_the_look_fails(self):
         refused = {"files.getUploadURLExternal": "channel_not_found", "chat.postMessage": "channel_not_found"}
@@ -1347,7 +1398,7 @@ class ScreenTest(unittest.TestCase):
                 self.helper()
                 if name == "post failed":
                     self.assertEqual(4, sky.looks()["taken"])
-                    self.assertIn("Approve", self.told()[0])
+                    self.assertIn("Approve", self.questions()[0])
                 else:
                     self.assertEqual(["Still working. Keep checking?"], self.told())
                     self.assertIsNone(sky.tick(2500))
@@ -1362,92 +1413,18 @@ class ScreenTest(unittest.TestCase):
         for now in (1600, 1889):
             self.assertIsNone(sky.tick(now))
         sky.take(number)
-        self.assertEqual((1, 1), (sky.looks()["taken"], len(self.told())))
+        self.assertEqual((1, 1), (sky.looks()["taken"], len(self.questions())))
         self.assertIsNone(sky.tick(1900))
         self.assertEqual(1, self.pictures_taken())
 
-    def test_answer_at_the_mac_during_a_look(self):
-        # The panel grew, or Skydive was idle for a moment.
-        for sign in ("typed", "idle"):
-            with self.subTest(sign):
-                self.log.unlink(missing_ok=True)
-                sky = self.watching()
-                changed = getattr(sky, sign)
-                self.asking()
-                number = sky.tick(1300)
-                # The answer comes when the picture has been taken and is being read.
-                self.env["FAKE_CLAUDE_SLEEP"] = "2"
-                look = subprocess.Popen([sys.executable, "-B", str(BIN / "fm-skydive.py"), "look", str(number)],
-                                        env=dict(self.env))
-                self.addCleanup(look.wait)
-                self.wait_for(lambda: self.logged("claude"))
-                sky.tick(1310, changed)
-                sky.tick(1312)
-                self.assertEqual(0, look.wait(20))
-                self.env["FAKE_CLAUDE_SLEEP"] = "0"
-                self.assertEqual(([], 1), (self.told(), sky.looks()["taken"]))
-                self.assertIsNone(sky.tick(1609))
-                # Answered after the watch agreed to post, while Slack still had the picture.
-                number = sky.tick(1610)
-
-                def answer(method):
-                    if method == "files.completeUploadExternal":
-                        sky.tick(1620, changed)
-                        sky.tick(1622)
-
-                self.during = answer
-                sky.take(number)
-                self.during = None
-                self.assertEqual((1, 2), (len(self.told()), sky.looks()["taken"]))
-                self.asking(asking=False)
-                sky.turn(1920)
-                # The fourth picture still leads to asking whether to go on.
-                number = sky.tick(2220)
-                sky.tick(2230, changed)
-                sky.tick(2232)
-                sky.take(number)
-                sky.turn(2530)
-                self.assertEqual("Still working. Keep checking?", self.told()[0])
-                self.assertEqual((4, 2), (sky.looks()["taken"], len(self.told())))
-                sky.path.unlink()
-
-    def test_moved_panel_or_changed_displays_are_not_an_answer(self):
-        def moved(sky):
-            return [[sky.display], [[104, 40, 600, 509, 150], [106, *sky.display]]]
-
-        def other_display(sky):
-            small = [0, 0, 1440, 900]
-            return [[small], [[104, 900, 2, 509, 150], [106, *small]]]
-
-        def second_display(sky):
-            second = [1920, 0, 2560, 1440]
-            return [[sky.display, second], [[104, 2000, 2, 509, 150], [106, *sky.display], [106, *second]]]
-
-        def overlay_not_resized_yet(sky):
-            return [[[0, 0, 1440, 900]], [[104, 900, 2, 509, 150], [106, *sky.display]]]
-
-        for change in (moved, other_display, second_display, overlay_not_resized_yet):
-            with self.subTest(change.__name__):
-                self.log.unlink(missing_ok=True)
-                sky = self.watching()
-                self.asking()
-                number = sky.tick(1300)
-                sky.tick(1302, change(sky))
-                sky.take(number)
-                self.assertEqual(1, len(self.told()))
-                for now, reading in ((1304, sky.work), (1400, change(sky)), (1402, sky.work), (1800, sky.work), (9000, sky.work)):
-                    self.assertIsNone(sky.tick(now, reading))
-                self.assertEqual(1, self.pictures_taken())
-                sky.path.unlink()
-
-    def test_asking_to_go_on_is_tried_again_if_skydive_changed_while_slack_refused_it(self):
+    def test_asking_to_go_on_is_tried_again_if_the_owner_wrote_while_slack_refused_it(self):
         sky = self.watching()
         self.asking(asking=False)
         for now in (1300, 1600, 1900):
             sky.turn(now)
         number = sky.tick(2200)
         self.errors = {"chat.postMessage": "channel_not_found"}
-        self.during = lambda method: method == "chat.postMessage" and sky.tick(2210, sky.typed)
+        self.during = lambda method: method == "chat.postMessage" and sky.answer(2210)
         sky.take(number)
         self.errors, self.during = {}, None
         self.calls.clear()

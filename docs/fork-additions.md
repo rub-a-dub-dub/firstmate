@@ -121,7 +121,7 @@ When Skydive stops or quits, Firstmate replies there, with a screen picture and 
 
 With screen pictures set up, it also notices when Skydive is waiting for your answer.
 Every five minutes during a job, it takes a picture and has Claude read it.
-If Skydive is asking something, you get the question and the picture in the thread, and no more pictures are taken until it is answered.
+If Skydive is asking something, you get the question and the picture in the thread, and no more pictures are taken until you answer with `!skydive` or press **I answered it, keep checking**.
 If not, nothing is posted and the picture is deleted.
 After four pictures it asks "Still working. Keep checking?", and only goes on if you say yes.
 
@@ -142,6 +142,9 @@ To stop early, ask it to stop watching or run `bin/fm-skydive.sh stop`.
 - A question can be up to five minutes old before you hear of it, and a misread picture can miss one.
 - To answer Skydive from Slack, use [`!skydive`](#typing-with-skydive).
   An ordinary reply goes to Firstmate instead.
+- If you answer at the Mac, press **I answered it, keep checking** in Slack.
+  Firstmate can't see that answer, so without the button it takes no more pictures of that job; you still hear when it stops.
+  If you answer while a picture is being read, you may still get that question once.
 - It judges a stop by Skydive's windows, so a slow page or a pause can look like a stop.
 - "Stopped" does not mean the job was done.
   Check the result yourself.
