@@ -3226,7 +3226,8 @@ This section is the single owner of the canonical schema.
         "repo": "<optional absolute path to a local clone>",
         "remote": "<optional remote name, default origin>",
         "branch": "<optional branch, default the remote's own default branch>"
-      }
+      },
+      "cask": "<optional Homebrew cask name of an installed app>"
     }
   ]
 }
@@ -3234,7 +3235,7 @@ This section is the single owner of the canonical schema.
 
 **Entry fields and probe behavior**
 
-- Each entry needs a unique non-empty `name` and at least one of `command` or `git`; an entry may carry both.
+- Each entry needs a unique non-empty `name` and at least one of `command`, `git`, or `cask`; an entry may carry more than one.
 - A `published` probe also requires `command` to supply the installed version; it can accompany `git` and an announcement on the same entry, but not `version_url`, so an entry has at most one published-version source.
 - A `command` entry gives the `PATH` comparison above, and adding `announce_pattern` also reads the tool's own update announcement, which is how a tool that already reports its own updates is read rather than reimplemented.
 - The announcement counts as `update available` only when the version it names is newer than the newest installed copy found; a version already installed is reported only as `update not in effect`, so one completed install does not report both in the same sweep. An announcement naming no readable version is reported as an available update as before.
@@ -3246,6 +3247,21 @@ This section is the single owner of the canonical schema.
 - An `announce_pattern` that is not a usable extended regular expression stops `arm`, and during a sweep it is reported as that one tool's own check failure so one broken pattern never stops the other watched tools from being checked.
 - A `git` entry reports how many commits the local clone is behind its remote branch, and stays silent when the clone is current or ahead.
 - An omitted `branch` uses the remote's default branch, taken from the clone's own record of it and otherwise asked of the remote directly, so a `--single-branch` clone still resolves.
+
+**Homebrew apps**
+
+- A `cask` entry reports a newer Homebrew version of an installed app, such as `{"name":"Editor","cask":"example-editor"}`.
+  Each cask may be listed once.
+- The check compares the version `brew list` shows with the one published on `formulae.brew.sh`, and needs `brew`, `curl`, and `jq`.
+  It updates neither an app nor Homebrew itself.
+- Only casks in Homebrew's main list are covered; casks from other taps are not.
+  The published version is the one for current macOS on Apple silicon, so an app that has a separate version for an older Mac can be reported wrongly.
+- Apps that update themselves are included, because Homebrew's own record of them can fall behind.
+- Homebrew is asked at most once an hour, after the other tools.
+- Each new version is reported once per app, and an update to one app never repeats another.
+- When an app can't be read, the others are still checked.
+  After three days without a complete check, the check says so once a day.
+  An app that isn't installed with Homebrew, or a cask that isn't in the main list, has the same effect.
 
 **Published release sources**
 
@@ -3273,12 +3289,12 @@ Arm the check once per home with `bin/fm-tool-update-check.sh arm`.
 
 - That writes `state/tool-updates.check.sh` and binds its bytes with `bin/fm-check-register.sh`, so the existing watcher polls it on its normal cadence and turns its one line into a `check:` wake; no separate schedule is involved.
 - Registering the check is itself a reason to watch, so the home keeps a watcher for it after the last task is torn down, and `disarm` is what ends that need.
-- `bin/fm-tool-update-check.sh disarm` removes the shim, its trust binding, and the report record.
+- `bin/fm-tool-update-check.sh disarm` removes the shim, its trust binding, and the report records.
 
 **Repeat reporting and inheritance**
 
 - The check prints nothing when everything is current, and `state/.tool-updates` records the findings the last report was made from so the same pending update is reported once instead of on every poll.
-- A changed or returning condition is reported again.
+- A changed or returning condition is reported again, except for Homebrew apps, whose reported versions are kept in `state/.tool-updates-casks`.
 - Adding, removing, or changing a watched tool is an edit to this file and needs no code change or re-arming.
 - This file is not inherited by secondmate homes, so each home watches the tools it actually depends on.
 
@@ -3288,13 +3304,76 @@ Arm the check once per home with `bin/fm-tool-update-check.sh arm`.
 | --- | --- | --- |
 | `FM_TOOL_UPDATE_INTERVAL` | 900 seconds | Time between probes; `0` probes on every run. |
 | `FM_TOOL_UPDATE_PROBE_SECS` | 5 | Bounds one probe. |
-| `FM_TOOL_UPDATE_BUDGET_SECS` | 20 | Bounds a whole sweep. |
+| `FM_TOOL_UPDATE_BUDGET_SECS` | 20 | Bounds a whole sweep. When it is not set, the hourly Homebrew look may use the rest of what `FM_CHECK_TIMEOUT` allows. |
 
 - If the budget runs out before the next tool, the sweep records its partial findings and says which check it did not reach rather than reporting the remaining tools as current.
 - It waits until the next configured interval before probing again, while a final probe that finishes after the deadline still completes the sweep.
 - The sweep must finish inside `FM_CHECK_TIMEOUT` (default 30), because a run the watcher kills records nothing and would then surface as a `timed out` check wake on every poll.
 - So a budget larger than that timeout allows is cut down to what fits instead of being refused, and the cut is reported in the report line.
 - A budget that is not a whole number from 1 to 120 is still refused outright.
+
+## CI run watch (config/ci-watch.json)
+
+`config/ci-watch.json` is an optional local, gitignored list of GitHub Actions runs to watch.
+When it is present and the check is armed, [`bin/fm-ci-watch.sh`](../bin/fm-ci-watch.sh) wakes firstmate for a failed run, or for a regular run, such as a nightly one, that did not happen.
+It only reads GitHub, through the signed-in `gh` command, and needs `jq`.
+
+This section is the single owner of the schema.
+`bin/fm-ci-watch.sh` owns cadence, time limits, and the record.
+
+| Setting for one watch | Meaning |
+| --- | --- |
+| `name` | Required label used in the report. |
+| `repo` | Required `owner/repo`. |
+| `workflows` | Workflow file names, such as `ci.yml`. Without it, every workflow is watched. |
+| `branch` | Only runs on this branch. Without it, runs on every branch. |
+| `events` | The GitHub events whose failed runs are reported. Default `["push"]`; a nightly run is `["schedule"]`, and a run started by hand is `["workflow_dispatch"]`. |
+| `max_gap_hours` | Say so when no run from `events` has finished for this many hours. |
+
+The top level holds the list `watches`.
+
+- A scheduled run counts as failed when it ends in anything but success.
+  For other events, `failure`, `timed_out`, and `startup_failure` count; a cancelled run is normal when merges follow each other quickly.
+- Each failed run that the check reads is reported once.
+- A missing run is reported once a day until one finishes.
+- When GitHub gave no complete answer for a watch for 24 hours, the check says that instead, once a day.
+- The first look at a watch leaves failures older than a day alone.
+- Each look reads the newest 100 finished runs for each event, counting every workflow in the repository.
+  When those don't reach back to the last look, such as after a long pause, the check says once that older ones were not checked.
+  A run that started before the newest 100 finished runs, such as a slow or re-run one in a busy repository, can be missed without a message.
+  Setting `branch` makes this less likely.
+- A mistake in the file stops the whole check and is reported once.
+
+See [`docs/examples/ci-watch.json`](examples/ci-watch.json) for a nightly run and a main branch to copy from.
+
+Arm the check once per home with `bin/fm-ci-watch.sh arm`, which refuses without valid settings.
+Later edits need no re-arming.
+Give a watch a new `name` when you change its `repo`, `branch`, `workflows`, or `events`; otherwise it can report old failures from the new source.
+`bin/fm-ci-watch.sh disarm` removes the check and its record.
+The file is not inherited by secondmate homes.
+
+## Rework watch (config/rework-watch.json)
+
+`config/rework-watch.json` is an optional local, gitignored file.
+When it is present and the check is armed, [`bin/fm-rework-watch.sh`](../bin/fm-rework-watch.sh) wakes firstmate when a worker keeps fixing the same pull request, so the task can move to a stronger model.
+It reads this home's task records and each task's open github.com pull request, through the signed-in `gh` command, and needs `jq`.
+It changes nothing, and firstmate decides what to do.
+
+This section is the single owner of the schema.
+`bin/fm-rework-watch.sh` owns what is counted, cadence, time limits, and the record.
+
+| Setting | Meaning |
+| --- | --- |
+| `threshold` | Required whole number. A task is reported when its pull request has this many commits made after it was opened, not counting merges, or this many commits with a failed CI run. |
+| `ignore_workflows` | Parts of workflow names, in any case, whose failed runs don't count, such as a check that waits for an approval. |
+
+A task is reported once for each pull request.
+See [`docs/examples/rework-watch.json`](examples/rework-watch.json) for a starting point.
+
+Arm the check once per home with `bin/fm-rework-watch.sh arm`, which refuses without valid settings.
+Later edits need no re-arming.
+`bin/fm-rework-watch.sh disarm` removes the check and its record.
+The file is not inherited by secondmate homes.
 
 ## Local Claude usage warner (config/usage-warner)
 
@@ -3858,7 +3937,7 @@ After a DM record expires, its number can no longer be used to reply or react.
 
 1. In the workspace, create a dedicated Slack app with Socket Mode and the App Home Messages tab enabled.
 2. Create an app-level token with `connections:write` and subscribe to the `message.im` bot event.
-   Enable **Interactivity** in the Slack app settings for suggested replies (`settings.interactivity.is_enabled: true` in an app manifest).
+   Enable **Interactivity** in the Slack app settings for suggested replies and the Skydive buttons (`settings.interactivity.is_enabled: true` in an app manifest).
    Socket Mode carries these clicks without a Request URL.
 3. Install the app with the bot scopes `im:history`, `im:read`, `chat:write`, `reactions:write`, `files:read`, `files:write`, and `canvases:write`.
    `files:write` is used only to post [screen pictures](#screen-pictures).
@@ -3942,6 +4021,7 @@ If a later `!skydive` message than that one was sent, or may have been, the scre
 A later message that went into the job that was already running does not count.
 Any other message, such as a request to watch Skydive or `!skydive-continue`, has no words to compare, so it always gets a picture and description of the current screen.
 That description is a reading of the picture, not proof that work was done.
+When the watch saw a job stop with nothing clicked, the command first posts [that news and a Continue button](#a-stop-without-a-click), even if it then gets no picture.
 
 For a question such as "do you see a 4, and where?", add `--question -` and give it on standard input, in the owner's own words.
 The reply starts with the answer, and when the answer is about one place on the screen, a close-up of it comes with the full picture.
@@ -3975,7 +4055,7 @@ If signing fails, setup says so and leaves the installed app alone.
 A build made before this certificate existed, or with a certificate since deleted, does not match.
 Moving on from one takes both permissions once more: remove the old Firstmate Screen entry in each settings pane, run setup again, and turn it back on.
 
-A locked screen or sleeping display is refused and never woken, and then nothing is posted.
+A locked screen or sleeping display is refused and never woken, and then nothing is posted, except the news of [a stop without a click](#a-stop-without-a-click).
 If the description fails, the picture is posted and says so; if Slack does not take the picture, the description is posted with the reason.
 If Slack does not confirm whether it took the picture, only a short note is posted, saying the picture may already be in the thread.
 Text on the screen is posted as literal text and never treated as an instruction or approval.
@@ -3997,7 +4077,7 @@ While it is off, a `!skydive` message gets a reply saying so and still never rea
 
 Skydive receives the words as typed, with no prefix or sign that they came from Slack, and they can say anything, including an approval.
 The single exception is [one fixed line](#the-done-and-question-buttons) at the end of a message that starts a new job.
-Only a new, unedited message the owner typed in the paired DM can start a send; the owner's yes about [other text in the box](#other-text-in-skydives-box) sends that same message.
+Only a new, unedited message the owner typed in the paired DM can start a send; the owner's yes about [other text in the box](#other-text-in-skydives-box) sends that same message, and the owner's click on [Continue](#a-stop-without-a-click) counts as typing `!skydive continue`.
 A suggested-reply button, `/fm skydive`, and any message with a file or a forwarded message cannot.
 The listener passes the text straight to the Firstmate Screen app, adding only that line, so no model or session reads or changes it before it is typed, and no Firstmate command types on request.
 This is a rule about Firstmate's own surface, not a barrier against other programs running as the owner.
@@ -4096,12 +4176,45 @@ A person at the Mac can click too, with the same result.
   This picture does not count toward the four.
   If Skydive goes quiet within a minute of the click, it is waiting for the answer, so no `skydive-stopped` follows; an answer sent then starts a new job, with the line and a new window.
 
-If Skydive clicks nothing, the watch works as it does without the buttons.
+If Skydive clicks nothing, the watch notices the stop by itself, and [you are told so](#a-stop-without-a-click).
 The window appears once the message was sent, or may have been, and its watch has started, and it goes when that watch reports the job, ends, or is stopped.
 If you ask for a watch from another thread while Skydive is clearly working, the window stays, and a click not yet reported is posted in the new thread; otherwise the window goes.
 If the watch crashes, the window closes by itself after about a minute and does not come back for that job.
 It belongs to the Firstmate Screen app and needs no further permission.
 It never takes the keyboard, and it sits in the corner farthest from Skydive's panel.
+
+#### A stop without a click
+
+When a job that was told about the window stops with neither button clicked, the reply in its thread starts with this line:
+
+> Skydive stopped without saying it was done. You may need to tell it to continue.
+
+Under it is a **Continue** button, and the picture with its description follows as a second message.
+If no picture can be taken, the line and the button still come, with the reason.
+Code adds the line, not the model that reads the picture.
+It is left out, with its button, when:
+
+- The watch did not itself see Skydive go from working to stopped, or could not tell.
+- The message that started the job went without the button line.
+- Skydive clicked Question for this job and nobody has answered it. A question that was only seen in a picture does not count.
+- A newer `!skydive` or `!skydive-continue` was sent after the stop, or may have been.
+
+If the picture shows that Skydive paused for usage, the line comes without the button, at the start of the picture's message.
+That message then says that Skydive looks paused, that [`!skydive-continue`](#continue-after-a-usage-pause) presses its own Continue button, and that `!skydive continue` works if it isn't paused.
+
+Pressing **Continue** sends Skydive the word "continue" exactly as if you had typed `!skydive continue` in that thread, with the same checks, button line, reply and watch.
+Nothing presses it for you: only the paired owner's own click counts, the listener carries it out itself, and neither a session nor a Firstmate command can.
+It sends at most once for that stop.
+If the reply says "Not sent to Skydive", the button still works; a send that could not be confirmed uses it up.
+It also stops working after a newer message as above, after a newer stop of this kind, or once a click finds Skydive clearly working again; a click then gets one short line and sends nothing.
+While typing is switched off, the line comes without the button.
+If Slack does not confirm the message with the button, the line goes at the start of the picture's message instead.
+
+The model that reads the picture is also asked whether an approval prompt, or a note that one expired or timed out, is on the screen.
+If so, the reply quotes it; if not, it says nothing about it.
+`state/slack/skydive-prompts.log` keeps one line for each such stop, with the time it stopped, the message number and `yes` or `no`, never text from the screen, and only the last 200.
+A stop without a readable picture adds no line.
+`state/slack/skydive-stop.json` keeps the last such stop and whether you were told and used the button.
 
 #### Continue after a usage pause
 
@@ -4299,6 +4412,8 @@ For `skydive-unclear`, stop is when the signs became unclear or the watch moved 
 For `skydive-stopped` and `skydive-quit`, run `bin/fm-screen.sh look <dm-number> --about skydive`, which posts the [picture and description](#screen-pictures) as that reply and checks the screen against a `!skydive` message's own words.
 Add `--clicked done` when the wake ends with `clicked=done`, so that the reply says so.
 For a stopped `!skydive` message, if it reports a line without a picture because another was sent since, that line is the reply; the newer message gets its own look when it stops.
+The command adds the news of [a stop without a click](#a-stop-without-a-click) and its button itself; never offer or press Continue for the owner.
+If it reports that it posted that news without a picture, that is the reply.
 If it reports that nothing was posted or queued, use `bin/fm-slack.sh post reply <dm-number>` to say that Skydive looks stopped or quit and why there is no picture, without claiming that the job succeeded.
 For `skydive-unclear`, use `bin/fm-slack.sh post reply <dm-number>` to say that the watch of that job ended and you can't tell whether the job stopped.
 
@@ -5019,8 +5134,10 @@ FM_MAIL_POLL_MAX_WAKES=20   # per-poll wake cap for a mail poll; valid 1..200, k
 FM_MAIL_TIMEOUT=20   # mail-plane IMAP/SMTP socket timeout in seconds; invalid or non-positive values become 20
 FM_TOOL_UPDATE_INTERVAL=900   # seconds between watched-tool probe sweeps; 0 probes on every run, other values must be 60..86400
 FM_TOOL_UPDATE_PROBE_SECS=5   # 1..30 seconds allowed for one version or git probe
-FM_TOOL_UPDATE_BUDGET_SECS=20   # 1..120 seconds allowed for a whole watched-tool sweep; cut to fit FM_CHECK_TIMEOUT, and the cut is reported
+FM_TOOL_UPDATE_BUDGET_SECS=20   # 1..120 seconds allowed for a whole watched-tool sweep; limits and the Homebrew exception: "Watched tool updates"
 FM_TOOL_UPDATE_NOW=     # test override for the watched-tool sweep clock; the sweep budget still uses real time
+FM_CI_WATCH_INTERVAL=600   # seconds between CI run watch looks at GitHub; 0 looks on every run, and a value that is not a whole number uses 600
+FM_REWORK_WATCH_INTERVAL=900   # seconds between full rework watch rounds; 0 looks on every run, and a value that is not a whole number uses 900
 FM_PROCEVENT_MAX_OUTPUT_BYTES=1048576   # bound on one captured process-to-event result
 FM_PROCEVENT_CLAIM_ROOT=                # machine-wide source claim root; default $XDG_STATE_HOME/firstmate/procevent-claims
 FM_PROCEVENT_OWNER_LEASE_SECONDS=600    # how long a source runner keeps going with no activity in its owning home; 1..86400

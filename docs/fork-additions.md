@@ -3,6 +3,7 @@
 This is a fork of [Firstmate](https://github.com/kunchenguid/firstmate) by [kunchenguid](https://github.com/kunchenguid), who made the project and deserves the credit for it.
 Firstmate lets you talk to one AI agent that hands work to a crew of other agents; the [README](../README.md) explains it.
 This page covers what this copy adds: ways to reach Firstmate from Slack, see your Mac's screen from there, and work with OpenAI's Skydive, an app that operates a Mac for you.
+It also adds checks that wake Firstmate when something needs attention.
 
 It is shared as is, under the same [MIT license](../LICENSE), with no promise of support, fixes or updates.
 Please don't take problems with these additions to the original project.
@@ -13,14 +14,15 @@ Please don't take problems with these additions to the original project.
 | [Screen pictures and questions](#screen-pictures-and-questions) | Ask what is on your Mac's screen | The Slack setup and macOS 14 or later |
 | [Skydive watch](#skydive-watch) | Get a message when Skydive stops or asks you something | The Slack setup and Skydive; the screen picture setup for questions |
 | [Typing with `!skydive`](#typing-with-skydive) | Send text to Skydive from Slack | The screen picture setup and Skydive |
+| [Regular checks](#regular-checks) | Hear about failed tests, repeated fixes and app updates | The GitHub command line tool, or Homebrew for app updates |
 
-All four are off until you turn them on.
+All five are off until you turn them on.
 
 ## Before you start
 
-- **You need a Mac.**
+- **You need a Mac**, except for the regular checks.
   The Slack part keeps its passwords in the macOS Keychain, and the screen and Skydive parts use macOS features.
-- **You need your own Slack app.**
+- **You need your own Slack app**, except for the regular checks.
   There is no shared one to install, so you need a workspace where you are allowed to create an app.
 - **Your Slack account becomes a way in.**
   Firstmate treats a message from your account like something you typed at its terminal, including "merge it".
@@ -166,7 +168,8 @@ Your words go in exactly as written; no AI reads or changes them first.
 A message that starts a new job gets one fixed line at the end: "When you're done, click Done in the Firstmate window. If you have a question for me, click Question there instead."
 That small window stays on top while the job runs, and a click there makes Firstmate look at once and post what it sees in the thread.
 A click is never an answer or an approval.
-If Skydive clicks nothing, you still hear from the watch as usual.
+If Skydive stops without clicking either, the bot tells you that it stopped without saying it was done, with a **Continue** button.
+Pressing that sends Skydive the word "continue" as if you had typed it; nothing is sent unless you press it.
 The line is left out, and the bot tells you so, when your message says not to use the computer, not to click, or to do nothing on the Mac.
 The bot then says whether they were sent and starts a [watch](#skydive-watch) in that thread.
 When Skydive has paused because much of its usage allowance is gone, `!skydive-continue` presses its Continue button once.
@@ -197,7 +200,34 @@ If you no longer want the permission, also switch off **Firstmate Screen** under
   Code, quotes, crossed-out text, emoji and mentions are refused, and the bot says which one it found.
 - If the bot can't confirm a send, look at Skydive before you try again, or it may get the same request twice.
 - Skydive may blink and come to the front while the text goes in.
+- **Continue** sends once for each stop, and not after you sent something newer, after a newer stop, or once Skydive is working again.
+  If the bot says "Not sent to Skydive", you can press it again.
+  If Skydive looks paused for usage, there is no button, and the bot names the command to send instead.
+  Look at the picture first: "continue" can also answer a question that Skydive has on the screen.
 - Only set phrases such as "do not use the computer" leave the button line out, so an unusual wording can be missed.
 - If you installed **Firstmate Screen** before it had the buttons, run `bin/fm-screen.sh setup` again, or messages go without that line.
 
 Reference: [What `!skydive` promises](skydive-promises.md) and [Typing into Skydive](configuration.md#typing-into-skydive).
+
+## Regular checks
+
+**What they do.**
+Each one looks at something regularly and wakes Firstmate only when it needs attention.
+None of them fixes or updates anything.
+
+| Check | Wakes Firstmate when | Settings |
+| --- | --- | --- |
+| Nightly tests and main branch | A watched GitHub run fails, or a nightly run doesn't happen | [`config/ci-watch.json`](configuration.md#ci-run-watch-configci-watchjson) |
+| Repeated rework | A worker keeps fixing the same pull request, so it may need a stronger model | [`config/rework-watch.json`](configuration.md#rework-watch-configrework-watchjson) |
+| App updates | An app installed with Homebrew has a new version | [`config/watched-tools.json`](configuration.md#watched-tool-updates-configwatched-toolsjson) |
+
+**How to turn them on.**
+Write the settings file for the check you want; each link has an example.
+Then run `bin/fm-ci-watch.sh arm`, `bin/fm-rework-watch.sh arm` or `bin/fm-tool-update-check.sh arm`.
+To turn one off, run the same command with `disarm`.
+
+**What to watch out for.**
+
+- They run only while Firstmate is running.
+- The settings stay on your computer and are not part of the repository.
+- The GitHub checks use the account that `gh` is signed in to.

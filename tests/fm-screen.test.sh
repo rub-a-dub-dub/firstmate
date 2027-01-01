@@ -41,6 +41,7 @@ sys.path.insert(0, str(BIN))
 sys.dont_write_bytecode = True
 import fm_skydive_typing as typing
 
+OPENING = "Skydive stopped without saying it was done. You may need to tell it to continue."
 HOW_TO_ANSWER = ("To answer from Slack, start your message with !skydive."
                  " If you answered at the Mac, press the button so I keep checking.")
 PNG = b"\x89PNG\r\n\x1a\n"
@@ -1018,9 +1019,9 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual(["display-1.png", "skydive-1.png"], call["files"])
         self.assertEqual(self.scratch, Path(call["cwd"]).parent)
 
-    def reply(self, answer, region=None, wrap="%s"):
+    def reply(self, answer, region=None, wrap="%s", **more):
         self.env["FAKE_CLAUDE"] = json.dumps(
-            {"is_error": False, "result": wrap % json.dumps({"answer": answer, "region": region})})
+            {"is_error": False, "result": wrap % json.dumps({"answer": answer, "region": region, **more})})
 
     def test_question_is_answered_with_a_close_up(self):
         place = {"picture": "display-1.png", "left": 0.79, "top": 0.25, "right": 0.81, "bottom": 0.27}
@@ -1902,6 +1903,254 @@ class ScreenTest(unittest.TestCase):
         for args in (("--clicked", "done"), ("--about", "skydive", "--clicked", "question"),
                      ("--about", "skydive", "--asking", "5", "--clicked", "done")):
             self.screen("look", "3", *args, code=2)
+
+    def stops_early(self, sky=None):
+        """A job that the watch saw working and then stopped, with nothing clicked."""
+        (self.home / "config/skydive-typing").touch()
+        sky = sky or self.with_buttons()
+        sky.tick(1010, sky.idle)
+        sky.tick(1020, sky.idle)
+        self.assertRegex(self.wakes(), r"skydive-stopped dm=3 .* stop=1010 detected=1020\n$")
+        self.calls.clear()
+        return sky
+
+    def continue_buttons(self):
+        return [(payload["text"], payload["thread_ts"], payload["blocks"]) for payload in self.sent("chat.postMessage")
+                if "blocks" in payload]
+
+    def prompts(self):
+        path = self.home / "state/slack/skydive-prompts.log"
+        return path.read_text().splitlines() if path.exists() else []
+
+    def test_stop_without_a_click_is_said_first_with_a_continue_button(self):
+        self.stops_early()
+        self.reply("The tag is not added yet.", paused=False, prompt="")
+        self.screen("look", "3", "--about", "skydive")
+        (text, thread, blocks), = self.continue_buttons()
+        self.assertEqual((OPENING, "1000.000003"), (text, thread))
+        self.assertEqual({"type": "plain_text", "text": OPENING, "emoji": False}, blocks[0]["text"])
+        button, = blocks[1]["elements"]
+        stop = json.loads((self.home / "state/slack/skydive-stop.json").read_text())
+        self.assertEqual(("Continue", "fm_skydive_continue", stop["token"]),
+                         (button["text"]["text"], button["action_id"], button["value"]))
+        # The line comes before the picture, whose own words are those of the picture model alone.
+        methods = [call[0] for call in self.calls]
+        self.assertLess(methods.index("chat.postMessage"), methods.index("files.completeUploadExternal"))
+        self.assertEqual(["The tag is not added yet."], self.questions())
+        prompt = self.logged("claude")[-1]["prompt"]
+        self.assertIn('"pay it"', prompt)
+        self.assertIn("Never say that it may still be working", prompt)
+        when = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(1010))
+        self.assertEqual([f"{when} 3 no"], self.prompts())
+        # A second look at the same job is an ordinary one.
+        self.screen("look", "3", "--about", "skydive")
+        self.assertEqual((1, 1), (len(self.continue_buttons()), len(self.prompts())))
+        self.assertNotIn("Never say", self.logged("claude")[-1]["prompt"])
+
+    def test_opening_line_is_left_out_unless_the_watch_saw_such_a_stop(self):
+        def no_window():
+            return self.watching()
+
+        def never_seen_working():
+            sky = self.with_buttons()
+            sky.path.write_text(json.dumps({key: value for key, value in sky.saved().items() if key != "seen"}))
+            return sky
+
+        def question_open():
+            sky = self.with_buttons()
+            self.says("It asks something.")
+            sky.click("question")
+            sky.tick(900)
+            sky.turn(904)
+            self.env.pop("FAKE_CLAUDE")
+            return sky
+
+        def question_clicked_but_not_posted_yet():
+            sky = self.with_buttons()
+            sky.click("question")
+            sky.tick(900)
+            self.assertIsNotNone(sky.tick(904))
+            return sky
+
+        for before in (no_window, never_seen_working, question_open, question_clicked_but_not_posted_yet):
+            with self.subTest(before.__name__):
+                self.stops_early(before())
+                self.screen("look", "3", "--about", "skydive")
+                self.assertEqual(([], ["A browser is open."], []),
+                                 (self.continue_buttons(), self.questions(), self.prompts()))
+                shutil.rmtree(typing.window(self.home / "state/slack", 3), ignore_errors=True)
+                (self.home / "state/.wake-queue").unlink()
+        # A clicked Done, and a watch that ends or moves on without a clear stop.
+        for end in ("done", "unclear", "quit"):
+            with self.subTest(end):
+                sky = self.with_buttons()
+                if end == "done":
+                    sky.click("done")
+                    for now in (1010, 1012, 1016):
+                        sky.tick(now, sky.idle)
+                elif end == "quit":
+                    sky.tick(1010, None)
+                else:
+                    self.message(4, skydive={"text": "next", "outcome": "unconfirmed", "state": "replied",
+                                             "attempted_at": 1010})
+                    sky.command("watch", 4, 1011, sent=True)
+                self.assertIn({"done": "clicked=done"}.get(end, f"skydive-{end}"), self.wakes())
+                self.assertFalse((self.home / "state/slack/skydive-stop.json").exists())
+                sky.command("stop", None, 1040)
+                (self.home / "state/.wake-queue").unlink()
+
+    def test_question_only_seen_in_a_picture_does_not_hide_a_stop(self):
+        (self.home / "config/skydive-typing").touch()
+        for number, thread in ((3, "1000.000003"), (5, "1000.000009")):
+            with self.subTest(number):
+                sky = self.with_buttons()
+                self.asking("It wants an approval.")
+                sky.turn(1300)
+                self.assertTrue(sky.looks()["question"])
+                if number == 5:
+                    self.message(5, thread_ts=thread)
+                    sky.command("watch", 5, 1312)
+                    sky.tick(1314)
+                for now in (1320, 1330):
+                    sky.tick(now, sky.idle)
+                self.assertIn(f"skydive-stopped dm={number}", self.wakes())
+                self.calls.clear()
+                self.reply("It stopped.", paused=False, prompt="Approval timed out")
+                self.screen("look", str(number), "--about", "skydive")
+                self.assertEqual([(OPENING, thread)], [row[:2] for row in self.continue_buttons()])
+                self.assertIn("“Approval timed out”", self.questions()[0])
+                self.assertTrue(self.prompts()[-1].endswith(f" {number} yes"), self.prompts())
+                sky.command("stop", None, 1340)
+                (self.home / "state/.wake-queue").unlink()
+
+    def test_opening_line_follows_the_job_to_another_thread_unless_a_question_is_open(self):
+        (self.home / "config/skydive-typing").touch()
+        for posted in (False, True):
+            with self.subTest(posted=posted):
+                sky = self.with_buttons()
+                if posted:
+                    sky.click("question")
+                    sky.tick(900)
+                    sky.turn(904)
+                self.message(5, thread_ts="1000.000009")
+                sky.command("watch", 5, 1012)
+                sky.tick(1014)
+                for now in (1020, 1030):
+                    sky.tick(now, sky.idle)
+                self.assertIn("skydive-stopped dm=5", self.wakes())
+                self.calls.clear()
+                self.screen("look", "5", "--about", "skydive")
+                self.assertEqual([] if posted else ["1000.000009"], [row[1] for row in self.continue_buttons()])
+                self.assertEqual(1, len(self.questions()))
+                sky.command("stop", None, 1040)
+                (self.home / "state/.wake-queue").unlink()
+                (self.home / "state/slack/inbox/5.json").unlink()
+
+    def test_stop_is_said_when_the_watch_moves_before_it_was_reported(self):
+        (self.home / "config/skydive-typing").touch()
+        for why in ("moved", "done just clicked", "newer message"):
+            with self.subTest(why):
+                sky = self.with_buttons()
+                sky.tick(1010, sky.idle)
+                self.assertEqual("", self.wakes())
+                sky.work = sky.idle
+                if why == "done just clicked":
+                    sky.click("done")
+                sent = why == "newer message"
+                self.message(5, thread_ts="1000.000009", **({"skydive": {
+                    "text": "next", "outcome": "sent", "state": "replied", "attempted_at": 1013}} if sent else {}))
+                sky.command("watch", 5, 1014, sent=sent)
+                self.assertRegex(self.wakes(), r"skydive-stopped dm=3 .* stop=1010 detected=1014")
+                self.assertEqual(why == "done just clicked", "clicked=done" in self.wakes())
+                self.calls.clear()
+                self.screen("look", "3", "--about", "skydive", code=3 if sent else 0)
+                self.assertEqual([(OPENING, "1000.000003")] if why == "moved" else [],
+                                 [row[:2] for row in self.continue_buttons()])
+                sky.command("stop", None, 1040)
+                (self.home / "state/.wake-queue").unlink()
+                (self.home / "state/slack/inbox/5.json").unlink()
+
+    def test_opening_line_is_left_out_once_a_newer_message_was_sent(self):
+        for fields, heard in (({"detail": {"joined": True}, "attempted_at": 1005}, True),
+                              ({"detail": {"joined": True}, "attempted_at": 1015}, False),
+                              ({"text": None, "continue": True, "attempted_at": 1015}, False),
+                              ({"outcome": "not-sent", "attempted_at": 1015}, True)):
+            with self.subTest(fields):
+                self.stops_early()
+                request = {"text": "go on", "outcome": "sent", "state": "replied", **fields}
+                self.message(4, skydive={key: value for key, value in request.items() if value is not None})
+                self.screen("look", "3", "--about", "skydive")
+                self.assertEqual(heard, bool(self.continue_buttons()))
+                self.assertEqual(1, len(self.questions()))
+                (self.home / "state/slack/inbox/4.json").unlink()
+                (self.home / "state/.wake-queue").unlink()
+
+    def test_stop_without_a_click_is_said_even_without_a_picture(self):
+        self.stops_early()
+        self.helper(status="locked")
+        result = self.screen("look", "3", "--about", "skydive", code=3)
+        (text, _, blocks), = self.continue_buttons()
+        self.assertTrue(text.startswith(OPENING + "\n\n") and "the screen is locked" in text, text)
+        self.assertEqual("fm_skydive_continue", blocks[1]["elements"][0]["action_id"])
+        self.assertEqual(([], [], 1), (self.questions(), self.prompts(), len(self.told())))
+        self.assertIn("why there is no picture", result.stdout)
+        # Told once. After that the command says why, as for any other message.
+        self.screen("look", "3", "--about", "skydive", code=1)
+        self.assertEqual(1, len(self.told()))
+
+    def test_usage_pause_is_said_after_the_opening_line_without_a_button(self):
+        self.stops_early()
+        self.reply("It says Paused.", paused=True, prompt="")
+        self.screen("look", "3", "--about", "skydive")
+        text, = self.told()
+        self.assertTrue(text.startswith(OPENING + "\n\nIt says Paused."), text)
+        self.assertIn("looks paused for usage", text)
+        self.assertIn("!skydive-continue", text)
+        self.assertIn("!skydive continue", text)
+        self.assertEqual([], self.continue_buttons())
+
+    def test_opening_line_goes_with_the_picture_when_there_can_be_no_button(self):
+        for why in ("off", "refused"):
+            for picture in (True, False):
+                with self.subTest(why, picture=picture):
+                    self.stops_early()
+                    self.helper(**({} if picture else {"status": "locked"}))
+                    if why == "off":
+                        (self.home / "config/skydive-typing").unlink()
+                    else:
+                        # Only the message with the button.
+                        self.errors["chat.postMessage"] = "invalid_blocks"
+                        self.during = lambda method: method == "chat.postMessage" and len(
+                            self.sent(method)) == 2 and self.errors.clear()
+                    self.screen("look", "3", "--about", "skydive", code=0 if picture else 3)
+                    text = self.told()[-1]
+                    self.assertTrue(text.startswith(OPENING), text)
+                    self.assertEqual(why == "refused", bool(self.continue_buttons()))
+                    self.errors.clear()
+                    self.during = None
+                    (self.home / "state/.wake-queue").unlink()
+
+    def test_approval_prompt_is_quoted_and_only_counted_on_disk(self):
+        path = self.home / "state/slack/skydive-prompts.log"
+        path.write_text("".join(f"old {n} no\n" for n in range(200)))
+        for answer, kept, said in (({"prompt": "Allow zebra? Timed out"}, "yes", True), ({"prompt": ""}, "no", False),
+                                   ({"prompt": None}, None, False), ({}, None, False)):
+            with self.subTest(answer):
+                self.stops_early()
+                before = self.prompts()
+                self.reply("It stopped.", paused=False, **answer)
+                self.screen("look", "3", "--about", "skydive")
+                text, = self.questions()
+                self.assertEqual((said, said), ("“Allow zebra? Timed out”" in text, "approval prompt" in text))
+                if kept:
+                    self.assertTrue(self.prompts()[-1].endswith(f" 3 {kept}"), self.prompts()[-1])
+                    self.assertEqual(before[1:], self.prompts()[:-1])
+                else:
+                    self.assertEqual(before, self.prompts())
+                (self.home / "state/.wake-queue").unlink()
+        self.assertEqual(200, len(self.prompts()))
+        self.assertNotIn("zebra", path.read_text())
+        self.assertEqual(0o600, path.stat().st_mode & 0o777)
 
     def test_next_job_of_a_requested_watch_gets_its_own_looks(self):
         sky = self.watching(source="dm")

@@ -723,9 +723,11 @@ class Inbox:
                 return skydive.USED
             if request["state"] != "replied":
                 return skydive.GONE
-            # The newer one may be the same job, sent again by hand.
+            # The newer one may be the same job, sent again by hand. Presses of one Continue send once in all.
             if choice == "replace" and any(
-                    Decimal(other["slack_ts"]) > Decimal(record["slack_ts"]) and skydive.maybe_typed(other["skydive"])
+                    skydive.maybe_typed(other["skydive"])
+                    and (Decimal(other["slack_ts"]) > Decimal(record["slack_ts"])
+                         or "stop" in request and other["skydive"].get("stop") == request["stop"])
                     for other in self.records() if other["generation"] == enable[0] and "skydive" in other):
                 return skydive.NEWER
             box["answer"] = choice
@@ -733,6 +735,27 @@ class Inbox:
                 for key in ("outcome", "reason", "detail", "finished_at", "watched"):
                     request.pop(key, None)
                 request.update(state="attempting", attempted_at=time.time())
+            self.put(record)
+            return None
+
+    def press_continue(self, number, enable):
+        """Use up the owner's one click on Continue for a stop, or return why it no longer counts.
+
+        The click's own record then goes on as a !skydive message that is being sent.
+        """
+        with self.locked(), skydive.last_stop(self.root) as stop:
+            record = self.get(number)
+            if (self.enabled() != enable or not record or record["state"] != "saved"
+                    or stop.get("token") != record["skydive"]["stop"] or stop["generation"] != enable[0]):
+                return skydive.CONTINUE_GONE
+            if "used" in stop:
+                return skydive.CONTINUE_USED
+            if any(skydive.sent_since(stop, other["n"], other["skydive"])
+                   for other in self.records() if other["generation"] == enable[0] and "skydive" in other):
+                return skydive.NEWER
+            stop["used"] = record["n"]
+            record["state"] = "read"
+            record["skydive"].update(state="attempting", attempted_at=time.time())
             self.put(record)
             return None
 
@@ -1174,6 +1197,22 @@ class Bridge:
             "skydive": {"choice": choice[1], "for": int(key[1]), "token": key[2]},
         }, None
 
+    def clicked_continue(self, payload):
+        """(turn, note) for Continue under the news of a stop, or None for any other button."""
+        name, value, posted, _, sent = self.pairing.pressed(payload) or (None, "", None, None, None)
+        if name != skydive.CONTINUE_ACTION:
+            return None
+        with skydive.last_stop(self.inbox.root) as stop:
+            if stop.get("token") != value:
+                return None, skydive.CONTINUE_GONE
+            thread = stop["thread_ts"]
+        return {
+            "slack_event_id": None, "slack_ts": sent, "reaction_ts": posted, "thread_ts": thread,
+            "channel": self.pairing.dm, "user": self.pairing.owner, "source": "button",
+            "text": f"!skydive {skydive.CONTINUE_WORD}",
+            "skydive": {"text": skydive.CONTINUE_WORD, "stop": value},
+        }, None
+
     def prepare_attachments(self, files):
         notices, downloads = [], []
         for index, file in enumerate(files[:MAX_ATTACHMENTS]):
@@ -1301,9 +1340,11 @@ class Bridge:
             await socket.send(json.dumps({"envelope_id": envelope_id}))
             payload = envelope.get("payload")
             if self.enabled() and self.pairing.interactive(payload):
-                message, note = self.clicked_choice(payload) or self.button_message(payload)
+                message, note = (self.clicked_choice(payload) or self.clicked_continue(payload)
+                                 or self.button_message(payload))
                 if message and self.refusal(message):
-                    message, note = None, skydive.GONE if "skydive" in message else CLICK_GONE
+                    message, note = None, (CLICK_GONE if "skydive" not in message else skydive.CONTINUE_GONE
+                                           if "stop" in message["skydive"] else skydive.GONE)
                 record = self.save(message) if message else None
                 if record:
                     self.post_ready.set()
@@ -1511,6 +1552,18 @@ class Bridge:
             return await self.report_typing(target, found, again=True)
         await self.effects("post", "reply", number, "--notice", body=body or skydive.LEFT)
 
+    async def too_late(self, token):
+        """Why a click on Continue comes too late, or None. Once Skydive clearly works again, that stop is over."""
+        state = b""
+        with suppress(OSError, asyncio.TimeoutError):
+            state = await self.call("fm-slack.sh", "skydive", "status") or b""
+        if state.strip() != b"Working":
+            return None
+        with skydive.last_stop(self.inbox.root) as stop:
+            if stop.get("token") == token:
+                stop.clear()
+        return skydive.CONTINUE_WORKING
+
     async def type_into_skydive(self, number):
         record = self.inbox.get(number)
         if not record:
@@ -1521,6 +1574,9 @@ class Bridge:
         if record["state"] == "saved":
             if self.expire_delivery(record):
                 return
+            pressed = "stop" in request
+            # First, because it takes a moment and the checks below must be fresh.
+            late = await self.too_late(request["stop"]) if pressed and self.typing_on() else None
             reason = request.get("refused")
             if not self.typing_on():
                 reason = skydive.REASONS["off"]
@@ -1528,7 +1584,12 @@ class Bridge:
                 reason = skydive.REASONS["bridge"]
             if reason:
                 self.inbox.advance_typing(number, None, "done", outcome=skydive.NOT_SENT, reason=reason)
-            elif self.inbox.advance_typing(number, None, "attempting", self.enable, attempted_at=time.time()):
+            elif pressed and (late := late or self.inbox.press_continue(number, self.enable)):
+                if self.inbox.advance_typing(number, None, "replied", self.enable):
+                    await self.effects("post", "reply", number, "--notice", body=late)
+                return
+            elif pressed or self.inbox.advance_typing(number, None, "attempting", self.enable,
+                                                      attempted_at=time.time()):
                 # It can be typed or pressed from here on, and never a second time:
                 # nothing below, and no restart, returns a record to "saved".
                 words = None if "continue" in request else request["text"]
@@ -1543,6 +1604,10 @@ class Bridge:
         if not record or record["skydive"].get("state") != "done":
             return
         outcome = record["skydive"]["outcome"]
+        if outcome == skydive.NOT_SENT and "stop" in record["skydive"]:
+            with skydive.last_stop(self.inbox.root) as stop:
+                if stop.get("used") == record["n"]:
+                    del stop["used"]
         watched = record["skydive"].get("watched")
         if outcome != skydive.NOT_SENT and watched is None:
             # Before the reply, so a quick job cannot end before its watch starts.

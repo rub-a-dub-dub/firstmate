@@ -6,8 +6,11 @@ with one fixed line, LINE, about the Done and Question window; nothing else is
 ever added. left_out() owns when the owner's words rule that line out.
 !skydive-continue, with nothing after it, instead presses Skydive's Continue
 button when it has paused for usage.
-There is deliberately no command line here: only a message the listener itself
-admitted from Slack can start either, so no agent has a verb that types or presses.
+The owner's click on Continue, under the news that Skydive stopped without a
+click of its own, sends the one word "continue" as if it were such a message.
+There is deliberately no command line here: only a message or click the listener
+itself admitted from Slack can start any of these, so no agent has a verb that
+types or presses.
 
 request() recovers the exact words from a Slack event or says why it cannot. Lists
 keep the numbers and bullets that Slack shows; bold and italics leave only the words.
@@ -21,8 +24,13 @@ send() hands it back once, for question_blocks() to show in Slack, and only
 fingerprint() of it is saved. The owner's yes is a click that
 the listener admitted, and sends the saved words with that fingerprint, so the
 app clears the box only if it still holds the text that was shown.
+
+last_stop() is the one saved stop without a click. The watch writes it, the
+screen check tells the owner about it, and the listener uses it up.
 """
 
+from contextlib import contextmanager
+import fcntl
 from hashlib import sha256
 from html import unescape
 import json
@@ -134,6 +142,14 @@ GONE = "That choice no longer works, so nothing was done in Skydive."
 USED = "You already answered that, so nothing more was done in Skydive."
 NEWER = "A newer !skydive message of yours was sent, or may have been, so nothing was done in Skydive."
 LEFT = "Left as it is. Your message was not sent."
+
+# What the owner hears first about a stop without a click, and its button.
+OPENING = "Skydive stopped without saying it was done. You may need to tell it to continue."
+CONTINUE_WORD = "continue"
+CONTINUE_ACTION = "fm_skydive_continue"
+CONTINUE_GONE = "That Continue button no longer works, so nothing was sent to Skydive."
+CONTINUE_USED = "You already pressed Continue for that stop, so nothing more was sent to Skydive."
+CONTINUE_WORKING = "Skydive is working again, so nothing was sent."
 # Slack takes 3,000 UTF-16 units in one text, and a character can need two.
 SHOWN = 1500
 
@@ -502,6 +518,50 @@ def maybe_typed(request):
 def joined(request):
     """Whether a saved request's words went into a job that was already running, or may have."""
     return bool((request.get("detail") or {}).get("joined"))
+
+
+@contextmanager
+def last_stop(root):
+    """The last stop without a click, or {}, under its lock. A change made to it is saved.
+
+    token names it and its button, dm and thread_ts say whose job it was, stop is when
+    Skydive went quiet, told is set once the owner heard, and used is the number of the
+    owner's press, unless that surely sent nothing.
+    """
+    path = root / "skydive-stop.json"
+    with (root / "skydive-stop.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            saved = json.loads(path.read_text())
+        except (FileNotFoundError, ValueError):
+            saved = {}
+        stop = dict(saved)
+        yield stop
+        if stop != saved:
+            with tempfile.NamedTemporaryFile("w", dir=root, prefix=".skydive-stop.", delete=False) as handle:
+                handle.write(json.dumps(stop) + "\n")
+            os.replace(handle.name, path)
+
+
+def sent_since(stop, number, request):
+    """Whether a saved request reached Skydive after this stop, or may have.
+
+    A message into the running job, or a press of Continue, from before the stop is part of that job.
+    """
+    if number == stop["dm"] or not (request.get("state") == "attempting"
+                                    or request.get("outcome") in (SENT, UNCONFIRMED)):
+        return False
+    return (request.get("attempted_at", 0) >= stop["stop"]
+            or "text" in request and number > stop["dm"] and not joined(request))
+
+
+def continue_blocks(token, text):
+    return [
+        {"type": "section", "text": {"type": "plain_text", "text": text, "emoji": False}},
+        {"type": "actions", "elements": [
+            {"type": "button", "text": {"type": "plain_text", "text": "Continue", "emoji": False},
+             "action_id": CONTINUE_ACTION, "value": token}]},
+    ]
 
 
 def reply(request):
