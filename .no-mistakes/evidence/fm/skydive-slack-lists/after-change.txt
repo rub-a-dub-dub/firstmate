@@ -1,0 +1,121 @@
+--- 1. numbered steps with nested bullets: as intended
+Slack text sent in:
+!skydive Do this for the March books:
+1. Open the report
+2. Check these:
+    • the date
+    • the total
+3. Stop before you save
+
+Then tell me what you found.
+Skydive's box submitted: 
+Do this for the March books:
+1. Open the report
+2. Check these:
+    ◦ the date
+    ◦ the total
+3. Stop before you save
+
+Then tell me what you found.
+[+ fixed button line]
+Reply in Slack: Sent to Skydive.
+
+--- 2. bold and italics, in and out of a list: as intended
+Slack text sent in:
+!skydive Do *not* save, _only_ look:
+• *Open* A
+• Close _B_ and *_C_*
+Skydive's box submitted: 
+Do not save, only look:
+• Open A
+• Close B and C
+[+ fixed button line]
+Reply in Slack: Sent to Skydive.
+
+--- 3. typed asterisks and underscores stay: as intended
+Slack text sent in:
+!skydive 2*3*4 and my_file_name
+Skydive's box submitted: 
+2*3*4 and my_file_name
+[+ fixed button line]
+Reply in Slack: Sent to Skydive.
+
+--- 4. mention of a person in a list: as intended
+Slack text sent in:
+!skydive Do:
+1. ask <@U777>
+Skydive's box submitted: nothing
+Reply in Slack: Not sent to Skydive: it mentions a person or channel, and Slack doesn't say how you typed that. Write the name without the mention.
+
+--- 5. code style: as intended
+Slack text sent in:
+!skydive run `ls`
+Skydive's box submitted: nothing
+Reply in Slack: Not sent to Skydive: it has text in code style. Send that part as plain text.
+
+--- 6. code block: as intended
+Slack text sent in:
+!skydive
+```ls```
+Skydive's box submitted: nothing
+Reply in Slack: Not sent to Skydive: it has a code block. Send that part as plain text.
+
+--- 7. quote: as intended
+Slack text sent in:
+!skydive
+&gt; hi
+Skydive's box submitted: nothing
+Reply in Slack: Not sent to Skydive: it has a quote. Send that part as plain text.
+
+--- 8. crossed-out text: as intended
+Slack text sent in:
+!skydive ~no~ yes
+Skydive's box submitted: nothing
+Reply in Slack: Not sent to Skydive: it has crossed-out text. Take it out, or send it as plain text.
+
+--- 9. emoji in a list: as intended
+Slack text sent in:
+!skydive
+• go :tada:
+Skydive's box submitted: nothing
+Reply in Slack: Not sent to Skydive: it has an emoji. Take it out.
+
+--- 10. command inside the list: as intended
+Slack text sent in:
+!skydive a
+b
+Skydive's box submitted: nothing
+Reply in Slack: Not sent to Skydive: !skydive is inside a list. Put it on a line of its own, before the list.
+
+--- 11. ADVERSARIAL: the two copies name different words: as intended
+Slack text sent in:
+!skydive Do:
+1. pay 100
+Skydive's box submitted: nothing
+Reply in Slack: Not sent to Skydive: Slack changed its formatting or an emoji, so I can't tell exactly what you typed. Send it as plain text.
+
+--- 12. ADVERSARIAL: one copy has an extra item: as intended
+Slack text sent in:
+!skydive Do:
+1. a
+2. b
+Skydive's box submitted: nothing
+Reply in Slack: Not sent to Skydive: Slack changed its formatting or an emoji, so I can't tell exactly what you typed. Send it as plain text.
+
+--- 13. ADVERSARIAL: a typed-looking mark only in the text copy: as intended
+Slack text sent in:
+!skydive *now*
+Skydive's box submitted: nothing
+Reply in Slack: Not sent to Skydive: Slack changed its formatting or an emoji, so I can't tell exactly what you typed. Send it as plain text.
+
+--- 14. ADVERSARIAL: an item's own text starts with a number: as intended
+Slack text sent in:
+!skydive x
+• 2. a
+Skydive's box submitted: 
+x
+• 2. a
+[+ fixed button line]
+Reply in Slack: Sent to Skydive.
+
+14 of 14 as intended
