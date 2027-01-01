@@ -45,7 +45,8 @@ Only the Slack listener can ask it to type or press Continue (fm_skydive_typing.
 
 Pictures live in a private directory under state/screen. A separate process
 removes it when this one ends for any reason, SIGKILL included; anything left
-by a power loss goes at the next command.
+by a power loss goes at the next command, though a look by the Skydive watch
+clears only what an earlier one of its own left.
 
 The describing step is one Claude call with a fixed prompt, no saved session,
 and only the Read tool, confined to that directory. The question goes to it on
