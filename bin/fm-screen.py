@@ -17,8 +17,8 @@ look <dm-number> [--question -] [--recent] [--about skydive [--asking TURN]]
     --asking is for the Skydive watch only (fm-skydive.py), which checks a
     running job with it. It posts only when Skydive is clearly asking the owner
     something and the watch confirms that TURN still belongs to a running job.
-    Otherwise it posts nothing, prints nothing and exits 5. If the picture could
-    not be taken or described, it also posts nothing and exits 1.
+    Otherwise it posts nothing, prints nothing and exits 5. It exits 6 if no
+    picture was taken, and 1 if one may have been but was not described or posted.
     Exit 0: picture posted. Exit 3: only text was posted, with the reason in
     it. Exit 4: Slack did not confirm the picture, which may already be in the
     thread; a short note there says so, so do not send it again.
@@ -137,6 +137,7 @@ answer yet. If you can't tell, it is false. When it is true, put in answer that 
 with any choices it offers, and at most one sentence about what it concerns."""
 HAS_QUESTION = "Skydive is asking you something."
 NOT_ASKING = 5
+NO_PICTURE = 6
 ASKED = f"""{WITH_SKYDIVE} It has gone quiet after the owner sent it the request quoted below as a
 JSON string. That request was for Skydive, so do not carry it out. Compare the screen with it. Start with
 the outcome in plain words, such as "Skydive answered 4" or "Skydive hasn't opened the page". Quote any
@@ -154,6 +155,10 @@ class Refused(Exception):
     pass
 
 
+class NoPicture(Refused):
+    """Refused when it is certain that no picture was taken."""
+
+
 def sweep(prefix):
     for stale in SCRATCH.glob(f"{prefix}-*"):
         shutil.rmtree(stale)
@@ -168,14 +173,14 @@ def scratch(watching=False):
     """
     SCRATCH.mkdir(mode=0o700, parents=True, exist_ok=True)
     if SCRATCH.is_symlink():
-        raise Refused("the picture directory is redirected")
+        raise NoPicture("the picture directory is redirected")
     SCRATCH.chmod(0o700)
     prefix = "watch" if watching else "look"
     with (SCRATCH / ("lock-watch" if watching else "lock")).open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise Refused("another screen request is still running") from None
+            raise NoPicture("another screen request is still running") from None
         sweep(prefix)
         if not watching:
             # Also what a power loss left of a watch's look, unless one is running now.
@@ -202,12 +207,16 @@ def scratch(watching=False):
 
 def helper(request, work):
     if not APP.is_dir():
-        raise Refused("the Firstmate Screen app is not installed. Run fm-screen.sh setup.")
+        raise NoPicture("the Firstmate Screen app is not installed. Run fm-screen.sh setup.")
     result = launch(request, work)
     if result is None:
         raise Refused("the Firstmate Screen app did not answer.")
     if result["status"] != "ok":
-        raise Refused(REFUSALS.get(result["status"], "the Firstmate Screen app failed."))
+        # The screen may also have locked just after the pictures were taken.
+        untaken = (result["status"] in ("permission", "locked", "asleep", "not_responsible")
+                   and not any(work.glob("*.png")))
+        raise (NoPicture if untaken else Refused)(
+            REFUSALS.get(result["status"], "the Firstmate Screen app failed."))
     return result
 
 
@@ -380,7 +389,7 @@ def look(args):
     # Refuse a wrong destination before there is a picture to send.
     allowed = slack("picture", args.message, "--check")
     if allowed.returncode:
-        raise Refused(slack_error(allowed))
+        raise NoPicture(slack_error(allowed))
     asked = skydive_request(args.message) if args.about and not question and not args.asking else None
     if asked and newer_request(args.message):
         posted = slack("post", "reply", args.message, text=SUPERSEDED)
@@ -613,6 +622,8 @@ def main():
         return look(args) if args.command == "look" else {"check": check, "setup": setup}[args.command]()
     except Refused as error:
         print(f"fm-screen: {error}", file=sys.stderr)
+        if isinstance(error, NoPicture) and args.command == "look" and args.asking:
+            return NO_PICTURE
     except OSError as error:
         print(f"fm-screen: {error.strerror or 'local file error'}", file=sys.stderr)
     return 1

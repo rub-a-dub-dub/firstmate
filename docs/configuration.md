@@ -4195,8 +4195,9 @@ It allows four more pictures, after which the watch asks again, and it refuses w
 Answer Skydive's question with [`!skydive`](#typing-into-skydive) or at the Mac; an ordinary reply goes to Firstmate, not to Skydive.
 A look never types into Skydive or presses anything, and it does not wake the Firstmate session.
 The question's words go only to that thread, as literal text.
-A look that cannot happen, because the screen is locked or asleep, a permission is off or the description failed, posts nothing, is not counted, and is tried again at the next five-minute mark.
-`looks` in `state/slack/skydive.json` keeps the count, the next time, whether a question is open, and why the last look could not happen.
+A look that cannot happen, because the screen is locked or asleep, a permission is off or the app is missing, posts nothing, is not counted, and is tried again five minutes later.
+A picture that was taken, or may have been, counts toward the four even if describing or posting it then failed.
+`looks` in `state/slack/skydive.json` keeps the count, the next time, and whether a question is open.
 A job carried on by `!skydive-continue` or by a message sent into it keeps its count, and a restart does not repeat a look.
 A look whose job has ended meanwhile posts nothing, and it never holds up the picture of the stop.
 

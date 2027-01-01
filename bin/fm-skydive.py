@@ -28,6 +28,8 @@ LIMIT = 4 * 3600
 # Seconds between looks at a running job, and how many the owner allows at a time.
 EVERY = 300
 LOOKS = 4
+# fm-screen.sh's exit code when it took no picture.
+NO_PICTURE = 6
 KEEP_CHECKING = "Still working. Keep checking?"
 YES = "Yes, keep checking"
 UNKNOWN = "Can't tell"
@@ -108,25 +110,11 @@ def observe(watch, sample, now):
 
 # A running job's "looks" in the saved watch:
 #   taken, allowed  pictures so far, and how many the owner has allowed
-#   next            when the next turn is due
+#   next            when the next turn is due, at least EVERY seconds after the last one began
 #   turn            the turn that is running; "looking" is set until it starts, if it takes a picture
-#   windows         Skydive's windows when that turn began
+#   windows         Skydive's windows when that turn began, dropped if they change while it runs
 #   question        those windows, from when Skydive's question is posted until it is answered
 #   asked           the owner was asked whether to keep checking, and has not said yes
-#   problem         why the last picture could not be taken; never anything from the screen
-
-
-def skydive_windows(reading):
-    """Skydive's windows in a fixed order, or None when its panel isn't there to compare."""
-    if not reading:
-        return None
-    windows = sorted(reading[1])
-    return windows if sum(window[3] == GEOMETRY["width"] for window in windows) == 1 else None
-
-
-def postpone(looks, now):
-    """Move on to the next 5-minute mark."""
-    looks["next"] += max(0, (now - looks["next"]) // EVERY + 1) * EVERY
 
 
 def answered(watch, now):
@@ -147,19 +135,24 @@ def due(watch, reading, now):
     if "start" not in watch:
         return None
     looks = watch.setdefault("looks", {"taken": 0, "allowed": LOOKS, "next": watch["start"] + EVERY})
-    if "turn" not in looks:
-        windows = skydive_windows(reading)
-        if "question" in looks and windows and windows != looks["question"]:
+    if classify(reading) != "Working":
+        return None
+    windows = sorted(reading[1])
+    if "turn" in looks:
+        if windows != looks.get("windows"):
+            for key in ("question", "windows"):
+                looks.pop(key, None)
+    else:
+        if windows != looks.get("question", windows):
             answered(watch, now)
         if "question" in looks or "asked" in looks:
             return None
-    if now < looks["next"] or classify(reading) != "Working":
+    if now < looks["next"]:
         return None
     # A turn still open here was cut off, perhaps before it posted what it had to.
     for key in ("question", "asked"):
         looks.pop(key, None)
-    postpone(looks, now)
-    looks.update(turn=now, windows=skydive_windows(reading), looking=looks["taken"] < looks["allowed"])
+    looks.update(turn=now, next=now + EVERY, windows=windows, looking=looks["taken"] < looks["allowed"])
     # Counted before it is taken, so that a restart cannot take it twice.
     looks["taken"] += looks["looking"]
     return now
@@ -313,10 +306,12 @@ def during(bridge, path, turn):
 
 
 def confirm_asking(bridge, path, turn):
-    """Keep the question open before it is posted, unless its job has ended or moved on."""
+    """Keep the question open before it is posted, unless it was answered or its job has ended."""
     with during(bridge, path, turn) as watch:
         if not watch or not at_work(watch):
             raise posting.Refusal("that job is no longer running")
+        if "windows" not in watch["looks"]:
+            raise posting.Refusal("Skydive's windows changed since the picture")
         watch["looks"]["question"] = watch["looks"]["windows"]
 
 
@@ -334,12 +329,11 @@ def take_turn(bridge, path, turn):
             return
         looks = watch["looks"]
         if looking:
-            looks.pop("problem", None)
-            # It says on stdout that it posted, even if it then failed to delete the picture.
-            if result.returncode not in (0, 3, 4, 5) and not result.stdout and not queued(result):
+            if result.returncode == NO_PICTURE:
                 looks["taken"] -= 1
+            # It says on stdout that it posted, even if it then failed to delete the picture.
+            elif result.returncode not in (0, 3, 4, 5) and not result.stdout and not queued(result):
                 looks.pop("question", None)
-                looks["problem"] = result.stderr.strip()[-300:]
         if "question" in looks or looks["taken"] < looks["allowed"] or not at_work(watch):
             del looks["turn"]
             return
@@ -358,7 +352,7 @@ def queued(result):
     return "queued for retry" in result.stderr
 
 
-def allow_more(bridge, path, watch, dm, now):
+def allow_more(bridge, path, watch, dm):
     """The owner's yes, in the job's own thread, allows the next few pictures."""
     state, _, thread = bridge.message(dm, bridge.generation(), bridge.pairing())
     if state != "read":
@@ -370,7 +364,6 @@ def allow_more(bridge, path, watch, dm, now):
         raise posting.Refusal("that job is not waiting to hear whether to keep checking")
     del looks["asked"]
     looks["allowed"] += LOOKS
-    postpone(looks, now)
     posting.replace_json(path, watch)
     print(f"Checking that job up to {LOOKS} more times.")
 
@@ -468,7 +461,7 @@ def command(bridge, args, binary):
             if old and old is not watch:
                 close(bridge, old, "Watch moved")
         elif args.action == "more":
-            allow_more(bridge, path, old, args.dm, int(time.time()))
+            allow_more(bridge, path, old, args.dm)
         elif old:
             finish(bridge, old, path, "Watch ended")
 
