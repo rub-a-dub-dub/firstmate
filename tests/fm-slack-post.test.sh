@@ -330,7 +330,8 @@ class PostingTest(unittest.TestCase):
 
     def sent_message(self, n, outcome="sent", at=998.5, **fields):
         self.message(n, skydive={"text": "secret words", "outcome": outcome, "state": "done",
-                                 "attempted_at": at}, **fields)
+                                 "attempted_at": at,
+                                 "detail": {"method": "insert", "probes": {"as_found": "passed"}}}, **fields)
 
     def test_skydive_sent_message_pings_for_a_job_no_sample_saw(self):
         for outcome, first in (("sent", "Skydive: Working"), ("unconfirmed", "Skydive: Can't tell")):
@@ -478,7 +479,14 @@ class PostingTest(unittest.TestCase):
         self.message(n, skydive={"continue": True, "outcome": outcome, "state": "done",
                                  "attempted_at": at}, **fields)
 
-    def check_press_carries_on_the_watched_job(self, outcome):
+    def joined(self, n, outcome, at, **fields):
+        self.sent_message(n, outcome, at, **fields)
+        path = self.state / "inbox" / f"{n}.json"
+        record = json.loads(path.read_text())
+        record["skydive"]["detail"]["joined"] = True
+        path.write_text(json.dumps(record))
+
+    def check_carries_on_the_watched_job(self, outcome, save):
         for thread in ("1000.000003", "1000.000004"):
             for pause in ("idle", "missing"):
                 with self.subTest(thread=thread, pause=pause):
@@ -486,7 +494,7 @@ class PostingTest(unittest.TestCase):
                     sky = self.skydive()
                     sky.queue.unlink(missing_ok=True)
                     self.sent_message(3)
-                    self.pressed(4, outcome, 15399.5, thread_ts=thread)
+                    save(4, outcome, 15399.5, thread_ts=thread)
                     sky.command("watch", 3, sent=True)
                     sky.tick(1002, sky.work)
                     sky.tick(15388, sky.work)
@@ -504,20 +512,27 @@ class PostingTest(unittest.TestCase):
                     self.assertEqual(["1000.000003"], [post["thread_ts"] for post in self.posts()])
 
     def test_skydive_confirmed_continue_carries_on_the_watched_job(self):
-        self.check_press_carries_on_the_watched_job("sent")
+        self.check_carries_on_the_watched_job("sent", self.pressed)
 
     def test_skydive_unconfirmed_continue_carries_on_the_watched_job(self):
-        self.check_press_carries_on_the_watched_job("unconfirmed")
+        self.check_carries_on_the_watched_job("unconfirmed", self.pressed)
 
-    def test_skydive_continue_without_an_unreported_job_starts_its_own_watch(self):
+    def test_skydive_message_into_a_running_job_carries_on_the_watched_job(self):
+        self.check_carries_on_the_watched_job("sent", self.joined)
+
+    def test_skydive_unconfirmed_message_into_a_running_job_carries_on_the_watched_job(self):
+        self.check_carries_on_the_watched_job("unconfirmed", self.joined)
+
+    def test_skydive_continue_or_joined_message_without_an_unreported_job_starts_its_own_watch(self):
         for before in ("no watch", "reported job", "resumed before the watch was named"):
-            for outcome in ("sent", "unconfirmed"):
-                with self.subTest(before=before, outcome=outcome):
+            for outcome, save in (("sent", self.pressed), ("unconfirmed", self.pressed),
+                                  ("sent", self.joined), ("unconfirmed", self.joined)):
+                with self.subTest(before=before, outcome=outcome, save=save.__name__):
                     self.calls.clear()
                     sky = self.skydive()
                     sky.path.unlink(missing_ok=True)
                     sky.queue.unlink(missing_ok=True)
-                    self.pressed(4, outcome, 1019.5)
+                    save(4, outcome, 1019.5)
                     if before != "no watch":
                         sky.command("watch", 1)
                         sky.tick(1002, sky.work)

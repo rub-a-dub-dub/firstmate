@@ -148,13 +148,13 @@ class Scripted: EntryBox {
     func did(_ what: String) { log.append(what); on(self, what) }
     var focused: Bool { hasKeyboard && saysFocused }
     var focusReport: [String: Any] { ["front": hasKeyboard] }
-    func obstacle() -> String? { blocked ?? (working == true ? "working" : nil) }
+    func obstacle() -> String? { blocked ?? (working == nil ? "unknown_state" : nil) }
     func reopen() -> [String: Bool] { hasKeyboard = takesKeyboard; did("reopen"); return ["hid": true] }
     func insert(_ words: String) { if takesInsert { text! += words }; did("insert") }
     func replace(with words: String) { if takesValue || words.isEmpty { text = words }; did(words.isEmpty ? "clear" : "value") }
     func select(_ range: NSRange) { if selects { selection = range } }
     func key(_ what: String, _ effect: () -> Void) -> Bool {
-        check(same(text, words) && working == false && blocked == nil && !focusedElsewhere, "\(what) after a change: \(log)")
+        check(same(text, words) && working != nil && blocked == nil && !focusedElsewhere, "\(what) after a change: \(log)")
         check(!log.contains("return"), "a key after Return: \(log)")
         if hasKeyboard { effect() }
         did(what)
@@ -179,7 +179,7 @@ func run(_ words: String = "Yes, approve.\n\n\u{e9}", prepare: TimeInterval = 12
     change(box)
     let result = deliver(words, to: box, prepare: prepare, confirm: 0.05, pace: 0.02)
     check(box.log.filter { $0 == "return" }.count <= 1, "Return was repeated")
-    if result.status == "ok" { check(Set(result.detail.keys).isSubset(of: ["method", "probes", "reopened"]), "\(result.detail)") }
+    if result.status == "ok" { check(Set(result.detail.keys).isSubset(of: ["method", "probes", "reopened", "joined"]), "\(result.detail)") }
     check(JSONSerialization.isValidJSONObject(result.detail), "\(result.detail)")
     if !["ok", "unconfirmed"].contains(result.status) { check(!box.log.contains("return"), "Return after \(result)") }
     return (result, box)
@@ -198,12 +198,16 @@ check(probes(result) == ["as_found": "no_character", "reopened": "passed"]
       && result.detail["reopened"] as? [String: Bool] == ["hid": true], "\(result.detail)")
 
 // Refusals before anything is touched, and an owner's draft stays.
-for reason in ["locked", "working", "voice", "unknown_state"] {
-    (result, box) = run { $0.blocked = reason }
-    check(result == Delivery(status: reason) && box.log.isEmpty, reason)
+for working in [false, true] {
+    for reason in ["locked", "voice", "unknown_state"] {
+        (result, box) = run { $0.blocked = reason; $0.working = working }
+        check(result == Delivery(status: reason) && box.log.isEmpty, reason)
+    }
+    (result, box) = run { $0.text = "mine"; $0.working = working }
+    check(result == Delivery(status: "draft") && box.text == "mine" && box.log.isEmpty, "draft")
 }
-(result, box) = run { $0.text = "mine" }
-check(result == Delivery(status: "draft") && box.text == "mine" && box.log.isEmpty, "draft")
+(result, box) = run { $0.working = nil }
+check(result == Delivery(status: "unknown_state") && box.log.isEmpty, "\(result)")
 
 // The box takes only its value, or nothing.
 (result, box) = run { $0.takesInsert = false }
@@ -232,7 +236,7 @@ check(result == Delivery(status: "secure_elsewhere") && box.text == "" && box.lo
 
 // A change at any moment before Return stops the send, and only our own exact text is cleared.
 for moment in ["insert", "reopen"] + proof {
-    for (reason, change) in [("mismatch", { $0.text! += "Y" }), ("working", { $0.working = true }),
+    for (reason, change) in [("mismatch", { $0.text! += "Y" }), ("unknown_state", { $0.working = nil }),
                              ("locked", { $0.blocked = "locked" })] as [(String, (Scripted) -> Void)] {
         (result, box) = run { $0.on = { box, what in if what == moment { change(box) } } }
         let changed = reason == "mismatch"
@@ -260,6 +264,36 @@ for change in [{ $0.working = false }, { $0.text = nil }, { $0.text = "more" }] 
     (result, box) = run { $0.on = { box, what in if what == "return" { change(box) } } }
     check(result.status == "unconfirmed" && box.log.last == "return" && result.detail["step"] as? String == "confirm", "\(result)")
 }
+
+// Skydive takes text while it works, with the same checks and keys. Then only the emptied box confirms it.
+func joined(_ result: Delivery) -> Bool { result.detail["joined"] as? Bool == true }
+(result, box) = run { $0.working = true }
+check(result == Delivery(status: "ok") && joined(result) && box.log == ["insert", "character", "reopen"] + proof + ["return"], "\(result) \(box.log)")
+(result, box) = run { $0.working = true; $0.submits = false }
+check(result == Delivery(status: "unconfirmed") && joined(result) && same(box.text, box.words) && box.log.last == "return", "\(result) \(box.log)")
+for change in [{ $0.text = nil }, { $0.text = "more" }] as [(Scripted) -> Void] {
+    (result, box) = run { $0.working = true; $0.on = { box, what in if what == "return" { change(box) } } }
+    check(result.status == "unconfirmed" && box.log.last == "return", "\(result)")
+}
+for (change, status) in [({ $0.takesKeyboard = false }, "focus"), ({ $0.on = { box, what in if what == "all" { box.text! += "Y" } } }, "mismatch")]
+    as [((Scripted) -> Void, String)] {
+    (result, box) = run { $0.working = true; change($0) }
+    check(result == Delivery(status: status, left: status == "mismatch") && joined(result), "\(result) \(box.log)")
+}
+// The job may end, another may start, or entering text alone may turn the menu item on.
+// What counts is whether one ran before typing.
+for moment in ["insert", "reopen"] + proof + ["return"] {
+    for before in [true, false] where before || moment != "return" {
+        (result, box) = run { $0.working = before; $0.on = { box, what in if what == moment { box.working = !before } } }
+        check(result == Delivery(status: "ok") && result.detail["joined"] as? Bool == (before ? true : nil)
+              && box.log.last == "return", "\(moment) \(before): \(result) \(box.log)")
+    }
+}
+// In a running job nothing shows whether a line break of the text sent it, so only text without one is put in again.
+(result, box) = run("Yes") { $0.working = true; $0.takesInsert = false }
+check(result.status == "ok" && box.log.prefix(2) == ["insert", "value"], "\(result) \(box.log)")
+(result, box) = run("Yes\nno") { $0.working = true; $0.takesInsert = false }
+check(result == Delivery(status: "unconfirmed") && joined(result) && box.log == ["insert"], "\(result) \(box.log)")
 
 // A throwaway window: a real text view whose Return presses a button.
 final class Field: NSTextView {
@@ -305,9 +339,11 @@ final class Window: Scripted {
     override func pressReturn() -> Bool { did("return"); return key("\r", 36) }
 }
 _ = NSApplication.shared
-for (insert, words) in [(true, "Line one\n\nLine \"two\" -- \u{e9}"), (false, "a\nb")] {
+for (insert, words, working) in [(true, "Line one\n\nLine \"two\" -- \u{e9}", false), (false, "a\nb", false),
+                                 (true, "Line one\nLine two", true), (false, "ab", true)] {
     let real = Window()
     real.takesInsert = insert
+    real.working = working
     let result = deliver(words, to: real, confirm: 1)
     check(result == Delivery(status: "ok") && real.sent.count == 1 && same(real.sent[0], words),
           "\(result) \(real.sent) \(real.log)")
@@ -493,8 +529,10 @@ if screenLocked() { print("locked"); exit(0) }
 final class Panel: NSPanel { override var canBecomeKey: Bool { true } }
 final class Field: NSTextView {
     var sent: [String] = [], stop: NSMenuItem!
+    var takesReturn = true
     override func doCommand(by selector: Selector) {
         guard selector == #selector(insertNewline(_:)) else { return super.doCommand(by: selector) }
+        guard takesReturn else { return }
         sent.append(string); string = ""; stop.isEnabled = true
     }
 }
@@ -575,7 +613,16 @@ check(result == Delivery(status: "ok") && field.sent == [words]
 field.stop.isEnabled = false
 result = deliver(words, to: Own(real, takesKey: true), confirm: 1)
 check(result == Delivery(status: "ok") && field.sent == [words, words]
-      && result.detail["probes"] as! [String: String] == ["as_found": "passed"], "\(result) \(field.sent)")
+      && result.detail["probes"] as! [String: String] == ["as_found": "passed"]
+      && result.detail["joined"] == nil, "\(result) \(field.sent)")
+// It is working since that Return. Text that its box keeps then was not taken.
+check(real.working == true && real.obstacle() == nil, "\(String(describing: real.working))")
+result = deliver(words, to: Own(real, takesKey: true), confirm: 1)
+check(result == Delivery(status: "ok") && field.sent == [words, words, words]
+      && result.detail["joined"] as? Bool == true, "\(result) \(field.sent)")
+field.takesReturn = false
+result = deliver(words, to: Own(real, takesKey: true), confirm: 0.3)
+check(result == Delivery(status: "unconfirmed") && field.sent.count == 3 && field.string == words, "\(result) \(field.sent)")
 print("passed")
 """
 
@@ -954,6 +1001,11 @@ class ScreenTest(unittest.TestCase):
         self.screen("look", "9", "--about", "skydive")
         self.assertEqual(["words 10", "words 9"],
                          [re.search(r"words \d+", call["prompt"])[0] for call in self.logged("claude")])
+        # One that went into the running job belongs to the same job.
+        for outcome in ("sent", "unconfirmed"):
+            self.message(10, skydive={"text": "words 10", "outcome": outcome, "state": "replied", "detail": {"joined": True}})
+            self.screen("look", "9", "--about", "skydive")
+            self.assertIn("words 9", self.logged("claude")[-1]["prompt"])
         # A press of Continue goes on with the same job, and has no words to compare.
         self.message(11, skydive={"continue": True, "outcome": "sent", "state": "replied"})
         for number, words in ((9, True), (11, False)):
@@ -1349,8 +1401,12 @@ class ScreenTest(unittest.TestCase):
         # The words travel in a private file, never in a visible argument.
         self.assertNotIn("Approve", json.dumps(launch))
         self.assertEqual([{"typed": "Approve \u00e9\n\nB", "private": 0o600}], self.logged("typed"))
-        self.assertEqual(("not-sent", "Skydive is working", {"check": "working", "left": False, "step": "front"}),
-                         self.send(status="working", detail={"step": "front"}))
+        self.assertEqual(("not-sent", "Skydive's voice is on", {"check": "voice", "left": False, "step": "front"}),
+                         self.send(status="voice", detail={"step": "front"}))
+        # An app from before it could send into a running job surely typed nothing.
+        outcome, reason, _ = self.send(status="working")
+        self.assertEqual("not-sent", outcome)
+        self.assertIn("setup", reason)
         self.assertIn("may still be in the box", self.send(status="mismatch", left=True)[1])
         self.assertIn("password box", self.send(status="secure_elsewhere")[1])
         # A sent message keeps how it was sent.

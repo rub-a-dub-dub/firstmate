@@ -12,7 +12,8 @@ look <dm-number> [--question -] [--recent] [--about skydive]
     says why. Leave it out to look again.
     With --about skydive the describing step also sees Skydive's windows alone.
     For a sent !skydive message, its own words are then the question. If a
-    later one was sent too, only a line saying so is posted, with no picture.
+    later one was sent too, only a line saying so is posted, with no picture,
+    unless that one went into the job that was already running.
     Exit 0: picture posted. Exit 3: only text was posted, with the reason in
     it. Exit 4: Slack did not confirm the picture, which may already be in the
     thread; a short note there says so, so do not send it again.
@@ -62,7 +63,7 @@ import sys
 import tempfile
 import time
 
-from fm_skydive_typing import APP, SENT, SWITCH, UNCONFIRMED, launch
+from fm_skydive_typing import APP, SENT, SWITCH, UNCONFIRMED, joined, launch
 
 BIN = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("FM_HOME") or BIN.parent)
@@ -205,20 +206,24 @@ def owner_question():
     return question
 
 
+def saved_request(number):
+    try:
+        return json.loads((HOME / "state" / "slack" / "inbox" / f"{number}.json").read_text()).get("skydive") or {}
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
 def skydive_request(number):
     """(what a !skydive message asked, whether it was surely sent), or None for any other message."""
-    try:
-        request = json.loads((HOME / "state" / "slack" / "inbox" / f"{number}.json").read_text()).get("skydive") or {}
-    except (FileNotFoundError, ValueError):
-        return None
+    request = saved_request(number)
     if request.get("outcome") not in (SENT, UNCONFIRMED) or not request.get("text"):
         return None
     return request["text"][:QUESTION_LIMIT], request["outcome"] == SENT
 
 
 def newer_request(number):
-    """Whether a later !skydive message reached Skydive, or may have."""
-    return any(int(path.stem) > int(number) and skydive_request(path.stem)
+    """Whether a later !skydive message gave Skydive a new job, or may have. One sent into a running job did not."""
+    return any(int(path.stem) > int(number) and skydive_request(path.stem) and not joined(saved_request(path.stem))
                for path in (HOME / "state" / "slack" / "inbox").glob("[0-9]*.json"))
 
 

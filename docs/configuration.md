@@ -3939,6 +3939,7 @@ It takes one picture of each awake display, has a separate one-shot Claude call 
 Add `--about skydive` after OpenAI's Skydive stops, so the description also quotes its message and says whether it looks finished, waiting for an answer, paused for usage, stopped, or unclear.
 When `<dm-number>` is a [`!skydive` message](#typing-into-skydive) that was sent, or may have been, the command reads that message's words from its private record and compares the screen with them, so the reply can start with "Skydive answered 4".
 If a later `!skydive` message than that one was sent, or may have been, the screen may belong to the later one: the command posts only a line saying so, with no picture, and exits 3.
+A later message that went into the job that was already running does not count.
 Any other message, such as a request to watch Skydive or `!skydive-continue`, has no words to compare, so it always gets a picture and description of the current screen.
 That description is a reading of the picture, not proof that work was done.
 
@@ -4004,24 +4005,29 @@ When Slack shows only the start of a long link, ending in `…`, Skydive gets th
 Bold, lists, code, emoji, links with any other text, and mentions of a person or channel are refused, because Slack does not say what was typed.
 Send those as plain text instead.
 
-Nothing is sent when the Mac is locked, Skydive is working, its voice is on, its box already holds text, more than one copy is running, or its signature is not OpenAI's.
+Nothing is sent when the Mac is locked, Skydive's voice is on, its box already holds text, more than one copy is running, or its signature is not OpenAI's.
+A message is also sent while Skydive is working, so it can answer a question that a running job stopped to ask.
+An installed Firstmate Screen app from before this was possible refuses then and says that it needs an update; run `bin/fm-screen.sh setup` at the Mac again.
+Whether the message joins a running job is decided by one reading of Skydive's "Stop Skydive" menu item, taken before any text goes in, because that item can turn on while text is being entered with no job running.
+In two rare cases that reading is out of date: a job that ends, or one that starts, between it and Return is still reported and watched by the early reading.
 The text is read back from the box and must match exactly before Return.
 If a send stops before Return, the text is cleared from the box when it is still exactly what was put there.
 The text goes in without the keyboard, but Return needs it, and Skydive's box can lack it, above all while the Mac is used over Apple Screen Sharing.
 So the app first selects one character of the text and types the same one over it, then selects all and moves to the end, which shows whether keys arrive and leaves the text as it was.
-If they do not arrive, the app hides Skydive, brings it forward and shows it again, then checks once more, so Skydive can blink and ends up in front.
+If they do not arrive, the app hides Skydive, brings it forward and shows it again, then checks once more, so Skydive can blink and ends up in front, even in the middle of a job.
 Return is pressed only after that check passes and while Skydive reports that its box has the keyboard; otherwise nothing is sent.
 Keys go only to Skydive, never to whichever app is in front.
 While another app has secure keyboard entry on, as a password box does, Skydive is not brought forward, so the send is refused unless keys already reach its box.
 
 Each message gets one short reply: sent, not sent and why, or that it could not be confirmed.
 "Sent" means that the box cleared and Skydive began working.
+"Sent to Skydive while it was working" means that it was working before the text went in and that the box then cleared; it does not show that Skydive has read the message.
 No message is ever tried twice, including after a crash or a listener restart.
 After an unconfirmed send, look at Skydive before sending the text again.
-A sent or unconfirmed message also starts the [Skydive watch](#skydive-watch) in its thread; if the watch can't start, the reply says so.
+A sent or unconfirmed message also starts the [Skydive watch](#skydive-watch) in its thread, or goes on with the watch of the job it joined; if the watch can't start, the reply says so.
 
 The message's private record in `state/slack/inbox/` keeps the words, the outcome and the times under `skydive`.
-`detail` there says how the text went in, what each keyboard check found and whether Skydive was hidden and shown again.
+`detail` there says how the text went in, what each keyboard check found and whether Skydive was hidden and shown again, with `joined` when Skydive was already working.
 For a send the app refused or could not confirm, it adds the check that stopped it, text lengths, and the roles and flags of Skydive's box, window and focused element.
 It never holds text from Skydive.
 The record is removed with the other DM records after 30 days.
@@ -4158,11 +4164,12 @@ A new request moves the watch to its thread and marks the old card.
 A job still clearly working is then reported in the new thread.
 Any other unreported job is raised in the old thread first: as `skydive-stopped` if it has gone quiet, or `skydive-unclear` if its state can't be read.
 
-Each sent or unconfirmed `!skydive` message, or `!skydive-continue` with no unreported job being watched, starts the watch by itself, with its job already counted as started, so a job that ends between two checks still raises `skydive-stopped`.
-In a thread that is already being watched, the message becomes the job and the card stays; a watch in another thread ends with "Watch moved" on its card.
-A `!skydive-continue` press, confirmed or not, resumes the job already being watched: if that job has not been reported yet, its watch keeps the start time and thread, its four hours begin again, and the press raises no wake.
-Skydive refuses text while it works, so once new text is sent with `!skydive`, an earlier job that has not been reported yet has ended and raises its own `skydive-stopped` first.
-After unconfirmed text, an earlier job that had not gone quiet raises `skydive-unclear` instead.
+Each sent or unconfirmed `!skydive` message or `!skydive-continue` press starts the watch by itself, unless it goes on with the job already being watched as described below.
+The new watch counts its job as already started, so a job that ends between two checks still raises `skydive-stopped`.
+Unless it goes on with the job already being watched, a message in a thread that already has a watch becomes the watched job and the card stays; a watch in another thread ends with "Watch moved" on its card.
+A `!skydive-continue` press, or a `!skydive` message typed while Skydive was working, goes on with the job already being watched, confirmed or not: if that job has not been reported yet, its watch keeps the start time and thread, its four hours begin again, and no wake is raised.
+When new text is sent while Skydive is idle, an earlier job that has not been reported yet has ended and raises its own `skydive-stopped` first.
+After unconfirmed text that is not known to have joined a running job, an earlier job that had not gone quiet raises `skydive-unclear` instead.
 A watch started this way ends once its stop or quit has been reported, while a requested watch goes on.
 A watch request in that thread while the job runs keeps the job and the card, and the watch then goes on after it.
 If Slack refuses a new watch's card, the watch goes on and tries again; if Slack does not confirm it, the watch goes on without one rather than post a second.

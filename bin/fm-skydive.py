@@ -15,6 +15,7 @@ BIN = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("posting", BIN / "fm-slack-post.py")
 posting = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(posting)
+from fm_skydive_typing import joined
 
 # Skydive geometry in points. Full-display overlays must match the origin too.
 GEOMETRY = {"width": 509, "idle": 116, "activity": 106}
@@ -268,7 +269,7 @@ def command(bridge, args, binary):
                     start_runner(path)
                     return
                 start = int(request.get("attempted_at", now))
-                if "continue" in request and old.get("start", start) < start:
+                if ("continue" in request or joined(request)) and old.get("start", start) < start:
                     for key in ("quiet", "unsure"):
                         old.pop(key, None)
                     old["opened"] = now

@@ -1450,7 +1450,7 @@ class Bridge:
                 if watched or not self.enabled():
                     break
             self.inbox.advance_typing(number, "done", "done", watched=watched)
-        body = skydive.reply(outcome, record["skydive"]["reason"], "continue" in request)
+        body = skydive.reply(record["skydive"])
         if watched is False:
             body += " I couldn't start watching it, so I won't tell you when it stops."
         # --notice keeps the success check off a message that was not sent.
