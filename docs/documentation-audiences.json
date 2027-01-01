@@ -538,6 +538,10 @@
       "audience": "operator-current"
     },
     {
+      "path": "docs/skydive-promises.md",
+      "audience": "public-product"
+    },
+    {
       "path": "docs/sessionstart-nudge.md",
       "audience": "operator-current"
     },

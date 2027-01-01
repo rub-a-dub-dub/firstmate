@@ -1,0 +1,85 @@
+# What the owner's optional eng tool checks: that the tests behind
+# docs/skydive-promises.md really ran. Advice only. Nothing in this repository or its CI needs it.
+# A reworded promise or a changed bin/fm-skydive-promises.py needs new digests here and a new review.
+# The suites are inputs, not protected files, because unrelated work changes them often.
+contract: 1
+engine: "0.1.0"
+project: firstmate
+inputs:
+  - docs/skydive-promises.md
+  - tests/fm-screen.test.sh
+  - tests/fm-slack-listener.test.sh
+  - tests/lib.sh
+  - tests/git-config-helpers.sh
+  - bin/fm_skydive_typing.py
+  - bin/fm-slack-listen.py
+  - bin/fm-screen-typing.swift
+  - bin/fm-screen-buttons.swift
+  - bin/fm-screen-helper.swift
+  - bin/fm-screen.py
+  - bin/fm-screen.sh
+  - bin/fm-skydive.py
+  - bin/fm-skydive.sh
+  - bin/fm-slack.sh
+  - bin/fm-slack-post.py
+  - bin/fm_slack_bearings.py
+  - bin/fm_slack_commands.py
+  - bin/fm_slack_format.py
+  - bin/fm-procevent-slack.sh
+  - bin/fm-procevent.sh
+  - bin/fm-procevent-lib.sh
+  - bin/fm-wake-lib.sh
+checks:
+  - id: skydive-promises
+    classification: standard
+    destinations: [local]
+    command: [python3, -I, -B, "{check}"]
+    definition: bin/fm-skydive-promises.py
+    sha256: "63368737232e93a2529169c4158a9f3e9051fd39c5da0a04358c377444f2fda3"
+    timeout_seconds: 240
+    required:
+      - id: only-you
+        row_sha256: "f4c1362a7bafac9c8ecbe00acc700a28d49a7cfd7666410fea2ebb54ef222128"
+        expected: kept
+      - id: off-means-off
+        row_sha256: "6205f1a8d43ce867e2f9ab35636083000f7f0bd28da6ea1a13293ccba0b2b958"
+        expected: kept
+      - id: exact-words
+        row_sha256: "d7068ca2df55e195dc63be7dec30626e3ba97285cbdc43fde7c8f32bac7a8769"
+        expected: kept
+      - id: one-line
+        row_sha256: "bea10ddfab192da6348f37a3a18295ea812b3627aa178935abdbd994993c7a55"
+        expected: kept
+      - id: once
+        row_sha256: "2bdd697fff9d6d1d8f0ae8f55c8a967b44b8065aef21c9111bc17c3da56025c2"
+        expected: kept
+      - id: unclear-is-said
+        row_sha256: "66ecf4eae04c6dc861d0e12cfd769bcaae09fc49df5138d8466b2c283f6504c6"
+        expected: kept
+      - id: box-text-stays
+        row_sha256: "58b99778d7b5dcf0cef902e6a8da92ac53adeecfbfe063402a50c4a89aae97e9"
+        expected: kept
+      - id: box-text-private
+        row_sha256: "01a5d0a7ff0411d6d004beceb61721b4122e9a13e7dfd108f1ed187df995839b"
+        expected: kept
+      - id: locked
+        row_sha256: "7393727d82710531b1158f0b793224f194337f00c8b6a513ff70590ca3ad2bfc"
+        expected: kept
+      - id: password-box
+        row_sha256: "60ab7268ef56572e17370cd26ccebfe373b3a56e1ca61b3680577c6f9121db3c"
+        expected: kept
+      - id: keys-arrive
+        row_sha256: "7c4b949ebffd40defbebcb1ef9ee7fe5aa40beae33fbdc182b3977ba0a40c012"
+        expected: kept
+      - id: right-continue
+        row_sha256: "7b4b4c1f3332d9c1214ff5253e96ae395a0b6e042f9c3fefb44c6c03167b0d5f"
+        expected: kept
+      - id: click-is-not-an-answer
+        row_sha256: "67423d42c066adb5ee20a7de5406cb6b7c4d0e37e497a415f89fe335d5364935"
+        expected: kept
+      - id: window-takes-no-keys
+        row_sha256: "d3c74d9ebe2737d0820a4711d67794d37136828190a001dae0e0ba2dc191fd92"
+        expected: kept
+      - id: no-session
+        row_sha256: "0ef9f0b39e71d9d5d0097229ccedd16db6fbd26a57f7bbcd0650c2b474ec900b"
+        expected: kept

@@ -2140,6 +2140,16 @@ def words(text, **style):
 
 original_call = call
 
+# Named checks are what docs/skydive-promises.md points at. A name is printed
+# only once everything since its checking() has run.
+current = None
+
+def checking(name):
+    global current
+    if current:
+        print(f"ok - listener: {current}", flush=True)
+    current = name
+
 async def skydive_typing():
     """!skydive reaches the typing app once, exactly, and never a session."""
     global readiness
@@ -2199,6 +2209,7 @@ async def skydive_typing():
 
     first_wake = len(wakes())
     with patch.object(typing, "send", send_words):
+        checking("nothing is typed while switched off")
         # Off until the owner turns it on, and still not a session's request.
         n = await dm("!skydive hello", blocks=rich(words("!skydive hello")))
         assert not sends and outcome(n)["outcome"] == "not-sent"
@@ -2207,6 +2218,7 @@ async def skydive_typing():
         (config / "skydive-typing").touch()
         assert "skydive" not in api["slash_help"]().lower()
 
+        checking("the exact words go once")
         typed = "!skydive  Yes, approve A &amp;amp; B &lt;now&gt;\n\n- see <http://x.test|x.test> <!here> \u00e9e\u0301 "
         exact = " Yes, approve A &amp; B <now>\n\n- see x.test @here \u00e9e\u0301 "
         n = await dm(typed, blocks=rich(words("!skydive  Yes, approve A &amp; B <now>\n\n- see "),
@@ -2221,6 +2233,7 @@ async def skydive_typing():
         assert outcome(n)["text"] == exact and outcome(n)["finished_at"] >= outcome(n)["attempted_at"]
         assert (inbox.messages / f"{n}.json").stat().st_mode & 0o777 == 0o600
 
+        checking("no session can read the words")
         # No reader hands the words to an agent.
         for verb in ("read", "show"):
             shown = run(listener, verb, n)
@@ -2228,6 +2241,7 @@ async def skydive_typing():
         assert run(listener, "can-wake", n).returncode
         assert f"Slack DM {n} " not in run(listener, "unanswered").stdout
 
+        checking("words that can't be recovered are refused")
         # A phone may capitalise it, a break may follow it, and Slack may omit blocks.
         for text, sent in (("!Skydive go", "go"), ("!skydive\ngo\non", "go\non"),
                            ("!skydive see <https://x.test/a?b=1&amp;c=2>", "see https://x.test/a?b=1&c=2")):
@@ -2287,20 +2301,24 @@ async def skydive_typing():
             assert not watches(n), "nothing was sent, so there is nothing to watch"
         assert len(sends) == sent_before
         assert "/never-skydive" not in download_requests
+        checking("only the owner's own new message is typed")
         for fields in ({"edited": {}}, {"bot_id": "B1"}, {"user": "U999"}, {"app_id": "A123"}):
             assert await dm("!skydive no", **fields) is None
+        checking(None)
         # Quoting the command is talking about it, which stays an ordinary message.
         assert "skydive" not in pairing.message(message("&gt; !skydive a"))[0]
         for text in ("!skydiver", "`!skydive a`", "```!skydive a\nb```"):
             fields, refused = pairing.message(message(text))
             assert refused is None and "skydive" not in fields and fields["text"] == text, text
 
+        checking("a message delivered twice is typed once")
         # The same message, delivered again by Slack or by history, sends nothing.
         again = message("!skydive twice", f"{time.time():.6f}")
         await dm(again["text"], ts=again["ts"])
         assert await dm(again["text"], ts=again["ts"]) is None
         assert [row[0] for row in sends].count("twice") == 1
 
+        checking("an unclear result is reported as unclear")
         for given, body in ((("not-sent", "the Mac is locked", {"check": "locked"}), "Not sent to Skydive: the Mac is locked."),
                             (("unconfirmed", None, {"check": "unconfirmed"}), "I couldn't confirm it was sent"),
                             (OSError("lost"), "I couldn't confirm it was sent")):
@@ -2310,6 +2328,7 @@ async def skydive_typing():
             assert flags == ("--notice",) and posted.startswith(body), posted
             assert len(watches(n)) == (given[0] != "not-sent" if isinstance(given, tuple) else 1)
             assert outcome(n).get("detail") == (given[2] if isinstance(given, tuple) else None)
+        checking(None)
         # Sent while idle: the app names no running job, so the reply is plain and the message has its own watch.
         result[0] = ("sent", None, {"method": "insert", "probes": {"as_found": "passed"}})
         n = await dm("!skydive start this")
@@ -2336,6 +2355,7 @@ async def skydive_typing():
         (flags, posted), = replies(n)
         assert flags == () and posted.startswith("Sent to Skydive. I couldn't start watching"), posted
 
+        checking("Continue is one press, with no words")
         # Continue is a press, once, with the same record and watch, and never words.
         result[0] = ("sent", None, {"press": 0})
         for text in ("!skydive-continue", " !Skydive-Continue \n"):
@@ -2360,8 +2380,10 @@ async def skydive_typing():
             (flags, body), = replies(n)
             assert flags == ("--notice",) and body.startswith("Continue was not pressed: ") and why in body, body
             assert not watches(n) and (str(n), "warning") in reactions()
+        checking("only the owner's own new message presses Continue")
         for fields in ({"edited": {}}, {"bot_id": "B1"}, {"user": "U999"}, {"app_id": "A123"}):
             assert await dm("!skydive-continue", **fields) is None
+        checking("nothing is pressed while switched off")
         for text in ("!skydive-continued", "!skydive-continue-now", "&gt; !skydive-continue", "`!skydive-continue`"):
             assert "skydive" not in pairing.message(message(text))[0], text
         (config / "skydive-typing").unlink()
@@ -2369,6 +2391,7 @@ async def skydive_typing():
         assert replies(n) == [(("--notice",), "Continue was not pressed: typing into Skydive is switched off.")]
         (config / "skydive-typing").touch()
         assert len(sends) == sent_before
+        checking("an unclear press is reported and not repeated")
         for given, body in ((("not-sent", "Skydive doesn't say that it paused for usage", {"check": "not_paused"}),
                              "Continue was not pressed: Skydive doesn't say that it paused for usage."),
                             (("unconfirmed", None, None), "I couldn't confirm that Skydive continued."),
@@ -2383,6 +2406,7 @@ async def skydive_typing():
         assert len(sends) == sent_before + 3
         result[0] = ("sent", None, None)
 
+        checking("no suggested reply or slash command can start one")
         # Words an agent proposed, or a slash command, cannot start a send or a press.
         offers = inbox.root / "suggested-replies"
         offers.mkdir(mode=0o700, exist_ok=True)
@@ -2404,6 +2428,7 @@ async def skydive_typing():
             ack, _ = await asyncio.wait_for(socket.acks.get(), 3)
             assert "own message" in ack["payload"]["text"] and not bridge.pending_slashes
 
+        checking("a restart never sends again")
         # Stopped mid-send: the outcome is still saved, then reported once by the next process.
         started, release = Event(), Event()
 
@@ -2442,7 +2467,9 @@ async def skydive_typing():
         assert await dm("!skydive killed", ts=killed["slack_ts"]) is None
         n = await dm("!skydive after")
         assert sends[-1][0] == "after"
+    checking("no session is woken")
     assert len(wakes()) == first_wake, "a !skydive message never wakes a session"
+    checking(None)
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
     (config / "skydive-typing").unlink()
@@ -2531,6 +2558,7 @@ async def skydive_box():
         return [path for path in state.rglob("*") if path.is_file() and b"zebra" in path.read_bytes()]
 
     with patch.object(typing, "send", send_words):
+        checking("text in the box is shown once and not saved")
         # The text is shown once as plain text, with the working state, and only its fingerprint is saved.
         for working, said in ((True, "Skydive may be working."), (False, "Skydive has stopped."),
                               ("unknown", "I couldn't tell whether Skydive is working.")):
@@ -2541,6 +2569,7 @@ async def skydive_box():
             assert record["skydive"]["box"]["length"] == len(secret) and not kept(), kept()
         assert "didn't match yours" in (await ask(check="mismatch", working=False))[1]["text"]
 
+        checking("one yes sends the saved words once")
         # The owner's click sends the saved words, once, with the fingerprint of what was shown.
         record, question = await ask("!skydive  exact words ")
         results.append(("sent", None, {"replaced": True}, None))
@@ -2553,6 +2582,7 @@ async def skydive_box():
             assert (await click(question, index))[1] == [typing.USED]
         assert len(sends) == before
 
+        checking("without a yes for that exact text nothing is replaced")
         # "Leave it" changes nothing.
         record, question = await ask()
         before = len(sends)
@@ -2586,6 +2616,7 @@ async def skydive_box():
         assert (await click(second, 0))[1] == [
             "Not sent to Skydive: the Mac is locked. The text you agreed to replace was cleared."]
 
+        checking(None)
         # A newer !skydive message that was not sent leaves the offer open. Continue is not one.
         record, question = await ask()
         results.append(("not-sent", "the Mac is locked", {"check": "locked"}, None))
@@ -2604,6 +2635,7 @@ async def skydive_box():
             assert (await click(question, 0))[1] == [typing.NEWER] and len(sends) == before
             assert (await click(question, 1))[1] == [typing.LEFT]
 
+        checking("only the owner's click counts")
         # Switched off, another person, and a made-up value all replace nothing.
         record, question = await ask()
         (config / "skydive-typing").unlink()
@@ -2617,6 +2649,7 @@ async def skydive_box():
         assert (await click(forged, 0))[1] == [typing.GONE]
         assert len(sends) == before
 
+        checking(None)
         # Slack did not take the question: the owner hears that, the text is not queued, and no choice is left open.
         for failure in (asyncio.TimeoutError(), OSError("lost")):
             lose.append(failure)
@@ -2628,6 +2661,7 @@ async def skydive_box():
             box = record["skydive"]["box"]
             assert inbox.answer_box(record["n"], box["token"], "leave", inbox.enabled()) == typing.GONE
 
+        checking("a restart never replaces again")
         # Stopped while replacing: reported as unconfirmed by the next process, and never tried again.
         record, question = await ask()
         box = record["skydive"]["box"]
@@ -2641,6 +2675,7 @@ async def skydive_box():
         await until(lambda: "couldn't confirm" in posted(record["thread_ts"])[-1]["text"])
         await until(lambda: inbox.get(record["n"])["skydive"]["state"] == "replied")
         assert (await click(question, 0))[1] == [typing.USED] and len(sends) == before
+    checking(None)
     assert len(wakes()) == first_wake, "neither choice reaches the session"
     assert not results and not kept()
     task.cancel()
@@ -2653,6 +2688,10 @@ try:
     asyncio.run(slash_commands())
     asyncio.run(slash_receipt_loss())
     asyncio.run(skydive_box())
+except AssertionError:
+    if current:
+        print(f"not ok - listener: {current}", flush=True)
+    raise
 finally:
     api_server.shutdown()
     api_server.server_close()

@@ -195,8 +195,18 @@ for n in range(int(os.environ.get("FAKE_CERTIFICATES", 1))):
 ENGINE = r"""
 import AppKit
 
+// Named checks are what docs/skydive-promises.md points at. A name is printed
+// only once everything since its checking() has run.
+var current: String?
+func checking(_ next: String?) {
+    if let current { print("ok - engine: \(current)") }
+    current = next
+}
 func check(_ ok: Bool, _ what: String, line: Int = #line) {
-    if !ok { print("line \(line): \(what)"); exit(1) }
+    if ok { return }
+    print("line \(line): \(what)")
+    if let current { print("not ok - engine: \(current)") }
+    exit(1)
 }
 
 // Every box logs what was done to it. `on` changes it just after an action.
@@ -266,6 +276,7 @@ func run(_ words: String = "Yes, approve.\n\n\u{e9}", adding ending: String = ""
 }
 func probes(_ result: Delivery) -> [String: String] { result.detail["probes"] as! [String: String] }
 
+checking("one Return, after every key arrives")
 // Skydive is not moved when keys already reach its box.
 let proof = ["right", "character", "all", "right"], unheard = ["right", "right"]
 var (result, box) = run { $0.hasKeyboard = true }
@@ -277,16 +288,20 @@ check(result == Delivery(status: "ok") && box.log == ["insert"] + unheard + ["re
 check(probes(result) == ["as_found": "no_key", "reopened": "passed"]
       && result.detail["reopened"] as? [String: Bool] == ["hid": true], "\(result.detail)")
 
-// Refusals before anything is touched, and an owner's draft stays.
+checking("nothing is touched while locked")
 for working in [false, true] {
     for reason in ["locked", "voice", "unknown_state"] {
         (result, box) = run { $0.blocked = reason; $0.working = working }
         check(result == Delivery(status: reason) && box.log.isEmpty, reason)
     }
+}
+checking("other text in the box stays")
+for working in [false, true] {
     (result, box) = run { $0.text = "mine"; $0.working = working }
     check(result == Delivery(status: "draft") && box.text == "mine" && box.log.isEmpty, "draft")
     check(result.found == "mine" && result.detail["working"] as? Bool == working, "\(result)")
 }
+checking(nil)
 (result, box) = run { $0.working = nil }
 check(result == Delivery(status: "unknown_state") && box.log.isEmpty, "\(result)")
 
@@ -299,6 +314,7 @@ check(result == Delivery(status: "mismatch") && box.log == ["insert", "value"], 
 (result, box) = run { $0.on = { box, what in if what == "insert" { box.text = ""; box.working = true } } }
 check(result == Delivery(status: "unconfirmed") && box.log == ["insert"], "\(result) \(box.log)")
 
+checking("no Return unless keys reach the box")
 // No Return unless every key of the probe arrives. The text is cleared, and where it stopped is saved.
 for (stopped, change) in [("not_selected", { $0.selects = false }), ("no_key", { $0.takesKeyboard = false }), ("no_key", { $0.arrows = false }),
                           ("no_character", { $0.letters = false }), ("no_select_all", { $0.commands = false }),
@@ -310,12 +326,14 @@ for (stopped, change) in [("not_selected", { $0.selects = false }), ("no_key", {
 }
 (result, box) = run { $0.saysFocused = false }
 check(result == Delivery(status: "focus") && box.text == "" && result.detail["step"] as? String == "return", "Skydive names no focus: \(result)")
+checking("a password box elsewhere")
 // A password box elsewhere: keys that already arrive are enough, but Skydive is not brought forward over it.
 (result, box) = run { $0.secureElsewhere = true; $0.hasKeyboard = true }
 check(result.status == "ok", "\(result)")
 (result, box) = run { $0.secureElsewhere = true }
 check(result == Delivery(status: "secure_elsewhere") && box.text == "" && box.log == ["insert"] + unheard + ["clear"], "\(result) \(box.log)")
 
+checking("a change before Return stops the send")
 // A change at any moment before Return stops the send, and only our own exact text is cleared.
 for moment in ["insert", "reopen"] + proof {
     for (reason, change) in [("mismatch", { $0.text! += "Y" }), ("unknown_state", { $0.working = nil }),
@@ -329,6 +347,7 @@ for moment in ["insert", "reopen"] + proof {
 }
 (result, box) = run("\u{e9}") { $0.on = { box, what in if what == "insert" { box.text = "e\u{301}" } } }
 check(result == Delivery(status: "mismatch", left: true) && !box.log.contains("clear"), "\(result) \(box.log)")
+checking(nil)
 (result, box) = run(prepare: 0)
 check(result == Delivery(status: "slow") && box.text == "", "slow")
 
@@ -385,6 +404,7 @@ check(result == Delivery(status: "locked") && box.log.last == "clear", "\(result
     box.on = { box, what in wipe(box, what); if what == "insert" { box.working = true } }
 }
 check(result == Delivery(status: "ok") && result.detail["joined"] == nil, "\(result) \(box.log)")
+checking("text that is not ours is never cleared")
 // The letter with anything else, or before the whole text was seen in the box, is not ours to clear.
 for (moment, text) in [("character", "YY"), ("character", "N"), ("insert", "Y")] {
     (result, box) = run { $0.hasKeyboard = true; $0.on = { box, what in if what == moment { box.text = text } } }
@@ -397,6 +417,7 @@ for (before, after) in [(false, true), (true, true), (true, false)] {
     check(result.detail["working"] as? Bool == after, "\(result)")
 }
 
+checking("only the agreed text is cleared")
 // Other text is cleared only if it is exactly what the owner was shown. fm_skydive_typing.py made this fingerprint.
 let agreed = try! JSONDecoder().decode(Agreed.self, from: Data(#"AGREED"#.utf8)), theirs = "mine \u{e9}\u{1F600}"
 (result, box) = run(replacing: agreed) { $0.hasKeyboard = true; $0.text = theirs }
@@ -418,6 +439,7 @@ check(result == Delivery(status: "not_cleared", left: true) && box.log == ["clea
 (result, box) = run(replacing: agreed) { $0.text = theirs; $0.on = { box, what in if what == "insert" { box.text = theirs } } }
 check(result == Delivery(status: "mismatch", left: true) && result.found == theirs && result.detail["replaced"] as? Bool == true, "\(result)")
 
+checking(nil)
 // The probe types one whole character, a plain letter or digit if there is one.
 for (words, text, at) in [("\"Yes\"", "Y", 1), ("\u{1F600} e\u{301} 7", "7", 6), (" \u{1F600}!", "\u{1F600}", 1), ("\n\u{306f}\u{3044}", "\u{306f}", 1)] {
     let found = testCharacter(words)!
@@ -426,6 +448,7 @@ for (words, text, at) in [("\"Yes\"", "Y", 1), ("\u{1F600} e\u{301} 7", "7", 6),
 }
 check(testCharacter(" \n") == nil, "nothing to type")
 
+checking("an unclear result is left alone")
 // After Return, anything short of cleared and working is unconfirmed and left alone.
 (result, box) = run { $0.submits = false }
 check(result == Delivery(status: "unconfirmed") && box.log.last == "return" && box.text != "", "\(box.log)")
@@ -434,6 +457,7 @@ for change in [{ $0.working = false }, { $0.text = nil }, { $0.text = "more" }] 
     check(result.status == "unconfirmed" && box.log.last == "return" && result.detail["step"] as? String == "confirm", "\(result)")
 }
 
+checking(nil)
 // Skydive takes text while it works, with the same checks and keys. Then only the emptied box confirms it.
 func joined(_ result: Delivery) -> Bool { result.detail["joined"] as? Bool == true }
 (result, box) = run { $0.working = true }
@@ -464,6 +488,7 @@ check(result.status == "ok" && box.log.prefix(2) == ["insert", "value"], "\(resu
 (result, box) = run("Yes\nno") { $0.working = true; $0.takesInsert = false }
 check(result == Delivery(status: "unconfirmed") && joined(result) && box.log == ["insert"], "\(result) \(box.log)")
 
+checking("the line is part of the checked text, and only of a new job")
 // A new job's text ends with the added line, and that whole text is what every check compares.
 let ending = "\n\nClick Done."
 (result, box) = run("Go", adding: ending) { $0.words = "Go" + ending; $0.on = { box, what in if what == "return" { check(box.log.first == "insert", "order") } } }
@@ -487,6 +512,7 @@ for (wipes, box_text) in [(1, ""), (0, theirs), (1, theirs)] {
 (result, box) = run("Go", adding: ending) { $0.working = true }
 check(result == Delivery(status: "ok") && joined(result) && result.detail["line"] == nil, "\(result)")
 
+checking(nil)
 // The window goes in the corner farthest from Skydive, on a display of any origin.
 let area = CGRect(x: -1000, y: 100, width: 1000, height: 800), size = CGSize(width: 300, height: 100)
 check(corner(size, in: area, avoiding: []) == CGPoint(x: -316, y: 784), "top right")
@@ -553,6 +579,7 @@ for (insert, words, working) in [(true, "Line one\n\nLine \"two\" -- \u{e9}", fa
           "\(result) \(real.sent) \(real.log)")
 }
 
+checking("Continue is pressed once, only on a usage pause")
 // Continue: one press of the one right button, only while Skydive says it paused for usage.
 final class Paused: PausedPanel {
     var locked = false, working: Bool? = false, seen = PanelLook(), presses = 0, claims = 0
@@ -594,6 +621,7 @@ for after in [{ _ in }, { $0.working = true }, { $0.seen.paused = false; $0.seen
     (pressed, panel) = press { $0.after = after }
     check(pressed.status == "unconfirmed" && panel.presses == 1 && pressed.detail["after"] != nil, "\(pressed)")
 }
+checking(nil)
 print("passed")
 """
 
@@ -1583,6 +1611,26 @@ class ScreenTest(unittest.TestCase):
                 self.assertFalse(sky.path.exists())
                 (self.home / "state/.wake-queue").unlink()
 
+    def test_a_click_is_not_an_answer_and_does_nothing_in_skydive(self):
+        for name in ("question", "done"):
+            with self.subTest(name):
+                self.log.unlink(missing_ok=True)
+                sky = self.with_buttons()
+                sky.click(name)
+                if name == "question":
+                    sky.tick(1010)
+                    sky.turn(1014)
+                    # Still open, until the owner answers.
+                    self.assertIn("question", sky.looks())
+                    self.assertIsNone(sky.tick(1400))
+                    self.assertIn("question", sky.looks())
+                    sky.command("stop", None, 1410)
+                else:
+                    for now in range(1010, 1032, 2):
+                        sky.tick(now)
+                    self.assertFalse(sky.going)
+                self.assertEqual([], [row["open"] for row in self.logged("open") if not row["open"].startswith("displays")])
+
     def test_done_on_a_watch_that_goes_on_is_not_followed_by_a_second_ping(self):
         sky = self.with_buttons()
         # The owner asks in the same thread to keep watching after this job.
@@ -2502,8 +2550,12 @@ class ScreenTest(unittest.TestCase):
                         str(BIN / "fm-screen-buttons.swift")],
                        check=True, capture_output=True)
         result = subprocess.run([self.home / "engine", *args], capture_output=True, text=True, timeout=60)
+        lines = result.stdout.splitlines() or [""]
+        for line in lines:
+            if line.startswith(("ok - ", "not ok - ")):
+                print(line, flush=True)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        return result.stdout.strip()
+        return lines[-1]
 
     @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc"), "needs macOS and swiftc")
     def test_typing_engine_against_a_scripted_box_and_a_throwaway_window(self):

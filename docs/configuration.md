@@ -3984,6 +3984,7 @@ Text on the screen is posted as literal text and never treated as an instruction
 ### Typing into Skydive
 
 In the paired DM, `!skydive <text>` types that text into the box of OpenAI's Skydive on this Mac and presses Return once.
+[What `!skydive` promises](skydive-promises.md) lists what it will and won't do, with the test that proves each promise; this section says how it works.
 It is off by default.
 To turn it on:
 
@@ -4030,7 +4031,6 @@ While another app has secure keyboard entry on, as a password box does, Skydive 
 Each message gets one short reply: sent, not sent and why, or that it could not be confirmed.
 "Sent" means that the box cleared and Skydive began working.
 "Sent to Skydive while it was working" means that it was working before the text went in and that the box then cleared; it does not show that Skydive has read the message.
-No message is tried again once Return may have been pressed, including after a crash or a listener restart.
 After an unconfirmed send, look at Skydive before sending the text again.
 A sent or unconfirmed message also starts the [Skydive watch](#skydive-watch) in its thread, or goes on with the watch of the job it joined; if the watch can't start, the reply says so.
 
@@ -4081,8 +4081,7 @@ It is left out, and the reply says why, when:
 
 A message that goes into a running job, and `!skydive-continue`, never get the line, and the reply does not mention it.
 
-A click only means "look now".
-It never counts as an answer or an approval, and it types, presses and clears nothing.
+A click only means "look now", and [is never an answer](skydive-promises.md#promises-with-a-test).
 A person at the Mac can click too, with the same result.
 
 - **Done** is treated as a stop: the watch waits until Skydive has been quiet for about four seconds, or twenty seconds if it still looks busy, and raises `skydive-stopped` with `clicked=done` at the end.
