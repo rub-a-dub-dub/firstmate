@@ -16,7 +16,6 @@ set -eu
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 python3 - "$@" "$ROOT/bin" <<'PY'
 from importlib.util import module_from_spec, spec_from_file_location
-from functools import partial
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -115,7 +114,12 @@ if request == "buttons":
     if not fake.get("old_app"):
         (work / "result.json").write_text(json.dumps({"status": fake.get("window", "ok")}))
     sys.exit(0)
-if request == "send" and not fake.get("silent"):
+if "found" in fake:
+    result["found"] = fake["found"]
+if request == "replace" and not fake.get("silent"):
+    with open(os.environ["FAKE_LOG"], "a") as log:
+        log.write(json.dumps({"agreed": json.loads((work / "agreed").read_text())}) + "\\n")
+if request in ("send", "replace") and not fake.get("silent"):
     draft, line = work / "text", work / "line"
     with open(os.environ["FAKE_LOG"], "a") as log:
         log.write(json.dumps({"typed": draft.read_text(), "private": stat.S_IMODE(draft.stat().st_mode),
@@ -201,43 +205,58 @@ class Scripted: EntryBox {
     // Keys do nothing until the box has the keyboard, which hiding and showing Skydive gives it.
     var hasKeyboard = false, takesKeyboard = true, commands = true, arrows = true, saysFocused = true
     var selection: NSRange?, selects = true, focusedElsewhere = false, secureElsewhere = false
+    var letters = true, clears = true
+    // The keyboard can come some pauses after reopening. The box may then select all of its
+    // text, and keys sent before that are lost or come late.
+    var delay = 0, arriving = 0, selectsAll = false, keepsEarly = false, keepsLate = false
+    var late: [() -> Void] = []
     var log: [String] = []
     var on: (Scripted, String) -> Void = { _, _ in }
+    func arrive() {
+        hasKeyboard = takesKeyboard
+        if selectsAll { selection = NSRange(location: 0, length: text!.utf16.count) }
+        late.forEach { $0() }
+        late = []
+    }
     func did(_ what: String) { log.append(what); on(self, what) }
     var focused: Bool { hasKeyboard && saysFocused }
     var focusReport: [String: Any] { ["front": hasKeyboard] }
     func obstacle() -> String? { blocked ?? (working == nil ? "unknown_state" : nil) }
-    func reopen() -> [String: Bool] { hasKeyboard = takesKeyboard; did("reopen"); return ["hid": true] }
+    func reopen() -> [String: Bool] { arriving = delay; if delay == 0 { arrive() }; did("reopen"); return ["hid": true] }
     func insert(_ words: String) { if takesInsert { text! += words }; did("insert") }
-    func replace(with words: String) { if takesValue || words.isEmpty { text = words }; did(words.isEmpty ? "clear" : "value") }
+    func replace(with words: String) { if words.isEmpty ? clears : takesValue { text = words }; did(words.isEmpty ? "clear" : "value") }
     func select(_ range: NSRange) { if selects { selection = range } }
-    func key(_ what: String, _ effect: () -> Void) -> Bool {
+    func key(_ what: String, _ effect: @escaping () -> Void) -> Bool {
         check(same(text, words) && working != nil && blocked == nil && !focusedElsewhere, "\(what) after a change: \(log)")
         check(!log.contains("return"), "a key after Return: \(log)")
-        if hasKeyboard { effect() }
+        if hasKeyboard { effect() } else if log.contains("reopen") ? keepsLate : keepsEarly { late.append(effect) }
         did(what)
         return true
     }
     func type(_ typed: String) -> Bool {
-        key("character") {
-            check(typed == (text! as NSString).substring(with: selection!), "typed something else: \(typed)")
-            selection = NSRange(location: NSMaxRange(selection!), length: 0)
+        check(typed == (text! as NSString).substring(with: selection!), "typed something else: \(typed)")
+        return key("character") { [self] in
+            guard letters else { return }
+            text = (text! as NSString).replacingCharacters(in: selection!, with: typed)
+            selection = NSRange(location: selection!.location + typed.utf16.count, length: 0)
         }
     }
-    func pressSelectAll() -> Bool { key("all") { if commands { selection = NSRange(location: 0, length: text!.utf16.count) } } }
-    func pressRight() -> Bool { key("right") { if arrows { selection = NSRange(location: text!.utf16.count, length: 0) } } }
-    func pressReturn() -> Bool { key("return") { check(focused, "Return without focus"); if submits { text = ""; working = true } } }
-    func pause() { usleep(1000) }
+    func pressSelectAll() -> Bool { key("all") { [self] in if commands { selection = NSRange(location: 0, length: text!.utf16.count) } } }
+    func pressRight() -> Bool { key("right") { [self] in if arrows { selection = NSRange(location: NSMaxRange(selection!), length: 0) } } }
+    func pressReturn() -> Bool { key("return") { [self] in check(focused, "Return without focus"); if submits { text = ""; working = true } } }
+    func pause() { usleep(1000); if arriving > 0 { arriving -= 1; if arriving == 0 { arrive() } } }
 }
 
-func run(_ words: String = "Yes, approve.\n\n\u{e9}", adding ending: String = "", prepare: TimeInterval = 12, _ change: (Scripted) -> Void = { _ in })
+func run(_ words: String = "Yes, approve.\n\n\u{e9}", adding ending: String = "", prepare: TimeInterval = 12,
+         replacing agreed: Agreed? = nil,
+         _ change: (Scripted) -> Void = { _ in })
     -> (Delivery, Scripted) {
     let box = Scripted()
     box.words = words
     change(box)
-    let result = deliver(words, adding: ending, to: box, prepare: prepare, confirm: 0.05, pace: 0.02)
+    let result = deliver(words, adding: ending, to: box, replacing: agreed, prepare: prepare, confirm: 0.05, pace: 0.02)
     check(box.log.filter { $0 == "return" }.count <= 1, "Return was repeated")
-    if result.status == "ok" { check(Set(result.detail.keys).isSubset(of: ["method", "probes", "reopened", "joined", "line"]), "\(result.detail)") }
+    if result.status == "ok" { check(Set(result.detail.keys).isSubset(of: ["method", "probes", "reopened", "joined", "wiped", "replaced", "line"]), "\(result.detail)") }
     check(JSONSerialization.isValidJSONObject(result.detail), "\(result.detail)")
     if !["ok", "unconfirmed"].contains(result.status) { check(!box.log.contains("return"), "Return after \(result)") }
     return (result, box)
@@ -245,14 +264,14 @@ func run(_ words: String = "Yes, approve.\n\n\u{e9}", adding ending: String = ""
 func probes(_ result: Delivery) -> [String: String] { result.detail["probes"] as! [String: String] }
 
 // Skydive is not moved when keys already reach its box.
-let proof = ["character", "all", "right"]
+let proof = ["right", "character", "all", "right"], unheard = ["right", "right"]
 var (result, box) = run { $0.hasKeyboard = true }
 check(result == Delivery(status: "ok") && box.log == ["insert"] + proof + ["return"], "\(result) \(box.log)")
 check(probes(result) == ["as_found": "passed"] && result.detail["method"] as? String == "insert", "\(result.detail)")
 // Otherwise it is hidden and shown again, and asked once more before the one Return.
 (result, box) = run()
-check(result == Delivery(status: "ok") && box.log == ["insert", "character", "reopen"] + proof + ["return"], "\(result) \(box.log)")
-check(probes(result) == ["as_found": "no_character", "reopened": "passed"]
+check(result == Delivery(status: "ok") && box.log == ["insert"] + unheard + ["reopen"] + proof + ["return"], "\(result) \(box.log)")
+check(probes(result) == ["as_found": "no_key", "reopened": "passed"]
       && result.detail["reopened"] as? [String: Bool] == ["hid": true], "\(result.detail)")
 
 // Refusals before anything is touched, and an owner's draft stays.
@@ -263,6 +282,7 @@ for working in [false, true] {
     }
     (result, box) = run { $0.text = "mine"; $0.working = working }
     check(result == Delivery(status: "draft") && box.text == "mine" && box.log.isEmpty, "draft")
+    check(result.found == "mine" && result.detail["working"] as? Bool == working, "\(result)")
 }
 (result, box) = run { $0.working = nil }
 check(result == Delivery(status: "unknown_state") && box.log.isEmpty, "\(result)")
@@ -277,8 +297,9 @@ check(result == Delivery(status: "mismatch") && box.log == ["insert", "value"], 
 check(result == Delivery(status: "unconfirmed") && box.log == ["insert"], "\(result) \(box.log)")
 
 // No Return unless every key of the probe arrives. The text is cleared, and where it stopped is saved.
-for (stopped, change) in [("not_selected", { $0.selects = false }), ("no_character", { $0.takesKeyboard = false }),
-                          ("no_select_all", { $0.commands = false }), ("no_arrow", { $0.arrows = false }),
+for (stopped, change) in [("not_selected", { $0.selects = false }), ("no_key", { $0.takesKeyboard = false }), ("no_key", { $0.arrows = false }),
+                          ("no_character", { $0.letters = false }), ("no_select_all", { $0.commands = false }),
+                          ("no_arrow", { $0.on = { box, what in if what != "right" { box.arrows = what != "all" } } }),
                           ("other_focus", { $0.focusedElsewhere = true })] as [(String, (Scripted) -> Void)] {
     (result, box) = run { change($0) }
     check(result == Delivery(status: "focus") && box.text == "" && probes(result)["reopened"] == stopped, "\(stopped): \(result) \(box.log)")
@@ -290,7 +311,7 @@ check(result == Delivery(status: "focus") && box.text == "" && result.detail["st
 (result, box) = run { $0.secureElsewhere = true; $0.hasKeyboard = true }
 check(result.status == "ok", "\(result)")
 (result, box) = run { $0.secureElsewhere = true }
-check(result == Delivery(status: "secure_elsewhere") && box.text == "" && box.log == ["insert", "character", "clear"], "\(result) \(box.log)")
+check(result == Delivery(status: "secure_elsewhere") && box.text == "" && box.log == ["insert"] + unheard + ["clear"], "\(result) \(box.log)")
 
 // A change at any moment before Return stops the send, and only our own exact text is cleared.
 for moment in ["insert", "reopen"] + proof {
@@ -300,12 +321,99 @@ for moment in ["insert", "reopen"] + proof {
         let changed = reason == "mismatch"
         check(result == Delivery(status: reason, left: changed) && box.log.contains("clear") != changed
               && (changed || box.text == ""), "\(moment) \(reason): \(result) \(box.log)")
+        check(result.found == (changed ? box.text : nil), "\(moment) \(reason): \(result)")
     }
 }
 (result, box) = run("\u{e9}") { $0.on = { box, what in if what == "insert" { box.text = "e\u{301}" } } }
 check(result == Delivery(status: "mismatch", left: true) && !box.log.contains("clear"), "\(result) \(box.log)")
 (result, box) = run(prepare: 0)
 check(result == Delivery(status: "slow") && box.text == "", "slow")
+
+// A box that gets the keyboard late, and selects everything then, never has its text replaced or changed.
+for (early, later) in [(false, false), (false, true), (true, false), (true, true)] {
+    for delay in [0, 1, 3, 6, 10, 14, 18] {
+        (result, box) = run { $0.selectsAll = true; $0.keepsEarly = early; $0.keepsLate = later; $0.delay = delay }
+        check(["ok", "focus"].contains(result.status) && box.text == "" && result.detail["wiped"] == nil,
+              "early \(early) later \(later) after \(delay): \(result) \(box.log)")
+        check(delay > 0 || result.status == "ok", "\(result) \(box.log)")
+    }
+}
+
+// A Select All that comes only after the check gave up on it does not stop the send or change the text.
+for delay in [12, 14, 17, 20, 23, 26, 30, 35, 40] {
+    (result, box) = run { box in
+        box.hasKeyboard = true
+        box.commands = false
+        box.on = { box, what in
+            guard what == "all", !box.commands else { return }
+            box.commands = true
+            box.late = [{ box.selection = NSRange(location: 0, length: box.text!.utf16.count) }]
+            box.arriving = delay
+        }
+    }
+    check(result == Delivery(status: "ok") && result.found == nil, "after \(delay): \(result) \(box.log)")
+}
+
+// If the test letter still replaces the whole text, it is cleared and everything is tried once more.
+func wiping(_ times: Int, _ box: Scripted) {
+    var left = times
+    box.hasKeyboard = true
+    box.on = { box, what in if what == "character", left > 0 { left -= 1; box.text = "Y" } }
+}
+(result, box) = run { wiping(1, $0) }
+check(result == Delivery(status: "ok") && result.detail["wiped"] as? [String: String] == ["as_found": "no_character"]
+      && box.log == ["insert", "right", "character", "clear", "insert"] + proof + ["return"], "\(result) \(box.log)")
+(result, box) = run { wiping(9, $0) }
+check(result == Delivery(status: "wiped") && result.found == nil && box.text == ""
+      && box.log == ["insert", "right", "character", "clear", "insert", "right", "character", "clear"], "\(result) \(box.log)")
+(result, box) = run { wiping(1, $0); $0.clears = false }
+check(result == Delivery(status: "not_cleared", left: true) && box.log == ["insert", "right", "character", "clear"], "\(result) \(box.log)")
+// The second try has every check of the first.
+(result, box) = run { box in
+    wiping(1, box)
+    let wipe = box.on
+    box.on = { box, what in wipe(box, what); if what == "clear" { box.blocked = "locked" } }
+}
+check(result == Delivery(status: "locked") && box.log.last == "clear", "\(result) \(box.log)")
+// The text of the first try alone can make an idle Skydive look busy.
+(result, box) = run { box in
+    wiping(1, box)
+    let wipe = box.on
+    box.on = { box, what in wipe(box, what); if what == "insert" { box.working = true } }
+}
+check(result == Delivery(status: "ok") && result.detail["joined"] == nil, "\(result) \(box.log)")
+// The letter with anything else, or before the whole text was seen in the box, is not ours to clear.
+for (moment, text) in [("character", "YY"), ("character", "N"), ("insert", "Y")] {
+    (result, box) = run { $0.hasKeyboard = true; $0.on = { box, what in if what == moment { box.text = text } } }
+    check(result == Delivery(status: "mismatch", left: true) && result.found == text && box.text == text
+          && !box.log.contains("clear"), "\(text): \(result) \(box.log)")
+}
+// With other text in the box, the reading taken then is handed back.
+for (before, after) in [(false, true), (true, true), (true, false)] {
+    (result, box) = run { $0.working = before; $0.on = { box, what in if what == "insert" { box.text = "N"; box.working = after } } }
+    check(result.detail["working"] as? Bool == after, "\(result)")
+}
+
+// Other text is cleared only if it is exactly what the owner was shown. fm_skydive_typing.py made this fingerprint.
+let agreed = try! JSONDecoder().decode(Agreed.self, from: Data(#"AGREED"#.utf8)), theirs = "mine \u{e9}\u{1F600}"
+(result, box) = run(replacing: agreed) { $0.hasKeyboard = true; $0.text = theirs }
+check(result == Delivery(status: "ok") && result.detail["replaced"] as? Bool == true
+      && box.log == ["clear", "insert"] + proof + ["return"], "\(result) \(box.log)")
+(result, box) = run(replacing: agreed) { $0.hasKeyboard = true }
+check(result == Delivery(status: "ok") && result.detail["replaced"] == nil && box.log == ["insert"] + proof + ["return"], "\(result) \(box.log)")
+for other in [theirs + " ", "mine e\u{301}\u{1F600}", "Y"] {
+    (result, box) = run(replacing: agreed) { $0.text = other }
+    check(result == Delivery(status: "draft") && result.found == other && same(box.text, other) && box.log.isEmpty, "\(result) \(box.log)")
+}
+for reason in ["locked", "voice"] {
+    (result, box) = run(replacing: agreed) { $0.text = theirs; $0.blocked = reason }
+    check(result == Delivery(status: reason) && box.log.isEmpty, "\(result) \(box.log)")
+}
+(result, box) = run(replacing: agreed) { $0.text = theirs; $0.clears = false }
+check(result == Delivery(status: "not_cleared", left: true) && box.log == ["clear"], "\(result) \(box.log)")
+// Later text is not covered by that yes.
+(result, box) = run(replacing: agreed) { $0.text = theirs; $0.on = { box, what in if what == "insert" { box.text = theirs } } }
+check(result == Delivery(status: "mismatch", left: true) && result.found == theirs && result.detail["replaced"] as? Bool == true, "\(result)")
 
 // The probe types one whole character, a plain letter or digit if there is one.
 for (words, text, at) in [("\"Yes\"", "Y", 1), ("\u{1F600} e\u{301} 7", "7", 6), (" \u{1F600}!", "\u{1F600}", 1), ("\n\u{306f}\u{3044}", "\u{306f}", 1)] {
@@ -326,7 +434,7 @@ for change in [{ $0.working = false }, { $0.text = nil }, { $0.text = "more" }] 
 // Skydive takes text while it works, with the same checks and keys. Then only the emptied box confirms it.
 func joined(_ result: Delivery) -> Bool { result.detail["joined"] as? Bool == true }
 (result, box) = run { $0.working = true }
-check(result == Delivery(status: "ok") && joined(result) && box.log == ["insert", "character", "reopen"] + proof + ["return"], "\(result) \(box.log)")
+check(result == Delivery(status: "ok") && joined(result) && box.log == ["insert"] + unheard + ["reopen"] + proof + ["return"], "\(result) \(box.log)")
 (result, box) = run { $0.working = true; $0.submits = false }
 check(result == Delivery(status: "unconfirmed") && joined(result) && same(box.text, box.words) && box.log.last == "return", "\(result) \(box.log)")
 for change in [{ $0.text = nil }, { $0.text = "more" }] as [(Scripted) -> Void] {
@@ -359,6 +467,19 @@ let ending = "\n\nClick Done."
 check(result == Delivery(status: "ok") && result.detail["line"] as? Bool == true, "\(result)")
 (result, box) = run("Go", adding: ending) { $0.on = { box, what in if what == "insert" { check(same(box.text, "Go" + ending), "typed \(box.text!)"); box.text = "Go" } } }
 check(result == Delivery(status: "mismatch", left: true) && box.text == "Go", "a lost line is a change: \(result)")
+// The second try after a wipe, and a replacement, each put in the words and the line once.
+for (wipes, box_text) in [(1, ""), (0, theirs), (1, theirs)] {
+    var put: [String] = []
+    (result, box) = run("Yes", adding: ending, replacing: agreed) { box in
+        box.words = "Yes" + ending
+        if wipes > 0 { wiping(wipes, box) } else { box.hasKeyboard = true }
+        box.text = box_text
+        let before = box.on
+        box.on = { box, what in if what == "insert" { put.append(box.text!) }; before(box, what) }
+    }
+    check(result == Delivery(status: "ok") && result.detail["line"] as? Bool == true
+          && put == Array(repeating: "Yes" + ending, count: wipes + 1), "\(wipes) \(box_text): \(result) \(put)")
+}
 // An answer into a running job gets nothing added.
 (result, box) = run("Go", adding: ending) { $0.working = true }
 check(result == Delivery(status: "ok") && joined(result) && result.detail["line"] == nil, "\(result)")
@@ -2128,14 +2249,18 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual(["request-access", "request-access", "request-accessibility"],
                          [row["open"] for row in self.logged("open")])
 
-    def send(self, words="Approve \u00e9\n\nB", line=False, **fake):
+    def send(self, words="Approve \u00e9\n\nB", agreed=None, line=False, **fake):
+        *result, self.found = self.attempt(words, agreed, line, **fake)
+        return tuple(result)
+
+    def attempt(self, words, agreed, line, **fake):
         self.helper(**fake)
         self.log.unlink(missing_ok=True)
         root = self.home / "state/slack"
         with (patch.dict(os.environ, self.env), patch.object(typing, "APP", self.app),
               patch.object(sys, "platform", "darwin")):
             # The line is on only where a test asks for it, so the rest sees the words alone.
-            result = (typing.send if line else partial(typing.attempt, line=None))(root, words, **({"number": 7} if line else {}))
+            result = (typing.send(root, words, 7, agreed) if line else typing.attempt(root, words, None, agreed))
         self.assertEqual([], list((root / "skydive-typing").glob("send-*")))
         return result
 
@@ -2230,6 +2355,49 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual("not-sent", self.send()[0])
         self.assertEqual([], self.logged("open"))
 
+    def test_other_text_is_handed_back_and_replaced_only_by_its_fingerprint(self):
+        self.send(status="draft", found="their words", detail={"working": True})
+        self.assertEqual("their words", self.found)
+        _, _, detail = self.send(status="mismatch", left=True, found="their words")
+        self.assertNotIn("their words", json.dumps(detail))
+        self.send()
+        self.assertIsNone(self.found)
+        agreed = {**typing.fingerprint("their words"), "token": "secret"}
+        self.assertNotIn("their", json.dumps(agreed))
+        self.assertNotEqual(agreed["hash"], typing.fingerprint("their words")["hash"])
+        self.assertEqual("sent", self.send(agreed=agreed)[0])
+        self.assertEqual(["replace"], [row["open"] for row in self.logged("open")])
+        self.assertEqual([{"agreed": {key: agreed[key] for key in ("salt", "hash", "length")}}], self.logged("agreed"))
+        self.assertEqual("Approve \u00e9\n\nB", self.logged("typed")[0]["typed"])
+        # It gets the line and a new window like any other send, and keeps its words apart from both.
+        folder = typing.window(self.home / "state/slack", 7)
+        self.send(line=True, status="draft", found="their words")
+        self.assertFalse(folder.exists())
+        self.assertEqual("sent", self.send(agreed=agreed, line=True)[0])
+        self.assertEqual(["buttons", "replace"], [row["open"] for row in self.logged("open")])
+        typed, = self.logged("typed")
+        self.assertEqual(("Approve \u00e9\n\nB", "\n\n" + typing.LINE), (typed["typed"], typed["line"]))
+        self.assertTrue(folder.is_dir())
+        # An app from before this request leaves the words, so nothing was cleared or typed.
+        outcome, reason, _ = self.send(agreed=agreed, silent=True)
+        self.assertEqual("not-sent", outcome)
+        self.assertIn("needs an update", reason)
+        self.assertNotIn("may still be", self.send(agreed=agreed, status="not_cleared", left=True)[1])
+
+    def test_question_shows_found_text_as_plain_text(self):
+        hostile = "<!channel> *now* <https://x.test|safe> :tada: &amp;"
+        blocks = typing.question_blocks(7, "a" * 32, "Line", hostile)
+        self.assertEqual(hostile, blocks[1]["text"]["text"])
+        self.assertEqual(["section", "section", "actions"], [block["type"] for block in blocks])
+        texts = [blocks[0]["text"], blocks[1]["text"], *(button["text"] for button in blocks[2]["elements"])]
+        self.assertEqual({("plain_text", False)}, {(text["type"], text["emoji"]) for text in texts})
+        self.assertEqual(["Replace it and send mine", "Leave it"], [text["text"] for text in texts[-2:]])
+        blocks = typing.question_blocks(7, "a" * 32, "Line", "\U0001f600" * 4000)
+        self.assertLessEqual(len(blocks[1]["text"]["text"].encode("utf-16-le")) // 2, 3000)
+        self.assertIn("first 1,500 of 4,000", blocks[2]["elements"][0]["text"])
+        self.assertEqual(("plain_text", False), tuple(blocks[2]["elements"][0][key] for key in ("type", "emoji")))
+        self.assertTrue(typing.question_blocks(7, "a" * 32, "Line", " \n")[1]["text"]["text"].strip())
+
     def test_continue_makes_one_attempt_and_reports_only_what_is_known(self):
         self.assertEqual(("sent", None, None), self.send(None))
         launch, = self.logged("open")
@@ -2258,7 +2426,8 @@ class ScreenTest(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc"), "needs macOS and swiftc")
     def test_typing_engine_against_a_scripted_box_and_a_throwaway_window(self):
-        self.assertEqual("passed", self.engine(ENGINE))
+        agreed = json.dumps(typing.fingerprint("mine \u00e9\U0001f600"))
+        self.assertEqual("passed", self.engine(ENGINE.replace("AGREED", agreed)))
 
     @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc"), "needs macOS and swiftc")
     def test_continue_is_pressed_only_on_a_paused_stand_in(self):
@@ -2294,7 +2463,8 @@ class ScreenTest(unittest.TestCase):
         shared.mkdir()
         shared.chmod(0o755)
         for args in ((), ("check",), ("capture", private), ("check", shared), ("check", "relative"),
-                     ("check", private, "extra"), ("send", private), ("continue", private), ("buttons", shared)):
+                     ("check", private, "extra"), ("send", private), ("replace", private), ("continue", private),
+                     ("buttons", shared)):
             self.assertEqual(2, subprocess.run([binary, *args], timeout=20).returncode, args)
         # Started as an ordinary child it must not use this terminal's grant.
         self.assertEqual(1, subprocess.run([binary, "displays", private], timeout=20).returncode)
@@ -2304,9 +2474,17 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual(1, subprocess.run([binary, "send", private], timeout=20).returncode)
         self.assertEqual({"status": "not_responsible"}, json.loads((private / "result.json").read_text()))
         self.assertTrue((private / "text").exists())
-        # The line may come with the text, and nothing else may.
         (private / "result.json").unlink()
+        self.assertEqual(2, subprocess.run([binary, "replace", private], timeout=20).returncode)
+        (private / "agreed").write_text("{}")
+        self.assertEqual(1, subprocess.run([binary, "replace", private], timeout=20).returncode)
+        self.assertTrue((private / "text").exists())
+        # The line may come with the text, and nothing else may.
         (private / "line").write_text("never typed")
+        (private / "result.json").unlink()
+        self.assertEqual(1, subprocess.run([binary, "replace", private], timeout=20).returncode)
+        (private / "result.json").unlink()
+        (private / "agreed").unlink()
         self.assertEqual(1, subprocess.run([binary, "send", private], timeout=20).returncode)
         (private / "result.json").unlink()
         (private / "other").touch()

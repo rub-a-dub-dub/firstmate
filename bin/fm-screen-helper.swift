@@ -13,13 +13,18 @@
 //   send                type the directory's one file, named text, into
 //                       Skydive and press Return once; the file is removed
 //                       before anything is typed, so no text is used twice.
-//                       A second file, named line, may hold what to add to the
+//                       Another file, named line, may hold what to add to the
 //                       end of that text unless Skydive is already working
+//   replace             the same, but first clear text that is already in the
+//                       box if it matches the salted hash in the directory's
+//                       file named agreed; other text is left alone
 //   continue            press Continue once if Skydive says it is paused for
 //                       usage; the directory's one file, named once, is removed
 //                       just before the press, so no request is used twice
 //   buttons             get the Done and Question window ready, still hidden,
 //                       and stay for it (fm-screen-buttons.swift)
+// When text that is not ours stops a send, result.json holds it as "found" for
+// the caller, which deletes that file at once.
 // The requests are fixed words. The directory must already exist, belong to
 // this user, be private and otherwise be empty; result.json is written last.
 // It refuses to act when macOS holds another program responsible for it, so a
@@ -51,7 +56,7 @@ func privateDirectory(_ path: String, holding names: [String], maybe extra: Stri
     var info = stat()
     guard path.hasPrefix("/"), lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
           info.st_uid == getuid(), info.st_mode & 0o077 == 0,
-          (try? FileManager.default.contentsOfDirectory(atPath: path))?.filter({ $0 != extra }) == names
+          (try? FileManager.default.contentsOfDirectory(atPath: path))?.filter({ $0 != extra }).sorted() == names
     else { return nil }
     return URL(fileURLWithPath: path, isDirectory: true)
 }
@@ -133,7 +138,13 @@ func capture(into directory: URL, withSkydive: Bool) async throws -> [[String: S
     return act()
 }
 
-@MainActor func send(from directory: URL) -> Delivery {
+@MainActor func send(from directory: URL, replacing: Bool) -> Delivery {
+    var agreed: Agreed?
+    if replacing {
+        agreed = (try? Data(contentsOf: directory.appendingPathComponent("agreed")))
+            .flatMap { try? JSONDecoder().decode(Agreed.self, from: $0) }
+        if agreed == nil { return Delivery(status: "no_text") }
+    }
     let file = directory.appendingPathComponent("text")
     guard let words = try? String(contentsOf: file, encoding: .utf8), !words.isEmpty,
           unlink(file.path) == 0 else { return Delivery(status: "no_text") }
@@ -142,7 +153,7 @@ func capture(into directory: URL, withSkydive: Bool) async throws -> [[String: S
     if ending == nil, FileManager.default.fileExists(atPath: line.path) { return Delivery(status: "no_text") }
     let (box, reason) = SkydiveBox.find()
     guard let box else { return Delivery(status: reason) }
-    return deliver(words, adding: ending ?? "", to: box)
+    return deliver(words, adding: ending ?? "", to: box, replacing: agreed)
 }
 
 @MainActor func pressContinue(from directory: URL) -> Delivery {
@@ -157,9 +168,10 @@ umask(0o077)
 let arguments = CommandLine.arguments
 // Each request, with the files its directory must hold.
 let requests = ["check": [], "request-access": [], "request-accessibility": [], "displays": [],
-                "displays-and-skydive": [], "send": ["text"], "continue": ["once"], "buttons": []]
+                "displays-and-skydive": [], "send": ["text"], "replace": ["agreed", "text"], "continue": ["once"],
+                "buttons": []]
 guard arguments.count == 3, let files = requests[arguments[1]],
-      let directory = privateDirectory(arguments[2], holding: files, maybe: arguments[1] == "send" ? "line" : nil)
+      let directory = privateDirectory(arguments[2], holding: files, maybe: files.contains("text") ? "line" : nil)
 else { exit(2) }
 let request = arguments[1]
 
@@ -193,13 +205,15 @@ Task { @MainActor in
         let prompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary
         report["accessibility"] = AXIsProcessTrustedWithOptions(prompt)
         report["status"] = "ok"
-    } else if request == "send" || request == "continue" {
+    } else if ["send", "replace", "continue"].contains(request) {
         let delivery = attempt(from: directory) {
-            request == "send" ? send(from: directory) : pressContinue(from: directory)
+            request == "continue" ? pressContinue(from: directory)
+                : send(from: directory, replacing: request == "replace")
         }
         report["status"] = delivery.status
         report["left"] = delivery.left
         report["detail"] = delivery.detail
+        report["found"] = delivery.found
     } else if !granted {
         // Asking ScreenCaptureKit for anything here would prompt.
         report["status"] = "permission"

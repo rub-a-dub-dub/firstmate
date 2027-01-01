@@ -34,6 +34,7 @@ import json
 import os
 from pathlib import Path
 import re
+from secrets import token_hex
 import signal
 import stat
 import subprocess
@@ -189,7 +190,8 @@ class Pairing:
                 and user.get("id") == self.owner and user.get("team_id", self.workspace) == self.workspace
                 and channel.get("id", self.dm) == self.dm and container.get("channel_id") == self.dm)
 
-    def button(self, payload):
+    def pressed(self, payload):
+        """(action, value, posted, thread, sent) of one button on a message, or None."""
         container, message = payload["container"], payload.get("message", {})
         actions = payload.get("actions")
         if (not isinstance(message, dict) or container.get("type") != "message"
@@ -199,17 +201,22 @@ class Pairing:
         action = actions[0]
         if not isinstance(action, dict) or action.get("type") != "button":
             return None
-        value = action.get("value")
-        key = SUGGESTION_VALUE.fullmatch(value) if isinstance(value, str) else None
+        name, value = action.get("action_id"), action.get("value")
         sent, posted = action.get("action_ts"), container.get("message_ts")
         thread = message.get("thread_ts", container.get("thread_ts"))
-        if (not key or action.get("action_id") != f"fm_suggest_reply_{key[2]}"
+        if (not isinstance(name, str) or not isinstance(value, str)
                 or not all(isinstance(ts, str) and TIMESTAMP.fullmatch(ts) for ts in (sent, posted))
                 or posted != message.get("ts", posted) or thread != container.get("thread_ts", thread)
                 or Decimal(posted) > Decimal(sent)):
             return None
-        offer_id, index = key[1], int(key[2])
-        return offer_id, index, posted, thread, sent
+        return name, value, posted, thread, sent
+
+    def button(self, payload):
+        name, value, *rest = self.pressed(payload) or (None, "")
+        key = SUGGESTION_VALUE.fullmatch(value)
+        if not key or name != f"fm_suggest_reply_{key[2]}":
+            return None
+        return key[1], int(key[2]), *rest
 
     def fields(self):
         return dict(zip(IDS, (self.workspace, self.app, self.owner, self.dm)))
@@ -699,6 +706,36 @@ class Inbox:
             self.put(record)
             return record
 
+    def answer_box(self, number, token, choice, enable):
+        """Use up the owner's one answer about other text in Skydive's box, or return why it no longer counts.
+
+        "replace" also returns the message to "attempting". It was surely not
+        sent before, and from here on it again never goes back.
+        """
+        with self.locked():
+            record = self.get(number)
+            request = (record or {}).get("skydive") or {}
+            box = request.get("box") or {}
+            if (self.enabled() != enable or not box or record["generation"] != enable[0]
+                    or box["token"] != token or box.get("answer") == "unasked"):
+                return skydive.GONE
+            if box.get("answer"):
+                return skydive.USED
+            if request["state"] != "replied":
+                return skydive.GONE
+            # The newer one may be the same job, sent again by hand.
+            if choice == "replace" and any(
+                    Decimal(other["slack_ts"]) > Decimal(record["slack_ts"]) and skydive.maybe_typed(other["skydive"])
+                    for other in self.records() if other["generation"] == enable[0] and "skydive" in other):
+                return skydive.NEWER
+            box["answer"] = choice
+            if choice == "replace":
+                for key in ("outcome", "reason", "detail", "finished_at", "watched"):
+                    request.pop(key, None)
+                request.update(state="attempting", attempted_at=time.time())
+            self.put(record)
+            return None
+
     @staticmethod
     def delivery_expired(record):
         return "wake_due" in record and time.time() - record["saved_at"] >= QUEUE_MAX_AGE
@@ -1120,6 +1157,23 @@ class Bridge:
                 task.add_done_callback(self.image_downloads.discard)
         return record
 
+    def clicked_choice(self, payload):
+        """(turn, note) for a button about text in Skydive's box, or None for any other button."""
+        name, value, posted, _, sent = self.pairing.pressed(payload) or (None, "", None, None, None)
+        choice = name and skydive.CHOICE_ACTION.fullmatch(name)
+        if not choice:
+            return None
+        key = skydive.CHOICE_VALUE.fullmatch(value)
+        asked = key and self.inbox.get(int(key[1]))
+        if not asked:
+            return None, skydive.GONE
+        return {
+            "slack_event_id": None, "slack_ts": sent, "reaction_ts": posted, "thread_ts": asked["thread_ts"],
+            "channel": self.pairing.dm, "user": self.pairing.owner, "source": "button",
+            "text": skydive.CHOICES[choice[1]],
+            "skydive": {"choice": choice[1], "for": int(key[1]), "token": key[2]},
+        }, None
+
     def prepare_attachments(self, files):
         notices, downloads = [], []
         for index, file in enumerate(files[:MAX_ATTACHMENTS]):
@@ -1247,9 +1301,9 @@ class Bridge:
             await socket.send(json.dumps({"envelope_id": envelope_id}))
             payload = envelope.get("payload")
             if self.enabled() and self.pairing.interactive(payload):
-                message, note = self.button_message(payload)
+                message, note = self.clicked_choice(payload) or self.button_message(payload)
                 if message and self.refusal(message):
-                    message, note = None, CLICK_GONE
+                    message, note = None, skydive.GONE if "skydive" in message else CLICK_GONE
                 record = self.save(message) if message else None
                 if record:
                     self.post_ready.set()
@@ -1408,18 +1462,62 @@ class Bridge:
     def typing_on(self):
         return skydive.typing_on(self.inbox.marker.parent)
 
-    def attempt_typing(self, number, words):
+    def attempt_typing(self, number, words, agreed=None):
         # Runs in a thread that outlives a cancelled delivery, so the outcome
         # is saved here. An error in between leaves the attempt unconfirmed.
-        outcome, reason, detail = skydive.send(self.inbox.root, words, number)
+        # Text found in the box is only returned. It goes to Slack or nowhere.
+        outcome, reason, detail, found = skydive.send(self.inbox.root, words, number, agreed)
         self.inbox.advance_typing(number, "attempting", "done", outcome=outcome, reason=reason,
                                   finished_at=time.time(), **({"detail": detail} if detail else {}))
+        return found
+
+    async def ask_about_box(self, number, found, again):
+        """Show the owner the text in Skydive's box with the two choices. Whether Slack has it."""
+        request = self.inbox.get(number)["skydive"]
+        box = {**skydive.fingerprint(found), "token": token_hex(16)}
+        if not self.inbox.advance_typing(number, "done", "done", self.enable, box=box):
+            return False
+        try:
+            posted = await self.call("fm-slack.sh", "skydive-box", str(number), body=json.dumps(
+                {"line": skydive.question(request, again), "found": found}))
+        except (OSError, asyncio.TimeoutError):
+            posted = None
+        if posted is None:
+            # Slack may have it anyway, but the owner is now told otherwise.
+            self.inbox.advance_typing(number, "done", "done", box={**box, "answer": "unasked"})
+        return posted is not None
+
+    async def answer_about_box(self, record):
+        """Carry out the owner's choice. No session sees it, and only this path can replace text."""
+        number, request = str(record["n"]), record["skydive"]
+        if record["state"] != "saved" or self.expire_delivery(record):
+            return
+        # Marked first: a stop here loses the answer, which the owner can give again.
+        if not self.inbox.advance_typing(number, None, "replied", self.enable):
+            return
+        body = None
+        if request["choice"] == "replace":
+            if not self.typing_on():
+                body = f"Not sent to Skydive: {skydive.REASONS['off']}."
+            elif Pairing.load(self.inbox.pair_path) != self.pairing:
+                body = f"Not sent to Skydive: {skydive.REASONS['bridge']}."
+        body = body or self.inbox.answer_box(request["for"], request["token"], request["choice"],
+                                             self.enable)
+        if not body and request["choice"] == "replace":
+            target, found = str(request["for"]), None
+            asked = self.inbox.get(target)["skydive"]
+            with suppress(OSError):
+                found = await asyncio.to_thread(self.attempt_typing, target, asked["text"], asked["box"])
+            return await self.report_typing(target, found, again=True)
+        await self.effects("post", "reply", number, "--notice", body=body or skydive.LEFT)
 
     async def type_into_skydive(self, number):
         record = self.inbox.get(number)
         if not record:
             return
-        request = record["skydive"]
+        request, found = record["skydive"], None
+        if "choice" in request:
+            return await self.answer_about_box(record)
         if record["state"] == "saved":
             if self.expire_delivery(record):
                 return
@@ -1435,7 +1533,10 @@ class Bridge:
                 # nothing below, and no restart, returns a record to "saved".
                 words = None if "continue" in request else request["text"]
                 with suppress(OSError):
-                    await asyncio.to_thread(self.attempt_typing, number, words)
+                    found = await asyncio.to_thread(self.attempt_typing, number, words)
+        await self.report_typing(number, found)
+
+    async def report_typing(self, number, found, again=False):
         # A record still "attempting" lost its result, here or in an earlier process.
         self.inbox.advance_typing(number, "attempting", "done", outcome=skydive.UNCONFIRMED, reason=None)
         record = self.inbox.get(number)
@@ -1453,8 +1554,12 @@ class Bridge:
         body = skydive.reply(record["skydive"])
         if watched is False:
             body += " I couldn't start watching it, so I won't tell you when it stops."
-        # --notice keeps the success check off a message that was not sent.
-        await self.effects("post", "reply", number, *(() if outcome == skydive.SENT else ("--notice",)), body=body)
+        asked = found is not None and await self.ask_about_box(number, found, again)
+        if found is not None and not asked:
+            body += " I couldn't show you that text here, so look at Skydive."
+        if not asked:
+            # --notice keeps the success check off a message that was not sent.
+            await self.effects("post", "reply", number, *(() if outcome == skydive.SENT else ("--notice",)), body=body)
         if self.enabled():
             self.inbox.advance_typing(number, "done", "replied")
             if outcome != skydive.SENT:
