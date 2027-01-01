@@ -14,7 +14,7 @@
 # state/tool-updates.check.sh and binds its bytes with fm-check-register.sh, so
 # the watcher dispatches it on its normal FM_CHECK_INTERVAL cadence and turns
 # its one line into a `check:` wake. `disarm` removes the shim, its trust
-# binding, and the report record.
+# binding, and the report records.
 #
 # Two conditions are reported, and they are deliberately distinct:
 #
@@ -37,6 +37,17 @@
 #
 # Published versions are read from the public npm registry or GitHub latest
 # release API with curl and jq. No vendor CLI update command is invoked.
+#
+# A `cask` entry is an app installed with Homebrew. All of them are read in one
+# look: `brew update`, which only refreshes Homebrew's own package lists, and
+# then `brew outdated`. That look differs from the other probes:
+#   - it runs last, at most once an hour whatever the interval is, and may use
+#     all the time the watcher allows unless FM_TOOL_UPDATE_BUDGET_SECS is set;
+#   - each new version is reported once per app, whatever else changes;
+#   - a failed look is silent until three days pass without a good one, and is
+#     then reported once a day.
+# state/.tool-updates-casks keeps its times and one `seen=<cask> <version>` line
+# per reported version.
 #
 # What this script never does: it reports, and it repairs nothing. It does not
 # install, update, uninstall, reorder PATH, or touch any version manager's
@@ -83,6 +94,7 @@ FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/watched-tools.json"
 RECORD="$STATE/.tool-updates"
+CASK_RECORD="$STATE/.tool-updates-casks"
 CHECK_ID=tool-updates
 CHECK_SHIM="$STATE/$CHECK_ID.check.sh"
 CHECK_TRUST="$STATE/$CHECK_ID.check-trust"
@@ -106,7 +118,7 @@ usage() {
 Usage:
   fm-tool-update-check.sh [check]   report watched tools needing attention (silent when current)
   fm-tool-update-check.sh arm       write and register state/tool-updates.check.sh
-  fm-tool-update-check.sh disarm    remove the check shim, its trust binding, and the record
+  fm-tool-update-check.sh disarm    remove the check shim, its trust binding, and the records
   fm-tool-update-check.sh --help    print this help
 
 Watched tools are read from config/watched-tools.json (local, gitignored).
@@ -333,7 +345,8 @@ config_validate() {
       if ($t | type) != "object" then "every entry in tools must be an object"
       elif ($t.name | type) != "string" or ($t.name | length) == 0 then "every tool needs a non-empty name"
       elif ($t.name | test("^[A-Za-z0-9._+-]+$") | not) then "tool name \($t.name) may use only letters, digits, dot, underscore, plus, and dash"
-      elif ($t | has("command") | not) and ($t | has("git") | not) then "tool \($t.name) needs command, git, or both"
+      elif ($t | has("command") | not) and ($t | has("git") | not) and ($t | has("cask") | not) then "tool \($t.name) needs command, git, or cask"
+      elif ($t | has("cask")) and (($t.cask | type) != "string" or ($t.cask | test("^[a-z0-9][a-z0-9@._+-]*$") | not)) then "tool \($t.name) cask must be a Homebrew cask name"
       elif ($t | has("command")) and (($t.command | type) != "string" or ($t.command | test("^[A-Za-z0-9._+-]+$") | not)) then "tool \($t.name) command must be a bare executable name"
       elif ($t | has("version_args")) and (($t.version_args | type) != "array" or ($t.version_args | length) == 0) then "tool \($t.name) version_args must be a non-empty array"
       elif ($t | has("version_args")) and ([$t.version_args[] | select((type != "string") or (test("^[A-Za-z0-9._=+/:-]+$") | not))] | length) > 0 then "tool \($t.name) version_args must be simple flag strings without spaces"
@@ -367,6 +380,7 @@ config_validate() {
       else
         [.tools[] | tool_problem(.)]
         + (if ([.tools[].name] | unique | length) != (.tools | length) then ["tool names must be unique"] else [] end)
+        + (if ([.tools[].cask // empty] | (unique | length) != length) then ["each cask may be listed once"] else [] end)
       end;
     problems | .[0] // "ok"
   ' "$CONFIG" 2>/dev/null)
@@ -810,11 +824,95 @@ record_write() {
   return 0
 }
 
+# --- Homebrew casks ---------------------------------------------------------
+
+CASK_HOUR=3600
+CASK_DAY=86400
+CASK_NEWS=
+CASK_TRIED=
+CASK_OK=
+CASK_TOLD=
+CASK_SEEN=
+
+cask_record_write() {
+  local tmp
+  tmp=$(umask 077; mktemp "$CASK_RECORD.XXXXXX" 2>/dev/null) || return 1
+  {
+    printf 'tried=%s\nok=%s\ntold=%s\n' "$CASK_TRIED" "$CASK_OK" "$CASK_TOLD"
+    [ -z "$CASK_SEEN" ] || printf '%s\n' "$CASK_SEEN"
+  } > "$tmp" && mv -f -- "$tmp" "$CASK_RECORD" && return 0
+  rm -f -- "$tmp"
+  return 1
+}
+
+cask_record_number() {
+  local value
+  value=$(sed -n "s/^$1=\([0-9][0-9]*\)\$/\1/p" "$CASK_RECORD" 2>/dev/null | tail -n 1)
+  printf '%s\n' "${value:-$2}"
+}
+
+# Set CASK_NEWS to what is new about the watched casks. Returns 1 when no look
+# was made, so the caller leaves the record alone.
+cask_look() {
+  local now=$1 casks left out cask old new name item
+  CASK_NEWS=
+  casks=$(jq -r '.tools[].cask // empty' "$CONFIG" 2>/dev/null)
+  [ -n "$casks" ] || return 1
+  if ! command -v brew >/dev/null 2>&1; then
+    emit "Homebrew check failed: brew is not on PATH"
+    return 1
+  fi
+  CASK_TRIED=$(cask_record_number tried 0)
+  # Without a good look yet, the three days start now.
+  CASK_OK=$(cask_record_number ok "$now")
+  CASK_TOLD=$(cask_record_number told 0)
+  CASK_SEEN=$(grep '^seen=' "$CASK_RECORD" 2>/dev/null | tail -n 500)
+  [ "$now" -lt "$CASK_TRIED" ] || [ $((now - CASK_TRIED)) -ge "$CASK_HOUR" ] || return 1
+  # Recorded first, so a look the watcher kills still counts toward the hour.
+  CASK_TRIED=$now
+  cask_record_write || true
+
+  # brew outdated only reads local files, so most of the time goes to the update.
+  left=$((DEADLINE - $(real_epoch)))
+  out=
+  if [ "$left" -ge 2 ]; then
+    left=$((left > 12 ? left - 8 : (left + 1) / 2))
+    if fm_run_timed "$left" brew update --quiet >/dev/null 2>&1 </dev/null; then
+      left=$((DEADLINE - $(real_epoch)))
+      [ "$left" -ge 1 ] || left=1
+      # shellcheck disable=SC2086  # deliberate split on validated cask names
+      out=$(HOMEBREW_NO_AUTO_UPDATE=1 fm_run_timed "$left" brew outdated --cask --greedy --json=v2 $casks 2>/dev/null </dev/null \
+        | jq -r '"ok", (.casks[] | [.name, (.installed_versions | join("/")), .current_version]
+            | map(tostring | gsub("[[:space:][:cntrl:]]+"; "_")) | join(" "))' 2>/dev/null) || out=
+    fi
+  fi
+  if [ -z "$out" ]; then
+    if [ $((now - CASK_OK)) -gt $((3 * CASK_DAY)) ] && [ $((now - CASK_TOLD)) -gt "$CASK_DAY" ]; then
+      CASK_TOLD=$now
+      CASK_NEWS='no successful Homebrew check for over three days'
+    fi
+    return 0
+  fi
+  CASK_OK=$now
+  while read -r cask old new; do
+    [ -n "$new" ] || continue
+    ! grep -qxF -- "seen=$cask $new" <<< "$CASK_SEEN" || continue
+    name=$(jq -r --arg cask "$cask" 'first(.tools[] | select(.cask == $cask) | .name) // $cask' "$CONFIG" 2>/dev/null)
+    item="$name update available: Homebrew cask $cask $old -> $new"
+    # What does not fit in the line stays unrecorded and comes with the next look.
+    [ -z "$CASK_NEWS" ] || [ $((${#CASK_NEWS} + ${#item})) -le 900 ] || break
+    CASK_NEWS="${CASK_NEWS:+$CASK_NEWS; }$item"
+    CASK_SEEN="${CASK_SEEN:+$CASK_SEEN
+}seen=$cask $new"
+  done <<< "${out#ok}"
+  return 0
+}
+
 # --- actions ----------------------------------------------------------------
 
 action_check() {
   local name command_name args_joined announce announce_args repo remote branch version_url
-  local line now source package
+  local line news now source package started cask_looked=0
 
   [ -f "$CONFIG" ] || return 0
 
@@ -825,7 +923,8 @@ action_check() {
     return 0
   fi
 
-  DEADLINE=$(($(real_epoch) + BUDGET_SECS))
+  started=$(real_epoch)
+  DEADLINE=$((started + BUDGET_SECS))
 
   if [ -n "$BUDGET_CUT_FROM" ]; then
     emit "sweep budget ${BUDGET_CUT_FROM}s cut to ${BUDGET_SECS}s to stay inside the watcher check timeout of ${CHECK_TIMEOUT}s"
@@ -842,14 +941,22 @@ action_check() {
       [ -z "$source" ] || published_findings "$name" "$source" "$package" "$COMMAND_VERSION"
       [ -z "$repo" ] || git_findings "$name" "$repo" "$remote" "$branch"
     done < <(config_records)
+    [ -n "${FM_TOOL_UPDATE_BUDGET_SECS:-}" ] || DEADLINE=$((started + BUDGET_MAX))
+    ! cask_look "$now" || cask_looked=1
   fi
 
+  # Cask news has its own record, so it is never held back by, and never
+  # repeats, the other findings.
+  news=$CASK_NEWS
+  if [ -n "$FINDINGS" ] && [ "$FINDINGS" != "$RECORD_REPORTED" ]; then
+    news="${news:+$news; }$FINDINGS"
+  fi
   line=
-  if [ -n "$FINDINGS" ]; then
+  if [ -n "$news" ]; then
     # Capped through the shared cut so an over-long report carries the same
     # visible truncation marker the digests use, instead of ending mid-finding
     # as if that were all of it.
-    fm_cap_line_var "tool updates: $FINDINGS" "$MAX_LINE"
+    fm_cap_line_var "tool updates: $news" "$MAX_LINE"
     line=$FM_LINE_CAP_LINE
   fi
 
@@ -859,10 +966,9 @@ action_check() {
   #
   # Report before recording, so a record that cannot be written costs a repeated
   # report rather than a lost one.
-  if [ -n "$line" ] && [ "$FINDINGS" != "$RECORD_REPORTED" ]; then
-    printf '%s\n' "$line"
-  fi
+  [ -z "$line" ] || printf '%s\n' "$line"
   record_write "$FINDINGS" || true
+  [ "$cask_looked" -eq 0 ] || cask_record_write || true
   return 0
 }
 
@@ -1011,7 +1117,7 @@ action_arm() {
 }
 
 action_disarm() {
-  rm -f -- "$CHECK_SHIM" "$CHECK_TRUST" "$RECORD"
+  rm -f -- "$CHECK_SHIM" "$CHECK_TRUST" "$RECORD" "$CASK_RECORD"
   printf 'disarmed: state/%s.check.sh\n' "$CHECK_ID"
   return 0
 }

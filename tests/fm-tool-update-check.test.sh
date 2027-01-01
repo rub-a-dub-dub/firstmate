@@ -1208,7 +1208,7 @@ test_malformed_registry_is_reported_not_ignored() {
   printf '%s\n' '{"tools":[{"name":"herdr"}]}' > "$home/config/watched-tools.json"
   rm -f "$home/state/.tool-updates"
   run_check "$home" "$PATH" "$out"
-  assert_contains "$(cat "$out")" "tool herdr needs command, git, or both" "a tool entry with no update source was accepted"
+  assert_contains "$(cat "$out")" "tool herdr needs command, git, or cask" "a tool entry with no update source was accepted"
 
   printf '%s\n' '{"tools":[{"name":"herdr","command":"herdr; rm -rf /"}]}' > "$home/config/watched-tools.json"
   rm -f "$home/state/.tool-updates"
@@ -1399,6 +1399,171 @@ test_invalid_environment_and_action_refuse() {
   FM_HOME="$home" "$CHECK" --help >/dev/null 2>&1 || status=$?
   expect_code 0 "$status" "help exit"
   pass "an out of range bound or unknown action refuses instead of guessing"
+}
+
+# --- Homebrew casks ----------------------------------------------------------
+
+# make_brew <dir> <log> [<cask> <installed> <current>]...: a brew that only knows
+# the two read-only commands, and reports the given casks as outdated.
+make_brew() {
+  local dir=$1 log=$2 casks=
+  shift 2
+  mkdir -p "$dir"
+  while [ "$#" -gt 0 ]; do
+    casks="${casks:+$casks,}{\"name\":\"$1\",\"installed_versions\":[\"$2\"],\"current_version\":\"$3\"}"
+    shift 3
+  done
+  cat > "$dir/brew" <<SH
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> '$log'
+case "\$1" in
+  update) exit 0 ;;
+  outdated) printf '%s\n' '{"formulae":[],"casks":[$casks]}' ;;
+  *) exit 97 ;;
+esac
+SH
+  chmod 0755 "$dir/brew"
+}
+
+CASK_CONFIG='{"tools":[{"name":"Editor","cask":"example-editor"},{"name":"Player","cask":"example-player"}]}'
+
+# cask_check <home> <bin-dir> <epoch>: one sweep at that time.
+cask_check() {
+  local home=$1 dir=$2 now=$3
+  run_check "$home" "$(fixture_path "$dir")" "$home/out.txt" FM_TOOL_UPDATE_NOW="$now"
+  cat "$home/out.txt"
+}
+
+test_cask_versions_are_reported_once_per_app() {
+  local home dir log out
+  home=$(make_home cask-once)
+  dir="$TMP_ROOT/cask-once/bin"
+  log="$TMP_ROOT/cask-once/brew.log"
+  write_config "$home" "$CASK_CONFIG"
+  make_brew "$dir" "$log" example-editor 1.0 2.0,7 example-player 3.0 4.0
+  out=$(cask_check "$home" "$dir" 1700000000)
+  [ "$out" = "tool updates: Editor update available: Homebrew cask example-editor 1.0 -> 2.0,7; Player update available: Homebrew cask example-player 3.0 -> 4.0" ] \
+    || fail "unexpected first cask report: $out"
+  [ -z "$(cask_check "$home" "$dir" 1700004000)" ] || fail "the same versions were reported twice"
+
+  # Updating one app must not repeat the other.
+  make_brew "$dir" "$log" example-player 3.0 4.0
+  [ -z "$(cask_check "$home" "$dir" 1700008000)" ] || fail "updating one app repeated the other"
+
+  make_brew "$dir" "$log" example-editor 1.0 2.0 example-player 3.0 4.0
+  out=$(cask_check "$home" "$dir" 1700012000)
+  [ "$out" = "tool updates: Editor update available: Homebrew cask example-editor 1.0 -> 2.0" ] \
+    || fail "a version that only starts like a reported one was not reported alone: $out"
+
+  [ "$(cut -d ' ' -f 1 "$log" | sort -u | tr '\n' ' ')" = 'outdated update ' ] || fail "brew was asked to do more than read: $(cat "$log")"
+  assert_grep 'example-editor example-player' "$log" "the watched casks were not named to brew"
+  pass "each new cask version is reported once per app, and brew is only read"
+}
+
+test_casks_and_other_findings_do_not_repeat_each_other() {
+  local home dir log out
+  home=$(make_home cask-mixed)
+  dir="$TMP_ROOT/cask-mixed/bin"
+  log="$TMP_ROOT/cask-mixed/brew.log"
+  write_config "$home" '{"tools":[{"name":"gone","command":"absent-fixture-tool"},{"name":"Editor","cask":"example-editor"}]}'
+  make_brew "$dir" "$log"
+  out=$(cask_check "$home" "$dir" 1700000000)
+  assert_contains "$out" "absent-fixture-tool is not on PATH" "the other finding was not reported"
+  make_brew "$dir" "$log" example-editor 1.0 2.0
+  out=$(cask_check "$home" "$dir" 1700004000)
+  [ "$out" = "tool updates: Editor update available: Homebrew cask example-editor 1.0 -> 2.0" ] \
+    || fail "cask news repeated a standing finding: $out"
+  write_config "$home" "$CASK_CONFIG"
+  [ -z "$(cask_check "$home" "$dir" 1700008000)" ] || fail "a cleared finding repeated the cask version"
+  pass "cask news and the other findings never repeat each other"
+}
+
+test_casks_are_looked_at_at_most_hourly() {
+  local home dir log
+  home=$(make_home cask-hourly)
+  dir="$TMP_ROOT/cask-hourly/bin"
+  log="$TMP_ROOT/cask-hourly/brew.log"
+  write_config "$home" "$CASK_CONFIG"
+  make_brew "$dir" "$log"
+  cask_check "$home" "$dir" 1700000000 >/dev/null
+  cask_check "$home" "$dir" 1700003599 >/dev/null
+  [ "$(grep -c update "$log")" -eq 1 ] || fail "brew update ran twice within the hour"
+  cask_check "$home" "$dir" 1700003600 >/dev/null
+  [ "$(grep -c update "$log")" -eq 2 ] || fail "brew update did not run again after an hour"
+  pass "brew update runs at most once an hour even when the sweep interval is off"
+}
+
+test_failed_cask_looks_are_said_after_three_days() {
+  local home dir log out body start=1700000000 day=86400
+  log="$TMP_ROOT/cask-failing.log"
+  # A failing update, a failing list, and an unreadable list are all no answer.
+  # shellcheck disable=SC2016  # Expanded by the fake brew.
+  for body in 'exit 1' '[ "$1" = update ]' 'echo nonsense'; do
+    home=$(make_home "cask-failing-${#body}")
+    dir="$home/bin"
+    write_config "$home" "$CASK_CONFIG"
+    mkdir -p "$dir"
+    printf '#!/usr/bin/env bash\n%s\n' "$body" > "$dir/brew"
+    chmod 0755 "$dir/brew"
+    [ -z "$(cask_check "$home" "$dir" "$start")" ] || fail "a first failed look was reported ($body)"
+    [ -z "$(cask_check "$home" "$dir" $((start + 3 * day)))" ] || fail "a failure was reported within three days ($body)"
+    out=$(cask_check "$home" "$dir" $((start + 3 * day + 3600)))
+    [ "$out" = "tool updates: no successful Homebrew check for over three days" ] || fail "three days without a good look: $out ($body)"
+    [ -z "$(cask_check "$home" "$dir" $((start + 4 * day)))" ] || fail "the warning repeated within a day ($body)"
+    assert_contains "$(cask_check "$home" "$dir" $((start + 5 * day)))" "no successful Homebrew check" "the warning did not return the next day ($body)"
+  done
+  make_brew "$dir" "$log"
+  [ -z "$(cask_check "$home" "$dir" $((start + 7 * day)))" ] || fail "a good look was reported as a failure"
+  pass "failed looks are quiet for three days and then said once a day"
+}
+
+test_a_missing_brew_is_said_at_once() {
+  local home dir tool path
+  home=$(make_home cask-no-brew)
+  dir="$home/bin"
+  mkdir -p "$dir"
+  # Only the tools the check itself needs, so the host's own brew stays hidden.
+  for tool in bash env jq date grep sed awk tr head tail cut cat mktemp chmod mv rm dirname stat timeout gtimeout perl sleep; do
+    path=$(type -P "$tool") || continue
+    ln -s "$path" "$dir/$tool"
+  done
+  write_config "$home" "$CASK_CONFIG"
+  run_check "$home" "$dir" "$home/out.txt"
+  assert_contains "$(cat "$home/out.txt")" "Homebrew check failed: brew is not on PATH" "a missing brew was not reported"
+  run_check "$home" "$dir" "$home/out.txt"
+  [ ! -s "$home/out.txt" ] || fail "a missing brew was reported twice"
+  pass "a missing brew is reported at once, and once"
+}
+
+test_cask_settings_are_checked() {
+  local home config
+  home=$(make_home cask-config)
+  for config in \
+    '{"tools":[{"name":"a","cask":"--upgrade"}]}' \
+    '{"tools":[{"name":"a","cask":"two words"}]}' \
+    '{"tools":[{"name":"a","cask":"same"},{"name":"b","cask":"same"}]}'; do
+    write_config "$home" "$config"
+    ! FM_HOME="$home" "$CHECK" arm >/dev/null 2>&1 || fail "armed with $config"
+  done
+  write_config "$home" "$CASK_CONFIG"
+  FM_HOME="$home" "$CHECK" arm >/dev/null || fail "could not arm with casks only"
+  printf 'seen=example-editor 2.0\n' > "$home/state/.tool-updates-casks"
+  FM_HOME="$home" "$CHECK" disarm >/dev/null || fail "disarm failed"
+  assert_absent "$home/state/.tool-updates-casks" "disarm left the cask record behind"
+  pass "cask names are checked before arming, and disarm removes the cask record"
+}
+
+test_a_carried_over_cask_version_is_not_repeated() {
+  local home dir out
+  home=$(make_home cask-carried)
+  dir="$home/bin"
+  write_config "$home" "$CASK_CONFIG"
+  make_brew "$dir" "$home/brew.log" example-editor 1.0 2.0 example-player 3.0 4.0
+  printf 'seen=example-editor 2.0\n' > "$home/state/.tool-updates-casks"
+  out=$(cask_check "$home" "$dir" 1700000000)
+  [ "$out" = "tool updates: Player update available: Homebrew cask example-player 3.0 -> 4.0" ] \
+    || fail "a record with only seen lines was not honoured: $out"
+  pass "a version carried over from another record is not reported again"
 }
 
 # --- arming through the existing watcher contract ----------------------------
@@ -1625,6 +1790,13 @@ test_a_finding_past_the_cut_is_still_reported
 test_probes_are_skipped_between_intervals
 test_an_oversized_budget_is_cut_to_fit_and_reported
 test_invalid_environment_and_action_refuse
+test_cask_versions_are_reported_once_per_app
+test_casks_and_other_findings_do_not_repeat_each_other
+test_casks_are_looked_at_at_most_hourly
+test_failed_cask_looks_are_said_after_three_days
+test_a_missing_brew_is_said_at_once
+test_cask_settings_are_checked
+test_a_carried_over_cask_version_is_not_repeated
 test_arm_registers_the_check_and_disarm_removes_it
 test_arm_refuses_a_symlink_at_the_shim_path
 test_a_failed_registration_leaves_no_unregistered_shim

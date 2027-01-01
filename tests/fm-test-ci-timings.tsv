@@ -19,6 +19,11 @@
 # reconcile_runs: 52366924215 52371738612 52440403456
 # fm-install-ci-npm and fm-prompt-alert use the median of three successful
 # non-skipped Ubuntu samples from the reconcile_runs green upstream main runs.
+# fm-ci-watch and fm-rework-watch are local macOS estimates until a refresh
+# from green CI.
+# slack_control_runs: 52497906545 52727824965 53123627845
+# fm-slack-control uses the median of three successful Ubuntu samples from the
+# slack_control_runs green fork main runs.
 path	duration_ms
 tests/fm-abacusai-harness.test.sh	15000
 tests/fm-abacusai-signals-live-e2e.test.sh	345
@@ -95,6 +100,7 @@ tests/fm-captain-hold-lifecycle.test.sh	504000
 tests/fm-captain-hold-teardown.test.sh	400000
 tests/fm-cd-pretool-check.test.sh	22763
 tests/fm-check-unregister.test.sh	687
+tests/fm-ci-watch.test.sh	12000
 tests/fm-ci-workflow.test.sh	13889
 tests/fm-classify-corr-token.test.sh	26206
 tests/fm-classify-decision-key.test.sh	5383
@@ -271,6 +277,7 @@ tests/fm-remote-secondmate-trace-context.test.sh	170444
 tests/fm-remote-transport-lanes.test.sh	75789
 tests/fm-review-check.test.sh	1957
 tests/fm-review-diff.test.sh	28704
+tests/fm-rework-watch.test.sh	10000
 tests/fm-routines.test.sh	15000
 tests/fm-rovo-harness.test.sh	19298
 tests/fm-rovo-signals-live-e2e.test.sh	188
@@ -304,6 +311,7 @@ tests/fm-sessionstart-instruction-refresh-live-e2e.test.sh	189
 tests/fm-sessionstart-nudge.test.sh	82311
 tests/fm-shared-captain-inheritance.test.sh	10520
 tests/fm-skydive-promises.test.sh	1000
+tests/fm-slack-control.test.sh	5493
 tests/fm-spawn-batch.test.sh	4448
 tests/fm-spawn-compact-adviser-disable-remote.test.sh	80936
 tests/fm-spawn-compact-adviser-disable.test.sh	47269

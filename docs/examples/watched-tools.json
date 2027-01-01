@@ -45,6 +45,10 @@
       "version_args": ["--version"],
       "announce_args": ["--help"],
       "announce_pattern": "A new version of no-mistakes is available: [^ ]+ -> [^ ]+"
+    },
+    {
+      "name": "example-editor",
+      "cask": "example-editor"
     }
   ]
 }

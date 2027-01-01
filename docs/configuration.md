@@ -3226,7 +3226,8 @@ This section is the single owner of the canonical schema.
         "repo": "<optional absolute path to a local clone>",
         "remote": "<optional remote name, default origin>",
         "branch": "<optional branch, default the remote's own default branch>"
-      }
+      },
+      "cask": "<optional Homebrew cask name of an installed app>"
     }
   ]
 }
@@ -3234,7 +3235,7 @@ This section is the single owner of the canonical schema.
 
 **Entry fields and probe behavior**
 
-- Each entry needs a unique non-empty `name` and at least one of `command` or `git`; an entry may carry both.
+- Each entry needs a unique non-empty `name` and at least one of `command`, `git`, or `cask`; an entry may carry more than one.
 - A `published` probe also requires `command` to supply the installed version; it can accompany `git` and an announcement on the same entry, but not `version_url`, so an entry has at most one published-version source.
 - A `command` entry gives the `PATH` comparison above, and adding `announce_pattern` also reads the tool's own update announcement, which is how a tool that already reports its own updates is read rather than reimplemented.
 - The announcement counts as `update available` only when the version it names is newer than the newest installed copy found; a version already installed is reported only as `update not in effect`, so one completed install does not report both in the same sweep. An announcement naming no readable version is reported as an available update as before.
@@ -3246,6 +3247,19 @@ This section is the single owner of the canonical schema.
 - An `announce_pattern` that is not a usable extended regular expression stops `arm`, and during a sweep it is reported as that one tool's own check failure so one broken pattern never stops the other watched tools from being checked.
 - A `git` entry reports how many commits the local clone is behind its remote branch, and stays silent when the clone is current or ahead.
 - An omitted `branch` uses the remote's default branch, taken from the clone's own record of it and otherwise asked of the remote directly, so a `--single-branch` clone still resolves.
+
+**Homebrew apps**
+
+- A `cask` entry reports a newer Homebrew version of an installed app, such as `{"name":"Editor","cask":"example-editor"}`.
+  Each cask may be listed once.
+- The check runs `brew update`, which refreshes Homebrew's package lists, and `brew outdated`.
+  It never upgrades an app.
+- Apps that update themselves are included, because Homebrew's own record of them can fall behind.
+- Homebrew is asked at most once an hour, after the other tools.
+- Each new version is reported once per app, and an update to one app never repeats another.
+- A failed look is silent at first.
+  After three days without a good one, the check says so once a day.
+  A cask name that Homebrew doesn't know makes every look fail.
 
 **Published release sources**
 
@@ -3273,12 +3287,12 @@ Arm the check once per home with `bin/fm-tool-update-check.sh arm`.
 
 - That writes `state/tool-updates.check.sh` and binds its bytes with `bin/fm-check-register.sh`, so the existing watcher polls it on its normal cadence and turns its one line into a `check:` wake; no separate schedule is involved.
 - Registering the check is itself a reason to watch, so the home keeps a watcher for it after the last task is torn down, and `disarm` is what ends that need.
-- `bin/fm-tool-update-check.sh disarm` removes the shim, its trust binding, and the report record.
+- `bin/fm-tool-update-check.sh disarm` removes the shim, its trust binding, and the report records.
 
 **Repeat reporting and inheritance**
 
 - The check prints nothing when everything is current, and `state/.tool-updates` records the findings the last report was made from so the same pending update is reported once instead of on every poll.
-- A changed or returning condition is reported again.
+- A changed or returning condition is reported again, except for Homebrew apps, whose reported versions are kept in `state/.tool-updates-casks`.
 - Adding, removing, or changing a watched tool is an edit to this file and needs no code change or re-arming.
 - This file is not inherited by secondmate homes, so each home watches the tools it actually depends on.
 
@@ -3288,13 +3302,73 @@ Arm the check once per home with `bin/fm-tool-update-check.sh arm`.
 | --- | --- | --- |
 | `FM_TOOL_UPDATE_INTERVAL` | 900 seconds | Time between probes; `0` probes on every run. |
 | `FM_TOOL_UPDATE_PROBE_SECS` | 5 | Bounds one probe. |
-| `FM_TOOL_UPDATE_BUDGET_SECS` | 20 | Bounds a whole sweep. |
+| `FM_TOOL_UPDATE_BUDGET_SECS` | 20 | Bounds a whole sweep. When it is not set, the hourly Homebrew look may use the rest of what `FM_CHECK_TIMEOUT` allows. |
 
 - If the budget runs out before the next tool, the sweep records its partial findings and says which check it did not reach rather than reporting the remaining tools as current.
 - It waits until the next configured interval before probing again, while a final probe that finishes after the deadline still completes the sweep.
 - The sweep must finish inside `FM_CHECK_TIMEOUT` (default 30), because a run the watcher kills records nothing and would then surface as a `timed out` check wake on every poll.
 - So a budget larger than that timeout allows is cut down to what fits instead of being refused, and the cut is reported in the report line.
 - A budget that is not a whole number from 1 to 120 is still refused outright.
+
+## CI run watch (config/ci-watch.json)
+
+`config/ci-watch.json` is an optional local, gitignored list of GitHub Actions runs to watch.
+When it is present and the check is armed, [`bin/fm-ci-watch.sh`](../bin/fm-ci-watch.sh) wakes firstmate for a failed run, or for a regular run, such as a nightly one, that did not happen.
+It only reads GitHub, through the signed-in `gh` command, and needs `jq`.
+
+This section is the single owner of the schema.
+`bin/fm-ci-watch.sh` owns cadence, time limits, and the record.
+
+| Setting for one watch | Meaning |
+| --- | --- |
+| `name` | Required label used in the report. |
+| `repo` | Required `owner/repo`. |
+| `workflows` | Workflow file names, such as `ci.yml`. Without it, every workflow is watched. |
+| `branch` | Only runs on this branch. Without it, runs on every branch. |
+| `events` | The GitHub events whose failed runs are reported. Default `["push"]`; a nightly run is `["schedule"]`. |
+| `report_all` | Events whose finished runs are all reported, passed or not, such as `["workflow_dispatch"]` for runs started by hand. |
+| `max_gap_hours` | Say so when no run from `events` has finished for this many hours. |
+
+The top level holds the list `watches` and the optional `unreadable_hours`, default 24.
+
+- A scheduled run counts as failed when it ends in anything but success.
+  For other events, `failure`, `timed_out`, and `startup_failure` count; a cancelled run is normal when merges follow each other quickly.
+- Each failed run is reported once.
+- A missing run is reported once a day until one finishes.
+- When GitHub gave no complete answer for a watch for `unreadable_hours`, the check says that instead, once a day.
+- The first look at a watch leaves failures older than a day alone.
+- A mistake in the file stops the whole check and is reported once.
+
+See [`docs/examples/ci-watch.json`](examples/ci-watch.json) for a nightly run and a main branch to copy from.
+
+Arm the check once per home with `bin/fm-ci-watch.sh arm`, which refuses without valid settings.
+Later edits need no re-arming.
+`bin/fm-ci-watch.sh disarm` removes the check and its record.
+The file is not inherited by secondmate homes.
+
+## Rework watch (config/rework-watch.json)
+
+`config/rework-watch.json` is an optional local, gitignored file.
+When it is present and the check is armed, [`bin/fm-rework-watch.sh`](../bin/fm-rework-watch.sh) wakes firstmate when a worker keeps fixing the same pull request, so the task can move to a stronger model.
+It reads this home's task records and each task's open github.com pull request, through the signed-in `gh` command, and needs `jq`.
+It changes nothing, and firstmate decides what to do.
+
+This section is the single owner of the schema.
+`bin/fm-rework-watch.sh` owns what is counted, cadence, time limits, and the record.
+
+| Setting | Meaning |
+| --- | --- |
+| `threshold` | Required whole number. A task is reported when its pull request has this many commits after the first, or this many failed CI runs. |
+| `ignore_workflows` | Parts of workflow names, in any case, whose failed runs don't count, such as a check that waits for an approval. |
+| `ignore_tasks` | Task ids to leave alone, such as a long rollout. |
+
+A task is reported once for each pull request.
+See [`docs/examples/rework-watch.json`](examples/rework-watch.json) for a starting point.
+
+Arm the check once per home with `bin/fm-rework-watch.sh arm`, which refuses without valid settings.
+Later edits need no re-arming.
+`bin/fm-rework-watch.sh disarm` removes the check and its record.
+The file is not inherited by secondmate homes.
 
 ## Local Claude usage warner (config/usage-warner)
 

@@ -164,7 +164,10 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-routines.sh`         | List, start, or finish firstmate's recurring work, and run the watcher's due-and-late sweep ([contract](configuration.md#routines-configroutinesjson)) |
 | `fm_routines.py`         | The schedule, run records, and owner-facing wording behind `fm-routines.sh`, and the Routines part of the Slack canvas |
 | `fm-check-rollup-lib.sh` | One owner of the current-run-per-check-name rollup verdict read by the merge gate and the PR-checks digest |
-| `fm-tool-update-check.sh` | Report watched tooling with an update available, and updates installed but left inert by PATH order |
+| `fm-tool-update-check.sh` | Report watched tooling and Homebrew apps with an update available, and updates installed but left inert by PATH order |
+| `fm-ci-watch.sh`         | Report failed GitHub Actions runs on watched branches, and a regular run that stopped happening ([settings](configuration.md#ci-run-watch-configci-watchjson)) |
+| `fm-rework-watch.sh`     | Report a ship task whose pull request keeps being fixed ([settings](configuration.md#rework-watch-configrework-watchjson)) |
+| `fm-check-arm-lib.sh`    | Write, register, and remove the generated check shims of the CI and rework watches |
 | `fm-startup-growth-check.sh` | Daily metadata-only growth check for startup memory and tracked startup/instruction surfaces |
 | `fm-usage-warner.sh`     | Opt-in macOS threshold warner that notifies once when a configured Claude usage window crosses its percentage |
 | `fm-pr-lib.sh`           | Own canonical task and PR validation, the branch-to-PR lookup shared by teardown and the PR health monitor, plus private atomic PR-poll publication, merge-notification identity, and retirement |

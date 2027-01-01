@@ -1,0 +1,5 @@
+{
+  "threshold": 3,
+  "ignore_workflows": ["approval"],
+  "ignore_tasks": ["example-long-rollout"]
+}

@@ -65,6 +65,8 @@ Replace both with Ubuntu timing-artifact maxima at the next CI refresh; this is 
 The 2026-12-30 `tests/fm-screen.test.sh` hint of 21000 ms is provisional, above the slowest of three successful local macOS arm64 `bin/fm-test-run.sh` samples (19919-20835 ms), until the next CI refresh replaces it with an Ubuntu timing-artifact median.
 The 2026-12-31 `tests/fm-routines.test.sh` hint of 15000 ms is provisional in the same way, above the slowest of three successful local macOS arm64 samples (13497-14165 ms).
 The 2027-01-01 `tests/fm-skydive-promises.test.sh` hint of 1000 ms is provisional in the same way, above the slowest of three successful local macOS arm64 samples (423-427 ms).
+The 2027-01-01 `tests/fm-ci-watch.test.sh` and `tests/fm-rework-watch.test.sh` hints of 12000 ms and 10000 ms are provisional in the same way, above local macOS arm64 runs of about 8600 ms and 7200 ms.
+The 2027-01-01 `tests/fm-slack-control.test.sh` hint of 5493 ms is the median of three Ubuntu samples (5071-5613 ms) from green fork main runs 52497906545, 52727824965, and 53123627845.
 The 2026-12-18 hints for `tests/fm-contributions-reraise.test.sh`, `tests/fm-progress-sweep.test.sh`, `tests/fm-spawn-shell-history-ignorespace.test.sh`, `tests/fm-watch-doorbell.test.sh`, and `tests/fm-watch-fast-wake.test.sh` are each the median of three successful Ubuntu timing-artifact samples from green main CI runs [50048311598](https://github.com/kunchenguid/firstmate/actions/runs/50048311598), [50086963893](https://github.com/kunchenguid/firstmate/actions/runs/50086963893), and [50136106727](https://github.com/kunchenguid/firstmate/actions/runs/50136106727), measured after the December 3 refresh rather than in it.
 
 ## Parallel lanes
