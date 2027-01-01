@@ -1,0 +1,79 @@
+== switch off
+$ fm-slack-post.py bearings   -> exit 0  receipt error=None
+## Firstmate commands
+
+Send a command in this direct message, or just ask in plain language.
+
+- `!afk` - Pause routine updates while you're away.
+- `!ahoy` - Get a recap of this session and see what still needs your decision.
+- `!bearings` - See what's underway, what finished, what's next, and what needs your input.
+- `!lavish-url <url>` - Open a web page in Lavish so you can mark it up and send feedback to the project.
+- `!quiet` - Reduce routine updates until you send `!quiet off`.
+- `!stow` - Save what we've learned and catch up the records for open work.
+- `!updatefirstmate` - Update Firstmate and the teams it manages.
+- `!help` - List the commands this direct message accepts.
+- `!status` - Check the session, queued messages, and the mirror.
+- `!mirror on` - Copy the session's completed terminal turns here.
+- `!mirror off` - Stop copying terminal turns here.
+
+PASS off: neither line
+
+== switch on (touch config/skydive-typing)
+$ fm-slack-post.py bearings   -> exit 0  receipt error=None
+## Firstmate commands
+
+Send a command in this direct message, or just ask in plain language.
+
+- `!afk` - Pause routine updates while you're away.
+- `!ahoy` - Get a recap of this session and see what still needs your decision.
+- `!bearings` - See what's underway, what finished, what's next, and what needs your input.
+- `!lavish-url <url>` - Open a web page in Lavish so you can mark it up and send feedback to the project.
+- `!quiet` - Reduce routine updates until you send `!quiet off`.
+- `!stow` - Save what we've learned and catch up the records for open work.
+- `!updatefirstmate` - Update Firstmate and the teams it manages.
+- `!help` - List the commands this direct message accepts.
+- `!status` - Check the session, queued messages, and the mirror.
+- `!mirror on` - Copy the session's completed terminal turns here.
+- `!mirror off` - Stop copying terminal turns here.
+- `!skydive <text>` - Type your words into Skydive on the Mac, even while it's working.
+- `!skydive-continue` - Press Skydive's Continue button when it has paused for usage.
+
+PASS on: both exact lines are the last two rows, each once, rest unchanged
+
+== switch removed; refresh triggered by the outbox drain the listener runs
+$ fm-slack-post.py drain   -> exit 0  receipt error=None
+## Firstmate commands
+
+Send a command in this direct message, or just ask in plain language.
+
+- `!afk` - Pause routine updates while you're away.
+- `!ahoy` - Get a recap of this session and see what still needs your decision.
+- `!bearings` - See what's underway, what finished, what's next, and what needs your input.
+- `!lavish-url <url>` - Open a web page in Lavish so you can mark it up and send feedback to the project.
+- `!quiet` - Reduce routine updates until you send `!quiet off`.
+- `!stow` - Save what we've learned and catch up the records for open work.
+- `!updatefirstmate` - Update Firstmate and the teams it manages.
+- `!help` - List the commands this direct message accepts.
+- `!status` - Check the session, queued messages, and the mirror.
+- `!mirror on` - Copy the session's completed terminal turns here.
+- `!mirror off` - Stop copying terminal turns here.
+
+PASS off again via drain
+
+== switch turned on before next check (known, accepted delay)
+$ fm-slack-post.py bearings   -> exit 0  receipt error=None
+PASS no extra Slack call before the periodic check
+
+== adversarial: config/skydive-typing is a directory
+$ fm-slack-post.py bearings   -> exit 0  receipt error=None
+PASS directory is not 'on'
+
+== adversarial: a different home has it on
+$ fm-slack-post.py bearings   -> exit 0  receipt error=None
+PASS another home's switch does not leak
+
+== contrast: base commit ea47c889 with switch on
+$ fm-slack-post.py bearings   -> exit 0  receipt error=None
+PASS base never listed them (reproduces the report)
+
+FAILED: []
