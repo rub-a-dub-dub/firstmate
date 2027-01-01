@@ -17,7 +17,7 @@
 # removes that and the record.
 #
 # `check` prints one line when there is something new, and nothing otherwise:
-#   - each failed run once;
+#   - each failed run it reads, once;
 #   - a missing regular run once a day while it stays missing;
 #   - a watch GitHub gave no complete answer for in a long time, once a day;
 #   - a watch with too many new runs to read all of them, once for that look.
@@ -31,6 +31,9 @@
 # do not reach back to the last complete look (a day back on the first one), the
 # line says so, older runs stay unchecked, and the wait for a missing run starts
 # again.
+# GitHub lists runs by when they were created. So a run that started before the
+# newest 100 finished runs, such as a slow or re-run one in a busy repository, can
+# be missed without a message. Setting `branch` makes this less likely.
 #
 # GitHub is asked at most every FM_CI_WATCH_INTERVAL seconds (default 600, 0 asks
 # every time). A whole look is bounded to 20 seconds, or less when
