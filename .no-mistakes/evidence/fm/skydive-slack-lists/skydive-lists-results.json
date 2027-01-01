@@ -1,0 +1,1124 @@
+[
+ {
+  "group": "report",
+  "case": "numbered steps with nested bullets",
+  "slack_text": "!skydive Please do this:\n1. Open the billing page\n2. Check these:\n    ◦ the date\n    ◦ the total\n3. Tell me what you see\n",
+  "slack_blocks": [
+   {
+    "type": "rich_text",
+    "block_id": "b1",
+    "elements": [
+     {
+      "type": "rich_text_section",
+      "elements": [
+       {
+        "type": "text",
+        "text": "!skydive Please do this:\n"
+       }
+      ]
+     },
+     {
+      "type": "rich_text_list",
+      "style": "ordered",
+      "indent": 0,
+      "border": 0,
+      "elements": [
+       {
+        "type": "rich_text_section",
+        "elements": [
+         {
+          "type": "text",
+          "text": "Open the billing page"
+         }
+        ]
+       },
+       {
+        "type": "rich_text_section",
+        "elements": [
+         {
+          "type": "text",
+          "text": "Check these:"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "rich_text_list",
+      "style": "bullet",
+      "indent": 1,
+      "border": 0,
+      "elements": [
+       {
+        "type": "rich_text_section",
+        "elements": [
+         {
+          "type": "text",
+          "text": "the date"
+         }
+        ]
+       },
+       {
+        "type": "rich_text_section",
+        "elements": [
+         {
+          "type": "text",
+          "text": "the total"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "rich_text_list",
+      "style": "ordered",
+      "indent": 0,
+      "border": 0,
+      "offset": 2,
+      "elements": [
+       {
+        "type": "rich_text_section",
+        "elements": [
+         {
+          "type": "text",
+          "text": "Tell me what you see"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "expected": {
+   "typed": "Please do this:\n1. Open the billing page\n2. Check these:\n    ◦ the date\n    ◦ the total\n3. Tell me what you see"
+  },
+  "typed_into_app": [
+   "Please do this:\n1. Open the billing page\n2. Check these:\n    ◦ the date\n    ◦ the total\n3. Tell me what you see"
+  ],
+  "bot_reply": "Sent to Skydive.",
+  "ok": true
+ },
+ {
+  "group": "list",
+  "case": "flat bullets then closing text",
+  "slack_text": "!skydive Look for:\n• red car\n• blue car\nThen stop.",
+  "slack_blocks": [
+   {
+    "type": "rich_text",
+    "block_id": "b1",
+    "elements": [
+     {
+      "type": "rich_text_section",
+      "elements": [
+       {
+        "type": "text",
+        "text": "!skydive Look for:\n"
+       }
+      ]
+     },
+     {
+      "type": "rich_text_list",
+      "style": "bullet",
+      "indent": 0,
+      "border": 0,
+      "elements": [
+       {
+        "type": "rich_text_section",
+        "elements": [
+         {
+          "type": "text",
+          "text": "red car"
+         }
+        ]
+       },
+       {
+        "type": "rich_text_section",
+        "elements": [
+         {
+          "type": "text",
+          "text": "blue car"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "rich_text_section",
+      "elements": [
+       {
+        "type": "text",
+        "text": "\nThen stop."
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "expected": {
+   "typed": "Look for:\n• red car\n• blue car\n\nThen stop."
+  },
+  "typed_into_app": [
+   "Look for:\n• red car\n• blue car\n\nThen stop."
+  ],
+  "bot_reply": "Sent to Skydive.",
+  "ok": true
+ },
+ {
+  "group": "list",
+  "case": "12 numbered items keep their numbers",
+  "slack_text": "!skydive Go\n1. step 1\n2. step 2\n3. step 3\n4. step 4\n5. step 5\n6. step 6\n7. step 7\n8. step 8\n9. step 9\n10. step 10\n11. step 11\n12. step 12",
+  "slack_blocks": [
+   {
+    "type": "rich_text",
+    "block_id": "b1",
+    "elements": [
+     {
+      "type": "rich_text_section",
+      "elements": [
+       {
+        "type": "text",
+        "text": "!skydive Go\n"
+       }
+      ]
+     },
+     {
+      "type": "rich_text_list",
+      "style": "ordered",
+      "indent": 0,
+      "border": 0,
+      "elements": [
+       {
+        "type": "rich_text_section",
+        "elements": [
+         {
+          "type": "text",
+          "text": "step 1"
+         }
+        ]
+       },
+       {
+        "type": "rich_text_section",
+        "elements": [
+         {
+          "type": "text",
+          "text": "step 2"
+         }
+        ]
+       },
+       {
+        "type": "rich_text_section",
+        "elements": [
+         {
+          "type": "text",
+          "text": "step 3"
+         }
+        ]
+       },
+       {
+        "type": "rich_text_section",
+        "elements": [
+         {
+          "type": "text",
+          "text": "step 4"
+         }
+        ]
+       },
+       {
+        "type": "rich_text_section",
+        "elements": [
+         {
+          "type": "text",
+          "text": "step 5"
+         }
+        ]
+       },
+       {
+        "type": "rich_text_section",
+        "elements": [
+         {
+          "type": "text",
+          "text": "step 6"
+         }
+        ]
+       },
+       {
+        "type": "rich_text_section",
+        "elements": [
+         {
+          "type": "text",
+          "text": "step 7"
+         }
+        ]
+       },
+       {
+        "type": "rich_text_section",
+        "elements": [
+         {
+          "type": "text",
+          "text": "step 8"
+         }
+        ]
+       },
+       {
+        "type": "rich_text_section",
+        "elements": [
+         {
+          "type": "text",
+          "text": "step 9"
+         }
+        ]
+       },
+       {
+        "type": "rich_text_section",
+        "elements": [
+         {
+          "type": "text",
+          "text": "step 10"
+         }
+        ]
+       },
+       {
+        "type": "rich_text_section",
+        "elements": [
+         {
+          "type": "text",
+          "text": "step 11"
+         }
+        ]
+       },
+       {
+        "type": "rich_text_section",
+        "elements": [
+         {
+          "type": "text",
+          "text": "step 12"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "expected": {
+   "typed": "Go\n1. step 1\n2. step 2\n3. step 3\n4. step 4\n5. step 5\n6. step 6\n7. step 7\n8. step 8\n9. step 9\n10. step 10\n11. step 11\n12. step 12"
+  },
+  "typed_into_app": [
+   "Go\n1. step 1\n2. step 2\n3. step 3\n4. step 4\n5. step 5\n6. step 6\n7. step 7\n8. step 8\n9. step 9\n10. step 10\n11. step 11\n12. step 12"
+  ],
+  "bot_reply": "Sent to Skydive.",
+  "ok": true
+ },
+ {
+  "group": "style",
+  "case": "bold and italics in a sentence",
+  "slack_text": "!skydive Open *Settings* and _do not_ press *_Delete_*",
+  "slack_blocks": [
+   {
+    "type": "rich_text",
+    "block_id": "b1",
+    "elements": [
+     {
+      "type": "rich_text_section",
+      "elements": [
+       {
+        "type": "text",
+        "text": "!skydive Open "
+       },
+       {
+        "type": "text",
+        "text": "Settings",
+        "style": {
+         "bold": true
+        }
+       },
+       {
+        "type": "text",
+        "text": " and "
+       },
+       {
+        "type": "text",
+        "text": "do not",
+        "style": {
+         "italic": true
+        }
+       },
+       {
+        "type": "text",
+        "text": " press "
+       },
+       {
+        "type": "text",
+        "text": "Delete",
+        "style": {
+         "bold": true,
+         "italic": true
+        }
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "expected": {
+   "typed": "Open Settings and do not press Delete"
+  },
+  "typed_into_app": [
+   "Open Settings and do not press Delete"
+  ],
+  "bot_reply": "Sent to Skydive.",
+  "ok": true
+ },
+ {
+  "group": "style",
+  "case": "bold and italics inside list items, with a link",
+  "slack_text": "!skydive Do:\n1. *Open* <https://x.test/a?b=1&amp;c=2>\n2. _Save_ it",
+  "slack_blocks": [
+   {
+    "type": "rich_text",
+    "block_id": "b1",
+    "elements": [
+     {
+      "type": "rich_text_section",
+      "elements": [
+       {
+        "type": "text",
+        "text": "!skydive Do:\n"
+       }
+      ]
+     },
+     {
+      "type": "rich_text_list",
+      "style": "ordered",
+      "indent": 0,
+      "border": 0,
+      "elements": [
+       {
+        "type": "rich_text_section",
+        "elements": [
+         {
+          "type": "text",
+          "text": "Open",
+          "style": {
+           "bold": true
+          }
+         },
+         {
+          "type": "text",
+          "text": " "
+         },
+         {
+          "type": "link",
+          "url": "https://x.test/a?b=1&c=2"
+         }
+        ]
+       },
+       {
+        "type": "rich_text_section",
+        "elements": [
+         {
+          "type": "text",
+          "text": "Save",
+          "style": {
+           "italic": true
+          }
+         },
+         {
+          "type": "text",
+          "text": " it"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "expected": {
+   "typed": "Do:\n1. Open https://x.test/a?b=1&c=2\n2. Save it"
+  },
+  "typed_into_app": [
+   "Do:\n1. Open https://x.test/a?b=1&c=2\n2. Save it"
+  ],
+  "bot_reply": "Sent to Skydive.",
+  "ok": true
+ },
+ {
+  "group": "style",
+  "case": "typed asterisks and underscores stay",
+  "slack_text": "!skydive run 2*3*4 on my_file_name",
+  "slack_blocks": [
+   {
+    "type": "rich_text",
+    "block_id": "b1",
+    "elements": [
+     {
+      "type": "rich_text_section",
+      "elements": [
+       {
+        "type": "text",
+        "text": "!skydive run 2*3*4 on my_file_name"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "expected": {
+   "typed": "run 2*3*4 on my_file_name"
+  },
+  "typed_into_app": [
+   "run 2*3*4 on my_file_name"
+  ],
+  "bot_reply": "Sent to Skydive.",
+  "ok": true
+ },
+ {
+  "group": "break",
+  "case": "bold with a space before an inner line break",
+  "slack_text": "!skydive *x: *\n*go*",
+  "slack_blocks": [
+   {
+    "type": "rich_text",
+    "block_id": "b1",
+    "elements": [
+     {
+      "type": "rich_text_section",
+      "elements": [
+       {
+        "type": "text",
+        "text": "!skydive "
+       },
+       {
+        "type": "text",
+        "text": "x: \ngo",
+        "style": {
+         "bold": true
+        }
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "expected": {
+   "typed": "x: \ngo"
+  },
+  "typed_into_app": [
+   "x: \ngo"
+  ],
+  "bot_reply": "Sent to Skydive.",
+  "ok": true
+ },
+ {
+  "group": "break",
+  "case": "the same, with a list after it",
+  "slack_text": "!skydive *x: *\n*go*\n• a",
+  "slack_blocks": [
+   {
+    "type": "rich_text",
+    "block_id": "b1",
+    "elements": [
+     {
+      "type": "rich_text_section",
+      "elements": [
+       {
+        "type": "text",
+        "text": "!skydive "
+       },
+       {
+        "type": "text",
+        "text": "x: \ngo",
+        "style": {
+         "bold": true
+        }
+       }
+      ]
+     },
+     {
+      "type": "rich_text_list",
+      "style": "bullet",
+      "indent": 0,
+      "border": 0,
+      "elements": [
+       {
+        "type": "rich_text_section",
+        "elements": [
+         {
+          "type": "text",
+          "text": "a"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "expected": {
+   "typed": "x: \ngo\n• a"
+  },
+  "typed_into_app": [
+   "x: \ngo\n• a"
+  ],
+  "bot_reply": "Sent to Skydive.",
+  "ok": true
+ },
+ {
+  "group": "break",
+  "case": "bold ending in space and break, then plain",
+  "slack_text": "!skydive *x: *\ngo",
+  "slack_blocks": [
+   {
+    "type": "rich_text",
+    "block_id": "b1",
+    "elements": [
+     {
+      "type": "rich_text_section",
+      "elements": [
+       {
+        "type": "text",
+        "text": "!skydive "
+       },
+       {
+        "type": "text",
+        "text": "x: \n",
+        "style": {
+         "bold": true
+        }
+       },
+       {
+        "type": "text",
+        "text": "go"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "expected": {
+   "typed": "x: \ngo"
+  },
+  "typed_into_app": [
+   "x: \ngo"
+  ],
+  "bot_reply": "Sent to Skydive.",
+  "ok": true
+ },
+ {
+  "group": "named",
+  "case": "person mention",
+  "slack_text": "!skydive ask <@U777>",
+  "slack_blocks": [
+   {
+    "type": "rich_text",
+    "block_id": "b1",
+    "elements": [
+     {
+      "type": "rich_text_section",
+      "elements": [
+       {
+        "type": "text",
+        "text": "!skydive ask "
+       },
+       {
+        "type": "user",
+        "user_id": "U777"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "expected": {
+   "says": "it mentions a person or channel",
+   "not": "Slack changed its formatting"
+  },
+  "typed_into_app": [],
+  "bot_reply": "Not sent to Skydive: it mentions a person or channel, and Slack doesn't say how you typed that. Write the name without the mention.",
+  "ok": true
+ },
+ {
+  "group": "named",
+  "case": "channel mention inside a list",
+  "slack_text": "!skydive x\n• <#C777|general>",
+  "slack_blocks": [
+   {
+    "type": "rich_text",
+    "block_id": "b1",
+    "elements": [
+     {
+      "type": "rich_text_section",
+      "elements": [
+       {
+        "type": "text",
+        "text": "!skydive x\n"
+       }
+      ]
+     },
+     {
+      "type": "rich_text_list",
+      "style": "bullet",
+      "indent": 0,
+      "border": 0,
+      "elements": [
+       {
+        "type": "rich_text_section",
+        "elements": [
+         {
+          "type": "channel",
+          "channel_id": "C777"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "expected": {
+   "says": "it mentions a person or channel",
+   "not": "Slack changed its formatting"
+  },
+  "typed_into_app": [],
+  "bot_reply": "Not sent to Skydive: it mentions a person or channel, and Slack doesn't say how you typed that. Write the name without the mention.",
+  "ok": true
+ },
+ {
+  "group": "named",
+  "case": "emoji",
+  "slack_text": "!skydive go :tada:",
+  "slack_blocks": [
+   {
+    "type": "rich_text",
+    "block_id": "b1",
+    "elements": [
+     {
+      "type": "rich_text_section",
+      "elements": [
+       {
+        "type": "text",
+        "text": "!skydive go "
+       },
+       {
+        "type": "emoji",
+        "name": "tada"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "expected": {
+   "says": "it has an emoji",
+   "not": "Slack changed its formatting"
+  },
+  "typed_into_app": [],
+  "bot_reply": "Not sent to Skydive: it has an emoji. Take it out.",
+  "ok": true
+ },
+ {
+  "group": "named",
+  "case": "code style",
+  "slack_text": "!skydive run `ls`",
+  "slack_blocks": [
+   {
+    "type": "rich_text",
+    "block_id": "b1",
+    "elements": [
+     {
+      "type": "rich_text_section",
+      "elements": [
+       {
+        "type": "text",
+        "text": "!skydive run "
+       },
+       {
+        "type": "text",
+        "text": "ls",
+        "style": {
+         "code": true
+        }
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "expected": {
+   "says": "it has text in code style",
+   "not": "Slack changed its formatting"
+  },
+  "typed_into_app": [],
+  "bot_reply": "Not sent to Skydive: it has text in code style. Send that part as plain text.",
+  "ok": true
+ },
+ {
+  "group": "named",
+  "case": "code block",
+  "slack_text": "!skydive run\n```ls```",
+  "slack_blocks": [
+   {
+    "type": "rich_text",
+    "block_id": "b1",
+    "elements": [
+     {
+      "type": "rich_text_section",
+      "elements": [
+       {
+        "type": "text",
+        "text": "!skydive run\n"
+       }
+      ]
+     },
+     {
+      "type": "rich_text_preformatted",
+      "elements": [
+       {
+        "type": "text",
+        "text": "ls"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "expected": {
+   "says": "it has a code block",
+   "not": "Slack changed its formatting"
+  },
+  "typed_into_app": [],
+  "bot_reply": "Not sent to Skydive: it has a code block. Send that part as plain text.",
+  "ok": true
+ },
+ {
+  "group": "named",
+  "case": "quote",
+  "slack_text": "!skydive a\n&gt; b",
+  "slack_blocks": [
+   {
+    "type": "rich_text",
+    "block_id": "b1",
+    "elements": [
+     {
+      "type": "rich_text_section",
+      "elements": [
+       {
+        "type": "text",
+        "text": "!skydive a\n"
+       }
+      ]
+     },
+     {
+      "type": "rich_text_quote",
+      "elements": [
+       {
+        "type": "text",
+        "text": "b"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "expected": {
+   "says": "it has a quote",
+   "not": "Slack changed its formatting"
+  },
+  "typed_into_app": [],
+  "bot_reply": "Not sent to Skydive: it has a quote. Send that part as plain text.",
+  "ok": true
+ },
+ {
+  "group": "named",
+  "case": "crossed-out text",
+  "slack_text": "!skydive ~no~ yes",
+  "slack_blocks": [
+   {
+    "type": "rich_text",
+    "block_id": "b1",
+    "elements": [
+     {
+      "type": "rich_text_section",
+      "elements": [
+       {
+        "type": "text",
+        "text": "!skydive "
+       },
+       {
+        "type": "text",
+        "text": "no",
+        "style": {
+         "strike": true
+        }
+       },
+       {
+        "type": "text",
+        "text": " yes"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "expected": {
+   "says": "it has crossed-out text",
+   "not": "Slack changed its formatting"
+  },
+  "typed_into_app": [],
+  "bot_reply": "Not sent to Skydive: it has crossed-out text. Take it out, or send it as plain text.",
+  "ok": true
+ },
+ {
+  "group": "named",
+  "case": "renamed link",
+  "slack_text": "!skydive open <https://x.test/|this page>",
+  "slack_blocks": [
+   {
+    "type": "rich_text",
+    "block_id": "b1",
+    "elements": [
+     {
+      "type": "rich_text_section",
+      "elements": [
+       {
+        "type": "text",
+        "text": "!skydive open "
+       },
+       {
+        "type": "link",
+        "url": "https://x.test/",
+        "text": "this page"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "expected": {
+   "says": "it has a link whose text is different",
+   "not": "Slack changed its formatting"
+  },
+  "typed_into_app": [],
+  "bot_reply": "Not sent to Skydive: it has a link whose text is different from its address. Send the address itself.",
+  "ok": true
+ },
+ {
+  "group": "named",
+  "case": "command inside the list",
+  "slack_text": "!skydive a\n• b",
+  "slack_blocks": [
+   {
+    "type": "rich_text",
+    "block_id": "b1",
+    "elements": [
+     {
+      "type": "rich_text_list",
+      "style": "bullet",
+      "indent": 0,
+      "border": 0,
+      "elements": [
+       {
+        "type": "rich_text_section",
+        "elements": [
+         {
+          "type": "text",
+          "text": "!skydive a"
+         }
+        ]
+       },
+       {
+        "type": "rich_text_section",
+        "elements": [
+         {
+          "type": "text",
+          "text": "b"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "expected": {
+   "says": "!skydive is inside a list"
+  },
+  "typed_into_app": [],
+  "bot_reply": "Not sent to Skydive: !skydive is inside a list. Put it on a line of its own, before the list.",
+  "ok": true
+ },
+ {
+  "group": "guard",
+  "case": "the two copies differ by one word",
+  "slack_text": "!skydive x\n1. do not pay\n2. stop",
+  "slack_blocks": [
+   {
+    "type": "rich_text",
+    "block_id": "b1",
+    "elements": [
+     {
+      "type": "rich_text_section",
+      "elements": [
+       {
+        "type": "text",
+        "text": "!skydive x\n"
+       }
+      ]
+     },
+     {
+      "type": "rich_text_list",
+      "style": "ordered",
+      "indent": 0,
+      "border": 0,
+      "elements": [
+       {
+        "type": "rich_text_section",
+        "elements": [
+         {
+          "type": "text",
+          "text": "do now pay"
+         }
+        ]
+       },
+       {
+        "type": "rich_text_section",
+        "elements": [
+         {
+          "type": "text",
+          "text": "stop"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "expected": {
+   "says": "Slack changed its formatting"
+  },
+  "typed_into_app": [],
+  "bot_reply": "Not sent to Skydive: Slack changed its formatting or an emoji, so I can't tell exactly what you typed. Send it as plain text.",
+  "ok": true
+ },
+ {
+  "group": "guard",
+  "case": "one list item missing from one copy",
+  "slack_text": "!skydive x\n• a\n• b",
+  "slack_blocks": [
+   {
+    "type": "rich_text",
+    "block_id": "b1",
+    "elements": [
+     {
+      "type": "rich_text_section",
+      "elements": [
+       {
+        "type": "text",
+        "text": "!skydive x\n"
+       }
+      ]
+     },
+     {
+      "type": "rich_text_list",
+      "style": "bullet",
+      "indent": 0,
+      "border": 0,
+      "elements": [
+       {
+        "type": "rich_text_section",
+        "elements": [
+         {
+          "type": "text",
+          "text": "a"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "expected": {
+   "says": "Slack changed its formatting"
+  },
+  "typed_into_app": [],
+  "bot_reply": "Not sent to Skydive: Slack changed its formatting or an emoji, so I can't tell exactly what you typed. Send it as plain text.",
+  "ok": true
+ },
+ {
+  "group": "guard",
+  "case": "a typed asterisk that only one copy has",
+  "slack_text": "!skydive 2*3",
+  "slack_blocks": [
+   {
+    "type": "rich_text",
+    "block_id": "b1",
+    "elements": [
+     {
+      "type": "rich_text_section",
+      "elements": [
+       {
+        "type": "text",
+        "text": "!skydive 23"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "expected": {
+   "says": "Slack changed its formatting"
+  },
+  "typed_into_app": [],
+  "bot_reply": "Not sent to Skydive: Slack changed its formatting or an emoji, so I can't tell exactly what you typed. Send it as plain text.",
+  "ok": true
+ },
+ {
+  "group": "guard",
+  "case": "words joined in one copy",
+  "slack_text": "!skydive x\n• now here",
+  "slack_blocks": [
+   {
+    "type": "rich_text",
+    "block_id": "b1",
+    "elements": [
+     {
+      "type": "rich_text_section",
+      "elements": [
+       {
+        "type": "text",
+        "text": "!skydive x\n"
+       }
+      ]
+     },
+     {
+      "type": "rich_text_list",
+      "style": "bullet",
+      "indent": 0,
+      "border": 0,
+      "elements": [
+       {
+        "type": "rich_text_section",
+        "elements": [
+         {
+          "type": "text",
+          "text": "nowhere"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "expected": {
+   "says": "Slack changed its formatting"
+  },
+  "typed_into_app": [],
+  "bot_reply": "Not sent to Skydive: Slack changed its formatting or an emoji, so I can't tell exactly what you typed. Send it as plain text.",
+  "ok": true
+ }
+]

@@ -1,0 +1,28 @@
+ok - listener: nothing is typed while switched off
+ok - listener: the exact words go once
+ok - listener: no session can read the words
+ok - listener: lists, bold and italics leave the same words
+ok - listener: words that can't be recovered are refused
+ok - listener: only the owner's own new message is typed
+ok - listener: a message delivered twice is typed once
+ok - listener: an unclear result is reported as unclear
+ok - listener: Continue is one press, with no words
+ok - listener: only the owner's own new message presses Continue
+ok - listener: nothing is pressed while switched off
+ok - listener: an unclear press is reported and not repeated
+ok - listener: no suggested reply or slash command can start one
+ok - listener: a restart never sends again
+ok - listener: no session is woken
+Fake Slack click to replacement: 0.064s
+ok - listener: text in the box is shown once and not saved
+ok - listener: one yes sends the saved words once
+ok - listener: without a yes for that exact text nothing is replaced
+ok - listener: only the owner's click counts
+ok - listener: a restart never replaces again
+ok - listener: one click on Continue sends that word once
+ok - listener: only the owner's own click on Continue counts, and no session sees it
+ok - listener: nothing is sent by Continue while switched off
+ok - listener: a late click on Continue sends nothing
+ok - listener: a restart never repeats Continue
+Slack listener fixture passed
+bash tests/fm-slack-listener.test.sh  17.77s user 7.17s system 42% cpu 58.780 total

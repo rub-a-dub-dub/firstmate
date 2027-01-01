@@ -1,0 +1,5 @@
+FAIL [report] numbered steps with nested bullets
+   typed: []
+   reply: "Not sent to Skydive: Slack changed its formatting or an emoji, so I can't tell exactly what you typed. Send it as plain text."
+listener exit 75
+base 0 of 1 ok
