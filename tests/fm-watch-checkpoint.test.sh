@@ -67,8 +67,9 @@ SH
   chmod +x "$1"
 }
 
-# A GNU stub records its name and arguments, then reports a timeout.
-write_gnu_timeout_stub() {  # <path>
+# A GNU stub records its name and arguments, then reports a timeout: 124, or
+# 137 as GNU timeout documents when its --kill-after KILL had to fire.
+write_gnu_timeout_stub() {  # <path> [status]
   cat > "$1" <<'SH'
 #!/bin/bash
 if [ "${1:-}" = --version ]; then
@@ -78,8 +79,8 @@ fi
 printf '%s' "${0##*/}" >> "$FM_HOME/timeout-calls"
 printf ' %s' "$@" >> "$FM_HOME/timeout-calls"
 printf '\n' >> "$FM_HOME/timeout-calls"
-exit 124
 SH
+  printf 'exit %s\n' "${2:-124}" >> "$1"
   chmod +x "$1"
 }
 
@@ -103,6 +104,15 @@ test_gnu_timeout_runs_the_watcher_bound() {
   write_gnu_timeout_stub "$home/fixture-bin/gtimeout"
   expect_gnu_timeout_call "$home" timeout "GNU timeout"
   pass "GNU timeout runs the watcher with the INT signal and kill-after bound"
+}
+
+test_gnu_timeout_kill_escalation_is_a_quiet_checkpoint() {
+  local home
+  home=$(make_home gnu-timeout-kill)
+  make_isolated_checkpoint "$home" bash dirname mktemp rm grep cat
+  write_gnu_timeout_stub "$home/fixture-bin/timeout" 137
+  expect_gnu_timeout_call "$home" timeout "GNU timeout KILL escalation"
+  pass "a watcher GNU timeout had to KILL at the bound is a quiet checkpoint"
 }
 
 test_non_gnu_timeout_uses_gnu_gtimeout() {
@@ -422,6 +432,7 @@ test_real_host_checkpoint_ends_quietly_at_its_bound() {
 
 test_quiet_checkpoint_exits_124_cleanly
 test_gnu_timeout_runs_the_watcher_bound
+test_gnu_timeout_kill_escalation_is_a_quiet_checkpoint
 test_non_gnu_timeout_uses_gnu_gtimeout
 test_non_gnu_timeout_falls_back_to_perl_before_escalating
 test_announced_recovery_is_not_reannounced_by_next_checkpoint
