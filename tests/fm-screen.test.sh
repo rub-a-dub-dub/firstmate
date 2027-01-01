@@ -285,6 +285,21 @@ for (early, later) in [(false, false), (false, true), (true, false), (true, true
     }
 }
 
+// A Select All that comes only after the check gave up on it does not stop the send or change the text.
+for delay in [12, 14, 17, 20, 23, 26, 30, 35, 40] {
+    (result, box) = run { box in
+        box.hasKeyboard = true
+        box.commands = false
+        box.on = { box, what in
+            guard what == "all", !box.commands else { return }
+            box.commands = true
+            box.late = [{ box.selection = NSRange(location: 0, length: box.text!.utf16.count) }]
+            box.arriving = delay
+        }
+    }
+    check(result == Delivery(status: "ok") && result.found == nil, "after \(delay): \(result) \(box.log)")
+}
+
 // If the test letter still replaces the whole text, it is cleared and everything is tried once more.
 func wiping(_ times: Int, _ box: Scripted) {
     var left = times
