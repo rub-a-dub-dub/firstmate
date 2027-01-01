@@ -2690,19 +2690,21 @@ async def skydive_stop():
     effects.clear()
     slack.history = []
     (config / "skydive-typing").touch()
-    sends, states = [], []
+    sends, states, readings = [], [], []
     result = [("sent", None, None, None)]
     at_rest = [b"Stopped\n"]
 
     def send_words(root, text, number, agreed=None):
-        assert agreed is None and inbox.get(number)["skydive"]["state"] == "attempting"
+        request = inbox.get(number)["skydive"]
+        assert (agreed is None) == ("box" not in request) and request["state"] == "attempting"
         sends.append((text, str(number)))
         return result[0]
 
     async def dispatch(script, *args, body=None):
         if args[:2] == ("skydive", "status"):
+            readings.append(1)
             return states.pop(0) if states else at_rest[0]
-        if script != "fm-slack.sh" or args[0] not in ("post", "react"):
+        if script != "fm-slack.sh" or args[0] not in ("post", "react", "skydive-box"):
             return await call(script, *args, body=body)
         done = await asyncio.to_thread(subprocess.run, [sys.executable, "-sE", str(poster), *args], input=body or "",
                                        capture_output=True, text=True, env=loopback, timeout=20)
@@ -2761,14 +2763,40 @@ async def skydive_stop():
         checking("one click on Continue sends that word once")
         job = await dm("!skydive a job")
         button = stopped(job, "a")
-        # It can be unclear for a moment.
-        states.extend([b"Can't tell\n", b""])
-        turn, said = await click(button)
-        assert sends[1:] == [("continue", str(turn["n"]))] and said == ["Sent to Skydive."], (sends, said)
+        # Surely not sent, so the same button works again.
+        for reason in ("the Mac is locked", "another send is still running"):
+            result[0] = ("not-sent", reason, None, None)
+            assert (await click(button))[1] == [f"Not sent to Skydive: {reason}."]
+        del sends[1:]
+        result[0] = ("sent", None, None, None)
+        # However old it is, and with one unclear reading, which the send itself then decides about.
+        states.append(b"Can't tell\n")
+        readings.clear()
+        turn, said = await click(button, posted=f"{time.time() - 3 * 60 * 60:.6f}")
+        assert len(readings) == 1 and sends[1:] == [("continue", str(turn["n"]))] and said == ["Sent to Skydive."], (sends, said)
         assert turn["thread_ts"] == job["thread_ts"] and turn["user"] == pairing.owner, turn
         # From here it is a !skydive message like any other, with a watch of its own.
         assert ("skydive", "watch", str(turn["n"]), "--sent") in [args for _, args, _ in effects]
         assert (await click(button))[1] == [typing.CONTINUE_USED] and len(sends) == 2
+        # One that may have been sent uses it up too. A reading that fails does not stop it.
+        button = stopped(turn, "2")
+        states.append(None)
+        result[0] = ("unconfirmed", None, None, None)
+        unsure, _ = await click(button)
+        assert unsure["skydive"]["outcome"] == "unconfirmed" and len(sends) == 3
+        assert (await click(button))[1] == [typing.CONTINUE_USED] and len(sends) == 3
+        # Two presses that both found other text in the box still send once in all.
+        button = stopped(unsure, "3")
+        result[0] = ("not-sent", typing.REASONS["draft"], {"check": "draft"}, "other text")
+        boxes = []
+        for _ in range(2):
+            await click(button)
+            boxes.append(api_posts[-1])
+        result[0] = ("sent", None, None, None)
+        before = len(sends)
+        assert (await click(boxes[0]))[1] == ["Sent to Skydive."] and len(sends) == before + 1
+        assert (await click(boxes[1]))[1] == [typing.NEWER]
+        assert (await click(button))[1] == [typing.NEWER] and len(sends) == before + 1
 
         checking("only the owner's own click on Continue counts, and no session sees it")
         button = stopped(turn, "b")
@@ -2790,12 +2818,9 @@ async def skydive_stop():
         assert len(sends) == before
 
         checking("a late click on Continue sends nothing")
-        # After 30 minutes, by Slack's own times of the message and the click.
-        posted = f"{time.time() - typing.CONTINUE_FOR - 5:.6f}"
-        assert await click(button, posted=posted) == (None, [typing.CONTINUE_GONE])
-        # Unclear: nothing is sent, and the button still works.
-        at_rest[0] = b"Can't tell\n"
-        assert (await click(button))[1] == [typing.CONTINUE_UNSURE]
+        # After a newer stop.
+        older, button = button, stopped(turn, "4")
+        assert await click(older) == (None, [typing.CONTINUE_GONE])
         # Working again: that stop is over for good.
         at_rest[0] = b"Working\n"
         assert (await click(button))[1] == [typing.CONTINUE_WORKING]

@@ -128,12 +128,9 @@ LEFT = "Left as it is. Your message was not sent."
 OPENING = "Skydive stopped without saying it was done. You may need to tell it to continue."
 CONTINUE_WORD = "continue"
 CONTINUE_ACTION = "fm_skydive_continue"
-# Seconds that the button works after it was posted.
-CONTINUE_FOR = 30 * 60
 CONTINUE_GONE = "That Continue button no longer works, so nothing was sent to Skydive."
 CONTINUE_USED = "You already pressed Continue for that stop, so nothing more was sent to Skydive."
 CONTINUE_WORKING = "Skydive is working again, so nothing was sent."
-CONTINUE_UNSURE = "I couldn't tell whether Skydive is working, so nothing was sent."
 # Slack takes 3,000 UTF-16 units in one text, and a character can need two.
 SHOWN = 1500
 
@@ -421,7 +418,8 @@ def last_stop(root):
     """The last stop without a click, or {}, under its lock. A change made to it is saved.
 
     token names it and its button, dm and thread_ts say whose job it was, stop is when
-    Skydive went quiet, and told and used are set once the owner heard and pressed.
+    Skydive went quiet, told is set once the owner heard, and used is the number of the
+    owner's press, unless that surely sent nothing.
     """
     path = root / "skydive-stop.json"
     with (root / "skydive-stop.lock").open("a") as lock:

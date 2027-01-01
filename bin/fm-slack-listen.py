@@ -723,9 +723,11 @@ class Inbox:
                 return skydive.USED
             if request["state"] != "replied":
                 return skydive.GONE
-            # The newer one may be the same job, sent again by hand.
+            # The newer one may be the same job, sent again by hand. Presses of one Continue send once in all.
             if choice == "replace" and any(
-                    Decimal(other["slack_ts"]) > Decimal(record["slack_ts"]) and skydive.maybe_typed(other["skydive"])
+                    skydive.maybe_typed(other["skydive"])
+                    and (Decimal(other["slack_ts"]) > Decimal(record["slack_ts"])
+                         or "stop" in request and other["skydive"].get("stop") == request["stop"])
                     for other in self.records() if other["generation"] == enable[0] and "skydive" in other):
                 return skydive.NEWER
             box["answer"] = choice
@@ -751,7 +753,7 @@ class Inbox:
             if any(skydive.sent_since(stop, other["n"], other["skydive"])
                    for other in self.records() if other["generation"] == enable[0] and "skydive" in other):
                 return skydive.NEWER
-            stop["used"] = True
+            stop["used"] = record["n"]
             record["state"] = "read"
             record["skydive"].update(state="attempting", attempted_at=time.time())
             self.put(record)
@@ -1201,7 +1203,7 @@ class Bridge:
         if name != skydive.CONTINUE_ACTION:
             return None
         with skydive.last_stop(self.inbox.root) as stop:
-            if stop.get("token") != value or Decimal(sent) - Decimal(posted) > skydive.CONTINUE_FOR:
+            if stop.get("token") != value:
                 return None, skydive.CONTINUE_GONE
             thread = stop["thread_ts"]
         return {
@@ -1551,20 +1553,16 @@ class Bridge:
         await self.effects("post", "reply", number, "--notice", body=body or skydive.LEFT)
 
     async def too_late(self, token):
-        """Why Skydive's state rules out a click on Continue, or None. Once it works again, that stop is over."""
+        """Why a click on Continue comes too late, or None. Once Skydive clearly works again, that stop is over."""
         state = b""
-        # One reading can be unclear while Skydive's windows change.
-        for _ in range(3):
-            with suppress(OSError, asyncio.TimeoutError):
-                state = await self.call("fm-slack.sh", "skydive", "status") or b""
-            if state.strip() in (b"Working", b"Stopped", b"Not running"):
-                break
-        if state.strip() == b"Working":
-            with skydive.last_stop(self.inbox.root) as stop:
-                if stop.get("token") == token:
-                    stop.clear()
-            return skydive.CONTINUE_WORKING
-        return None if state.strip() in (b"Stopped", b"Not running") else skydive.CONTINUE_UNSURE
+        with suppress(OSError, asyncio.TimeoutError):
+            state = await self.call("fm-slack.sh", "skydive", "status") or b""
+        if state.strip() != b"Working":
+            return None
+        with skydive.last_stop(self.inbox.root) as stop:
+            if stop.get("token") == token:
+                stop.clear()
+        return skydive.CONTINUE_WORKING
 
     async def type_into_skydive(self, number):
         record = self.inbox.get(number)
@@ -1606,6 +1604,10 @@ class Bridge:
         if not record or record["skydive"].get("state") != "done":
             return
         outcome = record["skydive"]["outcome"]
+        if outcome == skydive.NOT_SENT and "stop" in record["skydive"]:
+            with skydive.last_stop(self.inbox.root) as stop:
+                if stop.get("used") == record["n"]:
+                    del stop["used"]
         watched = record["skydive"].get("watched")
         if outcome != skydive.NOT_SENT and watched is None:
             # Before the reply, so a quick job cannot end before its watch starts.

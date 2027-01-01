@@ -4114,15 +4114,17 @@ It is left out, with its button, when:
 
 - The watch did not itself see Skydive go from working to stopped, or could not tell.
 - The message that started the job went without the button line.
-- A question from Skydive was already posted for this job and nobody has answered it.
+- Skydive clicked Question for this job and nobody has answered it. A question that was only seen in a picture does not count.
 - A newer `!skydive` or `!skydive-continue` was sent after the stop, or may have been.
-- The picture shows that Skydive paused for usage; the reply then points to [`!skydive-continue`](#continue-after-a-usage-pause) instead.
+
+If the picture shows that Skydive paused for usage, the line comes without the button, at the start of the picture's message.
+That message then says that Skydive looks paused, that [`!skydive-continue`](#continue-after-a-usage-pause) presses its own Continue button, and that `!skydive continue` works if it isn't paused.
 
 Pressing **Continue** sends Skydive the word "continue" exactly as if you had typed `!skydive continue` in that thread, with the same checks, button line, reply and watch.
 Nothing presses it for you: only the paired owner's own click counts, the listener carries it out itself, and neither a session nor a Firstmate command can.
-It sends once for that stop.
-It stops working 30 minutes after it was posted, after a newer message as above, or once a click finds Skydive working again; a click then gets one short line and sends nothing.
-If the click can't tell whether Skydive is working, it also sends nothing, and the button still works.
+It sends at most once for that stop.
+If the reply says "Not sent to Skydive", the button still works; a send that could not be confirmed uses it up.
+It also stops working after a newer message as above, after a newer stop of this kind, or once a click finds Skydive clearly working again; a click then gets one short line and sends nothing.
 While typing is switched off, the line comes without the button.
 If Slack does not confirm the message with the button, the line goes at the start of the picture's message instead.
 
@@ -4130,7 +4132,7 @@ The model that reads the picture is also asked whether an approval prompt, or a 
 If so, the reply quotes it; if not, it says nothing about it.
 `state/slack/skydive-prompts.log` keeps one line for each such stop, with the time it stopped, the message number and `yes` or `no`, never text from the screen, and only the last 200.
 A stop without a readable picture adds no line.
-`state/slack/skydive-stop.json` keeps the last such stop and whether you were told and pressed the button.
+`state/slack/skydive-stop.json` keeps the last such stop and whether you were told and used the button.
 
 #### Continue after a usage pause
 

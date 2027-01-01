@@ -1971,15 +1971,7 @@ class ScreenTest(unittest.TestCase):
             self.assertIsNotNone(sky.tick(904))
             return sky
 
-        def question_seen_in_a_picture():
-            sky = self.with_buttons()
-            self.asking()
-            sky.path.write_text(json.dumps(sky.saved() | {"looks": {"taken": 1, "allowed": 4, "next": 9000, "question": True}}))
-            self.env.pop("FAKE_CLAUDE")
-            return sky
-
-        for before in (no_window, never_seen_working, question_open, question_clicked_but_not_posted_yet,
-                       question_seen_in_a_picture):
+        for before in (no_window, never_seen_working, question_open, question_clicked_but_not_posted_yet):
             with self.subTest(before.__name__):
                 self.stops_early(before())
                 self.screen("look", "3", "--about", "skydive")
@@ -2004,6 +1996,30 @@ class ScreenTest(unittest.TestCase):
                 self.assertIn({"done": "clicked=done"}.get(end, f"skydive-{end}"), self.wakes())
                 self.assertFalse((self.home / "state/slack/skydive-stop.json").exists())
                 sky.command("stop", None, 1040)
+                (self.home / "state/.wake-queue").unlink()
+
+    def test_question_only_seen_in_a_picture_does_not_hide_a_stop(self):
+        (self.home / "config/skydive-typing").touch()
+        for number, thread in ((3, "1000.000003"), (5, "1000.000009")):
+            with self.subTest(number):
+                sky = self.with_buttons()
+                self.asking("It wants an approval.")
+                sky.turn(1300)
+                self.assertTrue(sky.looks()["question"])
+                if number == 5:
+                    self.message(5, thread_ts=thread)
+                    sky.command("watch", 5, 1312)
+                    sky.tick(1314)
+                for now in (1320, 1330):
+                    sky.tick(now, sky.idle)
+                self.assertIn(f"skydive-stopped dm={number}", self.wakes())
+                self.calls.clear()
+                self.reply("It stopped.", paused=False, prompt="Approval timed out")
+                self.screen("look", str(number), "--about", "skydive")
+                self.assertEqual([(OPENING, thread)], [row[:2] for row in self.continue_buttons()])
+                self.assertIn("“Approval timed out”", self.questions()[0])
+                self.assertTrue(self.prompts()[-1].endswith(f" {number} yes"), self.prompts())
+                sky.command("stop", None, 1340)
                 (self.home / "state/.wake-queue").unlink()
 
     def test_opening_line_follows_the_job_to_another_thread_unless_a_question_is_open(self):
@@ -2057,12 +2073,15 @@ class ScreenTest(unittest.TestCase):
         self.screen("look", "3", "--about", "skydive", code=1)
         self.assertEqual(1, len(self.told()))
 
-    def test_usage_pause_points_to_its_own_command(self):
+    def test_usage_pause_is_said_after_the_opening_line_without_a_button(self):
         self.stops_early()
         self.reply("It says Paused.", paused=True, prompt="")
         self.screen("look", "3", "--about", "skydive")
         text, = self.told()
-        self.assertTrue(text.startswith("It says Paused.") and "!skydive-continue" in text, text)
+        self.assertTrue(text.startswith(OPENING + "\n\nIt says Paused."), text)
+        self.assertIn("looks paused for usage", text)
+        self.assertIn("!skydive-continue", text)
+        self.assertIn("!skydive continue", text)
         self.assertEqual([], self.continue_buttons())
 
     def test_opening_line_goes_with_the_picture_when_there_can_be_no_button(self):

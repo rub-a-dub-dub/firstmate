@@ -14,13 +14,13 @@ look <dm-number> [--question -] [--recent] [--about skydive [--asking TURN] [--c
     For a sent !skydive message, its own words are then the question. If a
     later one was sent too, only a line saying so is posted, with no picture,
     unless that one went into the job that was already running.
-    If the watch saw that job stop with nothing clicked or asked, the owner is
+    If the watch saw that job stop with nothing clicked, the owner is
     first told that it stopped without saying it was done, with a Continue button
     while typing is on (fm_skydive_typing.py), even if there is then no picture.
-    That happens once for a stop, and not when Skydive paused for usage or got a
-    newer message. The describing step also looks for an approval prompt, and
-    state/slack/skydive-prompts.log keeps the time, message number and yes or no
-    of the last 200 such stops whose picture it could read.
+    That happens once for a stop, and not when Skydive got a newer message. If it
+    looks paused for usage, there is no button. The describing step also looks for
+    an approval prompt, and state/slack/skydive-prompts.log keeps the time, message
+    number and yes or no of the last 200 such stops whose picture it could read.
     --asking is for the Skydive watch only (fm-skydive.py), which checks a
     running job with it. It posts only when Skydive is clearly asking the owner
     something and the watch confirms that TURN still belongs to a running job.
@@ -178,7 +178,8 @@ SIGNS = """Add two more fields to that object: "paused": false, "prompt": ""
 Set paused to true only if Skydive's own message says that it paused for usage. If a prompt that asks the
 owner to approve or allow something is visible, from Skydive or from a safety check, or a note that one
 expired or timed out, quote it exactly in prompt and leave it out of answer. Otherwise leave prompt empty."""
-PAUSED = "Skydive paused for usage. To go on, send !skydive-continue."
+PAUSED = ("Skydive looks paused for usage. To go on, send !skydive-continue, which presses its own Continue button."
+          " If it isn't paused, send !skydive continue instead.")
 
 
 class Refused(Exception):
@@ -296,7 +297,7 @@ def newer_request(number):
 
 
 def early_stop(number, tell=False):
-    """This job's stop if nothing was clicked or asked and the owner has not heard of it yet, or None.
+    """This job's stop if nothing was clicked and the owner has not heard of it yet, or None.
 
     tell means that the owner hears of it now, so nobody else gets it afterwards.
     """
@@ -531,7 +532,7 @@ def show(args, question, asked, early):
         if early:
             if prompt is not None:
                 remember_prompt(early, args.message, bool(prompt))
-            if not paused and not offer_continue(args.message, OPENING):
+            if paused or not offer_continue(args.message, OPENING):
                 text = f"{OPENING}\n\n{text}"
         detail = close_up(region, found, work) if region else None
         posted = slack("picture", args.message, "--taken", taken, *(("--close-up", detail) if detail else ()),

@@ -87,9 +87,9 @@ def forget(watch):
 
 
 def without_a_click(watch):
-    """Whether a job that was seen working, and was told about the window, stops with nothing clicked or asked."""
+    """Whether a job that was seen working, and was told about the window, stops with nothing clicked."""
     return ("buttons" in watch and "seen" in watch and "done" not in watch and "question" not in watch
-            and "question" not in watch.get("looks", {}) and "unanswered" not in watch)
+            and "unanswered" not in watch)
 
 
 def begin(watch, request, dm, message_ts, start, now):
@@ -159,7 +159,7 @@ def observe(watch, sample, now):
 #   done      when Skydive clicked Done, until the stop is reported
 #   question  when Skydive clicked Question, until the owner answers
 #   waiting   Skydive went quiet right after that, so it waits for the answer
-#   unanswered  a question posted in another thread, before the watch moved, is still open
+#   unanswered  a clicked question posted in another thread, before the watch moved, is still open
 #   seen      this watch itself saw the job working
 #   reported  a job was reported while Skydive still looked busy, so that work is no new job
 
@@ -316,10 +316,10 @@ def carry(old, watch):
     keys = ["buttons"]
     if "done" in old:
         keys += ["start", "done"]
-    elif "question" in old.get("looks", {}):
-        watch["unanswered"] = True
-    else:
+    elif "question" not in old.get("looks", {}):
         keys += ["question", "unanswered"]
+    elif "question" in old or "unanswered" in old:
+        watch["unanswered"] = True
     watch.update({key: old[key] for key in keys if key in old})
 
 
