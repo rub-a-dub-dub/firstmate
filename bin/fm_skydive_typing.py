@@ -93,10 +93,12 @@ REFUSED = {
     "date": "it has a date that Slack changed. Write it in words",
     "user": MENTIONED, "usergroup": MENTIONED, "channel": MENTIONED,
 }
-# Where Slack's text copy can have a mark of its own: these stand for bold, italics, a bullet and a number.
+# Where Slack's text copy can have a mark of its own: these stand for bold, italics, a bullet, a number
+# and, from one_break(), spaces beside a mark at a line's edge.
 # Slack documents none of its list marks there, so any number or bullet does; the words must still agree.
 MARKS = {"\1": re.compile(r"\*"), "\2": re.compile("_"),
-         "\3": re.compile("[\u2022\u25e6\u25aa]\ufe0e? ?"), "\4": re.compile(r"(?:\d+|[a-z]+)\. ?")}
+         "\3": re.compile("[\u2022\u25e6\u25aa]\ufe0e? ?"), "\4": re.compile(r"(?:\d+|[a-z]+)\. ?"),
+         "\5": re.compile(r"[^\S\n]+")}
 REASONS = {
     "off": "typing into Skydive is switched off",
     "empty": "there was nothing after !skydive",
@@ -291,15 +293,15 @@ def structured(blocks):
 def one_break(text):
     """Text with no blank lines, and no spaces around its line breaks. Slack's two copies of a list differ in those."""
     def gap(match):
-        before, _, rest = match[0].partition("\n")
-        return re.sub(r"\s", "", before) + "\n" + re.sub(r"\s", "", rest)
+        # Only the structured copy has MARKS here. A space beside one may be inside Slack's own mark.
+        return "\n".join(re.sub(r"\s+", "\5" if edge.strip() else "", edge) for edge in match[0].split("\n", 1))
     return re.sub("[\\s\1\2]*\n[\\s\1\2]*", gap, f"\n{text}\n")
 
 
 def agrees(text, form):
     """Whether text is form, with or without a mark at each of its MARKS."""
     ends = {0}
-    for piece in re.split("([\1-\4])", form):
+    for piece in re.split("([\1-\5])", form):
         if piece in MARKS:
             ends |= {found.end() for end in ends if (found := MARKS[piece].match(text, end))}
         else:

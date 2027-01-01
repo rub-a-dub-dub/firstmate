@@ -2287,6 +2287,10 @@ async def skydive_typing():
                   words(" "), words("2", bold=True)), "see https://x.test/a\nb 2"),
             ("!skydive x\n\u2022 *a*\n\u2022 b", parts("!skydive x\n", listing("bullet", [words("a ", bold=True)], "b")),
              "x\n\u2022 a \n\u2022 b"),
+            ("!skydive *x: *\n\u2022 *a *\n\u2022 * b*", [{"type": "rich_text", "elements": [
+                {"type": "rich_text_section", "elements": [words("!skydive "), words("x: ", bold=True)]},
+                listing("bullet", [words("a ", bold=True)], [words(" b", bold=True)])]}],
+             "x: \n\u2022 a \n\u2022  b"),
         ):
             before = len(sends)
             n = await dm(text, blocks=blocks)
@@ -2906,6 +2910,23 @@ async def skydive_stop():
             await dm(text)
             before = len(sends)
             assert (await click(button))[1] == [typing.NEWER] and len(sends) == before
+        # A list typed while Continue is showing goes out whole. One that is refused leaves Continue as it was.
+        result[0] = ("sent", None, None, None)
+        button = stopped(await dm("!skydive a job"), "5")
+        before = len(sends)
+        refused = await dm("!skydive Go on:\n1. <@U777>", blocks=parts(
+            "!skydive Go on:\n", listing("ordered", [{"type": "user", "user_id": "U777"}])))
+        assert "mentions a person" in refused["skydive"]["reason"] and len(sends) == before
+        turn, said = await click(button)
+        assert said == ["Sent to Skydive."] and sends[before:] == [("continue", str(turn["n"]))], (said, sends[before:])
+        button = stopped(turn, "6")
+        with typing.last_stop(inbox.root) as stop:
+            stop["stop"] -= 2
+        listed = await dm("!skydive Go on:\n1. Save\n    \u25e6 as PDF\n2. *Stop*", blocks=parts(
+            "!skydive Go on:\n", listing("ordered", "Save"), listing("bullet", "as PDF", indent=1),
+            listing("ordered", [words("Stop", bold=True)], offset=1)))
+        assert sends[before + 1:] == [("Go on:\n1. Save\n    \u25e6 as PDF\n2. Stop", str(listed["n"]))], sends[before:]
+        assert (await click(button))[1] == [typing.NEWER] and len(sends) == before + 2
 
         checking("a restart never repeats Continue")
         result[0] = ("sent", None, None, None)
