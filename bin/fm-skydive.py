@@ -112,15 +112,26 @@ def observe(watch, sample, now):
 #   taken, allowed  pictures so far, and how many the owner has allowed
 #   next            when the next turn is due, at least EVERY seconds after the last one began
 #   turn            the turn that is running; "looking" is set until it starts, if it takes a picture
-#   windows         Skydive's windows when that turn began, dropped if they change while it runs
-#   question        those windows, from when Skydive's question is posted until it is answered
+#   sizes           the sizes of Skydive's windows when the last turn began
+#   question        set from when Skydive's question is posted until it is answered
 #   asked           the owner was asked whether to keep checking, and has not said yes
+
+
+def sizes(reading):
+    """Skydive's windows without their places or its display overlays, or None when its panel isn't there."""
+    if not reading:
+        return None
+    screens, windows = reading
+    displays = [screen[2:] for screen in screens]
+    found = sorted([layer, *size] for layer, _, _, *size in windows
+                   if layer != GEOMETRY["activity"] and size not in displays)
+    return found if sum(width == GEOMETRY["width"] for _, width, _ in found) == 1 else None
 
 
 def answered(watch, now):
     """Something went into the job, so a question is answered and a picture from before it is out of date."""
     looks = watch.get("looks", {})
-    if "question" in looks or "turn" in looks:
+    if "asked" not in looks and ("question" in looks or "turn" in looks):
         for key in ("question", "turn"):
             looks.pop(key, None)
         looks["next"] = now + EVERY
@@ -135,24 +146,17 @@ def due(watch, reading, now):
     if "start" not in watch:
         return None
     looks = watch.setdefault("looks", {"taken": 0, "allowed": LOOKS, "next": watch["start"] + EVERY})
-    if classify(reading) != "Working":
+    seen = sizes(reading)
+    if seen and seen != looks.get("sizes", seen):
+        answered(watch, now)
+    if "turn" not in looks and ("question" in looks or "asked" in looks):
         return None
-    windows = sorted(reading[1])
-    if "turn" in looks:
-        if windows != looks.get("windows"):
-            for key in ("question", "windows"):
-                looks.pop(key, None)
-    else:
-        if windows != looks.get("question", windows):
-            answered(watch, now)
-        if "question" in looks or "asked" in looks:
-            return None
-    if now < looks["next"]:
+    if now < looks["next"] or classify(reading) != "Working":
         return None
     # A turn still open here was cut off, perhaps before it posted what it had to.
     for key in ("question", "asked"):
         looks.pop(key, None)
-    looks.update(turn=now, next=now + EVERY, windows=windows, looking=looks["taken"] < looks["allowed"])
+    looks.update(turn=now, next=now + EVERY, sizes=seen, looking=looks["taken"] < looks["allowed"])
     # Counted before it is taken, so that a restart cannot take it twice.
     looks["taken"] += looks["looking"]
     return now
@@ -309,10 +313,8 @@ def confirm_asking(bridge, path, turn):
     """Keep the question open before it is posted, unless it was answered or its job has ended."""
     with during(bridge, path, turn) as watch:
         if not watch or not at_work(watch):
-            raise posting.Refusal("that job is no longer running")
-        if "windows" not in watch["looks"]:
-            raise posting.Refusal("Skydive's windows changed since the picture")
-        watch["looks"]["question"] = watch["looks"]["windows"]
+            raise posting.Refusal("that picture is out of date")
+        watch["looks"]["question"] = True
 
 
 def take_turn(bridge, path, turn):

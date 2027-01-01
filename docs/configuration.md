@@ -4183,8 +4183,10 @@ To tell them apart, the watch takes a [picture](#screen-pictures) of every awake
 This covers jobs sent with `!skydive` and jobs watched on request, and happens only while the card's state is "Working".
 
 - If Skydive is clearly asking something, its question and the picture are posted in the job's thread.
-  No more pictures are taken until it is answered: a `!skydive` message or `!skydive-continue` went into the job, or Skydive's windows changed, as they do when someone answers at the Mac.
+  No more pictures are taken until it is answered: a `!skydive` message or `!skydive-continue` went into the job, or Skydive's panel changed size, as it does when someone types an answer at the Mac.
   The next look is then five minutes later.
+  Moving the panel or changing displays is not an answer.
+  If an answer leaves no such sign, no more pictures of that job are taken, and the message when it stops still comes.
 - Otherwise, also when the answer is unclear, nothing is posted and the picture is deleted.
 - After four pictures, the watch posts "Still working. Keep checking?" with a **Yes, keep checking** button.
   Without a yes there are no more pictures of that job; the message when it stops still comes.
