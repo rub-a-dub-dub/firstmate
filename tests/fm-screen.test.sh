@@ -80,9 +80,12 @@ final class Key: NSWindow { override var canBecomeKey: Bool { true } }
     let all = panel.contentView!.subviews.compactMap { $0 as? NSButton }
     check(all.map(\.title) == ["Done", "Question"], "\(all)")
     for button in all {
-        check(button.accessibilityRole() == .button && button.accessibilityTitle() == button.title, "accessibility")
+        // What another app sees, which may be the button's cell.
+        let seen = NSAccessibility.unignoredDescendant(of: button) as? NSAccessibilityProtocol
+        check(seen?.accessibilityRole() == .button && seen?.accessibilityTitle() == button.title, "accessibility")
         check(button.acceptsFirstMouse(for: nil) && button.isEnabled, "first click is lost")
-        check(button.accessibilityPerformPress(), "press")
+        // AppKit can answer false for a press that it made, so only the click tells.
+        _ = seen?.accessibilityPerformPress()
         check(read("click") == button.title.lowercased(), "\(String(describing: read("click")))")
         try? files.removeItem(at: folder.appendingPathComponent("click"))
     }

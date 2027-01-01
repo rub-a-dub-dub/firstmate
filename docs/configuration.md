@@ -3952,7 +3952,7 @@ For "look again", leave `--recent` out.
 `state/slack/pictures.json` keeps only the Slack file IDs, the time and the pairing details needed to find that picture, with no file IDs for a picture Slack refused or did not confirm.
 
 The whole screen is posted, including anything private on it.
-During a long Skydive job, the [watch](#questions-during-a-job) also takes pictures by itself.
+During a Skydive job, the [watch](#questions-during-a-job) also takes pictures by itself.
 Pictures stay in Slack under the workspace's own retention, and the local copies are deleted as soon as the command ends.
 
 It needs two permissions from the owner:
@@ -4239,6 +4239,7 @@ Unless it goes on with the job already being watched, a message in a thread that
 A `!skydive-continue` press, or a `!skydive` message typed while Skydive was working, goes on with the job already being watched, confirmed or not: if that job has not been reported yet, its watch keeps the start time and thread, its four hours begin again, and no wake is raised.
 When new text is sent while Skydive is idle, an earlier job that has not been reported yet has ended and raises its own `skydive-stopped` first.
 After unconfirmed text that is not known to have joined a running job, an earlier job that had not gone quiet raises `skydive-unclear` instead.
+A job waiting for the answer to a clicked [Question](#the-done-and-question-buttons) raises nothing when a new message or watch replaces it.
 A watch started this way ends once its stop or quit has been reported, while a requested watch goes on.
 A watch request in that thread while the job runs keeps the job and the card, and the watch then goes on after it.
 If Slack refuses a new watch's card, the watch goes on and tries again; if Slack does not confirm it, the watch goes on without one rather than post a second.
@@ -4249,11 +4250,12 @@ Skydive's windows look the same while it works and while it waits for an answer,
 To tell them apart, the watch takes a [picture](#screen-pictures) of every awake display five minutes after the job started and every five minutes after that, and has the separate Claude call read it.
 **So while a watched job runs for more than five minutes, pictures of the whole screen go to Claude without anyone asking for each one.**
 This covers jobs sent with `!skydive` and jobs watched on request, and happens only while the card's state is "Working".
+A click on [Question](#the-done-and-question-buttons) causes such a look at any time in a job, and its own rules are described there.
 
 - If Skydive is clearly asking something, its question and the picture are posted in the job's thread.
   A line after it says how to answer, with an **I answered it, keep checking** button.
   No more pictures are taken until a `!skydive` message or `!skydive-continue` goes into the job, or the owner presses that button; the next look is then five minutes later.
-  The watch cannot see an answer typed at the Mac: without the button there are no more pictures of that job, though the message when it stops still comes, and an answer typed during a look can still be followed by one post of the question just answered.
+  The watch cannot see an answer typed at the Mac, unless Skydive had gone quiet after a click on Question and then works again: without the button there are no more pictures of that job, though the message when it stops still comes, and an answer typed during a look can still be followed by one post of the question just answered.
 - Otherwise, also when the answer is unclear, nothing is posted and the picture is deleted.
 - After four pictures, the watch posts "Still working. Keep checking?" with a **Yes, keep checking** button.
   Without a yes there are no more pictures of that job; the message when it stops still comes.
@@ -4264,7 +4266,7 @@ It allows four more pictures from then on, after which the watch asks again, and
 Answer Skydive's question with [`!skydive`](#typing-into-skydive) or at the Mac; an ordinary reply goes to Firstmate, not to Skydive.
 A look never types into Skydive or presses anything, and it does not wake the Firstmate session.
 The question's words go only to that thread, as literal text.
-A look that cannot happen, because the screen is locked or asleep, a permission is off or the app is missing, posts nothing, is not counted, and is tried again five minutes later.
+A five-minute look that cannot happen, because the screen is locked or asleep, a permission is off or the app is missing, posts nothing, is not counted, and is tried again five minutes later.
 A picture that was taken, or may have been, counts toward the four even if describing or posting it then failed.
 `looks` in `state/slack/skydive.json` keeps the count, the next time, and whether a question is open.
 A job carried on by `!skydive-continue` or by a message sent into it keeps its count, and a restart does not repeat a look.
@@ -4281,7 +4283,7 @@ The final card edit is tried once, so an old card can keep its last state if Sla
 
 The sampler checks about every two seconds and edits the same card on a change or every five minutes.
 Unclear window signs keep the previous state for about six seconds, then yield “Can't tell”.
-Ten seconds of quiet after work looks like a stop, but a slow page or a pause can look the same.
+Ten seconds of quiet after work, or about four after a click on [Done](#the-done-and-question-buttons), looks like a stop, but a slow page or a pause can look the same.
 Resumed work restores “Working” without a ping.
 
 On `check: skydive-stopped`, `check: skydive-quit` or `check: skydive-unclear`, send one reply in the originating DM thread.

@@ -136,14 +136,14 @@ To stop early, ask it to stop watching or run `bin/fm-skydive.sh stop`.
 
 **What to watch out for.**
 
-- **During a job longer than five minutes, pictures of your whole screen go to Claude**, including anything private on it, without you asking for each one.
-  A picture goes to Slack only when Skydive is asking something.
+- **During a job longer than five minutes, or as soon as Skydive clicks [Question](#typing-with-skydive), pictures of your whole screen go to Claude**, including anything private on it, without you asking for each one.
+  During the job, a picture goes to Slack only when Skydive is asking something or has clicked Question.
   There is no separate switch: to avoid this, stop the watch, or turn off **Firstmate Screen** as described above, which also ends the other screen pictures.
-- A question can be up to five minutes old before you hear of it, and a misread picture can miss one.
+- Unless Skydive clicks Question, a question can be up to five minutes old before you hear of it, and a misread picture can miss one.
 - To answer Skydive from Slack, use [`!skydive`](#typing-with-skydive).
   An ordinary reply goes to Firstmate instead.
 - If you answer at the Mac, press **I answered it, keep checking** in Slack.
-  Firstmate can't see that answer, so without the button it takes no more pictures of that job; you still hear when it stops.
+  Firstmate usually can't see that answer, so without the button it may take no more pictures of that job; you still hear when it stops.
   If you answer while a picture is being read, you may still get that question once.
 - It judges a stop by Skydive's windows, so a slow page or a pause can look like a stop.
 - "Stopped" does not mean the job was done.
