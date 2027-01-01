@@ -19,7 +19,7 @@ import stat
 import subprocess
 import sys
 import tempfile
-from threading import Thread
+from threading import Event, Thread
 import time
 import unittest
 from types import SimpleNamespace
@@ -31,6 +31,9 @@ HELPER = sys.argv.pop()
 BIN = Path(HELPER).parent
 WRAPPER = str(BIN / "fm-claude-context.sh")
 TRUNCATED = object()
+NO_ANSWER = object()
+# Slack documents these as taking query or form arguments only.
+READ_METHODS = ("/api/files.info", "/api/conversations.info")
 PAIRING = """SLACK_WORKSPACE_ID=TTEST
 SLACK_APP_ID=ATEST
 SLACK_OWNER_USER_ID=UTEST
@@ -70,6 +73,9 @@ class PostingTest(unittest.TestCase):
             def do_GET(self):
                 request = urlsplit(self.path)
                 parameters = parse_qs(request.query)
+                if request.path in READ_METHODS:
+                    self.answer(request.path, {key: value for key, (value,) in parameters.items()})
+                    return
                 fixture.calls.append((request.path, parameters, self.headers["Authorization"]))
                 channel, = parameters["channel"]
                 timestamp, = parameters["message_ts"]
@@ -87,11 +93,20 @@ class PostingTest(unittest.TestCase):
 
             def do_POST(self):
                 payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                fixture.calls.append((self.path, payload, self.headers["Authorization"]))
+                self.answer(self.path, payload)
+
+            def answer(self, path, payload):
+                fixture.calls.append((path, payload, self.headers["Authorization"]))
                 index = len(fixture.calls)
                 code, result = fixture.behaviors.get(index, (200, None))
+                if path in READ_METHODS and self.command == "POST":
+                    # Slack ignores a JSON body here, so the argument never arrives.
+                    code, result = 200, {"ok": False, "error": "missing_argument"}
                 if callable(result):
                     result = result()
+                if result is NO_ANSWER:
+                    fixture.released.wait(20)
+                    return
                 if result is TRUNCATED:
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
@@ -100,20 +115,20 @@ class PostingTest(unittest.TestCase):
                     self.wfile.write(b'{"ok": tr')
                     return
                 if result is None:
-                    if self.path.endswith("conversations.canvases.create"):
+                    if path.endswith("conversations.canvases.create"):
                         result = {"ok": True, "canvas_id": "FBEARINGS"}
-                    elif self.path.endswith("files.info"):
+                    elif path.endswith("files.info"):
                         result = {"ok": True, "file": {"id": payload.get("file")}}
                     else:
                         result = {"ok": True, "ts": f"2000.{index:06d}", "channel": "DTEST"}
                 if code == 200 and isinstance(result, dict) and result.get("ok"):
-                    if self.path == "/api/conversations.canvases.create":
+                    if path == "/api/conversations.canvases.create":
                         canvas_id = result["canvas_id"]
                         fixture.canvas_sections[canvas_id] = [payload["document_content"]["markdown"]]
                     elif payload.get("changes", [{}])[0].get("operation") == "rename":
                         fixture.canvas_titles[payload["canvas_id"]] = \
                             payload["changes"][0]["title_content"]["markdown"]
-                    elif self.path == "/api/canvases.edit":
+                    elif path == "/api/canvases.edit":
                         canvas_id = payload["canvas_id"]
                         markdown = payload["changes"][0]["document_content"]["markdown"]
                         sections = [block for block in re.split(r"(?m)(?=^## )", markdown) if block]
@@ -135,6 +150,8 @@ class PostingTest(unittest.TestCase):
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), FakeSlack)
         self.addCleanup(server.server_close)
+        self.released = Event()
+        self.addCleanup(self.released.set)
         worker = Thread(target=server.serve_forever, daemon=True)
         worker.start()
         self.addCleanup(worker.join)
@@ -3095,6 +3112,86 @@ class PostingTest(unittest.TestCase):
         self.assertEqual(self.calls[-1][1]["canvas_id"], "FBEARINGS")
         self.assertIn("Nothing is underway", self.canvas_body())
         self.assertEqual(self.command("status").stdout, "")
+
+    def test_a_file_slack_calls_deleted_is_remade_too(self):
+        self.enable(canvas=True)
+        self.set_snapshot()
+        self.command("bearings")
+        self.behaviors = {3: (200, {"ok": False, "error": "file_deleted"})}
+        self.elapse_canvas_check(periodic=True)
+        self.command("bearings")
+        self.assertEqual([call[0] for call in self.calls[2:]],
+                         ["/api/files.info", "/api/conversations.canvases.create",
+                          "/api/canvases.edit"])
+        self.assertEqual(self.command("status").stdout, "")
+
+    def test_a_failed_existence_check_keeps_slacks_code_and_claims_no_update(self):
+        self.enable(canvas=True)
+        self.set_snapshot()
+        self.command("bearings")
+        published = json.loads(self.canvas.read_text())
+        failures = (((200, {"ok": False, "error": "access_denied"}), "access_denied"),
+                    ((503, {}), "http_503"),
+                    ((200, {"ok": False, "error": "Refused: xoxb-secret"}), "api_refused"),
+                    ((200, TRUNCATED), "unconfirmed_response"),
+                    ((200, NO_ANSWER), "timeout"))
+        for behavior, code in failures:
+            with self.subTest(code=code):
+                self.calls.clear()
+                self.behaviors = {1: behavior}
+                self.elapse_canvas_check(periodic=True)
+                self.command("bearings")
+                self.assertEqual([call[0] for call in self.calls], ["/api/files.info"])
+                receipt = json.loads(self.canvas.read_text())
+                self.assertEqual((receipt["error"], receipt["error_code"]), ("check_failed", code))
+                # The published canvas is kept, so the next check can clear this.
+                for key in ("canvas_id", "digest"):
+                    self.assertEqual(receipt[key], published[key])
+                self.assertNotIn("secret", self.canvas.read_text())
+                status = self.command("status").stdout
+                self.assertIn(f"canvas is still there; its content had not changed ({code})", status)
+                self.assertNotIn("update", status)
+        self.behaviors = {}
+        self.elapse_canvas_check(periodic=True)
+        self.command("bearings")
+        self.assertEqual(self.command("status").stdout, "")
+        self.assertNotIn("error_code", json.loads(self.canvas.read_text()))
+
+    def test_status_names_the_canvas_step_that_failed(self):
+        self.enable(canvas=True)
+        self.set_snapshot()
+        refused = (200, {"ok": False, "error": "ratelimited"})
+        for behaviors, step in (({1: refused}, "the new canvas"),
+                                ({1: (200, self.UNATTACHED), 2: refused}, "which canvas the paired DM carries"),
+                                ({2: refused}, "the canvas update")):
+            with self.subTest(step=step):
+                self.canvas.unlink(missing_ok=True)
+                self.calls.clear()
+                self.behaviors = behaviors
+                self.command("bearings")
+                self.assertEqual(self.command("status").stdout,
+                                 f"Firstmate canvas: Slack did not confirm {step} (ratelimited)\n")
+
+    def test_a_missing_credential_is_not_reported_as_slacks_answer(self):
+        self.enable(canvas=True)
+        stubs = self.home / "stubs"
+        stubs.mkdir()
+        (stubs / "security").write_text("#!/bin/sh\nexit 44\n")
+        (stubs / "security").chmod(0o755)
+        # Without the fixture API the helper asks Keychain, which refuses before any request.
+        del self.env["FM_SLACK_TEST_API"]
+        self.env["PATH"] = f"{stubs}:{self.env['PATH']}"
+        self.command("bearings")
+        self.assertEqual(self.calls, [])
+        self.assertEqual(json.loads(self.canvas.read_text())["error_code"], "credential_unavailable")
+        self.assertIn("(credential_unavailable)", self.command("status").stdout)
+
+    def test_a_record_from_before_codes_were_kept_still_reports(self):
+        self.enable()
+        receipt = json.loads(self.canvas.read_text())
+        self.canvas.write_text(json.dumps({**receipt, "error": "update_failed"}))
+        self.assertEqual(self.command("status").stdout,
+                         "Firstmate canvas: Slack did not confirm the canvas update\n")
 
     def test_disable_between_create_and_edit_fences_the_body_and_keeps_the_canvas(self):
         self.enable(canvas=True)

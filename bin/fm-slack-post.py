@@ -192,12 +192,18 @@ BEARINGS_ERRORS = {
     "not_ours": "the canvas on the paired DM is not Firstmate's and is left alone; remove"
                 " that canvas from the direct message, then enable the bridge again",
     "snapshot_unavailable": "could not read current Bearings",
+    "check_failed": "Slack did not confirm that the canvas is still there; its content had not changed",
+    "lookup_failed": "Slack did not confirm which canvas the paired DM carries",
+    "create_failed": "Slack did not confirm the new canvas",
     "update_failed": "Slack did not confirm the canvas update",
 }
+# The call that failed decides which of those errors status reports.
+CANVAS_STEPS = {"files.info": "check_failed", "conversations.info": "lookup_failed",
+                "conversations.canvases.create": "create_failed", "canvases.edit": "update_failed"}
 # Only a fresh enable can clear these, so they wait for the owner's next one.
 BEARINGS_ENABLE_ERRORS = {"missing_scope", "not_attached", "not_ours"}
 # A canvas that no longer resolves is dropped so the next check makes a new one.
-CANVAS_GONE_ERRORS = {"canvas_not_found", "file_not_found"}
+CANVAS_GONE_ERRORS = {"canvas_not_found", "file_not_found", "file_deleted"}
 CANVAS_TITLE = "Firstmate"
 CANVAS_PENDING = "Firstmate will appear here."
 FILE_ID = re.compile(r"F[A-Z0-9]+")
@@ -214,12 +220,21 @@ CANVAS_EXISTS_ERRORS = {"channel_canvas_already_exists", "free_team_canvas_tab_a
 class Refusal(Exception):
     """A local precondition refused the operation."""
 
+    code = "refused_locally"
+
+
+class CredentialUnavailable(Refusal):
+    """Keychain did not supply the bot token, so nothing was sent."""
+
+    code = "credential_unavailable"
+
 
 class DeliveryError(Exception):
     """Slack did not confirm the operation. The job remains queued."""
 
-    def __init__(self, reason, retry_after=0):
+    def __init__(self, reason, retry_after=0, code=None):
         super().__init__(reason)
+        self.code = code or reason
         self.retry_after = retry_after
         self.queued = True
 
@@ -472,6 +487,8 @@ class Slack:
             raise
 
     def api(self, method, payload, job, *, get=False):
+        # Slack ignores a JSON body on its read methods, such as files.info and
+        # conversations.info. Those need get=True.
         if self.generation() != job["generation"]:
             raise Refusal("Slack enable generation changed")
         if "pairing" in job and self.pairing() != job["pairing"]:
@@ -493,9 +510,9 @@ class Slack:
                     check=False, timeout=5,
                 )
             except (OSError, subprocess.SubprocessError):
-                raise Refusal("Slack bot credential unavailable in Keychain") from None
+                raise CredentialUnavailable("Slack bot credential unavailable in Keychain") from None
             if secret.returncode or not re.fullmatch(r"xoxb-[A-Za-z0-9-]+", secret.stdout.strip()):
-                raise Refusal("Slack bot credential unavailable in Keychain")
+                raise CredentialUnavailable("Slack bot credential unavailable in Keychain")
             self.token = secret.stdout.strip()
         url = f"{origin}/api/{method}"
         request = Request(
@@ -515,8 +532,9 @@ class Slack:
                 result = json.load(response)
         except HTTPError as error:
             raise DeliveryError(f"http_{error.code}", retry_delay(error.headers)) from None
-        except (URLError, HTTPException, OSError, ValueError):
-            raise DeliveryError("unconfirmed_response") from None
+        except (URLError, HTTPException, OSError, ValueError) as error:
+            timed_out = isinstance(getattr(error, "reason", error), TimeoutError)
+            raise DeliveryError("unconfirmed_response", code="timeout" if timed_out else None) from None
         if not isinstance(result, dict):
             raise DeliveryError("invalid_response")
         if result.get("ok") is True:
@@ -1379,6 +1397,7 @@ class Slack:
                     fm_routines.render(self.config, self.home / "state"),
                     render_commands(command_files, typing_on=typing_on(self.config)))))
             except (OSError, subprocess.SubprocessError, ValueError, KeyError, AttributeError, TypeError):
+                self.clear_canvas_error(receipt)
                 receipt["error"] = "snapshot_unavailable"
             else:
                 self.write_bearings(receipt, markdown)
@@ -1389,6 +1408,15 @@ class Slack:
         now = time.time()
         receipt["next_check"] = now + max(BEARINGS_INTERVAL, retry_after)
         receipt["next_event_check"] = now + max(BEARINGS_DEBOUNCE, retry_after)
+
+    @staticmethod
+    def clear_canvas_error(receipt):
+        receipt.pop("error", None)
+        receipt.pop("error_code", None)
+
+    def canvas_api(self, method, payload, receipt, *, get=False):
+        self.canvas_step = CANVAS_STEPS[method]
+        return self.api(method, payload, receipt, get=get)
 
     def open_canvas(self, receipt, pairing):
         # Slack refuses outright when the DM already carries a canvas, and can
@@ -1402,7 +1430,7 @@ class Slack:
             if receipt.get("created_generation") == receipt.get("generation"):
                 return None
         try:
-            result = self.api("conversations.canvases.create", {
+            result = self.canvas_api("conversations.canvases.create", {
                 "channel_id": pairing["SLACK_DM_CHANNEL_ID"], "title": CANVAS_TITLE,
                 "document_content": {"type": "markdown", "markdown": CANVAS_PENDING},
             }, receipt)
@@ -1428,7 +1456,7 @@ class Slack:
         # Only the channel's own canvas record proves what the owner can open,
         # and only the canvas Firstmate created may have its body replaced.
         channel = pairing["SLACK_DM_CHANNEL_ID"]
-        found = self.api("conversations.info", {"channel": channel}, receipt).get("channel") or {}
+        found = self.canvas_api("conversations.info", {"channel": channel}, receipt, get=True).get("channel") or {}
         canvas_id = ((found.get("properties") or {}).get("canvas") or {}).get("file_id")
         if (found.get("id") != channel or not isinstance(canvas_id, str)
                 or not CANVAS_ID.fullmatch(canvas_id)):
@@ -1442,7 +1470,7 @@ class Slack:
         if not canvas_id:
             return False
         try:
-            found = self.api("files.info", {"file": canvas_id}, receipt).get("file") or {}
+            found = self.canvas_api("files.info", {"file": canvas_id}, receipt, get=True).get("file") or {}
         except DeliveryError as error:
             if str(error) not in CANVAS_GONE_ERRORS:
                 raise
@@ -1469,6 +1497,7 @@ class Slack:
         canvas_id = receipt.get("canvas_id")
         blanked = False
         retry_after = 0
+        self.canvas_step = "update_failed"
         try:
             if self.pairing() != pairing:
                 raise Refusal("Slack pairing changed")
@@ -1476,7 +1505,7 @@ class Slack:
             # deleted one would otherwise never be noticed on a quiet home.
             if digest == receipt.get("digest"):
                 if self.canvas_resolves(receipt, canvas_id):
-                    receipt.pop("error", None)
+                    self.clear_canvas_error(receipt)
                     self.rename_canvas(receipt, canvas_id)
                     return
                 for key in ("canvas_id", "created", "created_generation", "digest"):
@@ -1484,7 +1513,7 @@ class Slack:
                 canvas_id = None
             previous_canvas = canvas_id or receipt.get("created")
             if not canvas_id:
-                receipt.pop("error", None)
+                self.clear_canvas_error(receipt)
                 canvas_id = self.open_canvas(receipt, pairing)
                 if not canvas_id:
                     receipt.setdefault("error", "not_attached")
@@ -1506,7 +1535,7 @@ class Slack:
                 # carrying stale headings across structured revisions.
                 bodies = (CANVAS_PENDING, markdown) if canvas_id == previous_canvas else (markdown,)
                 for body in bodies:
-                    self.api("canvases.edit", {"canvas_id": canvas_id, "changes": [{
+                    self.canvas_api("canvases.edit", {"canvas_id": canvas_id, "changes": [{
                         "operation": "replace",
                         "document_content": {"type": "markdown", "markdown": body},
                     }]}, receipt)
@@ -1518,14 +1547,16 @@ class Slack:
                 raise
         except DeliveryError as error:
             self.bearings_cooldown(receipt, error.retry_after)
-            receipt["error"] = "missing_scope" if str(error) == "missing_scope" else "update_failed"
+            receipt["error"] = "missing_scope" if str(error) == "missing_scope" else self.canvas_step
+            receipt["error_code"] = error.code
             retry_after = error.retry_after
-        except Refusal:
-            receipt["error"] = "update_failed"
+        except Refusal as error:
+            receipt["error"] = self.canvas_step
+            receipt["error_code"] = error.code
         else:
             self.bearings_cooldown(receipt)
             receipt["digest"] = digest
-            receipt.pop("error", None)
+            self.clear_canvas_error(receipt)
             self.rename_canvas(receipt, canvas_id)
             return
         if blanked:
@@ -1542,7 +1573,10 @@ class Slack:
             if error in BEARINGS_ENABLE_ERRORS and receipt.get("generation") != self.generation():
                 return
             if error in BEARINGS_ERRORS:
-                print(f"{CANVAS_TITLE} canvas: {BEARINGS_ERRORS[error]}")
+                code = receipt.get("error_code")
+                shown = (error in CANVAS_STEPS.values() and isinstance(code, str)
+                         and re.fullmatch(r"[a-z_0-9]{1,40}", code))
+                print(f"{CANVAS_TITLE} canvas: {BEARINGS_ERRORS[error]}{f' ({code})' if shown else ''}")
         except (OSError, Refusal, ValueError, AttributeError, TypeError):
             print(f"{CANVAS_TITLE} canvas: status unavailable")
 
