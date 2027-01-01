@@ -4081,7 +4081,7 @@ It is left out, and the reply says why, when:
 
 A message that goes into a running job, and `!skydive-continue`, never get the line, and the reply does not mention it.
 
-A click only means "look now", and [is never an answer](skydive-promises.md#promises-with-a-test).
+A click only means "look now", and [is never an answer](skydive-promises.md#promises-with-a-test) or an approval.
 A person at the Mac can click too, with the same result.
 
 - **Done** is treated as a stop: the watch waits until Skydive has been quiet for about four seconds, or twenty seconds if it still looks busy, and raises `skydive-stopped` with `clicked=done` at the end.
