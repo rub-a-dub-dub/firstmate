@@ -2295,6 +2295,33 @@ async def skydive_typing():
             before = len(sends)
             n = await dm(text, blocks=blocks)
             assert [row[0] for row in sends[before:]] == [exact], (text, sends[before:], replies(n))
+        # Spaces beside a break or a mark never matter: before, inside and after the style, with and without a list.
+        bold = {"bold": True}
+        for pieces, exact, copies in (
+            ([words("a "), words("x", **bold)], "a x", ("a *x*", "a* x*", "a * x*", "a  *x*")),
+            ([words("a \n"), words("x", **bold)], "a \nx", ("a \n*x*", "a\n*x*", "a\n *x*", "a\n* x*")),
+            ([words("a"), words(" \nx", **bold)], "a \nx", ("a \n*x*", "a* *\n*x*", "a* \nx*", "a\n*x*")),
+            ([words("x: \ngo", **bold)], "x: \ngo",
+             ("*x: *\n*go*", "*x:* \n*go*", "*x: \ngo*", "*x:*\n* go*", "*x:\ngo*")),
+            ([words("x: \n\n go", **bold)], "x: \n\n go", ("*x: *\n\n* go*", "*x:* \n \n *go*", "*x:\n\ngo*")),
+            ([words("x: \n", **bold), words("go")], "x: \ngo", ("*x: *\ngo", "*x:* \ngo", "*x: \n*go", "*x:*\n go")),
+            ([words("x: \n", **bold)], "x: \n", ("*x: *\n", "*x:* \n", "*x: \n*", "*x:*\n")),
+            ([words("x ", **bold), words("b")], "x b", ("*x* b", "*x *b", "*x * b")),
+            ([words("x", **bold), words(" * b")], "x * b", ("*x* * b", "*x * * b")),
+            ([words("x: \ngo ", bold=True, italic=True), words("b")], "x: \ngo b",
+             ("*_x: _*\n*_go_* b", "_*x:*_ \n_*go *_b", "*_x: \ngo _*b")),
+            ([words("a \n b")], "a \n b", ("a\nb", "a \nb", "a\n b")),
+        ):
+            for copy in copies:
+                for listed in (False, True):
+                    blocks = rich(words("!skydive "), *pieces)
+                    if listed:
+                        blocks[0]["elements"].append(listing("bullet", [words("i ", **bold)], "j"))
+                    text = f"!skydive {copy}" + ("\n\u2022 *i *\n\u2022 j" if listed else "")
+                    wanted = exact + ("\n" * (not exact.endswith("\n")) + "\u2022 i \n\u2022 j" if listed else "")
+                    before = len(sends)
+                    n = await dm(text, blocks=blocks)
+                    assert [row[0] for row in sends[before:]] == [wanted], (text, sends[before:], replies(n))
 
         checking("words that can't be recovered are refused")
         # A phone may capitalise it, a break may follow it, and Slack may omit blocks.
@@ -2339,6 +2366,14 @@ async def skydive_typing():
             ("!skydive *now*", {"blocks": rich(words("!skydive now"))}, "exactly what you typed"),
             ("!skydive *not*", {"blocks": rich(words("!skydive "), words("now", bold=True))}, "exactly what you typed"),
             ("!skydive _now_", {"blocks": rich(words("!skydive "), words("now", bold=True))}, "exactly what you typed"),
+            ("!skydive *x go*", {"blocks": rich(words("!skydive "), words("x \ngo", bold=True))}, "exactly what you typed"),
+            ("!skydive *x*\n*go*", {"blocks": rich(words("!skydive "), words("x\n\ngo", bold=True))},
+             "exactly what you typed"),
+            ("!skydive *go*\n*x*", {"blocks": rich(words("!skydive "), words("x \ngo", bold=True))},
+             "exactly what you typed"),
+            ("!skydive *ab c*", {"blocks": rich(words("!skydive "), words("a b c", bold=True))}, "exactly what you typed"),
+            ("!skydive x y\n\u2022 a", {"blocks": parts("!skydive x\ny", listing("bullet", "a"))},
+             "exactly what you typed"),
             ("!skydive x\n\u2022 a\n\u2022 c", {"blocks": parts("!skydive x\n", listing("bullet", "a", "b"))},
              "exactly what you typed"),
             ("!skydive x\n\u2022 a\n\u2022 b", {"blocks": parts("!skydive x\n", listing("bullet", "a"))},

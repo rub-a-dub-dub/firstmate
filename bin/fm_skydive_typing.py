@@ -94,11 +94,11 @@ REFUSED = {
     "user": MENTIONED, "usergroup": MENTIONED, "channel": MENTIONED,
 }
 # Where Slack's text copy can have a mark of its own: these stand for bold, italics, a bullet, a number
-# and, from one_break(), spaces beside a mark at a line's edge.
+# and, from tidy(), spaces beside a mark and another line break beside one.
 # Slack documents none of its list marks there, so any number or bullet does; the words must still agree.
 MARKS = {"\1": re.compile(r"\*"), "\2": re.compile("_"),
-         "\3": re.compile("[\u2022\u25e6\u25aa]\ufe0e? ?"), "\4": re.compile(r"(?:\d+|[a-z]+)\. ?"),
-         "\5": re.compile(r"[^\S\n]+")}
+         "\3": re.compile("[\u2022\u25e6\u25aa]\ufe0e?"), "\4": re.compile(r"(?:\d+|[a-z]+)\."),
+         "\5": re.compile(r"[^\S\n]+"), "\6": re.compile("\n")}
 REASONS = {
     "off": "typing into Skydive is switched off",
     "empty": "there was nothing after !skydive",
@@ -243,14 +243,8 @@ def section(part):
         words += text
         # Slack doesn't say which mark comes first when text is both.
         mark = {0: "", 1: "\1" if "bold" in styles else "\2", 2: "\1\2\1"}[len(styles)]
-        core = text.strip()
-        if mark and core:
-            # A mark can be on either side of a space at the end, and around each line.
-            before, after = text[:text.index(core)], text[text.index(core) + len(core):]
-            core = re.sub(r"[^\S\n]*\n\s*", lambda gap: mark + gap[0] + mark, core)
-            text = ((mark if before and "\n" not in before else "") + before + mark + core
-                    + mark + after + (mark if after and "\n" not in after else ""))
-        form += text
+        # Slack can mark the whole text or each of its lines.
+        form += mark + text.replace("\n", f"{mark}\n{mark}") + mark
     return words, form
 
 
@@ -290,18 +284,23 @@ def structured(blocks):
     return words, form, lists
 
 
-def one_break(text):
-    """Text with no blank lines, and no spaces around its line breaks. Slack's two copies of a list differ in those."""
-    def gap(match):
-        # Only the structured copy has MARKS here. A space beside one may be inside Slack's own mark.
-        return "\n".join(re.sub(r"\s+", "\5" if edge.strip() else "", edge) for edge in match[0].split("\n", 1))
-    return re.sub("[\\s\1\2]*\n[\\s\1\2]*", gap, f"\n{text}\n")
+def tidy(text, lists):
+    """Text without what can differ between Slack's two copies besides MARKS.
+
+    That is the spaces beside a line break or a mark, and the blank lines of a message with a list.
+    """
+    text = re.sub("[^\\S\n]*([\n\1-\4])[^\\S\n]*", "\\1", f"\n{text}\n")
+    if lists:
+        text = re.sub("\n+", "\n", text)
+        # Only the structured copy has MARKS. Those on a blank line leave its break optional.
+        text = re.sub("\n[\n\1\2]+", lambda run: "\n" + run[0][1:].replace("\n", "\6"), text)
+    return re.sub("([\1-\4])", "\5\\1\5", text)
 
 
 def agrees(text, form):
     """Whether text is form, with or without a mark at each of its MARKS."""
     ends = {0}
-    for piece in re.split("([\1-\5])", form):
+    for piece in re.split("([\1-\6])", form):
         if piece in MARKS:
             ends |= {found.end() for end in ends if (found := MARKS[piece].match(text, end))}
         else:
@@ -332,7 +331,7 @@ def asked(event):
         shown, form, lists = structured(blocks) if blocks else (None, None, False)
         words = decoded(event["text"])
         if blocks:
-            if not (agrees(one_break(words), one_break(form)) if lists else agrees(words, form)):
+            if not agrees(tidy(words, lists), tidy(form, lists)):
                 raise Unclear(FORMATTED)
             words = shown
             if not is_command(words):
