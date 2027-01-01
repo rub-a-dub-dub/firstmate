@@ -1,0 +1,15 @@
+Scenario paused: PASS
+[  1.1s] owner -> Slack: !skydive Add the tag ship-friday to order 1042
+[  1.3s] CHECK: PASS the owner's words reached Skydive with the Done/Question line
+[  1.6s] Firstmate -> Slack: Sent to Skydive.
+[  1.7s] Firstmate -> Slack: Skydive: Working · checked 2027-01-01 13:19:08 PST
+[  1.8s] CHECK: PASS the watch saw Skydive working
+[  1.8s] Skydive: goes quiet, clicking nothing
+[ 14.2s] watch -> session: check: skydive-stopped dm=1 thread=1798838347.594825 start=1798838347 stop=1798838350 detected=1798838360
+[ 14.2s] CHECK: PASS stop noticed (12.4s after it went quiet)
+[ 14.2s] session runs: fm-screen.sh look 1 --about skydive 
+[ 19.8s] Firstmate -> Slack: [PICTURE] Skydive stopped without saying it was done. You may need to tell it to continue. /  / Skydive hasn't added the tag ship-friday to order 1042. It did get the order open: the screen shows the Acme Orders page for Order #1042, but its Tags line still says "(none)". Adding the tag is still left to do. Skydive's messages say "I opened order #1042." and "Paused · 49% of weekly limit left", with a Continue button next to the second one. Skydive looks paused for usage, not finished. /  / Skydive looks paused for usage. To go on, send !skydive-continue, which presses its own Continue button. If it isn't paused, send !skydive continue instead.
+[ 19.8s]   result: exit 0: Posted the picture.
+[ 19.8s] CHECK: PASS the reply starts with the line
+[ 19.8s] CHECK: PASS it points to !skydive-continue
+[ 19.8s] NOTE: Continue button shown: False

@@ -1,0 +1,17 @@
+Scenario moved: PASS
+[  1.1s] owner -> Slack: !skydive Add the tag ship-friday to order 1042
+[  1.3s] CHECK: PASS the owner's words reached Skydive with the Done/Question line
+[  1.4s] Firstmate -> Slack: Sent to Skydive.
+[  1.6s] Firstmate -> Slack: Skydive: Working · checked 2027-01-01 13:20:56 PST
+[  1.6s] CHECK: PASS the watch saw Skydive working
+[  1.6s] Skydive: goes quiet, clicking nothing
+[  3.7s] owner -> Slack: watch skydive here (another thread; saved as already collected by a session)
+[  4.0s] session runs: fm-skydive.sh watch 900 (another thread) exit 0 
+[  4.0s] watch -> session: check: skydive-stopped dm=1 thread=1798838456.461970 start=1798838456 stop=1798838459 detected=1798838459
+[  4.0s] CHECK: PASS the stop is reported although the watch moved within 10s
+[  4.0s] session runs: fm-screen.sh look 1 --about skydive 
+[  5.7s] Firstmate -> Slack: Skydive: Stopped (looks stopped) · checked 2027-01-01 13:21:01 PST
+[  9.8s] Firstmate -> Slack: Skydive stopped without saying it was done. You may need to tell it to continue.   {button: ['Continue']}
+[  9.9s] Firstmate -> Slack: [PICTURE] Skydive hasn't added the tag ship-friday to order 1042. It got as far as opening the order: the Acme Orders page for Order #1042 is on the screen, but its Tags line still shows "(none)". Skydive's message says: "I opened order #1042. Next I will add the tag “ship-friday”." Adding the tag is still left to do. Skydive looks stopped before finishing.
+[ 10.0s]   result: exit 0: Posted the picture.
+[ 10.0s] CHECK: PASS line and button first, in the original thread

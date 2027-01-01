@@ -1,0 +1,17 @@
+Scenario no_picture: PASS
+[  1.1s] owner -> Slack: !skydive Add the tag ship-friday to order 1042
+[  1.3s] CHECK: PASS the owner's words reached Skydive with the Done/Question line
+[  1.5s] Firstmate -> Slack: Sent to Skydive.
+[  1.7s] Firstmate -> Slack: Skydive: Working · checked 2027-01-01 13:19:08 PST
+[  1.7s] CHECK: PASS the watch saw Skydive working
+[  1.7s] Skydive: goes quiet, clicking nothing
+[ 14.2s] watch -> session: check: skydive-stopped dm=1 thread=1798838347.590559 start=1798838347 stop=1798838350 detected=1798838360
+[ 14.2s] CHECK: PASS stop noticed (12.5s after it went quiet)
+[ 14.2s] session runs: fm-screen.sh look 1 --about skydive 
+[ 14.5s] Firstmate -> Slack: Skydive stopped without saying it was done. You may need to tell it to continue. /  / I couldn't show you the screen: the screen is locked, so no picture was taken.   {button: ['Continue']}
+[ 14.5s]   result: exit 3: Posted that Skydive stopped, and why there is no picture.
+[ 14.5s] CHECK: PASS without a picture the line, the reason and the button still come
+[ 14.5s] Skydive: is working again (told at the Mac)
+[ 14.5s] owner: clicks Continue
+[ 14.7s] Firstmate -> Slack: Skydive is working again, so nothing was sent.
+[ 15.8s] CHECK: PASS a press then sends nothing and says so

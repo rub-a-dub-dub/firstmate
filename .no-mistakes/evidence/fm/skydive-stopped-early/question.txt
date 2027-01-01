@@ -1,0 +1,16 @@
+Scenario question: PASS
+[  1.1s] owner -> Slack: !skydive Add the tag ship-friday to order 1042
+[  1.3s] CHECK: PASS the owner's words reached Skydive with the Done/Question line
+[  1.5s] Firstmate -> Slack: Sent to Skydive.
+[  1.6s] Firstmate -> Slack: Skydive: Working · checked 2027-01-01 13:19:08 PST
+[  1.7s] CHECK: PASS the watch saw Skydive working
+[  1.7s] Skydive: clicks Question
+[ 13.9s] Firstmate -> Slack: [PICTURE] Skydive clicked Question. /  / "I found two orders. Should I tag order #1042 or order #1043? Please tell me which one." /  / It concerns which Acme Orders order to tag; order #1042 (Sample Person, Paid, no tags) is open on screen, and the box has no choice buttons, only an empty "Instructions" text field for your reply.
+[ 14.0s] Firstmate -> Slack: To answer from Slack, start your message with !skydive. If you answered at the Mac, press the button so I keep checking.   {button: ['I answered it, keep checking']}
+[ 15.9s] Skydive: goes quiet, waiting for the answer
+[ 30.9s] CHECK: PASS the question was posted
+[ 30.9s] CHECK: PASS no stop is reported for it
+[ 30.9s] session runs: fm-screen.sh look 1 --about skydive 
+[ 37.0s] Firstmate -> Slack: [PICTURE] Skydive hasn't added the tag ship-friday to order 1042. The page for Order #1042 is open, and its Tags line still says "(none)". Skydive's message says: "I found two orders. Should I tag order #1042 or order #1043? Please tell me which one." Skydive looks like it is waiting for an answer. Your request named order 1042, and there is an empty Instructions box under its message where you can reply.
+[ 37.1s]   result: exit 0: Posted the picture.
+[ 37.1s] CHECK: PASS no 'stopped without saying' line or button, even if asked to look

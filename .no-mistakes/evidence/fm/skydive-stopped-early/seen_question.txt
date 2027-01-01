@@ -1,0 +1,20 @@
+Scenario seen_question: PASS
+[  1.0s] owner -> Slack: !skydive Add the tag ship-friday to order 1042
+[  1.2s] CHECK: PASS the owner's words reached Skydive with the Done/Question line
+[  1.4s] Firstmate -> Slack: Sent to Skydive.
+[  1.5s] Firstmate -> Slack: Skydive: Working · checked 2027-01-01 13:19:08 PST
+[  1.6s] CHECK: PASS the watch saw Skydive working
+[  1.6s] lab: brings the 5-minute periodic look forward to now
+[  8.3s] Firstmate -> Slack: [PICTURE] Skydive is asking you something. /  / "I found two orders. Should I tag order #1042 or order #1043? Please tell me which one." This concerns which Acme Orders order to tag; order #1042 (Sample Person, Paid, no tags) is currently open on the screen.
+[  8.3s] CHECK: PASS the periodic look posted Skydive's question
+[  8.3s] Skydive: goes quiet, clicking nothing
+[  8.4s] Firstmate -> Slack: To answer from Slack, start your message with !skydive. If you answered at the Mac, press the button so I keep checking.   {button: ['I answered it, keep checking']}
+[ 20.5s] watch -> session: check: skydive-stopped dm=1 thread=1798838347.550896 start=1798838347 stop=1798838356 detected=1798838366
+[ 20.5s] CHECK: PASS stop noticed (12.1s after it went quiet)
+[ 20.5s] session runs: fm-screen.sh look 1 --about skydive 
+[ 26.3s] Firstmate -> Slack: Skydive stopped without saying it was done. You may need to tell it to continue.   {button: ['Continue']}
+[ 26.4s] Firstmate -> Slack: [PICTURE] Skydive hasn't added the tag ship-friday to order 1042. It got as far as opening the order: the Acme Orders page for Order #1042 is on screen, and its Tags line still reads "(none)". Skydive's message says: "I opened order #1042 and was about to add the tag." Adding the tag is still left to do. Skydive looks stopped. /  / An approval prompt, or a note about one, is on the screen: “Safety check / Allow Skydive to edit this order? /  / Approval request timed out.”
+[ 26.4s]   result: exit 0: Posted the picture.
+[ 26.4s] CHECK: PASS unanswered question seen only in a picture: line and button still come
+[ 26.4s] skydive-prompts.log: 2027-01-01T13:19:16-0800 1 yes
+[ 26.4s] CHECK: PASS prompt logged

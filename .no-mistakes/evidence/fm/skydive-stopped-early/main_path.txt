@@ -1,0 +1,35 @@
+Scenario main_path: PASS
+[  1.1s] owner -> Slack: !skydive Add the tag ship-friday to order 1042
+[  1.3s] CHECK: PASS the owner's words reached Skydive with the Done/Question line
+[  1.6s] Firstmate -> Slack: Sent to Skydive.
+[  1.7s] Firstmate -> Slack: Skydive: Working · checked 2027-01-01 13:19:08 PST
+[  1.7s] CHECK: PASS the watch saw Skydive working
+[  1.7s] Skydive: goes quiet, clicking nothing
+[ 14.2s] watch -> session: check: skydive-stopped dm=1 thread=1798838347.599481 start=1798838347 stop=1798838350 detected=1798838360
+[ 14.2s] CHECK: PASS stop noticed (12.5s after it went quiet)
+[ 14.2s] session runs: fm-screen.sh look 1 --about skydive 
+[ 19.6s] Firstmate -> Slack: Skydive stopped without saying it was done. You may need to tell it to continue.   {button: ['Continue']}
+[ 19.7s] Firstmate -> Slack: [PICTURE] Skydive hasn't added the tag to order 1042. It did get the order open: the screen shows Acme Orders, Order #1042, but its Tags line still reads "(none)". Skydive's message says: "I opened order #1042. Next I will add the tag “ship-friday”." Adding the ship-friday tag is still left to do. Skydive looks stopped before finishing.
+[ 19.7s]   result: exit 0: Posted the picture.
+[ 19.7s] CHECK: PASS first message is the line with a Continue button, in the job's thread
+[ 19.7s] CHECK: PASS the picture follows, without 'may still be working'
+[ 19.7s] skydive-prompts.log: 2027-01-01T13:19:10-0800 1 no
+[ 19.7s] CHECK: PASS no approval prompt is claimed; the log says no
+[ 25.7s] CHECK: PASS nothing was typed without a press
+[ 25.7s] other user UOTHER: clicks Continue
+[ 28.7s] CHECK: PASS another person's click sends nothing
+[ 28.7s] owner: clicks Continue
+[ 28.9s] Skydive received: {"words": "continue", "button_line_added": true, "app_result": "ok"}
+[ 28.9s] CHECK: PASS one press typed exactly "continue"
+[ 29.0s] Firstmate -> Slack: Sent to Skydive.
+[ 29.0s] Firstmate -> Slack: Skydive: Working · checked 2027-01-01 13:19:35 PST
+[ 29.0s] CHECK: PASS the owner is told in the same thread
+[ 29.0s] owner: clicks Continue
+[ 29.2s] Firstmate -> Slack: Skydive is working again, so nothing was sent.
+[ 30.3s] CHECK: PASS a second press sends nothing more
+[ 30.3s] Skydive: clicks Done, then goes quiet
+[ 35.4s] watch -> session: check: skydive-stopped dm=2 thread=1798838347.599481 start=1798838375 stop=1798838377 detected=1798838381 clicked=done
+[ 35.4s] session runs: fm-screen.sh look 2 --about skydive --clicked done
+[ 41.6s] Firstmate -> Slack: [PICTURE] Skydive clicked Done. /  / Skydive opened order #1042 but hasn't added the tag yet. Its message says: "I opened order #1042. Next I will add the tag “ship-friday”." The Acme Orders page for order #1042 is open, and its Tags line still shows "(none)". Skydive looks stopped partway: it isn't finished, it isn't asking a question, and there is no usage or pause notice. Its Instructions box is empty. One picture can't show whether it is still working in the background.
+[ 41.6s]   result: exit 0: Posted the picture.
+[ 41.6s] CHECK: PASS after Done there is no 'stopped without saying' line or button

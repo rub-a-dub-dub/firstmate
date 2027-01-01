@@ -1,0 +1,14 @@
+Scenario switched_off: PASS
+[  1.1s] owner -> Slack: !skydive Add the tag ship-friday to order 1042
+[  1.3s] CHECK: PASS the owner's words reached Skydive with the Done/Question line
+[  1.6s] Firstmate -> Slack: Sent to Skydive.
+[  1.7s] Firstmate -> Slack: Skydive: Working · checked 2027-01-01 13:19:08 PST
+[  1.7s] CHECK: PASS the watch saw Skydive working
+[  1.7s] Skydive: goes quiet, clicking nothing
+[ 14.2s] watch -> session: check: skydive-stopped dm=1 thread=1798838347.602849 start=1798838347 stop=1798838350 detected=1798838360
+[ 14.2s] CHECK: PASS stop noticed (12.5s after it went quiet)
+[ 14.2s] owner: switches typing off
+[ 14.2s] session runs: fm-screen.sh look 1 --about skydive 
+[ 19.7s] Firstmate -> Slack: [PICTURE] Skydive stopped without saying it was done. You may need to tell it to continue. /  / Skydive opened order 1042 but hasn't added the ship-friday tag. The order page is on screen and its Tags line still says "(none)". Skydive's last message is: "I opened order #1042. Next I will add the tag “ship-friday”." Skydive looks stopped before finishing. Adding the tag is still left to do.
+[ 19.7s]   result: exit 0: Posted the picture.
+[ 19.7s] CHECK: PASS the line still comes first, without a button

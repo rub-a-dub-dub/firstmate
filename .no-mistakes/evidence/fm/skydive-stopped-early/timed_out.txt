@@ -1,0 +1,24 @@
+Scenario timed_out: PASS
+[  1.1s] owner -> Slack: !skydive Add the tag ship-friday to order 1042
+[  1.3s] CHECK: PASS the owner's words reached Skydive with the Done/Question line
+[  1.6s] Firstmate -> Slack: Sent to Skydive.
+[  1.7s] Firstmate -> Slack: Skydive: Working · checked 2027-01-01 13:19:08 PST
+[  1.7s] CHECK: PASS the watch saw Skydive working
+[  1.7s] Skydive: goes quiet, clicking nothing
+[ 14.2s] watch -> session: check: skydive-stopped dm=1 thread=1798838347.594817 start=1798838347 stop=1798838350 detected=1798838360
+[ 14.2s] CHECK: PASS stop noticed (12.5s after it went quiet)
+[ 14.2s] session runs: fm-screen.sh look 1 --about skydive 
+[ 20.2s] Firstmate -> Slack: Skydive stopped without saying it was done. You may need to tell it to continue.   {button: ['Continue']}
+[ 20.3s] Firstmate -> Slack: [PICTURE] Skydive hasn't added the tag ship-friday to order 1042. The order is open on the screen, but its Tags line still says "(none)". Skydive's message says: "I opened order #1042 and was about to add the tag." Adding the tag is still left to do. Skydive looks stopped, not finished. /  / An approval prompt, or a note about one, is on the screen: “Safety check / Allow Skydive to edit this order? /  / Approval request timed out.”
+[ 20.3s]   result: exit 0: Posted the picture.
+[ 20.3s] CHECK: PASS line and button first
+[ 20.3s] CHECK: PASS the timed-out approval note is quoted to the owner
+[ 20.3s] skydive-prompts.log: 2027-01-01T13:19:10-0800 1 yes
+[ 20.3s] CHECK: PASS the log keeps yes, and no text from the screen
+[ 20.3s] owner: clicks Continue
+[ 20.6s] Firstmate -> Slack: Not sent to Skydive: the Mac is locked.
+[ 20.6s] CHECK: PASS with the Mac locked the owner hears 'Not sent'
+[ 21.6s] owner: clicks Continue
+[ 21.8s] CHECK: PASS the same button works once unlocked
+[ 21.9s] Firstmate -> Slack: Sent to Skydive.
+[ 21.9s] Firstmate -> Slack: Skydive: Working · checked 2027-01-01 13:19:28 PST
