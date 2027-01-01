@@ -3995,7 +3995,7 @@ The switch is read for each message, so removing the file turns typing off at on
 While it is off, a `!skydive` message gets a reply saying so and still never reaches the session.
 
 Skydive receives the words exactly as typed, with no prefix or sign that they came from Slack, and they can say anything, including an approval.
-Only a new, unedited message the owner typed in the paired DM can start a send.
+Only a new, unedited message the owner typed in the paired DM can start a send; the owner's yes about [other text in the box](#other-text-in-skydives-box) sends that same message.
 A suggested-reply button, `/fm skydive`, and any message with a file or a forwarded message cannot.
 The listener passes the text straight to the Firstmate Screen app, so no model or session reads or changes it before it is typed, and no Firstmate command types on request.
 This is a rule about Firstmate's own surface, not a barrier against other programs running as the owner.
@@ -4012,6 +4012,7 @@ A message is also sent while Skydive is working, so it can answer a question tha
 An installed Firstmate Screen app from before this was possible refuses then and says that it needs an update; run `bin/fm-screen.sh setup` at the Mac again.
 Whether the message joins a running job is decided by one reading of Skydive's "Stop Skydive" menu item, taken before any text goes in, because that item can turn on while text is being entered with no job running.
 In two rare cases that reading is out of date: a job that ends, or one that starts, between it and Return is still reported and watched by the early reading.
+If the app had to clear the box first, the readings from before and after clearing must both say that Skydive is working.
 The text is read back from the box and must match exactly before Return.
 If a send stops before Return, the text is cleared from the box when it is still exactly what was put there.
 The text goes in without the keyboard, but Return needs it, and Skydive's box can lack it, above all while the Mac is used over Apple Screen Sharing.
@@ -4020,7 +4021,7 @@ Once that arrives, it types the same character over the selected one, then selec
 The arrow comes first because a box that has just received the keyboard can select all of its text, and a typed character would then replace everything.
 If that character replaces the text anyway, the app clears it and starts over once, with every check; it does so only when this send had found the box empty, then saw the whole message in it, and has not pressed Return.
 If it happens again, the box is cleared and the reply says so.
-If they do not arrive, the app hides Skydive, brings it forward and shows it again, then checks once more, so Skydive can blink and ends up in front, even in the middle of a job.
+If the keys do not arrive, the app hides Skydive, brings it forward and shows it again, then checks once more, so Skydive can blink and ends up in front, even in the middle of a job.
 Return is pressed only after that check passes and while Skydive reports that its box has the keyboard; otherwise nothing is sent.
 Keys go only to Skydive, never to whichever app is in front.
 While another app has secure keyboard entry on, as a password box does, Skydive is not brought forward, so the send is refused unless keys already reach its box.
@@ -4065,7 +4066,7 @@ An installed Firstmate Screen app from before this was possible only reports tha
 
 Skydive pauses when much of its usage allowance is gone, and shows a line such as "Paused · 49% of weekly limit left" with a **Continue** button.
 In the paired DM, `!skydive-continue` presses that button once.
-It uses the same switch, setup, sender checks and signature check as `!skydive`, and it is likewise tried once and never repeated.
+It uses the same switch, setup, sender checks and signature check as `!skydive`, and it is tried once and never repeated.
 It takes nothing after it: with more text it is refused, and `!skydive continue` still types the word.
 An installed Firstmate Screen app from before this command says that it needs an update; run `bin/fm-screen.sh setup` at the Mac again.
 
