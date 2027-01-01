@@ -1,0 +1,4 @@
+{
+  "threshold": 3,
+  "ignore_workflows": ["approval"]
+}

@@ -1,0 +1,17 @@
+{
+  "watches": [
+    {
+      "name": "nightly",
+      "repo": "example/app",
+      "workflows": ["ci.yml"],
+      "events": ["schedule"],
+      "max_gap_hours": 30
+    },
+    {
+      "name": "library-main",
+      "repo": "example/library",
+      "branch": "main",
+      "workflows": ["release.yml", "audit.yml"]
+    }
+  ]
+}

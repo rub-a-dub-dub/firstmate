@@ -3,6 +3,7 @@
 This is a fork of [Firstmate](https://github.com/kunchenguid/firstmate) by [kunchenguid](https://github.com/kunchenguid), who made the project and deserves the credit for it.
 Firstmate lets you talk to one AI agent that hands work to a crew of other agents; the [README](../README.md) explains it.
 This page covers what this copy adds: ways to reach Firstmate from Slack, see your Mac's screen from there, and work with OpenAI's Skydive, an app that operates a Mac for you.
+It also adds checks that wake Firstmate when something needs attention.
 
 It is shared as is, under the same [MIT license](../LICENSE), with no promise of support, fixes or updates.
 Please don't take problems with these additions to the original project.
@@ -13,14 +14,15 @@ Please don't take problems with these additions to the original project.
 | [Screen pictures and questions](#screen-pictures-and-questions) | Ask what is on your Mac's screen | The Slack setup and macOS 14 or later |
 | [Skydive watch](#skydive-watch) | Get a message when Skydive stops or asks you something | The Slack setup and Skydive; the screen picture setup for questions |
 | [Typing with `!skydive`](#typing-with-skydive) | Send text to Skydive from Slack | The screen picture setup and Skydive |
+| [Regular checks](#regular-checks) | Hear about failed tests, repeated fixes and app updates | The GitHub command line tool, or Homebrew for app updates |
 
-All four are off until you turn them on.
+All five are off until you turn them on.
 
 ## Before you start
 
-- **You need a Mac.**
+- **You need a Mac**, except for the regular checks.
   The Slack part keeps its passwords in the macOS Keychain, and the screen and Skydive parts use macOS features.
-- **You need your own Slack app.**
+- **You need your own Slack app**, except for the regular checks.
   There is no shared one to install, so you need a workspace where you are allowed to create an app.
 - **Your Slack account becomes a way in.**
   Firstmate treats a message from your account like something you typed at its terminal, including "merge it".
@@ -201,3 +203,26 @@ If you no longer want the permission, also switch off **Firstmate Screen** under
 - If you installed **Firstmate Screen** before it had the buttons, run `bin/fm-screen.sh setup` again, or messages go without that line.
 
 Reference: [What `!skydive` promises](skydive-promises.md) and [Typing into Skydive](configuration.md#typing-into-skydive).
+
+## Regular checks
+
+**What they do.**
+Each one looks at something regularly and wakes Firstmate only when it needs attention.
+None of them fixes or updates anything.
+
+| Check | Wakes Firstmate when | Settings |
+| --- | --- | --- |
+| Nightly tests and main branch | A watched GitHub run fails, or a nightly run doesn't happen | [`config/ci-watch.json`](configuration.md#ci-run-watch-configci-watchjson) |
+| Repeated rework | A worker keeps fixing the same pull request, so it may need a stronger model | [`config/rework-watch.json`](configuration.md#rework-watch-configrework-watchjson) |
+| App updates | An app installed with Homebrew has a new version | [`config/watched-tools.json`](configuration.md#watched-tool-updates-configwatched-toolsjson) |
+
+**How to turn them on.**
+Write the settings file for the check you want; each link has an example.
+Then run `bin/fm-ci-watch.sh arm`, `bin/fm-rework-watch.sh arm` or `bin/fm-tool-update-check.sh arm`.
+To turn one off, run the same command with `disarm`.
+
+**What to watch out for.**
+
+- They run only while Firstmate is running.
+- The settings stay on your computer and are not part of the repository.
+- The GitHub checks use the account that `gh` is signed in to.
