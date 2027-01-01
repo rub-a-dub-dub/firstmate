@@ -20,7 +20,7 @@ The code is under the [MIT license](https://github.com/rub-a-dub-dub/firstmate/b
 | [`bin/fm-screen-helper.swift`](https://github.com/rub-a-dub-dub/firstmate/blob/069de0d88d91069ecf49c62f673385b7906a983b/bin/fm-screen-helper.swift) | The app that takes the pictures. Leave out its typing and Skydive parts, listed below. |
 | [`bin/fm-screen-typing.swift`](https://github.com/rub-a-dub-dub/firstmate/blob/069de0d88d91069ecf49c62f673385b7906a983b/bin/fm-screen-typing.swift) | Only the function `screenLocked()`. Paste it into the helper. |
 | [`bin/fm-screen-helper.plist`](https://github.com/rub-a-dub-dub/firstmate/blob/069de0d88d91069ecf49c62f673385b7906a983b/bin/fm-screen-helper.plist) | All of it, with your own identifier and names. |
-| [`bin/fm-screen.py`](https://github.com/rub-a-dub-dub/firstmate/blob/069de0d88d91069ecf49c62f673385b7906a983b/bin/fm-screen.py) | The command. Take `Refused`, `scratch`, `helper`, `pictures`, `describe`, `presentable`, `run`, `signer`, `identity`, `sign`, `build`, `check` and `setup`, with the constants they use. Write your own short `look` and `main`. |
+| [`bin/fm-screen.py`](https://github.com/rub-a-dub-dub/firstmate/blob/069de0d88d91069ecf49c62f673385b7906a983b/bin/fm-screen.py) | The command. Take `Refused`, `scratch`, `helper`, `pictures`, `owner_question`, `describe`, `presentable`, `run`, `signer`, `identity`, `sign`, `build`, `check` and `setup`, with the constants they use. Write your own short `look` and `main`. |
 | [`bin/fm_skydive_typing.py`](https://github.com/rub-a-dub-dub/firstmate/blob/069de0d88d91069ecf49c62f673385b7906a983b/bin/fm_skydive_typing.py) | Only `APP` and the function `launch()`, which starts the app and reads its answer. |
 | [`tests/fm-screen.test.sh`](https://github.com/rub-a-dub-dub/firstmate/blob/069de0d88d91069ecf49c62f673385b7906a983b/tests/fm-screen.test.sh) | Ideas only; it won't run outside Firstmate. Start with `test_helper_builds_and_refuses_anything_but_its_fixed_requests`, without its `send` lines and second Swift file. |
 
@@ -81,6 +81,7 @@ Leave these out and the picture part still works:
 - **Skydive's own windows:** the `displays-and-skydive` request, the second picture per display, and the Skydive prompts.
   Keep `QUESTION`, and only the first sentence of `GENERAL`.
 - **The icon:** `build_icon` and its call in `build`, `ICONS`, and `CFBundleIconFile` in the plist.
+  Taking out the icons and the second Swift file moves the positions in `SOURCES`, so correct the numbers `build` uses.
 - **Slack:** `slack`, `last_pictures` and everything about message numbers.
 - **Close-ups:** `close_up`, `structured` and the `STRUCTURE` prompt.
 
