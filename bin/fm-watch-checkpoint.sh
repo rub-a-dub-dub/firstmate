@@ -212,7 +212,8 @@ if grep -E '^watcher: already running' "$OUT" "$ERR" >/dev/null 2>&1; then
   exit 1
 fi
 
-if [ "$RC" -eq 124 ]; then
+# GNU timeout reports 137, not 124, when its KILL had to end the watcher.
+if [ "$RC" -eq 124 ] || [ "$RC" -eq 137 ]; then
   printf 'checkpoint: no actionable wake within %ss\n' "$SECONDS_ARG"
   exit 124
 fi

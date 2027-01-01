@@ -200,4 +200,4 @@ If you no longer want the permission, also switch off **Firstmate Screen** under
 - Only set phrases such as "do not use the computer" leave the button line out, so an unusual wording can be missed.
 - If you installed **Firstmate Screen** before it had the buttons, run `bin/fm-screen.sh setup` again, or messages go without that line.
 
-Reference: [Typing into Skydive](configuration.md#typing-into-skydive).
+Reference: [What `!skydive` promises](skydive-promises.md) and [Typing into Skydive](configuration.md#typing-into-skydive).
