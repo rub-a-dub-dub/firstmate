@@ -2,6 +2,8 @@
 # docs/skydive-promises.md really ran. Advice only. Nothing in this repository or its CI needs it.
 # A reworded promise or a changed bin/fm-skydive-promises.py needs new digests here and a new review.
 # The suites are inputs, not protected files, because unrelated work changes them often.
+# The inputs cover direct dependencies only: what the suites and the !skydive scripts load themselves,
+# not what those files load in turn.
 contract: 1
 engine: "0.1.0"
 project: firstmate
@@ -29,6 +31,18 @@ inputs:
   - bin/fm-procevent.sh
   - bin/fm-procevent-lib.sh
   - bin/fm-wake-lib.sh
+  - bin/fm_routines.py
+  - bin/fm-slack-requirements.txt
+  - bin/fm-primary-scope-lib.sh
+  - bin/fm-path-lib.sh
+  - bin/fm-classify-lib.sh
+  - bin/fm-timeout-lib.sh
+  - bin/fm-session-lock-lib.sh
+  - bin/fm-watch-doorbell.sh
+  - bin/fm-secondmate-parent-lib.sh
+  - bin/fm-pr-lib.sh
+  - bin/fm-task-inbox-lib.sh
+  - bin/fm-backend.sh
 checks:
   - id: skydive-promises
     classification: standard
@@ -81,5 +95,5 @@ checks:
         row_sha256: "d3c74d9ebe2737d0820a4711d67794d37136828190a001dae0e0ba2dc191fd92"
         expected: kept
       - id: no-session
-        row_sha256: "0ef9f0b39e71d9d5d0097229ccedd16db6fbd26a57f7bbcd0650c2b474ec900b"
+        row_sha256: "8fc3ffd11b441ad33c13fbed064d33c934fb74d9c86968764d1fca11069f13ae"
         expected: kept

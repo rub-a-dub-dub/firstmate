@@ -25,7 +25,7 @@ A name that starts with `listener:` is a named part of `tests/fm-slack-listener.
 | `right-continue` | `!skydive-continue` presses one button once, and only when Skydive's panel says that it paused for usage. | `engine: Continue is pressed once, only on a usage pause`, `test_continue_is_pressed_only_on_a_paused_stand_in`, `listener: Continue is one press, with no words` |
 | `click-is-not-an-answer` | A click on Done or Question never counts as an answer, and types and presses nothing. | `test_a_click_is_not_an_answer_and_does_nothing_in_skydive` |
 | `window-takes-no-keys` | The window with Done and Question never takes the keyboard. | `test_buttons_window_never_takes_the_keyboard` |
-| `no-session` | No Firstmate session is woken by the message or can read its words; only the separate screen check gets them, after Skydive stops. | `listener: no session is woken`, `listener: no session can read the words` |
+| `no-session` | No Firstmate session is woken by the message or can read its words; only the separate screen check gets them, after Skydive stops. | `listener: no session is woken`, `listener: no session can read the words`, `test_look_during_a_job_does_not_get_the_words_that_were_sent`, `test_stopped_skydive_is_checked_against_the_message_that_was_sent` |
 
 `test_real_box_code_against_a_floating_panel_of_its_own` and `test_buttons_window_never_takes_the_keyboard` show a small window, so they skip themselves unless `CI` or `FM_TEST_PANEL=1` is set.
 The first also skips while the Mac is locked, and the second when there is no display.

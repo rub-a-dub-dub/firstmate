@@ -1339,6 +1339,20 @@ class ScreenTest(unittest.TestCase):
                 self.assertEqual("", self.wakes())
                 sky.path.unlink()
 
+    def test_look_during_a_job_does_not_get_the_words_that_were_sent(self):
+        for clicked in (False, True):
+            with self.subTest(clicked=clicked):
+                self.log.unlink(missing_ok=True)
+                sky = self.with_buttons() if clicked else self.watching()
+                self.asking()
+                if clicked:
+                    sky.click("question")
+                    sky.tick(1010)
+                sky.turn(1014 if clicked else 1300)
+                look, = self.logged("claude")
+                self.assertNotIn("pay it", json.dumps(look))
+                sky.command("stop", None, 1410)
+
     def test_question_is_posted_once_with_its_picture(self):
         sky = self.watching()
         self.asking()
