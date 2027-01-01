@@ -26,6 +26,12 @@ BRIDGE_COMMANDS = [
 ]
 
 
+SKYDIVE_COMMANDS = [
+    ("!skydive <text>", "Type your words into Skydive on the Mac, even while it's working."),
+    ("!skydive-continue", "Press Skydive's Continue button when it has paused for usage."),
+]
+
+
 def command_files(root=None):
     if root is None:
         root = Path(__file__).resolve().parent.parent / ".agents" / "skills"
@@ -34,7 +40,7 @@ def command_files(root=None):
     return sorted(root.glob("*/SKILL.md"))
 
 
-def render(skill_files, *, slash=False):
+def render(skill_files, *, slash=False, typing_on=False):
     names = set()
     for path in skill_files:
         try:
@@ -53,8 +59,11 @@ def render(skill_files, *, slash=False):
     intro = ("Use `/fm <command> [args]` from a conversation's main composer." if slash else
              "Send a command in this direct message, or just ask in plain language.")
     commands = [SKILL_COMMANDS.get(name, (f"!{name}", "")) for name in sorted(names)]
+    commands.extend(BRIDGE_COMMANDS)
+    if typing_on and not slash:
+        commands.extend(SKYDIVE_COMMANDS)
     rows = []
-    for command, synopsis in commands + BRIDGE_COMMANDS:
+    for command, synopsis in commands:
         if slash:
             command = "/fm " + command[1:]
             synopsis = synopsis.replace("`!", "`/fm ")

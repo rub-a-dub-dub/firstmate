@@ -4107,7 +4107,7 @@ Each recorded tier label appears behind a `Tier ` prefix, normalized for display
 Recorded tiers that differ only in those characters therefore count as one tier, and a worker whose tier is unrecorded or normalizes away appears as **untiered**.
 The row list shares the in-flight bound (`FM_BEARINGS_IN_FLIGHT`), while the tier counts cover every running worker whether or not its row fits that bound.
 Canvas rows carry each task's whole title, unlike the chat digest, whose compact projection bounds it; a registered secondmate home whose published summary ledger predates that durable title still supplies only the bounded labels it recorded, until that home republishes.
-The **Firstmate commands** section at the bottom lists the bundled skills marked `user-invocable: true` and then the commands the listener answers itself.
+The **Firstmate commands** section at the bottom lists the bundled skills marked `user-invocable: true` and then the commands the listener answers itself, including `!skydive` and `!skydive-continue` only while typing into Skydive is switched on.
 Its owner-facing wording lives in `bin/fm_slack_commands.py`, so skill descriptions stay the harness's trigger index; a bundled skill with no wording there is listed by name alone, and one the bridge cannot read, or whose frontmatter carries no name, is left out without affecting the rest of the canvas.
 Task status, backlog, routine and bundled skill changes prompt a fresh check, with a 30-minute check as a backstop.
 The bridge refreshes the canvas at most once every five minutes when the rendered content changes.
