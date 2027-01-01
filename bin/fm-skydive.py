@@ -17,7 +17,7 @@ BIN = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("posting", BIN / "fm-slack-post.py")
 posting = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(posting)
-from fm_skydive_typing import SWITCH, joined, window
+from fm_skydive_typing import SWITCH, joined, last_stop, window
 
 # Skydive geometry in points. Full-display overlays must match the origin too.
 GEOMETRY = {"width": 509, "idle": 116, "activity": 106}
@@ -68,11 +68,12 @@ def classify(sample):
     return UNKNOWN
 
 
-def pend(watch, reason, stop, now):
+def pend(watch, reason, stop, now, early=False):
     watch["pending"] = {
         "id": uuid.uuid4().hex, "reason": reason, "dm": watch["dm"],
         "start": watch.pop("start", watch["opened"]), "stop": stop, "detected": now,
         **({"clicked": "done"} if "done" in watch else {}),
+        **({"early": True} if early else {}),
     }
     forget(watch)
     # A !skydive message owns only its own job, not what the watch sees next.
@@ -81,13 +82,19 @@ def pend(watch, reason, stop, now):
 
 def forget(watch):
     """Drop what belonged to one job. tidy() then removes its window."""
-    for key in ("looks", "done", "question", "waiting", "buttons"):
+    for key in ("looks", "done", "question", "waiting", "buttons", "seen", "unanswered"):
         watch.pop(key, None)
+
+
+def without_a_click(watch):
+    """Whether a job that was seen working, and was told about the window, stops with nothing clicked or asked."""
+    return ("buttons" in watch and "seen" in watch and "done" not in watch and "question" not in watch
+            and "question" not in watch.get("looks", {}) and "unanswered" not in watch)
 
 
 def begin(watch, request, dm, message_ts, start, now):
     """Make a !skydive message the job, already started: it can end unseen between samples."""
-    for key in ("quiet", "unsure", "reported", "done", "question", "waiting", "buttons"):
+    for key in ("quiet", "unsure", "reported", "done", "question", "waiting", "buttons", "seen", "unanswered"):
         watch.pop(key, None)
     watch.update(dm=dm, message_ts=message_ts, opened=now, checked=now, dirty=True, present=True,
                  start=start,
@@ -116,6 +123,7 @@ def observe(watch, sample, now):
     if state == "Working":
         if "reported" not in watch:
             watch.setdefault("start", now)
+            watch["seen"] = True
         watch.pop("quiet", None)
         if watch.pop("waiting", None):
             # It went on, so the owner answered at the Mac.
@@ -131,7 +139,7 @@ def observe(watch, sample, now):
                 watch["waiting"] = True
                 del watch["quiet"]
             else:
-                pend(watch, "stopped", watch.pop("quiet"), now)
+                pend(watch, "stopped", watch.pop("quiet"), now, without_a_click(watch))
     if quit_app:
         for key in ("quiet", "reported"):
             watch.pop(key, None)
@@ -151,6 +159,8 @@ def observe(watch, sample, now):
 #   done      when Skydive clicked Done, until the stop is reported
 #   question  when Skydive clicked Question, until the owner answers
 #   waiting   Skydive went quiet right after that, so it waits for the answer
+#   unanswered  a question posted in another thread, before the watch moved, is still open
+#   seen      this watch itself saw the job working
 #   reported  a job was reported while Skydive still looked busy, so that work is no new job
 
 
@@ -209,7 +219,7 @@ def tidy(path, watch):
 
 def answered(watch, now):
     """The owner answered, so no question is open and a picture from before that is out of date."""
-    for key in ("question", "waiting"):
+    for key in ("question", "waiting", "unanswered"):
         watch.pop(key, None)
     looks = watch.get("looks", {})
     if "asked" not in looks and ("question" in looks or "turn" in looks):
@@ -271,6 +281,13 @@ def publish(watch, path):
     payload = (f"check: skydive-{event['reason']} dm={event.get('dm', watch['dm'])} thread={watch['thread_ts']}"
                f" start={event['start']} stop={event['stop']} detected={event['detected']}"
                + (f" clicked={event['clicked']}" if "clicked" in event else ""))
+    if "early" in event:
+        # Before the wake, so that the screen check finds it.
+        with last_stop(path.parent) as stop:
+            if stop.get("token") != event["id"]:
+                stop.clear()
+                stop.update(token=event["id"], generation=watch["generation"], dm=event["dm"],
+                            thread_ts=watch["thread_ts"], stop=event["stop"])
     subprocess.run([BIN / "fm-procevent-slack.sh", "skydive", event["id"], payload,
                     str(watch["generation"])], check=True)
     del watch["pending"]
@@ -299,8 +316,10 @@ def carry(old, watch):
     keys = ["buttons"]
     if "done" in old:
         keys += ["start", "done"]
-    elif "question" not in old.get("looks", {}):
-        keys.append("question")
+    elif "question" in old.get("looks", {}):
+        watch["unanswered"] = True
+    else:
+        keys += ["question", "unanswered"]
     watch.update({key: old[key] for key in keys if key in old})
 
 

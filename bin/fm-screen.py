@@ -14,6 +14,13 @@ look <dm-number> [--question -] [--recent] [--about skydive [--asking TURN] [--c
     For a sent !skydive message, its own words are then the question. If a
     later one was sent too, only a line saying so is posted, with no picture,
     unless that one went into the job that was already running.
+    If the watch saw that job stop with nothing clicked or asked, the owner is
+    first told that it stopped without saying it was done, with a Continue button
+    while typing is on (fm_skydive_typing.py), even if there is then no picture.
+    That happens once for a stop, and not when Skydive paused for usage or got a
+    newer message. The describing step also looks for an approval prompt, and
+    state/slack/skydive-prompts.log keeps the time, message number and yes or no
+    of the last 200 such stops whose picture it could read.
     --asking is for the Skydive watch only (fm-skydive.py), which checks a
     running job with it. It posts only when Skydive is clearly asking the owner
     something and the watch confirms that TURN still belongs to a running job.
@@ -74,11 +81,15 @@ import sys
 import tempfile
 import time
 
-from fm_skydive_typing import APP, SENT, SWITCH, UNCONFIRMED, joined, launch
+from fm_skydive_typing import APP, OPENING, SENT, SWITCH, UNCONFIRMED, joined, last_stop, launch, sent_since
 
 BIN = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("FM_HOME") or BIN.parent)
 SCRATCH = HOME / "state" / "screen"
+SLACK = HOME / "state" / "slack"
+PROMPTS = SLACK / "skydive-prompts.log"
+PROMPTS_KEPT = 200
+PROMPT_LIMIT = 300
 CONFIG = Path(os.environ.get("FM_CONFIG_OVERRIDE") or HOME / "config")
 ICON_DIR = BIN / "fm-screen-icon"
 ICONS = {16: ICON_DIR / "b2-16.png", 32: ICON_DIR / "b2-small.png", 1024: ICON_DIR / "b2.png"}
@@ -159,6 +170,15 @@ If the answer is about one place on the screen, set region to that place instead
 {"picture": "display-1.png", "left": 0.0, "top": 0.0, "right": 1.0, "bottom": 1.0}
 Name a picture that shows all of a display. The four numbers are fractions of its width and height,
 measured from its top left corner, and fit closely around the place."""
+
+STOPPED = """Skydive has stopped, and it did not signal that it was done. Say what it got done and what is
+left, as far as the screen shows. Never say that it may still be working."""
+# After STRUCTURE.
+SIGNS = """Add two more fields to that object: "paused": false, "prompt": ""
+Set paused to true only if Skydive's own message says that it paused for usage. If a prompt that asks the
+owner to approve or allow something is visible, from Skydive or from a safety check, or a note that one
+expired or timed out, quote it exactly in prompt and leave it out of answer. Otherwise leave prompt empty."""
+PAUSED = "Skydive paused for usage. To go on, send !skydive-continue."
 
 
 class Refused(Exception):
@@ -256,7 +276,7 @@ def owner_question():
 
 def saved_request(number):
     try:
-        return json.loads((HOME / "state" / "slack" / "inbox" / f"{number}.json").read_text()).get("skydive") or {}
+        return json.loads((SLACK / "inbox" / f"{number}.json").read_text()).get("skydive") or {}
     except (FileNotFoundError, ValueError):
         return {}
 
@@ -272,15 +292,33 @@ def skydive_request(number):
 def newer_request(number):
     """Whether a later !skydive message gave Skydive a new job, or may have. One sent into a running job did not."""
     return any(int(path.stem) > int(number) and skydive_request(path.stem) and not joined(saved_request(path.stem))
-               for path in (HOME / "state" / "slack" / "inbox").glob("[0-9]*.json"))
+               for path in (SLACK / "inbox").glob("[0-9]*.json"))
 
 
-def instructions(about, question, asked):
+def early_stop(number, tell=False):
+    """This job's stop if nothing was clicked or asked and the owner has not heard of it yet, or None.
+
+    tell means that the owner hears of it now, so nobody else gets it afterwards.
+    """
+    with last_stop(SLACK) as stop:
+        if (stop.get("dm") != int(number) or "told" in stop
+                or any(sent_since(stop, int(path.stem), saved_request(path.stem))
+                       for path in (SLACK / "inbox").glob("[0-9]*.json"))):
+            return None
+        if tell:
+            stop["told"] = True
+        return dict(stop)
+
+
+def instructions(about, question, asked, early=None):
     if question:
         return [*([WITH_SKYDIVE] if about else []), QUESTION, json.dumps(question, ensure_ascii=False), STRUCTURE]
     if asked:
         request, sure = asked
-        return [ASKED, *([] if sure else [UNSURE]), json.dumps(request, ensure_ascii=False), STRUCTURE]
+        return [ASKED, *([] if sure else [UNSURE]), json.dumps(request, ensure_ascii=False),
+                *([STOPPED] if early else []), STRUCTURE, *([SIGNS] if early else [])]
+    if early:
+        return [SKYDIVE, STOPPED, STRUCTURE, SIGNS]
     return [SKYDIVE if about else GENERAL]
 
 
@@ -298,6 +336,30 @@ def structured(text):
     except (AttributeError, KeyError, TypeError, ValueError):
         pass
     return (None, None) if body.startswith(("{", "[")) else (text, None)
+
+
+def signs(text):
+    """(whether Skydive paused for usage, the prompt on the screen, or None if the answer doesn't say)."""
+    try:
+        result = json.loads(unfenced(text))
+        paused, prompt = result.get("paused") is True, result.get("prompt")
+    except (AttributeError, TypeError, ValueError):
+        return False, None
+    if not isinstance(prompt, str):
+        return paused, None
+    prompt = presentable(prompt) or ""
+    return paused, prompt[:PROMPT_LIMIT] + "…" if len(prompt) > PROMPT_LIMIT else prompt
+
+
+def remember_prompt(stop, number, seen):
+    """One line for the owner to look for a pattern in. Only ever called under the lock of scratch()."""
+    with suppress(OSError):
+        kept = PROMPTS.read_text().splitlines() if PROMPTS.exists() else []
+        when = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(stop["stop"]))
+        kept.append(f"{when} {number} {'yes' if seen else 'no'}")
+        with tempfile.NamedTemporaryFile("w", dir=SLACK, prefix=".skydive-prompts.", delete=False) as handle:
+            handle.write("\n".join(kept[-PROMPTS_KEPT:]) + "\n")
+        os.replace(handle.name, PROMPTS)
 
 
 def verdict(text):
@@ -394,6 +456,11 @@ def last_pictures(number, work):
                                                 key=lambda path: int(path.stem[8:]))], int(answer)
 
 
+def offer_continue(number, text):
+    """Post text with the Continue button under it. False if typing is off or Slack did not confirm it."""
+    return typing_on() and not slack("skydive-stop", number, text=text).returncode
+
+
 def look(args):
     question = owner_question() if args.question else None
     # Refuse a wrong destination before there is a picture to send.
@@ -407,6 +474,23 @@ def look(args):
             raise Refused(slack_error(posted))
         print("Posted a line without a picture: another message was sent to Skydive since.")
         return 3
+    plain = args.about and not (question or args.recent or args.asking or args.clicked)
+    try:
+        return show(args, question, asked, early_stop(args.message) if plain else None)
+    except Refused as error:
+        # Once show() has told the owner about the stop, this finds nothing left to tell.
+        if not plain or not early_stop(args.message, tell=True):
+            raise
+        text = f"{OPENING}\n\nI couldn't show you the screen: {error}"
+    if not offer_continue(args.message, text):
+        posted = slack("post", "reply", args.message, text=text)
+        if posted.returncode:
+            raise Refused(slack_error(posted))
+    print("Posted that Skydive stopped, and why there is no picture.")
+    return 3
+
+
+def show(args, question, asked, early):
     with scratch(watching=bool(args.asking)) as work:
         found, note = None, ""
         if args.recent:
@@ -419,7 +503,8 @@ def look(args):
             taken = int(time.time())
             found = pictures(helper("displays-and-skydive" if args.about else "displays", work), work)
         text, region = describe(found, work, [CLICKED] if args.clicked == "question" else [ASKING] if args.asking
-                                else instructions(args.about, question, asked)), None
+                                else instructions(args.about, question, asked, early)), None
+        paused, prompt = signs(text) if early else (False, None)
         if args.clicked == "question":
             if slack("skydive", "asking", args.asking).returncode:
                 return NOT_ASKING
@@ -432,12 +517,22 @@ def look(args):
                 return NOT_ASKING
             text = presentable(text if isinstance(text, str) else None)
             text = f"{HAS_QUESTION}\n\n{text}" if text else f"{HAS_QUESTION} See the picture."
-        elif text and (question or asked):
+        elif text and (question or asked or early):
             text, region = structured(text)
         text = presentable(text) or ("I couldn't answer that from the picture this time." if question else
                                      "I couldn't describe the screen this time.")
         if args.clicked:
             text = f"{CLICKS[args.clicked]}\n\n{text}"
+        if prompt:
+            text += f"\n\nAn approval prompt, or a note about one, is on the screen: “{prompt}”"
+        if paused:
+            text += f"\n\n{PAUSED}"
+        early = early and early_stop(args.message, tell=True)
+        if early:
+            if prompt is not None:
+                remember_prompt(early, args.message, bool(prompt))
+            if not paused and not offer_continue(args.message, OPENING):
+                text = f"{OPENING}\n\n{text}"
         detail = close_up(region, found, work) if region else None
         posted = slack("picture", args.message, "--taken", taken, *(("--close-up", detail) if detail else ()),
                        *(part for screen, _ in found for part in ("--image", screen)), text=text + note)

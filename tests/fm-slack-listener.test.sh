@@ -2682,12 +2682,167 @@ async def skydive_box():
     await asyncio.gather(task, return_exceptions=True)
     (config / "skydive-typing").unlink()
 
+async def skydive_stop():
+    """The owner's click on Continue under the news of a stop: one ordinary send of one word."""
+    global readiness
+    typing = api["skydive"]
+    readiness = ("held", True)
+    effects.clear()
+    slack.history = []
+    (config / "skydive-typing").touch()
+    sends, states = [], []
+    result = [("sent", None, None, None)]
+    at_rest = [b"Stopped\n"]
+
+    def send_words(root, text, number, agreed=None):
+        assert agreed is None and inbox.get(number)["skydive"]["state"] == "attempting"
+        sends.append((text, str(number)))
+        return result[0]
+
+    async def dispatch(script, *args, body=None):
+        if args[:2] == ("skydive", "status"):
+            return states.pop(0) if states else at_rest[0]
+        if script != "fm-slack.sh" or args[0] not in ("post", "react"):
+            return await call(script, *args, body=body)
+        done = await asyncio.to_thread(subprocess.run, [sys.executable, "-sE", str(poster), *args], input=body or "",
+                                       capture_output=True, text=True, env=loopback, timeout=20)
+        return done.stdout.encode() if done.returncode == 0 else None
+
+    bridge = api["Bridge"](inbox, pairing, inbox.enabled(), slack, dispatch)
+    socket = SimulatedSocket()
+    task = asyncio.create_task(bridge.run_socket(socket))
+    await asyncio.wait_for(socket.received.wait(), 3)
+    count, first_wake = 0, len(wakes())
+    notes = []
+
+    async def dm(text, **fields):
+        nonlocal count
+        count += 1
+        records = await send(socket, event(f"stop{count}", message(text, **fields)))
+        number = next(r["n"] for r in records if r["slack_event_id"] == f"Evstop{count}")
+        await until(lambda: inbox.get(number)["skydive"].get("state") == "replied")
+        return inbox.get(number)
+
+    def stopped(record, key):
+        """What the watch saves about a stop, and the message with its button."""
+        with typing.last_stop(inbox.root) as stop:
+            stop.clear()
+            stop.update(token=key * 32, generation=inbox.enabled()[0], dm=record["n"], thread_ts=record["thread_ts"],
+                        stop=int(time.time()) + 1)
+        start = len(api_posts)
+        done = subprocess.run([sys.executable, "-sE", str(poster), "skydive-stop", str(record["n"])],
+                              input=typing.OPENING, capture_output=True, text=True, env=loopback, timeout=20)
+        assert done.returncode == 0, done.stderr
+        (payload, ts), = api_posts[start:]
+        assert payload["thread_ts"] == record["thread_ts"] and payload["text"] == typing.OPENING, payload
+        return payload, ts
+
+    async def click(button, *, posted=None, sent=None, **fields):
+        """(the saved turn or None, what the owner was told in the thread or privately)"""
+        nonlocal count
+        count += 1
+        payload, ts = button
+        ts = posted or ts
+        before, start, noted = {r["n"] for r in inbox.records()}, len(api_posts), len(notes)
+        await send(socket, {"type": "interactive", "envelope_id": f"stopClick{count}", "payload": {
+            "type": "block_actions", "api_app_id": pairing.app, "team": {"id": pairing.workspace},
+            "user": {"id": pairing.owner}, "channel": {"id": pairing.dm},
+            "container": {"type": "message", "message_ts": ts, "channel_id": pairing.dm},
+            "message": {"ts": ts, "thread_ts": payload["thread_ts"], "blocks": payload["blocks"]},
+            "actions": [{**payload["blocks"][-1]["elements"][0], "action_ts": sent or f"{time.time():.6f}"}], **fields}})
+        new = [r["n"] for r in inbox.records() if r["n"] not in before]
+        if not new:
+            return None, notes[noted:]
+        await until(lambda: inbox.get(new[0])["skydive"].get("state") == "replied")
+        await until(lambda: any(p.get("thread_ts") == payload["thread_ts"] for p, _ in api_posts[start:]))
+        return inbox.get(new[0]), [p["text"] for p, _ in api_posts[start:] if p.get("thread_ts") == payload["thread_ts"]]
+
+    with patch.object(typing, "send", send_words), patch.object(bridge, "note", notes.append):
+        checking("one click on Continue sends that word once")
+        job = await dm("!skydive a job")
+        button = stopped(job, "a")
+        # It can be unclear for a moment.
+        states.extend([b"Can't tell\n", b""])
+        turn, said = await click(button)
+        assert sends[1:] == [("continue", str(turn["n"]))] and said == ["Sent to Skydive."], (sends, said)
+        assert turn["thread_ts"] == job["thread_ts"] and turn["user"] == pairing.owner, turn
+        # From here it is a !skydive message like any other, with a watch of its own.
+        assert ("skydive", "watch", str(turn["n"]), "--sent") in [args for _, args, _ in effects]
+        assert (await click(button))[1] == [typing.CONTINUE_USED] and len(sends) == 2
+
+        checking("only the owner's own click on Continue counts, and no session sees it")
+        button = stopped(turn, "b")
+        before = len(sends)
+        for fields in ({"user": {"id": "U999"}}, {"api_app_id": "A999"}):
+            assert await click(button, **fields) == (None, [])
+        forged = deepcopy(button[0]), button[1]
+        forged[0]["blocks"][-1]["elements"][0]["value"] = "c" * 32
+        assert await click(forged) == (None, [typing.CONTINUE_GONE])
+        for verb in ("read", "show", "can-wake"):
+            assert run(listener, verb, turn["n"]).returncode
+        assert f"Slack DM {turn['n']} " not in run(listener, "unanswered").stdout
+        assert len(sends) == before and len(wakes()) == first_wake
+
+        checking("nothing is sent by Continue while switched off")
+        (config / "skydive-typing").unlink()
+        assert (await click(button))[1] == ["Not sent to Skydive: typing into Skydive is switched off."]
+        (config / "skydive-typing").touch()
+        assert len(sends) == before
+
+        checking("a late click on Continue sends nothing")
+        # After 30 minutes, by Slack's own times of the message and the click.
+        posted = f"{time.time() - typing.CONTINUE_FOR - 5:.6f}"
+        assert await click(button, posted=posted) == (None, [typing.CONTINUE_GONE])
+        # Unclear: nothing is sent, and the button still works.
+        at_rest[0] = b"Can't tell\n"
+        assert (await click(button))[1] == [typing.CONTINUE_UNSURE]
+        # Working again: that stop is over for good.
+        at_rest[0] = b"Working\n"
+        assert (await click(button))[1] == [typing.CONTINUE_WORKING]
+        at_rest[0] = b"Stopped\n"
+        assert await click(button) == (None, [typing.CONTINUE_GONE]) and len(sends) == before
+        # After a newer message that was sent, or may have been, or a press of Skydive's own Continue.
+        for key, text, outcome in (("d", "!skydive newer", "sent"), ("e", "!skydive newer", "unconfirmed"),
+                                   ("f", "!skydive-continue", "sent")):
+            result[0] = ("sent", None, None, None)
+            button = stopped(await dm("!skydive a job"), key)
+            with typing.last_stop(inbox.root) as stop:
+                stop["stop"] -= 2
+            result[0] = (outcome, None, None, None)
+            await dm(text)
+            before = len(sends)
+            assert (await click(button))[1] == [typing.NEWER] and len(sends) == before
+
+        checking("a restart never repeats Continue")
+        result[0] = ("sent", None, None, None)
+        job = await dm("!skydive another job")
+        button = stopped(job, "1")
+        cut = inbox.save({**pairing.owner_record(f"{time.time():.6f}", None, "!skydive continue"),
+                          "thread_ts": job["thread_ts"], "source": "button", "reaction_ts": button[1],
+                          "skydive": {"text": "continue", "stop": "1" * 32}}, inbox.enabled(), None, queued=True)
+        assert inbox.press_continue(cut["n"], inbox.enabled()) is None
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        before = len(sends)
+        bridge = api["Bridge"](inbox, pairing, inbox.enabled(), slack, dispatch)
+        socket = SimulatedSocket()
+        task = asyncio.create_task(bridge.run_socket(socket))
+        await until(lambda: inbox.get(cut["n"])["skydive"]["state"] == "replied")
+        assert inbox.get(cut["n"])["skydive"]["outcome"] == "unconfirmed"
+        assert (await click(button))[1] == [typing.CONTINUE_USED] and len(sends) == before
+    checking(None)
+    assert len(wakes()) == first_wake
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    (config / "skydive-typing").unlink()
+
 try:
     asyncio.run(skydive_typing())
     asyncio.run(lane_c_closes_the_turn())
     asyncio.run(slash_commands())
     asyncio.run(slash_receipt_loss())
     asyncio.run(skydive_box())
+    asyncio.run(skydive_stop())
 except AssertionError:
     if current:
         print(f"not ok - listener: {current}", flush=True)
