@@ -294,6 +294,16 @@ def hand_over(watch, path, now, stop, ended, kept):
     publish(watch, path)
 
 
+def carry(old, watch):
+    """Give a job that goes on in another thread its window, and a click not yet reported."""
+    keys = ["buttons"]
+    if "done" in old:
+        keys += ["start", "done"]
+    elif "question" not in old.get("looks", {}):
+        keys.append("question")
+    watch.update({key: old[key] for key in keys if key in old})
+
+
 def show(bridge, watch, ending=""):
     if watch.get("ts", "") is None:
         return
@@ -450,7 +460,8 @@ def take_turn(bridge, path, turn):
             elif clicked and not posted and at_work(watch):
                 looks["question"] = True
                 told = f"{NO_LOOK} {HOW_TO_ANSWER}"
-        go_on = not clicked and "question" not in looks and looks["taken"] >= looks["allowed"] and at_work(watch)
+        go_on = (not clicked and "question" not in looks and "question" not in watch
+                 and looks["taken"] >= looks["allowed"] and at_work(watch))
         if go_on:
             looks["asked"] = True
         else:
@@ -591,7 +602,10 @@ def command(bridge, args, binary):
                 if old:
                     publish(old, path)
                     observe(old, reading, now)
-                    hand_over(old, path, now, now, ended=False, kept=classify(reading) == "Working")
+                    kept = classify(reading) == "Working"
+                    hand_over(old, path, now, now, ended=False, kept=kept)
+                    if kept:
+                        carry(old, watch)
                 watch.update(dm=args.dm, message_ts=message_ts, opened=now)
                 observe(watch, reading, now)
             # Save before contacting Slack, so a slow Slack cannot lose the job.

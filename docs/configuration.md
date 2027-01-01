@@ -4095,7 +4095,8 @@ A person at the Mac can click too, with the same result.
   If Skydive goes quiet within a minute of the click, it is waiting for the answer, so no `skydive-stopped` follows; an answer sent then starts a new job, with the line and a new window.
 
 If Skydive clicks nothing, the watch works as it does without the buttons.
-The window appears once the message was sent, or may have been, and its watch has started, and it goes when that watch reports the job, ends, is stopped, or moves to another message.
+The window appears once the message was sent, or may have been, and its watch has started, and it goes when that watch reports the job, ends, or is stopped.
+If you ask for a watch from another thread while Skydive is clearly working, the window stays, and a click not yet reported is posted in the new thread; otherwise the window goes.
 If the watch crashes, the window closes by itself after about a minute and does not come back for that job.
 It belongs to the Firstmate Screen app and needs no further permission.
 It never takes the keyboard, and it sits in the corner farthest from Skydive's panel.

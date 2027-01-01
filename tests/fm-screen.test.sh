@@ -1736,6 +1736,84 @@ class ScreenTest(unittest.TestCase):
                 sky.command("stop", None, 1400)
                 self.calls.clear()
 
+    def test_question_during_the_last_allowed_look_is_the_only_post(self):
+        sky = self.with_buttons()
+        self.asking(asking=False)
+        for now in (1300, 1600, 1900):
+            sky.turn(now)
+        number = sky.tick(2200)
+        sky.click("question")
+        self.assertIsNone(sky.tick(2202))
+        sky.take(number)
+        self.assertEqual([], self.told())
+        self.says("It asks something.")
+        sky.turn(2206)
+        self.assertEqual([HOW_TO_ANSWER, "Skydive clicked Question.\n\nIt asks something."], self.told())
+        # Once it is answered, the looks go on as they do after any question.
+        sky.answer(2300)
+        self.asking(asking=False)
+        sky.turn(2600)
+        self.assertEqual(1, len(self.questions()))
+
+    def moved(self, *clicks, reading=None):
+        """A job with a window, and a watch asked for in another thread at 1012."""
+        sky = self.with_buttons()
+        for name in clicks:
+            sky.click(name)
+            sky.tick(1010)
+        self.message(5, thread_ts="1000.000009")
+        working, sky.work = sky.work, reading or sky.work
+        sky.command("watch", 5, 1012)
+        sky.work = working
+        # The new thread's status message.
+        sky.tick(1012, reading or sky.work)
+        self.calls.clear()
+        return sky
+
+    def test_window_and_its_clicks_follow_a_running_job_to_another_thread(self):
+        for when in ("before", "after"):
+            with self.subTest(when):
+                sky = self.moved(*(["question"] if when == "before" else []))
+                self.assertTrue(sky.folder.exists())
+                if when == "after":
+                    sky.click("question")
+                    sky.tick(1012)
+                self.says("It asks something.")
+                sky.turn(1016)
+                self.assertEqual([HOW_TO_ANSWER, "Skydive clicked Question.\n\nIt asks something."], self.told())
+                self.assertEqual(["1000.000009"] * 2, [self.sent(name)[0]["thread_ts"] for name in
+                                                      ("chat.postMessage", "files.completeUploadExternal")])
+                sky.command("stop", None, 1100)
+                self.assertFalse(sky.folder.exists())
+                self.calls.clear()
+        sky = self.moved("done")
+        self.assertTrue(sky.folder.exists())
+        for now in (1014, 1016, 1018):
+            sky.tick(now, sky.idle)
+        wake, = self.wakes().splitlines()
+        self.assertTrue(wake.endswith("skydive-stopped dm=5 thread=1000.000009 start=1000 stop=1014"
+                                      " detected=1018 clicked=done"), wake)
+        self.assertFalse(sky.folder.exists())
+
+    def test_question_already_posted_is_not_posted_again_in_another_thread(self):
+        sky = self.with_buttons()
+        sky.click("question")
+        sky.tick(1010)
+        sky.turn(1014)
+        self.message(5, thread_ts="1000.000009")
+        sky.command("watch", 5, 1020)
+        self.assertTrue(sky.folder.exists())
+        for now in (1022, 1030):
+            self.assertIsNone(sky.tick(now))
+        self.assertEqual(1, len(self.questions()))
+
+    def test_window_goes_when_the_job_is_not_kept_by_a_watch_in_another_thread(self):
+        idle = [[[0, 0, 1920, 1080]], [[104, 1526, 2, 509, 116]]]
+        sky = self.moved(reading=idle)
+        self.assertEqual((False, False), (sky.folder.exists(), "buttons" in sky.saved()))
+        wake, = self.wakes().splitlines()
+        self.assertIn("skydive-stopped dm=3 thread=1000.000003", wake)
+
     def test_window_goes_with_its_watch_and_a_prepared_one_is_left_for_its_message(self):
         sky = self.with_buttons()
         prepared = typing.window(self.home / "state/slack", 9)
