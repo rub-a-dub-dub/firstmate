@@ -1406,7 +1406,7 @@ class Bridge:
             return self.inbox.retry(number, self.enable)
 
     def typing_on(self):
-        return (self.inbox.marker.parent / skydive.SWITCH).is_file()
+        return skydive.typing_on(self.inbox.marker.parent)
 
     def attempt_typing(self, number, words):
         # Runs in a thread that outlives a cancelled delivery, so the outcome

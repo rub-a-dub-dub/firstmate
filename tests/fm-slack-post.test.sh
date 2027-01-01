@@ -2597,6 +2597,25 @@ class PostingTest(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(self.canvas.stat().st_mode), 0o600)
         self.assertNotIn("Stabilize the import", self.canvas.read_text())
 
+    def test_skydive_commands_follow_typing_switch_at_periodic_check(self):
+        self.enable(canvas=True)
+        self.set_snapshot()
+        switch = self.home / "config" / "skydive-typing"
+        self.command("bearings")
+        self.assertNotIn("!skydive", self.canvas_body())
+        switch.touch()
+        self.command("bearings")
+        self.assertEqual(len(self.calls), 2)
+        self.elapse_canvas_check(periodic=True)
+        self.command("bearings")
+        rows = self.canvas_body().splitlines()
+        self.assertIn("- `!skydive <text>` - Type your words into Skydive on the Mac, even while it's working.", rows)
+        self.assertIn("- `!skydive-continue` - Press Skydive's Continue button when it has paused for usage.", rows)
+        switch.unlink()
+        self.elapse_canvas_check(periodic=True)
+        self.command("bearings")
+        self.assertNotIn("!skydive", self.canvas_body())
+
     def test_skill_changes_update_only_the_existing_canvas_after_debounce(self):
         self.enable(canvas=True)
         self.set_snapshot()

@@ -78,6 +78,10 @@ class Unclear(Exception):
     """The exact words cannot be recovered from what Slack delivered."""
 
 
+def typing_on(config):
+    return (config / SWITCH).is_file()
+
+
 def is_command(text):
     return isinstance(text, str) and (COMMAND.match(text) or CONTINUE.match(text)) is not None
 

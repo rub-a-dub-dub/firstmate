@@ -149,6 +149,7 @@ from uuid import uuid4
 # Even a disabled invocation must leave the checkout untouched.
 sys.dont_write_bytecode = True
 from fm_slack_bearings import render as render_bearings
+from fm_skydive_typing import typing_on
 from fm_slack_commands import command_files as bundled_command_files
 from fm_slack_commands import render as render_commands
 from fm_slack_format import LIMIT, escape, render, split_at_breaks
@@ -1355,7 +1356,7 @@ class Slack:
                 markdown = "\n".join(filter(None, (
                     render_bearings(self.bearings_snapshot()),
                     fm_routines.render(self.config, self.home / "state"),
-                    render_commands(command_files))))
+                    render_commands(command_files, typing_on=typing_on(self.config)))))
             except (OSError, subprocess.SubprocessError, ValueError, KeyError, AttributeError, TypeError):
                 receipt["error"] = "snapshot_unavailable"
             else:

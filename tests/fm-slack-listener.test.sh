@@ -2203,6 +2203,7 @@ async def skydive_typing():
         assert replies(n) == [(("--notice",), "Not sent to Skydive: typing into Skydive is switched off.")]
         assert (str(n), "warning") in reactions()
         (config / "skydive-typing").touch()
+        assert "skydive" not in api["slash_help"]().lower()
 
         typed = "!skydive  Yes, approve A &amp;amp; B &lt;now&gt;\n\n- see <http://x.test|x.test> <!here> \u00e9e\u0301 "
         exact = " Yes, approve A &amp; B <now>\n\n- see x.test @here \u00e9e\u0301 "
