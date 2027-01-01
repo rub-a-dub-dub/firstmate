@@ -1,0 +1,114 @@
+
+######## BEFORE (base b12522d6)
+  -- canvas first published
+     slack calls : ['POST conversations.canvases.create', 'POST canvases.edit']
+     saved       : error=None error_code=None canvas_id='FLAB0' digest=kept
+     $ fm-slack.sh status (exit 0)
+       slack bridge: enabled
+       pairing: TTEST, ATEST, UTEST, DTEST
+       listener: not running (last seen never)
+  -- S1 unchanged canvas, healthy Slack: existence check
+     slack calls : ['POST files.info']
+     saved       : error='update_failed' error_code=None canvas_id='FLAB0' digest=kept
+     $ fm-slack.sh status (exit 0)
+       slack bridge: enabled
+       pairing: TTEST, ATEST, UTEST, DTEST
+       listener: not running (last seen never)
+       Firstmate canvas: Slack did not confirm the canvas update
+  -- S2 unchanged canvas, files.info answers 'access_denied'
+     slack calls : ['POST files.info']
+     saved       : error='update_failed' error_code=None canvas_id='FLAB0' digest=kept
+     $ fm-slack.sh status (exit 0)
+       slack bridge: enabled
+       pairing: TTEST, ATEST, UTEST, DTEST
+       listener: not running (last seen never)
+       Firstmate canvas: Slack did not confirm the canvas update
+  -- S2 unchanged canvas, files.info answers 503
+     slack calls : ['POST files.info']
+     saved       : error='update_failed' error_code=None canvas_id='FLAB0' digest=kept
+     $ fm-slack.sh status (exit 0)
+       slack bridge: enabled
+       pairing: TTEST, ATEST, UTEST, DTEST
+       listener: not running (last seen never)
+       Firstmate canvas: Slack did not confirm the canvas update
+  -- S2 unchanged canvas, files.info answers 'Bad: xoxb-secret'
+     slack calls : ['POST files.info']
+     saved       : error='update_failed' error_code=None canvas_id='FLAB0' digest=kept
+     $ fm-slack.sh status (exit 0)
+       slack bridge: enabled
+       pairing: TTEST, ATEST, UTEST, DTEST
+       listener: not running (last seen never)
+       Firstmate canvas: Slack did not confirm the canvas update
+  -- S2 unchanged canvas, files.info answers 'HANG'
+     slack calls : ['POST files.info']
+     saved       : error='update_failed' error_code=None canvas_id='FLAB0' digest=kept
+     $ fm-slack.sh status (exit 0)
+       slack bridge: enabled
+       pairing: TTEST, ATEST, UTEST, DTEST
+       listener: not running (last seen never)
+       Firstmate canvas: Slack did not confirm the canvas update
+  -- S2 unchanged canvas, files.info answers 'free_teams_cannot_edit_standalone_canvases'
+     slack calls : ['POST files.info']
+     saved       : error='update_failed' error_code=None canvas_id='FLAB0' digest=kept
+     $ fm-slack.sh status (exit 0)
+       slack bridge: enabled
+       pairing: TTEST, ATEST, UTEST, DTEST
+       listener: not running (last seen never)
+       Firstmate canvas: Slack did not confirm the canvas update
+  -- S2 unchanged canvas, files.info answers 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+     slack calls : ['POST files.info']
+     saved       : error='update_failed' error_code=None canvas_id='FLAB0' digest=kept
+     $ fm-slack.sh status (exit 0)
+       slack bridge: enabled
+       pairing: TTEST, ATEST, UTEST, DTEST
+       listener: not running (last seen never)
+       Firstmate canvas: Slack did not confirm the canvas update
+     secret in saved state: False
+  -- S3 Slack recovers
+     slack calls : ['POST files.info']
+     saved       : error='update_failed' error_code=None canvas_id='FLAB0' digest=kept
+     $ fm-slack.sh status (exit 0)
+       slack bridge: enabled
+       pairing: TTEST, ATEST, UTEST, DTEST
+       listener: not running (last seen never)
+       Firstmate canvas: Slack did not confirm the canvas update
+  -- S4 content changed, canvases.edit refused (42-char code)
+     slack calls : ['POST canvases.edit']
+     saved       : error='update_failed' error_code=None canvas_id='FLAB0' digest=None
+     $ fm-slack.sh status (exit 0)
+       slack bridge: enabled
+       pairing: TTEST, ATEST, UTEST, DTEST
+       listener: not running (last seen never)
+       Firstmate canvas: Slack did not confirm the canvas update
+  -- S4b retry succeeds
+     slack calls : ['POST canvases.edit', 'POST canvases.edit']
+     saved       : error=None error_code=None canvas_id='FLAB0' digest=kept
+     $ fm-slack.sh status (exit 0)
+       slack bridge: enabled
+       pairing: TTEST, ATEST, UTEST, DTEST
+       listener: not running (last seen never)
+     new text on canvas: True
+  -- S5 owner deleted the canvas (file_not_found)
+     slack calls : ['POST files.info']
+     saved       : error='update_failed' error_code=None canvas_id='FLAB0' digest=kept
+     $ fm-slack.sh status (exit 0)
+       slack bridge: enabled
+       pairing: TTEST, ATEST, UTEST, DTEST
+       listener: not running (last seen never)
+       Firstmate canvas: Slack did not confirm the canvas update
+  -- S6 first publish, create refused
+     slack calls : ['POST conversations.canvases.create']
+     saved       : error='update_failed' error_code=None canvas_id=None digest=None
+     $ fm-slack.sh status (exit 0)
+       slack bridge: enabled
+       pairing: TTEST, ATEST, UTEST, DTEST
+       listener: not running (last seen never)
+       Firstmate canvas: Slack did not confirm the canvas update
+  -- S6 first publish, lookup refused
+     slack calls : ['POST conversations.canvases.create', 'POST conversations.info']
+     saved       : error='update_failed' error_code=None canvas_id=None digest=None
+     $ fm-slack.sh status (exit 0)
+       slack bridge: enabled
+       pairing: TTEST, ATEST, UTEST, DTEST
+       listener: not running (last seen never)
+       Firstmate canvas: Slack did not confirm the canvas update
