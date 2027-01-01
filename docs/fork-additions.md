@@ -43,7 +43,7 @@ You send a direct message to a Slack bot, and the Firstmate session running on y
 - **Messages:** write in plain language, attach images, or use a command such as `!bearings` for a status report.
   `!help` explains the commands.
 - **Buttons:** when Firstmate suggests an exact reply, such as `merge 66`, it can add a button that sends those words for you.
-- **Canvas:** a **Bearings** tab in the same conversation shows what is running, what needs you, what finished and what is next.
+- **Canvas:** a **Firstmate** tab in the same conversation shows what is running, what needs you, what finished and what is next.
   It appears on its own once Slack is on.
 
 **What you need.**
