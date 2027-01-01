@@ -1,0 +1,33 @@
+$ python3 -I -B bin/fm-skydive-promises.py   [copy: off switch ignored]
+tests/fm-slack-listener.test.sh failed:
+not ok - listener: nothing is typed while switched off
+Traceback (most recent call last):
+  File "<stdin>", line 2674, in <module>
+  File "/opt/homebrew/Cellar/python@3.12/3.12.16/Frameworks/Python.framework/Versions/3.12/lib/python3.12/asyncio/runners.py", line 195, in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.16/Frameworks/Python.framework/Versions/3.12/lib/python3.12/asyncio/runners.py", line 118, in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.16/Frameworks/Python.framework/Versions/3.12/lib/python3.12/asyncio/base_events.py", line 691, in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+  File "<stdin>", line 2203, in skydive_typing
+AssertionError
+
+NOT RUN  only-you: listener: only the owner's own new message is typed, listener: only the owner's own new message presses Continue, listener: no suggested reply or slash command can start one
+broken   off-means-off: listener: nothing is typed while switched off
+NOT RUN  exact-words: listener: the exact words go once, listener: words that can't be recovered are refused
+kept     one-line
+NOT RUN  once: listener: a message delivered twice is typed once, listener: a restart never sends again
+NOT RUN  unclear-is-said: listener: an unclear result is reported as unclear, listener: an unclear press is reported and not repeated
+NOT RUN  box-text-stays: listener: one yes sends the saved words once, listener: without a yes for that exact text nothing is replaced, listener: only the owner's click counts, listener: a restart never replaces again
+NOT RUN  box-text-private: listener: text in the box is shown once and not saved
+kept     locked
+kept     password-box
+NOT RUN  keys-arrive: test_real_box_code_against_a_floating_panel_of_its_own
+NOT RUN  right-continue: listener: Continue is one press, with no words
+kept     click-is-not-an-answer
+NOT RUN  window-takes-no-keys: test_buttons_window_never_takes_the_keyboard
+NOT RUN  no-session: listener: no session is woken, listener: no session can read the words
+exit=1
