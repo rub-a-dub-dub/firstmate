@@ -1,5 +1,6 @@
 """One durable Skydive watch per primary Slack bridge. See fm-skydive.sh."""
 import argparse
+from contextlib import contextmanager
 import fcntl
 import importlib.util
 import json
@@ -24,6 +25,11 @@ QUIET = 10
 GRACE = 6
 REFRESH = 300
 LIMIT = 4 * 3600
+# Seconds between looks at a running job, and how many the owner allows at a time.
+EVERY = 300
+LOOKS = 4
+KEEP_CHECKING = "Still working. Keep checking?"
+YES = "Yes, keep checking"
 UNKNOWN = "Can't tell"
 GONE = "Not running"
 
@@ -50,6 +56,7 @@ def pend(watch, reason, stop, now):
         "id": uuid.uuid4().hex, "reason": reason, "dm": watch["dm"],
         "start": watch.pop("start", watch["opened"]), "stop": stop, "detected": now,
     }
+    watch.pop("looks", None)
     # A !skydive message owns only its own job, not what the watch sees next.
     watch["dm"] = watch.get("asked", watch["dm"])
 
@@ -97,6 +104,65 @@ def observe(watch, sample, now):
     watch.update(state=state, checked=now)
     if state != previous:
         watch["dirty"] = True
+
+
+# A running job's "looks" in the saved watch:
+#   taken, allowed  pictures so far, and how many the owner has allowed
+#   next            when the next turn is due
+#   turn            the turn that is running; "looking" is set until it starts, if it takes a picture
+#   windows         Skydive's windows when that turn began
+#   question        those windows, from when Skydive's question is posted until it is answered
+#   asked           the owner was asked whether to keep checking, and has not said yes
+#   problem         why the last picture could not be taken; never anything from the screen
+
+
+def skydive_windows(reading):
+    """Skydive's windows in a fixed order, or None when its panel isn't there to compare."""
+    if not reading:
+        return None
+    windows = sorted(reading[1])
+    return windows if sum(window[3] == GEOMETRY["width"] for window in windows) == 1 else None
+
+
+def postpone(looks, now):
+    """Move on to the next 5-minute mark."""
+    looks["next"] += max(0, (now - looks["next"]) // EVERY + 1) * EVERY
+
+
+def answered(watch, now):
+    """Something went into the job, so a question is answered and a picture from before it is out of date."""
+    looks = watch.get("looks", {})
+    if "question" in looks or "turn" in looks:
+        for key in ("question", "turn"):
+            looks.pop(key, None)
+        looks["next"] = now + EVERY
+
+
+def at_work(watch):
+    return watch.get("state") == "Working" and "start" in watch and "quiet" not in watch
+
+
+def due(watch, reading, now):
+    """Begin a turn in the saved watch when one is due, and return its number."""
+    if "start" not in watch:
+        return None
+    looks = watch.setdefault("looks", {"taken": 0, "allowed": LOOKS, "next": watch["start"] + EVERY})
+    if "turn" not in looks:
+        windows = skydive_windows(reading)
+        if "question" in looks and windows and windows != looks["question"]:
+            answered(watch, now)
+        if "question" in looks or "asked" in looks:
+            return None
+    if now < looks["next"] or classify(reading) != "Working":
+        return None
+    # A turn still open here was cut off, perhaps before it posted what it had to.
+    for key in ("question", "asked"):
+        looks.pop(key, None)
+    postpone(looks, now)
+    looks.update(turn=now, windows=skydive_windows(reading), looking=looks["taken"] < looks["allowed"])
+    # Counted before it is taken, so that a restart cannot take it twice.
+    looks["taken"] += looks["looking"]
+    return now
 
 
 def card(watch):
@@ -180,7 +246,10 @@ def tick(bridge, path, watch, reading, now):
     expired = now >= watch["opened"] + LIMIT and not busy
     if expired and "start" in watch:
         pend(watch, "unclear", watch["unsure"], now)
+    turn = due(watch, reading, now)
     posting.replace_json(path, watch)
+    if turn:
+        start_turn(turn)
     publish(watch, path)
     if expired:
         finish(bridge, watch, path, "Watch ended after 4 hours")
@@ -224,6 +293,88 @@ def run(bridge, path, binary):
         time.sleep(POLL)
 
 
+def start_turn(turn):
+    """A picture takes too long to hold the watch's lock, so a turn is a process of its own."""
+    subprocess.Popen([sys.executable, "-B", __file__, "look", str(turn)], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+@contextmanager
+def during(bridge, path, turn):
+    """The watch under its lock and saved afterwards, or None if this turn is no longer its own."""
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        watch = current(bridge, path)
+        if watch.get("looks", {}).get("turn") != turn:
+            yield None
+            return
+        yield watch
+        posting.replace_json(path, watch)
+
+
+def confirm_asking(bridge, path, turn):
+    """Keep the question open before it is posted, unless its job has ended or moved on."""
+    with during(bridge, path, turn) as watch:
+        if not watch or not at_work(watch):
+            raise posting.Refusal("that job is no longer running")
+        watch["looks"]["question"] = watch["looks"]["windows"]
+
+
+def take_turn(bridge, path, turn):
+    """Look once if a picture is left, and ask the owner whether to go on after the last one."""
+    with during(bridge, path, turn) as watch:
+        if not watch:
+            return
+        dm, looking = str(watch["dm"]), watch["looks"].pop("looking", False)
+    result = looking and subprocess.run(
+        [BIN / "fm-screen.sh", "look", dm, "--about", "skydive", "--asking", str(turn)],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
+    with during(bridge, path, turn) as watch:
+        if not watch:
+            return
+        looks = watch["looks"]
+        if looking:
+            looks.pop("problem", None)
+            # It says on stdout that it posted, even if it then failed to delete the picture.
+            if result.returncode not in (0, 3, 4, 5) and not result.stdout and not queued(result):
+                looks["taken"] -= 1
+                looks.pop("question", None)
+                looks["problem"] = result.stderr.strip()[-300:]
+        if "question" in looks or looks["taken"] < looks["allowed"] or not at_work(watch):
+            del looks["turn"]
+            return
+        looks["asked"] = True
+    posted = subprocess.run([BIN / "fm-slack.sh", "post", "reply", dm, "--notice", "--suggest-reply", YES],
+                            input=KEEP_CHECKING, capture_output=True, text=True, check=False)
+    with during(bridge, path, turn) as watch:
+        if watch:
+            del watch["looks"]["turn"]
+            if posted.returncode and not queued(posted):
+                watch["looks"].pop("asked", None)
+
+
+def queued(result):
+    """Whether the outbox still holds a post that Slack has not confirmed."""
+    return "queued for retry" in result.stderr
+
+
+def allow_more(bridge, path, watch, dm, now):
+    """The owner's yes, in the job's own thread, allows the next few pictures."""
+    state, _, thread = bridge.message(dm, bridge.generation(), bridge.pairing())
+    if state != "read":
+        raise posting.Refusal("collect the owner DM first")
+    if watch.get("thread_ts") != thread or "start" not in watch or "quiet" in watch:
+        raise posting.Refusal("the job in that thread is no longer running")
+    looks = watch.get("looks", {})
+    if "asked" not in looks:
+        raise posting.Refusal("that job is not waiting to hear whether to keep checking")
+    del looks["asked"]
+    looks["allowed"] += LOOKS
+    postpone(looks, now)
+    posting.replace_json(path, watch)
+    print(f"Checking that job up to {LOOKS} more times.")
+
+
 def start_runner(path):
     # Transfer the lifetime lock across exec. Reconciliation never starts a
     # second sampler, even if the first is still compiling the macOS probe.
@@ -248,6 +399,10 @@ def command(bridge, args, binary):
     if args.action == "status":
         print(classify(sample(binary)))
         return
+    if args.action == "look":
+        return take_turn(bridge, path, args.dm)
+    if args.action == "asking":
+        return confirm_asking(bridge, path, args.dm)
     with path.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         old = current(bridge, path)
@@ -272,6 +427,7 @@ def command(bridge, args, binary):
                 if ("continue" in request or joined(request)) and old.get("start", start) < start:
                     for key in ("quiet", "unsure"):
                         old.pop(key, None)
+                    answered(old, now)
                     old["opened"] = now
                     posting.replace_json(path, old)
                     start_runner(path)
@@ -311,27 +467,32 @@ def command(bridge, args, binary):
             start_runner(path)
             if old and old is not watch:
                 close(bridge, old, "Watch moved")
+        elif args.action == "more":
+            allow_more(bridge, path, old, args.dm, int(time.time()))
         elif old:
             finish(bridge, old, path, "Watch ended")
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["watch", "stop", "status", "run", "reconcile"])
+    # Internal: run and reconcile keep the sampler going, look is one turn of looking at a
+    # running job, and asking is how fm-screen.sh checks with the watch before it posts.
+    parser.add_argument("action", choices=["watch", "more", "stop", "status", "run", "reconcile", "look", "asking"])
     parser.add_argument("dm", nargs="?", type=posting.message_number)
     parser.add_argument("--sent", action="store_true")
     args = parser.parse_args()
-    if (args.action in {"watch", "run"}) != (args.dm is not None):
-        parser.error("expected a DM number for watch or an inherited lock for run")
+    if (args.action in {"watch", "more", "run", "look", "asking"}) != (args.dm is not None):
+        parser.error("expected a DM number for watch or more, or the internal number for run, look or asking")
     if args.sent and args.action != "watch":
         parser.error("--sent belongs to watch")
-    if sys.platform != "darwin":
+    if sys.platform != "darwin" and args.action not in {"look", "asking"}:
+        # fm-screen.sh makes this check for a look.
         parser.error("requires macOS")
     os.umask(0o077)
     bridge = posting.Slack(Path(os.environ["FM_HOME"]))
     if args.action == "watch":
         bridge.generation()
-    if args.action in {"stop", "reconcile"} or args.sent:
+    if args.action in {"more", "stop", "reconcile", "look", "asking"} or args.sent:
         # A sent message needs no first sample, so its watch starts without the compiler.
         return command(bridge, args, None)
     if args.action == "run":

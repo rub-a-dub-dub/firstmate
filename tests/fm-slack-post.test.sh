@@ -215,6 +215,8 @@ class PostingTest(unittest.TestCase):
         with patch.dict(os.environ, self.env, clear=True):
             def restart():
                 module = runpy.run_path(str(BIN / "fm-skydive.py"))
+                # Looks at a running job are tested in fm-screen.test.sh.
+                module["tick"].__globals__["start_turn"] = lambda _: None
                 return module, module["posting"].Slack(self.home)
 
             module, bridge = restart()
@@ -301,6 +303,7 @@ class PostingTest(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
         module = runpy.run_path(str(BIN / "fm-skydive.py"))
+        module["tick"].__globals__["start_turn"] = lambda _: None
         bridge = module["posting"].Slack(self.home)
         path = self.state / "skydive.json"
         display = [0, 0, 1920, 1080]

@@ -3952,6 +3952,7 @@ For "look again", leave `--recent` out.
 `state/slack/pictures.json` keeps only the Slack file IDs, the time and the pairing details needed to find that picture, with no file IDs for a picture Slack refused or did not confirm.
 
 The whole screen is posted, including anything private on it.
+During a long Skydive job, the [watch](#questions-during-a-job) also takes pictures by itself.
 Pictures stay in Slack under the workspace's own retention, and the local copies are deleted as soon as the command ends.
 
 It needs two permissions from the owner:
@@ -4158,7 +4159,7 @@ If delivery is given up after its retry budget, `bin/fm-slack.sh status` names t
 
 On macOS with the Slack bridge enabled, collect the owner's request to watch Skydive and run `bin/fm-skydive.sh watch <dm-number>`.
 The probe requires the Swift compiler from Xcode or the Command Line Tools and uses only process presence and window geometry.
-The watch itself needs no Screen Recording permission or additional Slack scope; the picture sent when Skydive stops needs [both](#screen-pictures).
+The watch itself needs no Screen Recording permission or additional Slack scope; the [looks at a running job](#questions-during-a-job) and the picture sent when Skydive stops need [both](#screen-pictures).
 Use `bin/fm-skydive.sh status` for a single local reading or `bin/fm-skydive.sh stop` to end the watch.
 A new request moves the watch to its thread and marks the old card.
 A job still clearly working is then reported in the new thread.
@@ -4173,6 +4174,33 @@ After unconfirmed text that is not known to have joined a running job, an earlie
 A watch started this way ends once its stop or quit has been reported, while a requested watch goes on.
 A watch request in that thread while the job runs keeps the job and the card, and the watch then goes on after it.
 If Slack refuses a new watch's card, the watch goes on and tries again; if Slack does not confirm it, the watch goes on without one rather than post a second.
+
+#### Questions during a job
+
+Skydive's windows look the same while it works and while it waits for an answer, so the card says "Working" for both.
+To tell them apart, the watch takes a [picture](#screen-pictures) of every awake display five minutes after the job started and every five minutes after that, and has the separate Claude call read it.
+**So while a watched job runs for more than five minutes, pictures of the whole screen go to Claude without anyone asking for each one.**
+This covers jobs sent with `!skydive` and jobs watched on request, and happens only while the card's state is "Working".
+
+- If Skydive is clearly asking something, its question and the picture are posted in the job's thread.
+  No more pictures are taken until it is answered: a `!skydive` message or `!skydive-continue` went into the job, or Skydive's windows changed, as they do when someone answers at the Mac.
+  The next look is then five minutes later.
+- Otherwise, also when the answer is unclear, nothing is posted and the picture is deleted.
+- After four pictures, the watch posts "Still working. Keep checking?" with a **Yes, keep checking** button.
+  Without a yes there are no more pictures of that job; the message when it stops still comes.
+
+On that yes, run `bin/fm-skydive.sh more <dm-number>` with the number of the message that says it.
+It allows four more pictures, after which the watch asks again, and it refuses when that job is no longer running, the yes is in another thread, or the watch has not asked.
+
+Answer Skydive's question with [`!skydive`](#typing-into-skydive) or at the Mac; an ordinary reply goes to Firstmate, not to Skydive.
+A look never types into Skydive or presses anything, and it does not wake the Firstmate session.
+The question's words go only to that thread, as literal text.
+A look that cannot happen, because the screen is locked or asleep, a permission is off or the description failed, posts nothing, is not counted, and is tried again at the next five-minute mark.
+`looks` in `state/slack/skydive.json` keeps the count, the next time, whether a question is open, and why the last look could not happen.
+A job carried on by `!skydive-continue` or by a message sent into it keeps its count, and a restart does not repeat a look.
+A look whose job has ended meanwhile posts nothing, and it never holds up the picture of the stop.
+
+#### Stops and the end of a watch
 
 The watcher recovers an interrupted sampler and the card shows its last check time.
 The watch ends after four hours or when the bridge is disabled.

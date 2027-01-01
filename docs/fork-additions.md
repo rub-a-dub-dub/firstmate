@@ -11,7 +11,7 @@ Please don't take problems with these additions to the original project.
 | --- | --- | --- |
 | [Slack direct message](#slack-direct-message) | Talk to Firstmate from Slack, with reply buttons and a live status page | A Mac and your own Slack app |
 | [Screen pictures and questions](#screen-pictures-and-questions) | Ask what is on your Mac's screen | The Slack setup and macOS 14 or later |
-| [Skydive watch](#skydive-watch) | Get a message when Skydive stops | The Slack setup and Skydive |
+| [Skydive watch](#skydive-watch) | Get a message when Skydive stops or asks you something | The Slack setup and Skydive; the screen picture setup for questions |
 | [Typing with `!skydive`](#typing-with-skydive) | Send text to Skydive from Slack | The screen picture setup and Skydive |
 
 All four are off until you turn them on.
@@ -119,6 +119,12 @@ To build this into your own project without the rest of Firstmate, give your age
 Tell the bot "watch Skydive" and it keeps one status message up to date in that thread.
 When Skydive stops or quits, Firstmate replies there, with a screen picture and description if you set those up.
 
+With screen pictures set up, it also notices when Skydive is waiting for your answer.
+Every five minutes during a job, it takes a picture and has Claude read it.
+If Skydive is asking something, you get the question and the picture in the thread, and no more pictures are taken until it is answered.
+If not, nothing is posted and the picture is deleted.
+After four pictures it asks "Still working. Keep checking?", and only goes on if you say yes.
+
 **What you need.**
 The Slack setup above, Skydive, and Apple's Command Line Tools.
 The watch itself needs no extra permission.
@@ -130,7 +136,13 @@ To stop early, ask it to stop watching or run `bin/fm-skydive.sh stop`.
 
 **What to watch out for.**
 
-- It judges by Skydive's windows, so a slow page or a pause can look like a stop.
+- **During a job longer than five minutes, pictures of your whole screen go to Claude**, including anything private on it, without you asking for each one.
+  A picture goes to Slack only when Skydive is asking something.
+  There is no separate switch: to avoid this, stop the watch, or turn off **Firstmate Screen** as described above, which also ends the other screen pictures.
+- A question can be up to five minutes old before you hear of it, and a misread picture can miss one.
+- To answer Skydive from Slack, use [`!skydive`](#typing-with-skydive).
+  An ordinary reply goes to Firstmate instead.
+- It judges a stop by Skydive's windows, so a slow page or a pause can look like a stop.
 - "Stopped" does not mean the job was done.
   Check the result yourself.
 - A watch ends after four hours, or once a job still running then has finished.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Drive fm-screen.sh (fm-screen.py, fm-screen-helper.swift, fm-screen-helper.plist),
-# the picture entries of fm-slack-post.py through fm-slack.sh, and the sending half
-# of fm_skydive_typing.py. LaunchServices, the model and the build tools are PATH
+# the picture entries of fm-slack-post.py through fm-slack.sh, the looks that
+# fm-skydive.py takes at a running job, and the sending half of fm_skydive_typing.py. LaunchServices, the model and the build tools are PATH
 # fakes and Slack is a loopback server. On macOS we also build and sign the app
 # in a fixture with a throwaway keychain. fm-screen-typing.swift runs
 # against a scripted box and a throwaway window of its own, and
@@ -21,6 +21,7 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import runpy
 import shutil
 import signal
 import subprocess
@@ -28,6 +29,7 @@ import sys
 import tempfile
 from threading import Thread
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
@@ -1015,6 +1017,337 @@ class ScreenTest(unittest.TestCase):
         sent(10)
         self.screen("look", "1", "--about", "skydive")
 
+    def watching(self, n=1, **fields):
+        """A watched job that started at 1000, with the real watch, picture command and posting."""
+        sky = SimpleNamespace(path=self.home / "state/slack/skydive.json", turns=[])
+        display = [0, 0, 1920, 1080]
+        panel = [104, 1526, 2, 509, 150]
+        sky.idle = [[display], [[104, 1526, 2, 509, 116]]]
+        sky.work = [[display], [panel, [106, *display]]]
+        # As seen on a Mac: the panel is missing from one sample, or its windows come in another order.
+        sky.blip = [[display], [[106, *display]]]
+        sky.reordered = [[display], [[106, *display], panel]]
+        sky.typed = [[display], [[104, 1526, 2, 509, 184], [106, *display]]]
+
+        def call(name, *args, now=None):
+            # A new module each time, so that nothing is kept outside the saved watch.
+            with patch.dict(os.environ, self.env, clear=True):
+                module = runpy.run_path(str(BIN / "fm-skydive.py"))
+                bridge = module["posting"].Slack(self.home)
+                with patch.dict(module["tick"].__globals__, start_turn=sky.turns.append, start_runner=lambda _: None,
+                                sample=lambda _: sky.work), \
+                        patch("time.time", (lambda: now) if now else time.time):
+                    return module[name](*(bridge if arg is call else arg for arg in args))
+
+        def command(action, dm, now, sent=False):
+            call("command", call, SimpleNamespace(action=action, dm=dm, sent=sent), None, now=now)
+
+        def tick(now, reading=sky.work):
+            """Returns the turn this check started, if any."""
+            before = len(sky.turns)
+            sky.going = call("tick", call, sky.path, json.loads(sky.path.read_text()), reading, now)
+            return sky.turns[-1] if len(sky.turns) > before else None
+
+        def turn(now, reading=sky.work):
+            number = tick(now, reading)
+            self.assertIsNotNone(number, f"no turn at {now}")
+            call("take_turn", call, sky.path, number)
+            self.assertEqual([], list(self.scratch.glob("watch-*")))
+
+        sky.command, sky.tick, sky.turn = command, tick, turn
+        sky.take = lambda number: call("take_turn", call, sky.path, number)
+        sky.looks = lambda: json.loads(sky.path.read_text())["looks"]
+        sky.refusal = lambda *args: self.assertRaisesRegex(Exception, *args)
+        self.message(3, text="!skydive pay it", thread_ts=None, slack_ts="1000.000003", **(fields or {
+            "skydive": {"text": "pay it", "outcome": "sent", "state": "replied", "attempted_at": 1000}}))
+        command("watch", 3, 1000, sent=not fields)
+        tick(1002)
+        self.calls.clear()
+        return sky
+
+    def asking(self, answer='Skydive says "Approve $12?"', asking=True):
+        self.env["FAKE_CLAUDE"] = json.dumps(
+            {"is_error": False, "result": json.dumps({"asking": asking, "answer": answer})})
+
+    def told(self):
+        """Everything posted to Slack, leaving out edits of the status message."""
+        return [call[1]["text"] for call in self.calls if call[0] == "chat.postMessage"] + [
+            json.loads(complete["blocks"])[0]["text"]["text"] for complete in self.sent("files.completeUploadExternal")]
+
+    def pictures_taken(self):
+        return len(self.logged("open"))
+
+    def wakes(self):
+        queue = self.home / "state/.wake-queue"
+        return queue.read_text() if queue.exists() else ""
+
+    def test_working_skydive_is_looked_at_every_five_minutes_and_nothing_is_posted(self):
+        # A job sent with !skydive, and one that was running when the owner asked for a watch.
+        for fields in ({}, {"source": "dm"}):
+            with self.subTest(fields):
+                self.log.unlink(missing_ok=True)
+                sky = self.watching(**fields)
+                self.asking(asking=False)
+                start = json.loads(sky.path.read_text())["start"]
+                for now in (start + 100, start + 299):
+                    self.assertIsNone(sky.tick(now))
+                for count, now in enumerate((start + 300, start + 601, start + 900), 1):
+                    sky.turn(now)
+                    self.assertIsNone(sky.tick(now + 2))
+                    self.assertIsNone(sky.tick(now + 290))
+                    self.assertEqual(count, self.pictures_taken())
+                self.assertEqual(([], []), (self.told(), self.sent("upload")))
+                self.assertEqual("", self.wakes())
+                sky.path.unlink()
+
+    def test_question_is_posted_once_with_its_picture(self):
+        sky = self.watching()
+        self.asking()
+        sky.turn(1300)
+        said, = self.told()
+        self.assertEqual('Skydive is asking you something.\n\nSkydive says "Approve $12?"', said)
+        complete, = self.sent("files.completeUploadExternal")
+        self.assertEqual("1000.000003", complete["thread_ts"])
+        self.assertEqual([SCREEN + b"1"], self.sent("upload"))
+        # Neither a missing sample nor another order is a change of its windows.
+        for now, reading in ((1302, sky.work), (1600, sky.blip), (1602, sky.reordered), (1604, False), (9000, sky.work)):
+            self.assertIsNone(sky.tick(now, reading))
+        self.assertEqual(1, self.pictures_taken())
+        # Its words went to the owner's thread and nowhere else.
+        kept = self.wakes() + "".join(path.read_text(errors="replace") for path in (self.home / "state").rglob("*")
+                                      if path.is_file())
+        self.assertNotIn("Approve", kept)
+        self.assertNotIn("Approve", json.dumps([call["claude"] for call in self.logged("claude")]))
+        # The message when the job ends still comes.
+        sky.tick(9010, sky.idle)
+        sky.tick(9020, sky.idle)
+        self.assertIn("skydive-stopped dm=3 thread=1000.000003 start=1000 stop=9010", self.wakes())
+
+    def test_answer_at_the_mac_or_from_slack_starts_the_looks_again(self):
+        def at_the_mac(sky):
+            sky.tick(1400, sky.typed)
+
+        def from_slack(sky, outcome="sent"):
+            self.message(4, skydive={"text": "yes", "outcome": outcome, "state": "replied", "attempted_at": 1399,
+                                     "detail": {"joined": True}})
+            sky.command("watch", 4, 1400, sent=True)
+
+        def unconfirmed(sky):
+            from_slack(sky, "unconfirmed")
+
+        for answer in (at_the_mac, from_slack, unconfirmed):
+            with self.subTest(answer.__name__):
+                self.log.unlink(missing_ok=True)
+                sky = self.watching()
+                self.asking()
+                sky.turn(1300)
+                answer(sky)
+                self.assertIsNone(sky.tick(1600))
+                self.assertIsNone(sky.tick(1699))
+                sky.turn(1700)
+                # It still counts as the same job, and a second question is posted too.
+                self.assertEqual((2, 2), (sky.looks()["taken"], len(self.told())))
+                sky.path.unlink()
+                (self.home / "state/slack/inbox/4.json").unlink(missing_ok=True)
+
+    def test_picture_from_before_an_answer_is_not_posted(self):
+        sky = self.watching()
+        self.asking()
+        number = sky.tick(1300)
+        self.message(4, skydive={"text": "yes", "outcome": "sent", "state": "replied", "attempted_at": 1310,
+                                 "detail": {"joined": True}})
+        sky.command("watch", 4, 1311, sent=True)
+        sky.take(number)
+        self.assertEqual([], self.told())
+        self.assertIsNone(sky.tick(1610))
+        sky.turn(1611)
+        self.assertEqual(1, len(self.told()))
+
+    def four_looks(self):
+        sky = self.watching()
+        self.asking(asking=False)
+        for now in (1300, 1600, 1900):
+            sky.turn(now)
+        self.assertEqual([], self.told())
+        sky.turn(2200)
+        return sky
+
+    def test_owner_is_asked_after_four_pictures_and_silence_stops_them(self):
+        sky = self.four_looks()
+        ask, = self.sent("chat.postMessage")
+        self.assertEqual(("Still working. Keep checking?", "1000.000003"), (ask["text"], ask["thread_ts"]))
+        button, = ask["blocks"][-1]["elements"]
+        self.assertEqual("Yes, keep checking", button["text"]["text"])
+        for now in (2500, 2800, 9000):
+            self.assertIsNone(sky.tick(now))
+        self.assertEqual((4, 1), (self.pictures_taken(), len(self.told())))
+        sky.tick(9010, sky.idle)
+        sky.tick(9020, sky.idle)
+        self.assertIn("skydive-stopped dm=3", self.wakes())
+        self.message(5, thread_ts="1000.000003")
+        with sky.refusal("no longer running"):
+            sky.command("more", 5, 9030)
+
+    def test_yes_allows_four_more_and_then_asks_again(self):
+        sky = self.four_looks()
+        self.message(5, thread_ts="1000.000003", source="button", button=["offer", 0])
+        self.message(6, thread_ts="1000.000009")
+        self.message(7, thread_ts="1000.000003", state="saved")
+        self.message(8, thread_ts="1000.000003", user="UOTHER")
+        for n, why in ((6, "no longer running"), (7, "collect"), (8, "pairing")):
+            with sky.refusal(why):
+                sky.command("more", n, 2300)
+        sky.command("more", 5, 2300)
+        # One yes counts once.
+        with sky.refusal("not waiting"):
+            sky.command("more", 5, 2301)
+        self.assertIsNone(sky.tick(2499))
+        for now in (2500, 2800, 3100):
+            sky.turn(now)
+        self.assertEqual(1, len(self.told()))
+        sky.turn(3400)
+        self.assertEqual(["Still working. Keep checking?"] * 2, self.told())
+        self.assertEqual(8, self.pictures_taken())
+        # A later job in the same thread has not asked, so an old button does nothing for it.
+        self.message(9, thread_ts="1000.000003", skydive={"text": "next", "outcome": "sent", "state": "replied",
+                                                         "attempted_at": 3500})
+        sky.command("watch", 9, 3500, sent=True)
+        sky.tick(3502)
+        with sky.refusal("not waiting"):
+            sky.command("more", 5, 3503)
+        self.assertEqual((0, 3800), (sky.looks()["taken"], sky.looks()["next"]))
+
+    def test_question_in_the_fourth_picture_comes_before_asking_to_go_on(self):
+        sky = self.watching()
+        self.asking(asking=False)
+        for now in (1300, 1600, 1900):
+            sky.turn(now)
+        self.asking()
+        sky.turn(2200)
+        self.assertEqual(1, len(self.told()))
+        self.assertIsNone(sky.tick(2300, sky.typed))
+        sky.turn(2600)
+        self.assertEqual("Still working. Keep checking?", self.told()[0])
+        self.assertEqual(4, self.pictures_taken())
+
+    def test_a_restart_neither_repeats_nor_forgets_a_look(self):
+        sky = self.watching()
+        self.asking()
+        # Cut off before, and then after, the watch agreed to post the question.
+        sky.tick(1300)
+        self.assertIsNone(sky.tick(1302))
+        self.assertEqual(1, sky.looks()["taken"])
+        number = sky.tick(1600)
+        saved = json.loads(sky.path.read_text())
+        saved["looks"]["question"] = saved["looks"]["windows"]
+        sky.path.write_text(json.dumps(saved))
+        self.assertIsNone(sky.tick(1899))
+        self.assertEqual([], self.told())
+        sky.turn(1900)
+        self.assertEqual((3, 1), (sky.looks()["taken"], len(self.told())))
+        # Skydive went on by itself before the cut-off look was made up for.
+        sky.tick(1902, sky.typed)
+        sky.tick(2202)
+        saved = json.loads(sky.path.read_text())
+        saved["looks"].update(question=saved["looks"]["windows"], allowed=8)
+        sky.path.write_text(json.dumps(saved))
+        self.asking(asking=False)
+        sky.turn(2502)
+        sky.turn(2802)
+        self.assertEqual((6, 1), (sky.looks()["taken"], len(self.told())))
+        # One that comes back after its turn was given up changes nothing.
+        sky.take(number)
+        self.assertEqual((6, 1), (sky.looks()["taken"], len(self.told())))
+
+    def test_job_that_ends_during_a_look_gets_only_its_usual_message(self):
+        sky = self.watching()
+        self.asking()
+        self.env["FAKE_CLAUDE_SLEEP"] = "3"
+        number = sky.tick(1300)
+        # The command that the watch itself starts.
+        look = subprocess.Popen([sys.executable, "-B", str(BIN / "fm-skydive.py"), "look", str(number)], env=dict(self.env))
+        self.addCleanup(look.wait)
+        self.wait_for(lambda: self.logged("claude"))
+        self.assertTrue(list(self.scratch.glob("watch-*/display-1.png")))
+        sky.tick(1302, sky.idle)
+        sky.tick(1312, sky.idle)
+        self.assertIn("skydive-stopped dm=3", self.wakes())
+        # The look still running does not hold up the picture of the stop.
+        self.env["FAKE_CLAUDE_SLEEP"] = "0"
+        self.reply("Skydive finished.")
+        self.screen("look", "3", "--about", "skydive")
+        self.assertIsNone(look.poll())
+        self.assertEqual(0, look.wait(10))
+        self.assertEqual(["Skydive finished."], self.told())
+        self.assertEqual([], list(self.scratch.glob("watch-*")))
+
+    def test_question_seen_just_before_skydive_went_quiet_is_not_posted(self):
+        sky = self.watching()
+        self.asking()
+        number = sky.tick(1300)
+        # Quiet, but not yet for long enough to be reported as a stop.
+        sky.tick(1302, sky.idle)
+        sky.take(number)
+        self.assertEqual(([], ""), (self.told(), self.wakes()))
+
+    def test_next_job_of_a_requested_watch_gets_its_own_looks(self):
+        sky = self.watching(source="dm")
+        self.asking(asking=False)
+        for now in (1300, 1600, 1900, 2200):
+            sky.turn(now)
+        sky.tick(2300, sky.idle)
+        sky.tick(2310, sky.idle)
+        self.assertIsNone(sky.tick(2400))
+        self.assertIsNone(sky.tick(2699))
+        sky.turn(2700)
+        self.assertEqual(1, sky.looks()["taken"])
+
+    def test_look_that_cannot_happen_is_not_counted(self):
+        sky = self.watching()
+        self.asking()
+        refused = [({"status": status}, {}) for status in ("locked", "asleep", "permission")]
+        for count, (fake, env) in enumerate([*refused, ({}, {"FAKE_CLAUDE_EXIT": "1"}), ({}, {"FAKE_CLAUDE": "oops"})]):
+            with self.subTest(fake=fake, env=env):
+                self.helper(**fake)
+                original, self.env = self.env, {**self.env, **env}
+                sky.turn(1300 + 300 * count)
+                self.env = original
+                self.assertEqual((0, []), (sky.looks()["taken"], self.told()))
+                self.assertIsNone(sky.tick(1302 + 300 * count))
+        self.helper()
+        sky.turn(2800)
+        self.assertEqual((1, 1), (sky.looks()["taken"], len(self.told())))
+
+    def test_no_look_unless_skydive_is_working_with_the_bridge_on(self):
+        sky = self.watching()
+        self.asking()
+        for now, reading in ((1300, sky.blip), (1302, sky.idle)):
+            self.assertIsNone(sky.tick(now, reading))
+        number = sky.tick(1306)
+        (self.home / "config/slack-bridge.enabled").unlink()
+        sky.take(number)
+        self.assertEqual(([], 0), (self.told(), self.pictures_taken()))
+        self.assertFalse(sky.path.exists())
+
+    def test_only_a_clear_question_is_posted(self):
+        sky = self.watching()
+        for result in ('{"asking": "true", "answer": "x"}', '{"asking": null, "answer": "x"}', '{"answer": "x"}',
+                       "Yes, it is asking.", "[true]", "true"):
+            with self.subTest(result):
+                self.env["FAKE_CLAUDE"] = json.dumps({"is_error": False, "result": result})
+                number = sky.tick(1300)
+                self.screen("look", "3", "--about", "skydive", "--asking", str(number), code=5)
+                saved = json.loads(sky.path.read_text())
+                del saved["looks"]
+                sky.path.write_text(json.dumps(saved))
+        self.assertEqual([], self.told())
+        # The request's words play no part, and no one else can use this entry to post.
+        self.assertNotIn("pay it", self.logged("claude")[-1]["prompt"])
+        self.asking()
+        result = self.screen("look", "3", "--about", "skydive", "--asking", "77", code=5)
+        self.assertEqual(("", ""), (result.stdout, result.stderr))
+        self.assertEqual([], self.told())
+
     def test_two_displays_and_skydive_windows(self):
         self.helper(displays=2, skydive=[2])
         self.screen("look", "1", "--about", "skydive")
@@ -1169,18 +1502,21 @@ class ScreenTest(unittest.TestCase):
     def test_pictures_are_deleted_when_the_command_is_killed(self):
         self.env["FAKE_CLAUDE_SLEEP"] = "20"
         # A group-wide SIGKILL also takes the model call; only the cleaner is left.
-        for name, kill in (("process", lambda child: child.terminate()),
-                           ("group", lambda child: os.killpg(child.pid, signal.SIGKILL))):
+        for name, kill, prefix, extra in (
+                ("process", lambda child: child.terminate(), "look", ()),
+                ("group", lambda child: os.killpg(child.pid, signal.SIGKILL), "look", ()),
+                ("watch", lambda child: os.killpg(child.pid, signal.SIGKILL), "watch",
+                 ("--about", "skydive", "--asking", "7"))):
             with self.subTest(name):
                 self.log.unlink(missing_ok=True)
-                process = subprocess.Popen(["bash", str(BIN / "fm-screen.sh"), "look", "1"], env=self.env,
+                process = subprocess.Popen(["bash", str(BIN / "fm-screen.sh"), "look", "1", *extra], env=self.env,
                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                            start_new_session=True)
                 self.wait_for(lambda: self.logged("claude"))
-                self.assertTrue(list(self.scratch.glob("look-*/display-1.png")))
+                self.assertTrue(list(self.scratch.glob(f"{prefix}-*/display-1.png")))
                 kill(process)
                 process.wait(10)
-                self.wait_for(lambda: not list(self.scratch.glob("look-*")))
+                self.wait_for(lambda: not list(self.scratch.glob(f"{prefix}-*")))
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
                 except (ProcessLookupError, PermissionError):
@@ -1193,10 +1529,12 @@ class ScreenTest(unittest.TestCase):
             time.sleep(0.02)
 
     def test_next_command_removes_pictures_left_by_a_power_loss(self):
-        stale = self.scratch / "look-old"
-        stale.mkdir(parents=True)
-        (stale / "display-1.png").write_bytes(PNG)
+        for name in ("look-old", "watch-old"):
+            stale = self.scratch / name
+            stale.mkdir(parents=True)
+            (stale / "display-1.png").write_bytes(PNG)
         self.screen("check")
+        self.assertEqual([], list(self.scratch.glob("watch-*")))
 
     def test_other_systems_are_refused(self):
         fake = Path(self.env["PATH"].split(":")[0]) / "uname"
