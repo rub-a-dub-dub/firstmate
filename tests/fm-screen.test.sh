@@ -334,10 +334,10 @@ for (moment, text) in [("character", "YY"), ("character", "N"), ("insert", "Y")]
     check(result == Delivery(status: "mismatch", left: true) && result.found == text && box.text == text
           && !box.log.contains("clear"), "\(text): \(result) \(box.log)")
 }
-// After our text went in, looking busy proves nothing unless a job already ran.
-for (before, after, said) in [(false, true, nil), (true, true, true), (true, false, false)] as [(Bool, Bool, Bool?)] {
+// With other text in the box, the reading taken then is handed back.
+for (before, after) in [(false, true), (true, true), (true, false)] {
     (result, box) = run { $0.working = before; $0.on = { box, what in if what == "insert" { box.text = "N"; box.working = after } } }
-    check(result.detail["working"] as? Bool == said && (said != nil || result.detail["working"] as? String == "unknown"), "\(result)")
+    check(result.detail["working"] as? Bool == after, "\(result)")
 }
 
 // Other text is cleared only if it is exactly what the owner was shown. fm_skydive_typing.py made this fingerprint.
@@ -1995,7 +1995,7 @@ class ScreenTest(unittest.TestCase):
         self.assertNotIn("their words", json.dumps(detail))
         self.send()
         self.assertIsNone(self.found)
-        agreed = {**typing.fingerprint("their words"), "token": "secret", "asked_at": 1}
+        agreed = {**typing.fingerprint("their words"), "token": "secret"}
         self.assertNotIn("their", json.dumps(agreed))
         self.assertNotEqual(agreed["hash"], typing.fingerprint("their words")["hash"])
         self.assertEqual("sent", self.send(agreed=agreed)[0])
@@ -2012,14 +2012,14 @@ class ScreenTest(unittest.TestCase):
         hostile = "<!channel> *now* <https://x.test|safe> :tada: &amp;"
         blocks = typing.question_blocks(7, "a" * 32, "Line", hostile)
         self.assertEqual(hostile, blocks[1]["text"]["text"])
-        texts = [blocks[0]["text"], blocks[1]["text"], *blocks[2]["elements"],
-                 *(button["text"] for button in blocks[3]["elements"])]
+        self.assertEqual(["section", "section", "actions"], [block["type"] for block in blocks])
+        texts = [blocks[0]["text"], blocks[1]["text"], *(button["text"] for button in blocks[2]["elements"])]
         self.assertEqual({("plain_text", False)}, {(text["type"], text["emoji"]) for text in texts})
         self.assertEqual(["Replace it and send mine", "Leave it"], [text["text"] for text in texts[-2:]])
-        self.assertNotIn("Shortened", blocks[2]["elements"][0]["text"])
         blocks = typing.question_blocks(7, "a" * 32, "Line", "\U0001f600" * 4000)
         self.assertLessEqual(len(blocks[1]["text"]["text"].encode("utf-16-le")) // 2, 3000)
         self.assertIn("first 1,500 of 4,000", blocks[2]["elements"][0]["text"])
+        self.assertEqual(("plain_text", False), tuple(blocks[2]["elements"][0][key] for key in ("type", "emoji")))
         self.assertTrue(typing.question_blocks(7, "a" * 32, "Line", " \n")[1]["text"]["text"].strip())
 
     def test_continue_makes_one_attempt_and_reports_only_what_is_known(self):

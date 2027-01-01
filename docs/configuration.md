@@ -4036,14 +4036,14 @@ The message's private record in `state/slack/inbox/` keeps the words, the outcom
 `detail` there says how the text went in, what each keyboard check found and whether Skydive was hidden and shown again, with `joined` when Skydive was already working.
 For a send the app refused or could not confirm, it adds the check that stopped it, text lengths, and the roles and flags of Skydive's box, window and focused element.
 It never holds text from Skydive.
-`box` there is the fingerprint, time and answer of a question about [other text in the box](#other-text-in-skydives-box).
+`box` there is the fingerprint and answer of a question about [other text in the box](#other-text-in-skydives-box).
 The record is removed with the other DM records after 30 days.
 
 #### Other text in Skydive's box
 
 When the box holds text that this send did not put there, or no longer matches the message, nothing is sent and that text stays.
-The bot posts one reply in the thread of the `!skydive` message with the text it found, whether Skydive is working, and two buttons.
-You can also type either choice as a reply in that thread.
+The bot posts one reply in the thread of the `!skydive` message with the text it found, whether Skydive has stopped or may be working, and two buttons.
+It never says that Skydive is surely working, because text in the box can make an idle Skydive look busy.
 
 - **Replace it and send mine** reads the box again, clears it only if it still holds exactly the text you were shown, and sends your original words with all the usual checks.
   If the text has changed, nothing is cleared and you are asked again with the new text.
@@ -4051,8 +4051,9 @@ You can also type either choice as a reply in that thread.
 - **Leave it** changes nothing.
 
 If a send stops after the agreed text was cleared, the reply says that it was cleared.
-Each question takes one answer, and stops working after 30 minutes or once you send a newer `!skydive` message; a later answer gets a reply saying why nothing was done.
-Only the paired owner's own click or typed reply counts, and the listener carries it out itself, so neither choice reaches the session and no Firstmate command can replace text.
+Each question takes one answer, and a later answer gets a reply saying that nothing more was done.
+**Replace it and send mine** is refused once a newer `!skydive` message of yours was sent, or may have been, so that an old button cannot send the same job twice; a newer one that was not sent does not matter.
+Only the paired owner's own click counts, and the listener carries it out itself, so neither choice reaches the session and no Firstmate command can replace text.
 
 The text is posted as plain text, so nothing in it can format, mention anyone or become a link preview, and anything past 1,500 characters is left out with a note.
 It stays in Slack under the workspace's own retention.

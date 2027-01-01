@@ -159,7 +159,7 @@ private func deliverOnce(_ words: String, to box: EntryBox, busy: Bool, limit: T
     var step = "start"
     // What was done, saved for a sent message too.
     var done: [String: Any] = ["method": "none"], probes: [String: String] = [:]
-    var joined = false, filled = false
+    var filled = false
     let character = testCharacter(words)
     func ended(_ status: String, _ more: [String: Any] = [:]) -> Delivery {
         let detail: [String: Any] = ["step": step, "probes": probes, "focus": box.focusReport,
@@ -182,12 +182,10 @@ private func deliverOnce(_ words: String, to box: EntryBox, busy: Bool, limit: T
         result.left = !same(box.text, "")
         return result
     }
-    /// Entering text can make an idle Skydive look busy, so that alone is not reported as working.
     func other(_ result: Delivery, _ text: String) -> Delivery {
         var result = result
-        let working = box.working
         result.found = text
-        result.detail["working"] = working == true && !joined ? "unknown" : working as Any? ?? "unknown"
+        result.detail["working"] = box.working as Any? ?? "unknown"
         return result
     }
     // The words may have been sent, so nothing is cleared or tried again.
@@ -206,7 +204,7 @@ private func deliverOnce(_ words: String, to box: EntryBox, busy: Bool, limit: T
 
     if let obstacle = box.obstacle() { return ended(obstacle) }
     guard let working = box.working else { return ended("unknown_state") }
-    joined = working && busy
+    let joined = working && busy
     guard let current = box.text else { return ended("no_box") }
     guard current.isEmpty else { return other(ended("draft"), current) }
     if joined { done["joined"] = true }

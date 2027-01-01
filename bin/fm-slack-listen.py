@@ -706,7 +706,7 @@ class Inbox:
             self.put(record)
             return record
 
-    def answer_box(self, number, token, choice, sent, enable):
+    def answer_box(self, number, token, choice, enable):
         """Use up the owner's one answer about other text in Skydive's box, or return why it no longer counts.
 
         "replace" also returns the message to "attempting". It was surely not
@@ -721,15 +721,12 @@ class Inbox:
                 return skydive.GONE
             if box.get("answer"):
                 return skydive.USED
-            if time.time() - box["asked_at"] > skydive.CHOICE_AGE:
-                return skydive.LATE
             if request["state"] != "replied":
                 return skydive.GONE
-            # One sent after the owner answered does not take the answer back.
-            if any(Decimal(record["slack_ts"]) < Decimal(other["slack_ts"]) < Decimal(sent)
-                   for other in self.records()
-                   if other["generation"] == enable[0] and "skydive" in other
-                   and not {"choice", "continue"} & other["skydive"].keys()):
+            # The newer one may be the same job, sent again by hand.
+            if choice == "replace" and any(
+                    Decimal(other["slack_ts"]) > Decimal(record["slack_ts"]) and skydive.maybe_typed(other["skydive"])
+                    for other in self.records() if other["generation"] == enable[0] and "skydive" in other):
                 return skydive.NEWER
             box["answer"] = choice
             if choice == "replace":
@@ -1143,8 +1140,6 @@ class Bridge:
         files = message.get("files", ())
         if files:
             message = {key: value for key, value in message.items() if key != "files"}
-        elif not reason and "skydive" not in message and message.get("source") != "button":
-            message = self.typed_choice(message)
         downloads = []
         if files and not reason:
             notices, downloads = self.prepare_attachments(files)
@@ -1161,18 +1156,6 @@ class Bridge:
                 self.image_downloads.add(task)
                 task.add_done_callback(self.image_downloads.discard)
         return record
-
-    def typed_choice(self, message):
-        # A reply that is exactly one of the two choices, in the thread of such a question.
-        choice = skydive.choice(message["text"])
-        asked = choice and max((record for record in self.inbox.records()
-                                if record["thread_ts"] == message["thread_ts"]
-                                and (record.get("skydive") or {}).get("box")),
-                               key=lambda record: record["n"], default=None)
-        if not asked:
-            return message
-        return {**message, "skydive": {"choice": choice, "for": asked["n"],
-                                       "token": asked["skydive"]["box"]["token"]}}
 
     def clicked_choice(self, payload):
         """(turn, note) for a button about text in Skydive's box, or None for any other button."""
@@ -1491,7 +1474,7 @@ class Bridge:
     async def ask_about_box(self, number, found, again):
         """Show the owner the text in Skydive's box with the two choices. Whether Slack has it."""
         request = self.inbox.get(number)["skydive"]
-        box = {**skydive.fingerprint(found), "token": token_hex(16), "asked_at": time.time()}
+        box = {**skydive.fingerprint(found), "token": token_hex(16)}
         if not self.inbox.advance_typing(number, "done", "done", self.enable, box=box):
             return False
         try:
@@ -1519,7 +1502,7 @@ class Bridge:
             elif Pairing.load(self.inbox.pair_path) != self.pairing:
                 body = f"Not sent to Skydive: {skydive.REASONS['bridge']}."
         body = body or self.inbox.answer_box(request["for"], request["token"], request["choice"],
-                                             record["slack_ts"], self.enable)
+                                             self.enable)
         if not body and request["choice"] == "replace":
             target, found = str(request["for"]), None
             asked = self.inbox.get(target)["skydive"]

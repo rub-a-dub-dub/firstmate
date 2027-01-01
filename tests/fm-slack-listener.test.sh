@@ -2524,7 +2524,7 @@ async def skydive_box():
 
     with patch.object(typing, "send", send_words):
         # The text is shown once as plain text, with the working state, and only its fingerprint is saved.
-        for working, said in ((True, "Skydive is working."), (False, "Skydive has stopped."),
+        for working, said in ((True, "Skydive may be working."), (False, "Skydive has stopped."),
                               ("unknown", "I couldn't tell whether Skydive is working.")):
             record, question = await ask(working=working)
             assert question["text"].endswith(said) and "zebra" not in question["text"], question
@@ -2545,24 +2545,25 @@ async def skydive_box():
             assert (await click(question, index))[1] == [typing.USED]
         assert len(sends) == before
 
-        # A typed reply in the thread does the same, and "Leave it" changes nothing.
+        # "Leave it" changes nothing.
         record, question = await ask()
-        results.append(("sent", None, None, None))
-        await dm("replace it and send  mine.", thread_ts=record["thread_ts"])
-        await until(lambda: posted(record["thread_ts"])[-1]["text"] == "Sent to Skydive.")
-        for typed in (False, True):
-            record, question = await ask()
-            before = len(sends)
-            if typed:
-                await dm("Leave it", thread_ts=record["thread_ts"])
-                await until(lambda: posted(record["thread_ts"])[-1]["text"] == typing.LEFT)
-            else:
-                assert (await click(question, 1))[1] == [typing.LEFT]
-            assert (await click(question, 0))[1] == [typing.USED] and len(sends) == before
-        # No reader hands a choice to an agent, and the same words elsewhere are an ordinary message.
+        before = len(sends)
+        assert (await click(question, 1))[1] == [typing.LEFT]
+        assert (await click(question, 0))[1] == [typing.USED] and len(sends) == before
+        # No reader hands a choice to an agent.
         choices = [record["n"] for record in inbox.records() if "choice" in (record.get("skydive") or {})]
         assert choices and all(run(listener, verb, n).returncode for n in choices for verb in ("read", "show", "can-wake"))
-        assert "skydive" not in bridge.typed_choice(pairing.message(message("Leave it"))[0])
+        # The same words typed in the thread are an ordinary message, and the question stays open.
+        record, question = await ask()
+        before = len(sends)
+        for number, label in enumerate(typing.CHOICES.values()):
+            await send(socket, event(f"boxTyped{number}", message(label, thread_ts=record["thread_ts"])))
+            reply = max(inbox.records(), key=lambda saved: saved["n"])
+            assert reply["text"] == label and "skydive" not in reply, reply
+            await until(lambda: len(wakes()) == first_wake + 1)
+            first_wake += 1
+        assert "answer" not in inbox.get(record["n"])["skydive"]["box"] and len(sends) == before
+        assert (await click(question, 1))[1] == [typing.LEFT]
 
         # Changed text is not cleared: the owner is asked again, and only the new question counts.
         record, question = await ask()
@@ -2577,23 +2578,25 @@ async def skydive_box():
         assert (await click(second, 0))[1] == [
             "Not sent to Skydive: the Mac is locked. The text you agreed to replace was cleared."]
 
-        # Too late, or after a newer !skydive message. Continue is not one.
+        # A newer !skydive message that was not sent leaves the offer open. Continue is not one.
         record, question = await ask()
-        record["skydive"]["box"]["asked_at"] -= typing.CHOICE_AGE + 1
-        inbox.put(record)
-        assert (await click(question, 0))[1] == [typing.LATE]
-        record, question = await ask()
+        results.append(("not-sent", "the Mac is locked", {"check": "locked"}, None))
+        await dm("!skydive newer")
+        await ask("!skydive newer still")
         results.append(("sent", None, None, None))
         await dm("!skydive-continue")
         results.append(("sent", None, None, None))
         assert (await click(question, 0))[1] == ["Sent to Skydive."]
-        record, question = await ask()
-        results.append(("sent", None, None, None))
-        await dm("!skydive newer")
-        before = len(sends)
-        assert (await click(question, 0))[1] == [typing.NEWER] and len(sends) == before
+        # One that was sent, or may have been, closes only "Replace".
+        for outcome in ("sent", "unconfirmed"):
+            record, question = await ask()
+            results.append((outcome, None, None, None))
+            await dm("!skydive newer")
+            before = len(sends)
+            assert (await click(question, 0))[1] == [typing.NEWER] and len(sends) == before
+            assert (await click(question, 1))[1] == [typing.LEFT]
 
-        # Switched off, another person, a made-up value, and an agent's own button all replace nothing.
+        # Switched off, another person, and a made-up value all replace nothing.
         record, question = await ask()
         (config / "skydive-typing").unlink()
         assert (await click(question, 0))[1] == ["Not sent to Skydive: typing into Skydive is switched off."]
@@ -2604,11 +2607,7 @@ async def skydive_box():
         forged["blocks"][-1]["elements"][0]["value"] = f"{record['n']}:{'0' * 32}"
         api_posts.append((forged, f"{time.time():.6f}"))
         assert (await click(forged, 0))[1] == [typing.GONE]
-        offered = {"text": "Replace it and send mine", "thread_ts": record["thread_ts"], "source": "button"}
-        with patch.object(inbox, "save", lambda fields, *args, **kwargs: seen.append(fields)):
-            seen = []
-            bridge.save({**pairing.owner_record(f"{time.time():.6f}", None), **offered, "button": ["a" * 32, 0]})
-        assert "skydive" not in seen[0] and len(sends) == before
+        assert len(sends) == before
 
         # Slack did not take the question: the owner hears that, the text is not queued, and no choice is left open.
         for failure in (asyncio.TimeoutError(), OSError("lost")):
@@ -2618,13 +2617,13 @@ async def skydive_box():
             reply, = posted(record["thread_ts"])
             assert "already has text in it" in reply["text"] and "couldn't show you" in reply["text"], reply
             assert record["skydive"]["box"]["answer"] == "unasked" and not kept()
-            await dm("Leave it", thread_ts=record["thread_ts"])
-            await until(lambda: posted(record["thread_ts"])[-1]["text"] == typing.GONE)
+            box = record["skydive"]["box"]
+            assert inbox.answer_box(record["n"], box["token"], "leave", inbox.enabled()) == typing.GONE
 
         # Stopped while replacing: reported as unconfirmed by the next process, and never tried again.
         record, question = await ask()
         box = record["skydive"]["box"]
-        assert inbox.answer_box(record["n"], box["token"], "replace", f"{time.time():.6f}", inbox.enabled()) is None
+        assert inbox.answer_box(record["n"], box["token"], "replace", inbox.enabled()) is None
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         before = len(sends)

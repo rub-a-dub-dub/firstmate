@@ -14,7 +14,7 @@ written before the app starts, and expires with every other DM record.
 
 Text that someone else left in Skydive's box is the owner's to decide about.
 send() hands it back once, for question_blocks() to show in Slack, and only
-fingerprint() of it is saved. The owner's yes is a click or a typed reply that
+fingerprint() of it is saved. The owner's yes is a click that
 the listener admitted, and sends the saved words with that fingerprint, so the
 app clears the box only if it still holds the text that was shown.
 """
@@ -87,11 +87,9 @@ REASONS = {
 CHOICES = {"replace": "Replace it and send mine", "leave": "Leave it"}
 CHOICE_ACTION = re.compile(r"fm_skydive_(replace|leave)")
 CHOICE_VALUE = re.compile(r"([1-9][0-9]{0,17}):([0-9a-f]{32})")
-CHOICE_AGE = 30 * 60
 GONE = "That choice no longer works, so nothing was done in Skydive."
 USED = "You already answered that, so nothing more was done in Skydive."
-LATE = "Those choices stopped working after 30 minutes, so nothing was done in Skydive."
-NEWER = "You sent a newer !skydive message after that question, so nothing was done in Skydive."
+NEWER = "A newer !skydive message of yours was sent, or may have been, so nothing was done in Skydive."
 LEFT = "Left as it is. Your message was not sent."
 # Slack takes 3,000 UTF-16 units in one text, and a character can need two.
 SHOWN = 1500
@@ -277,12 +275,6 @@ def fingerprint(text):
             "length": len(text.encode("utf-16-le")) // 2}
 
 
-def choice(text):
-    """Which choice a typed reply names, or None."""
-    said = " ".join(text.split()).rstrip(".!").casefold()
-    return next((name for name, label in CHOICES.items() if label.casefold() == said), None)
-
-
 def question(request, again):
     """The line above text found in the box. again means that the owner had agreed to replace other text."""
     detail = request["detail"]
@@ -294,7 +286,8 @@ def question(request, again):
         line = "Not sent to Skydive: the text in its box didn't match yours."
     if detail.get("replaced"):
         line += " The text you agreed to replace was cleared."
-    working = {True: "Skydive is working.", False: "Skydive has stopped."}.get(
+    # Text in its box can make an idle Skydive look busy.
+    working = {True: "Skydive may be working.", False: "Skydive has stopped."}.get(
         detail.get("working"), "I couldn't tell whether Skydive is working.")
     return f"{line} {working}"
 
@@ -303,17 +296,21 @@ def question_blocks(number, token, line, found):
     """Plain text throughout, so nothing in the box can format, mention anyone or become a link."""
     def plain(text):
         return {"type": "plain_text", "text": text, "emoji": False}
-    note = "You can also reply here with either choice. They work for 30 minutes."
-    if len(found) > SHOWN:
-        note = f"Shortened: this is the first {SHOWN:,} of {len(found):,} characters. {note}"
+    note = f"Shortened: this is the first {SHOWN:,} of {len(found):,} characters."
     return [
         {"type": "section", "text": plain(line)},
         {"type": "section", "text": plain(found[:SHOWN] if found[:SHOWN].strip() else "(only spaces or line breaks)")},
-        {"type": "context", "elements": [plain(note)]},
+        *([{"type": "context", "elements": [plain(note)]}] if len(found) > SHOWN else []),
         {"type": "actions", "elements": [
             {"type": "button", "text": plain(label), "action_id": f"fm_skydive_{name}", "value": f"{number}:{token}"}
             for name, label in CHOICES.items()]},
     ]
+
+
+def maybe_typed(request):
+    """Whether a saved request's words were sent to Skydive, or may have been."""
+    return "text" in request and (request.get("state") == "attempting"
+                                  or request.get("outcome") in (SENT, UNCONFIRMED))
 
 
 def joined(request):
