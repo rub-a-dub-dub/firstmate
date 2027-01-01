@@ -344,7 +344,7 @@ if [ "$READ_ONLY" -eq 0 ] && [ -f "$CONFIG/slack-bridge.enabled" ] &&
   [ ! -e "$FM_HOME/.fm-secondmate-home" ] && [ ! -L "$FM_HOME/.fm-secondmate-home" ]; then
   # shellcheck disable=SC2016 # Backticks belong to the rendered Markdown.
   printf '%s\n' '- Slack bridge: before making or closing an owner ask, or on `check: slack-message`, follow the owner ask and reply protocol in `docs/configuration.md` under Slack bridge.'
-  printf '%s\n' "- On \`check: skydive-stopped\`, \`check: skydive-quit\` or \`check: skydive-unclear\`, follow the Skydive watch instructions under Slack bridge in \`docs/configuration.md\`; for a stop or quit that is \`bin/fm-screen.sh look <dm> --about skydive\`, which posts the reply itself, in words only for a stopped \`!skydive\` message when another was sent since."
+  printf '%s\n' "- On \`check: skydive-stopped\`, \`check: skydive-quit\` or \`check: skydive-unclear\`, follow the Skydive watch instructions under Slack bridge in \`docs/configuration.md\`; for a stop or quit that is \`bin/fm-screen.sh look <dm> --about skydive\`, with \`--clicked done\` added if the wake ends with \`clicked=done\`, which posts the reply itself, in words only for a stopped \`!skydive\` message when another was sent since."
   # shellcheck disable=SC2016 # Backticks belong to the rendered Markdown.
   printf '%s\n' '- When owner DM `<n>` says yes to "Still working. Keep checking?", or "I answered it, keep checking" after a question from Skydive, run `bin/fm-skydive.sh more <n>`, and tell the owner if it refuses because that job is no longer running; the watch posts its own question and any question from Skydive itself.'
   # shellcheck disable=SC2016 # Backticks belong to the rendered Markdown.

@@ -1,7 +1,9 @@
 """Type the owner's Slack words into Skydive, for bin/fm-slack-listen.py only.
 
 A paired DM that starts with !skydive is typed into OpenAI's Skydive, unchanged
-and unmarked, by the Firstmate Screen app. !skydive-continue, with nothing after
+and unmarked, by the Firstmate Screen app. A message that starts a new job ends
+with one fixed line, LINE, about the Done and Question window; nothing else is
+ever added. left_out() owns when the owner's words rule that line out. !skydive-continue, with nothing after
 it, instead presses Skydive's Continue button when it has paused for usage.
 There is deliberately no command line here: only a message the listener itself
 admitted from Slack can start either, so no agent has a verb that types or presses.
@@ -22,10 +24,31 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 APP = Path.home() / "Applications" / "Firstmate Screen.app"
 SWITCH = "skydive-typing"
 SENT, NOT_SENT, UNCONFIRMED = "sent", "not-sent", "unconfirmed"
+
+# The one thing ever added to the owner's words, and only here. The app adds it
+# after them, unless Skydive turns out to be working on a job already.
+LINE = ("When you're done, click Done in the Firstmate window."
+        " If you have a question for me, click Question there instead.")
+NOT = r"(?:not|don't|dont|never)"
+MAC = r"(?:the|my|this) (?:mac|computer)"
+# The set phrases that rule the line out, and what the owner then hears.
+LEFT_OUT = [(why, re.compile(rf"\b(?:{'|'.join(phrases)})\b")) for why, phrases in (
+    ("you said not to use the computer", (
+        rf"{NOT} (?:use|touch|control|operate) {MAC}", rf"{NOT} use (?:a |any )?computer(?: use)?",
+        rf"without (?:using|touching|controlling|operating) {MAC}", "without (?:using )?computer use", "no computer use")),
+    ("you said not to click", (rf"{NOT} click", "without clicking", "no clicks?", "no clicking")),
+    ("you said to do nothing on the Mac", (
+        rf"{NOT} (?:do|change|open|touch) (?:anything|something) on {MAC}", rf"do nothing on {MAC}",
+        rf"without doing anything on {MAC}", rf"leave {MAC} alone")),
+)]
+NO_WINDOW = "I couldn't show the buttons"
+# How long the app gets to have its window ready, in seconds.
+READY = 8
 
 COMMAND = re.compile(r"\s*!skydive(?:\s|$)", re.IGNORECASE)
 CONTINUE = re.compile(r"\s*!skydive-continue(?![\w-])", re.IGNORECASE)
@@ -179,6 +202,38 @@ def asked(event):
     return {"text": words} if words.strip() else {"refused": REASONS["empty"]}
 
 
+def left_out(words):
+    """Why the button line cannot go with these words, or None. Unusual wording can be missed."""
+    plain = " ".join(re.sub("[\u2018\u2019\u02bc\u00b4`]", "'", words).lower().split())
+    return next((why for why, phrases in LEFT_OUT if phrases.search(plain)), None)
+
+
+def window(root, number):
+    """The directory that the window for this message's job shares with the watch."""
+    return root / SWITCH / f"buttons-{number}"
+
+
+def window_ready(folder):
+    """Start the window, still hidden. False means that Skydive must not be told about it."""
+    shutil.rmtree(folder, ignore_errors=True)
+    answer = folder / "result.json"
+    try:
+        folder.mkdir(mode=0o700)
+        # Not launch(): this one stays open until its job ends.
+        subprocess.run(["open", "-n", "-g", str(APP), "--args", "buttons", str(folder)],
+                       stdin=subprocess.DEVNULL, capture_output=True, timeout=READY, check=True)
+        end = time.monotonic() + READY
+        while not answer.exists() and time.monotonic() < end:
+            time.sleep(0.05)
+        ready = json.loads(answer.read_text()).get("status") == "ok"
+        answer.unlink()
+    except (AttributeError, OSError, ValueError, subprocess.SubprocessError):
+        ready = False
+    if not ready:
+        shutil.rmtree(folder, ignore_errors=True)
+    return ready
+
+
 def launch(name, work):
     """Ask the app for one thing. None means that it did not answer.
 
@@ -201,8 +256,29 @@ def clean(root):
         shutil.rmtree(stale, ignore_errors=True)
 
 
-def send(root, words):
+def send(root, words, number):
     """One attempt: (outcome, reason or None, detail). Never call it twice for one message.
+
+    The window is ready before anything is typed, so the line never names one
+    that isn't there. It stays hidden until the watch of message `number` shows
+    it, and goes again here if the line surely did not go with the words.
+    """
+    why = None if words is None else left_out(words)
+    folder = None if words is None or why else window(root, number)
+    if folder and sys.platform == "darwin" and APP.is_dir():
+        folder.parent.mkdir(mode=0o700, exist_ok=True)
+        if not window_ready(folder):
+            folder, why = None, NO_WINDOW
+    outcome, reason, detail = attempt(root, words, LINE if folder else None)
+    if folder and (outcome == NOT_SENT or (detail or {}).get("joined")):
+        shutil.rmtree(folder, ignore_errors=True)
+    if why and outcome != NOT_SENT and not (detail or {}).get("joined"):
+        detail = {**(detail or {}), "no_line": why}
+    return outcome, reason, detail
+
+
+def attempt(root, words, line):
+    """send() without the window.
 
     words is None to press Continue instead. detail says how the app did it or
     which check stopped it, with its description of the focus or the panel
@@ -221,6 +297,8 @@ def send(root, words):
         draft = Path(temp) / file
         with os.fdopen(os.open(draft, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as handle:
             handle.write((words or "").encode())
+        if line:
+            (Path(temp) / "line").write_text("\n\n" + line)
         result = launch(name, Path(temp))
         if result is None:
             # The app removes the file before it types or presses. Removing it
@@ -247,12 +325,16 @@ def joined(request):
 
 def reply(request):
     outcome, reason, pressing = request["outcome"], request["reason"], "continue" in request
+    no_line = (request.get("detail") or {}).get("no_line")
     if outcome == SENT:
         if pressing:
             return "Skydive continued."
-        return "Sent to Skydive while it was working." if joined(request) else "Sent to Skydive."
+        if joined(request):
+            return "Sent to Skydive while it was working."
+        return f"Sent to Skydive without the button line, because {no_line}." if no_line else "Sent to Skydive."
     if outcome == NOT_SENT:
         return f"Continue was not pressed: {reason}." if pressing else f"Not sent to Skydive: {reason}."
     if pressing:
         return "I couldn't confirm that Skydive continued. Look at Skydive before you send this again."
-    return "I couldn't confirm it was sent to Skydive. Look at Skydive before you send it again."
+    return ("I couldn't confirm it was sent to Skydive. Look at Skydive before you send it again."
+            + (f" The button line was left out, because {no_line}." if no_line else ""))

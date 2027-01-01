@@ -1366,7 +1366,7 @@ families_for_changed_path() {
     bin/fm-skydive.swift)
       printf '%s\n' "__script__:fm-slack-post.test.sh"
       ;;
-    bin/fm-screen-helper.swift|bin/fm-screen-typing.swift)
+    bin/fm-screen-helper.swift|bin/fm-screen-typing.swift|bin/fm-screen-buttons.swift)
       printf '%s\n' "__script__:fm-screen.test.sh"
       ;;
     bin/fm_skydive_typing.py)

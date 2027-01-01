@@ -88,9 +88,11 @@ func testCharacter(_ words: String) -> (text: String, range: NSRange)? {
     return (text, NSRange(location: words[..<found].utf16.count, length: text.utf16.count))
 }
 
-/// `pace` stretches the short waits before Return. Tests make them shorter.
-func deliver(_ words: String, to box: EntryBox, prepare: TimeInterval = 12, confirm: TimeInterval = 8,
+/// `ending` is added to the words unless they go into a running job. `pace`
+/// stretches the short waits before Return. Tests make them shorter.
+func deliver(_ words: String, adding ending: String = "", to box: EntryBox, prepare: TimeInterval = 12, confirm: TimeInterval = 8,
              pace: Double = 1) -> Delivery {
+    var words = words
     func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
     let limit = now() + prepare
     func wait(_ seconds: TimeInterval, _ ready: () -> Bool) -> Bool {
@@ -139,6 +141,11 @@ func deliver(_ words: String, to box: EntryBox, prepare: TimeInterval = 12, conf
     guard current.isEmpty else { return ended("draft") }
     guard let joined = box.working else { return ended("unknown_state") }
     if joined { done["joined"] = true }
+    // From here on it is one text, so every check covers the ending too.
+    if !joined, !ending.isEmpty {
+        words += ending
+        done["line"] = true
+    }
 
     step = "text"
     for (method, put) in [("insert", box.insert), ("value", box.replace(with:))] {

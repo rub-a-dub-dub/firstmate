@@ -12,10 +12,14 @@
 //                       Skydive's windows, taken at the same moment
 //   send                type the directory's one file, named text, into
 //                       Skydive and press Return once; the file is removed
-//                       before anything is typed, so no text is used twice
+//                       before anything is typed, so no text is used twice.
+//                       A second file, named line, may hold what to add to the
+//                       end of that text unless Skydive is already working
 //   continue            press Continue once if Skydive says it is paused for
 //                       usage; the directory's one file, named once, is removed
 //                       just before the press, so no request is used twice
+//   buttons             get the Done and Question window ready, still hidden,
+//                       and stay for it (fm-screen-buttons.swift)
 // The requests are fixed words. The directory must already exist, belong to
 // this user, be private and otherwise be empty; result.json is written last.
 // It refuses to act when macOS holds another program responsible for it, so a
@@ -32,18 +36,22 @@ let backdrop = CGColor(gray: 0.45, alpha: 1)
 
 struct Refused: Error { let reason: String }
 
-func finish(_ directory: URL, _ result: [String: Any]) -> Never {
+func answer(_ directory: URL, _ result: [String: Any]) {
     if let data = try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]) {
         try? data.write(to: directory.appendingPathComponent("result.json"), options: .atomic)
     }
+}
+
+func finish(_ directory: URL, _ result: [String: Any]) -> Never {
+    answer(directory, result)
     exit(result["status"] as? String == "ok" ? 0 : 1)
 }
 
-func privateDirectory(_ path: String, holding names: [String]) -> URL? {
+func privateDirectory(_ path: String, holding names: [String], maybe extra: String? = nil) -> URL? {
     var info = stat()
     guard path.hasPrefix("/"), lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
           info.st_uid == getuid(), info.st_mode & 0o077 == 0,
-          (try? FileManager.default.contentsOfDirectory(atPath: path)) == names
+          (try? FileManager.default.contentsOfDirectory(atPath: path))?.filter({ $0 != extra }) == names
     else { return nil }
     return URL(fileURLWithPath: path, isDirectory: true)
 }
@@ -129,9 +137,12 @@ func capture(into directory: URL, withSkydive: Bool) async throws -> [[String: S
     let file = directory.appendingPathComponent("text")
     guard let words = try? String(contentsOf: file, encoding: .utf8), !words.isEmpty,
           unlink(file.path) == 0 else { return Delivery(status: "no_text") }
+    let line = directory.appendingPathComponent("line")
+    let ending = try? String(contentsOf: line, encoding: .utf8)
+    if ending == nil, FileManager.default.fileExists(atPath: line.path) { return Delivery(status: "no_text") }
     let (box, reason) = SkydiveBox.find()
     guard let box else { return Delivery(status: reason) }
-    return deliver(words, to: box)
+    return deliver(words, adding: ending ?? "", to: box)
 }
 
 @MainActor func pressContinue(from directory: URL) -> Delivery {
@@ -146,9 +157,9 @@ umask(0o077)
 let arguments = CommandLine.arguments
 // Each request, with the files its directory must hold.
 let requests = ["check": [], "request-access": [], "request-accessibility": [], "displays": [],
-                "displays-and-skydive": [], "send": ["text"], "continue": ["once"]]
+                "displays-and-skydive": [], "send": ["text"], "continue": ["once"], "buttons": []]
 guard arguments.count == 3, let files = requests[arguments[1]],
-      let directory = privateDirectory(arguments[2], holding: files)
+      let directory = privateDirectory(arguments[2], holding: files, maybe: arguments[1] == "send" ? "line" : nil)
 else { exit(2) }
 let request = arguments[1]
 
@@ -160,10 +171,16 @@ if own == false { finish(directory, ["status": "not_responsible"]) }
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 // Exit before the caller's 30-second timeout; never linger past it. Not on the
-// main queue, which a send keeps busy.
-DispatchQueue.global().asyncAfter(deadline: .now() + 25) { exit(3) }
+// main queue, which a send keeps busy. The window instead ends with its job.
+if request != "buttons" { DispatchQueue.global().asyncAfter(deadline: .now() + 25) { exit(3) } }
 
 Task { @MainActor in
+    if request == "buttons" {
+        guard let buttons = JobButtons(directory) else { finish(directory, ["status": "no_display"]) }
+        answer(directory, ["status": "ok"])
+        while buttons.step() { try? await Task.sleep(nanoseconds: 500_000_000) }
+        exit(0)
+    }
     let granted = CGPreflightScreenCaptureAccess()
     var report: [String: Any] = ["granted": granted, "accessibility": AXIsProcessTrusted(),
                                  "own_permission": own as Any? ?? "unknown"]

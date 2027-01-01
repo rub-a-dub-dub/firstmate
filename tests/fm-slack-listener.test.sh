@@ -2149,10 +2149,11 @@ async def skydive_typing():
     slack.history = []
     sends, result = [], [("sent", None, None)]
 
-    def send_words(root, text):
+    def send_words(root, text, number):
         # No words is a press of Continue. The record says which one it is.
         record = next(r for r in inbox.records() if (r.get("skydive", {}).get("state") == "attempting"
                                                      and r["skydive"].get("text") == text))
+        assert str(record["n"]) == str(number)
         assert ("continue" in record["skydive"]) == (text is None)
         sends.append((text, record["skydive"]["state"], record["state"]))
         if isinstance(result[0], Exception):
@@ -2318,6 +2319,11 @@ async def skydive_typing():
         n = await dm("!skydive yes, go on")
         assert replies(n) == [((), "Sent to Skydive while it was working.")] and outcome(n)["detail"]["joined"]
         assert watches(n) == [("skydive", "watch", str(n), "--sent")]
+        # A new job without the button line says so, and why.
+        result[0] = ("sent", None, {"method": "insert", "no_line": "you said not to click"})
+        n = await dm("!skydive read it, but do not click")
+        assert replies(n) == [((), "Sent to Skydive without the button line, because you said not to click.")]
+        assert outcome(n)["text"] == "read it, but do not click" and len(watches(n)) == 1
         result[0] = ("sent", None, None)
 
         # A watch that starts on a later try is a started watch. One that never does is said.
@@ -2400,7 +2406,7 @@ async def skydive_typing():
         # Stopped mid-send: the outcome is still saved, then reported once by the next process.
         started, release = Event(), Event()
 
-        def slow(root, text):
+        def slow(root, text, number):
             started.set()
             assert release.wait(10)
             return "sent", None, None

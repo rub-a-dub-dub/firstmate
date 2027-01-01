@@ -163,6 +163,11 @@ Reference: [Skydive watch](configuration.md#skydive-watch).
 **What it does.**
 Send the bot `!skydive` followed by your text, and it types that text into Skydive's box and presses Return once.
 Your words go in exactly as written; no AI reads or changes them first.
+A message that starts a new job gets one fixed line at the end: "When you're done, click Done in the Firstmate window. If you have a question for me, click Question there instead."
+That small window stays on top while the job runs, and a click there makes Firstmate look at once and post what it sees in the thread.
+A click is never an answer or an approval.
+If Skydive clicks nothing, you still hear from the watch as usual.
+The line is left out, and the bot tells you so, when your message says not to use the computer, not to click, or to do nothing on the Mac.
 The bot then says whether they were sent and starts a [watch](#skydive-watch) in that thread.
 When Skydive has paused because much of its usage allowance is gone, `!skydive-continue` presses its Continue button once.
 
@@ -190,5 +195,7 @@ If you no longer want the permission, also switch off **Firstmate Screen** under
   Bold, lists, code and emoji are refused.
 - If the bot can't confirm a send, look at Skydive before you try again, or it may get the same request twice.
 - Skydive may blink and come to the front while the text goes in.
+- Only set phrases such as "do not use the computer" leave the button line out, so an unusual wording can be missed.
+- If you installed **Firstmate Screen** before it had the buttons, run `bin/fm-screen.sh setup` again, or messages go without that line.
 
 Reference: [Typing into Skydive](configuration.md#typing-into-skydive).

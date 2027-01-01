@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Screen pictures for the paired Slack owner, dispatched by bin/fm-screen.sh.
 
-look <dm-number> [--question -] [--recent] [--about skydive [--asking TURN]]
+look <dm-number> [--question -] [--recent] [--about skydive [--asking TURN] [--clicked done|question]]
     Take one picture of each awake display, describe it, and reply to that
     collected owner DM with the description and the picture.
     --question - answers the owner's question on standard input, and adds a
@@ -19,6 +19,10 @@ look <dm-number> [--question -] [--recent] [--about skydive [--asking TURN]]
     something and the watch confirms that TURN still belongs to a running job.
     Otherwise it posts nothing, prints nothing and exits 5. It exits 6 if no
     picture was taken, and 1 if one may have been but was not described or posted.
+    --clicked done says in the reply that Skydive clicked Done, and is for a
+    skydive-stopped wake that ends with clicked=done. --clicked question is for
+    the watch only and goes with --asking: Skydive itself said that it is asking,
+    so the picture is posted however it is read.
     Exit 0: picture posted. Exit 3: only text was posted, with the reason in
     it. Exit 4: Slack did not confirm the picture, which may already be in the
     thread; a short note there says so, so do not send it again.
@@ -33,7 +37,7 @@ setup
     while config/skydive-typing exists, for Accessibility. The only command
     that can cause a permission prompt.
 
-The helper app (fm-screen-helper.swift and fm-screen-typing.swift) holds these
+The helper app (fm-screen-helper.swift and the two files it calls) holds these
 permissions so the terminal does not have to. It is started through
 LaunchServices, which makes macOS attribute the request to the app. macOS ties
 each grant to the app's signing requirement: this bundle identifier and one
@@ -41,7 +45,8 @@ certificate that setup creates in the login keychain, so a rebuild still
 matches. The certificate is trusted for nothing else, and no system trust
 setting changes. A program running as the owner that can use its key could sign
 something with the same permissions.
-Only the Slack listener can ask it to type or press Continue (fm_skydive_typing.py).
+Only the Slack listener can ask it to type, press Continue or get the Done and
+Question window ready (fm_skydive_typing.py).
 
 Pictures live in a private directory under state/screen. A separate process
 removes it when this one ends for any reason, SIGKILL included; anything left
@@ -78,7 +83,7 @@ CONFIG = Path(os.environ.get("FM_CONFIG_OVERRIDE") or HOME / "config")
 ICON_DIR = BIN / "fm-screen-icon"
 ICONS = {16: ICON_DIR / "b2-16.png", 32: ICON_DIR / "b2-small.png", 1024: ICON_DIR / "b2.png"}
 SOURCES = (BIN / "fm-screen-helper.swift", BIN / "fm-screen-typing.swift", BIN / "fm-screen-helper.plist",
-           *ICONS.values())
+           BIN / "fm-screen-buttons.swift", *ICONS.values())
 IDENTIFIER = "dev.firstmate.screen"
 SIGNER = "Firstmate Screen local signing"
 KEYCHAIN = Path.home() / "Library" / "Keychains" / "login.keychain-db"
@@ -136,6 +141,10 @@ question in another app or on a web page. Reply with one JSON object and nothing
 Set asking to true only if a Skydive message on the screen clearly asks the owner something and has no
 answer yet. If you can't tell, it is false. When it is true, put in answer that message, quoted exactly,
 with any choices it offers, and at most one sentence about what it concerns."""
+CLICKED = f"""{WITH_SKYDIVE} It has just signalled that it has a question for the
+owner. Quote exactly the Skydive message that asks something, with any choices it offers, or say that
+none is showing. Add at most one sentence about what it concerns."""
+CLICKS = {"done": "Skydive clicked Done.", "question": "Skydive clicked Question."}
 HAS_QUESTION = "Skydive is asking you something."
 NOT_ASKING = 5
 NO_PICTURE = 6
@@ -409,9 +418,12 @@ def look(args):
         if not found:
             taken = int(time.time())
             found = pictures(helper("displays-and-skydive" if args.about else "displays", work), work)
-        text, region = describe(found, work, [ASKING] if args.asking else
-                                instructions(args.about, question, asked)), None
-        if args.asking:
+        text, region = describe(found, work, [CLICKED] if args.clicked == "question" else [ASKING] if args.asking
+                                else instructions(args.about, question, asked)), None
+        if args.clicked == "question":
+            if slack("skydive", "asking", args.asking).returncode:
+                return NOT_ASKING
+        elif args.asking:
             if text is None:
                 raise Refused("the picture could not be described.")
             asking, text = verdict(text)
@@ -424,6 +436,8 @@ def look(args):
             text, region = structured(text)
         text = presentable(text) or ("I couldn't answer that from the picture this time." if question else
                                      "I couldn't describe the screen this time.")
+        if args.clicked:
+            text = f"{CLICKS[args.clicked]}\n\n{text}"
         detail = close_up(region, found, work) if region else None
         posted = slack("picture", args.message, "--taken", taken, *(("--close-up", detail) if detail else ()),
                        *(part for screen, _ in found for part in ("--image", screen)), text=text + note)
@@ -567,7 +581,7 @@ def build():
         shutil.copyfile(SOURCES[0], main)
         (staged / stamp).write_text(digest + "\n")
         run(["xcrun", "swiftc", "-O", "-swift-version", "5", "-o",
-             staged / "Contents" / "MacOS" / "firstmate-screen", main, SOURCES[1]],
+             staged / "Contents" / "MacOS" / "firstmate-screen", main, SOURCES[1], SOURCES[3]],
             "building the app failed. Are the Command Line Tools installed (xcode-select --install)?", env)
         print(f'Signing the app with "{SIGNER}" from your login keychain. If macOS asks whether codesign may'
               " use that key, enter your login password and choose Always Allow.", flush=True)
@@ -607,6 +621,7 @@ def main():
     looking.add_argument("--question", choices=("-",))
     looking.add_argument("--recent", action="store_true")
     looking.add_argument("--asking", metavar="TURN")
+    looking.add_argument("--clicked", choices=tuple(CLICKS))
     commands.add_parser("check")
     commands.add_parser("setup")
     args = parser.parse_args()
@@ -616,6 +631,9 @@ def main():
         if args.asking is not None and (not re.fullmatch(r"[1-9][0-9]{0,17}", args.asking)
                                         or not args.about or args.question or args.recent):
             parser.error("--asking takes the watch's turn number and goes only with --about skydive")
+        if args.clicked and (not args.about or args.question or args.recent
+                             or (args.clicked == "question") != (args.asking is not None)):
+            parser.error("--clicked goes only with --about skydive, and question also needs --asking")
     os.umask(0o077)
     try:
         if subprocess.run(["uname", "-s"], capture_output=True, text=True, check=False).stdout.strip() != "Darwin":
