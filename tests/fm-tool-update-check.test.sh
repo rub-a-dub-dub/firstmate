@@ -1403,26 +1403,35 @@ test_invalid_environment_and_action_refuse() {
 
 # --- Homebrew casks ----------------------------------------------------------
 
-# make_brew <dir> <log> [<cask> <installed> <current>]...: a brew that only knows
-# the two read-only commands, and reports the given casks as outdated.
+# make_brew <dir> <log> [<cask> <installed> <published>]...: a brew that only
+# answers the read-only list, and a curl that only knows formulae.brew.sh. The
+# two casks of CASK_CONFIG are current unless they are given.
 make_brew() {
-  local dir=$1 log=$2 casks=
+  local dir=$1 log=$2
   shift 2
-  mkdir -p "$dir"
+  rm -rf "$dir/published"
+  mkdir -p "$dir/published"
+  : > "$dir/installed"
+  case " $* " in *' example-editor '*) ;; *) set -- "$@" example-editor 1.0 1.0 ;; esac
+  case " $* " in *' example-player '*) ;; *) set -- "$@" example-player 3.0 3.0 ;; esac
   while [ "$#" -gt 0 ]; do
-    casks="${casks:+$casks,}{\"name\":\"$1\",\"installed_versions\":[\"$2\"],\"current_version\":\"$3\"}"
+    printf '%s %s\n' "$1" "$2" >> "$dir/installed"
+    printf '{"token":"%s","version":"%s"}\n' "$1" "$3" > "$dir/published/$1.json"
     shift 3
   done
   cat > "$dir/brew" <<SH
 #!/usr/bin/env bash
-printf '%s\n' "\$*" >> '$log'
-case "\$1" in
-  update) exit 0 ;;
-  outdated) printf '%s\n' '{"formulae":[],"casks":[$casks]}' ;;
-  *) exit 97 ;;
-esac
+printf '%s auto-update-off=%s\n' "\$*" "\${HOMEBREW_NO_AUTO_UPDATE:-}" >> '$log'
+[ "\$*" = 'list --cask --versions' ] || exit 97
+cat '$dir/installed'
 SH
-  chmod 0755 "$dir/brew"
+  cat > "$dir/curl" <<SH
+#!/usr/bin/env bash
+url=\${!#}
+[ "\${url%/*}" = https://formulae.brew.sh/api/cask ] || exit 98
+cat '$dir/published'/"\${url##*/}" 2>/dev/null || exit 22
+SH
+  chmod 0755 "$dir/brew" "$dir/curl"
 }
 
 CASK_CONFIG='{"tools":[{"name":"Editor","cask":"example-editor"},{"name":"Player","cask":"example-player"}]}'
@@ -1455,8 +1464,7 @@ test_cask_versions_are_reported_once_per_app() {
   [ "$out" = "tool updates: Editor update available: Homebrew cask example-editor 1.0 -> 2.0" ] \
     || fail "a version that only starts like a reported one was not reported alone: $out"
 
-  [ "$(cut -d ' ' -f 1 "$log" | sort -u | tr '\n' ' ')" = 'outdated update ' ] || fail "brew was asked to do more than read: $(cat "$log")"
-  assert_grep 'example-editor example-player' "$log" "the watched casks were not named to brew"
+  [ "$(sort -u "$log")" = 'list --cask --versions auto-update-off=1' ] || fail "brew was asked to do more than list: $(cat "$log")"
   pass "each new cask version is reported once per app, and brew is only read"
 }
 
@@ -1487,34 +1495,71 @@ test_casks_are_looked_at_at_most_hourly() {
   make_brew "$dir" "$log"
   cask_check "$home" "$dir" 1700000000 >/dev/null
   cask_check "$home" "$dir" 1700003599 >/dev/null
-  [ "$(grep -c update "$log")" -eq 1 ] || fail "brew update ran twice within the hour"
+  [ "$(wc -l < "$log")" -eq 1 ] || fail "Homebrew was asked twice within the hour"
   cask_check "$home" "$dir" 1700003600 >/dev/null
-  [ "$(grep -c update "$log")" -eq 2 ] || fail "brew update did not run again after an hour"
-  pass "brew update runs at most once an hour even when the sweep interval is off"
+  [ "$(wc -l < "$log")" -eq 2 ] || fail "Homebrew was not asked again after an hour"
+  pass "Homebrew is asked at most once an hour even when the sweep interval is off"
 }
 
 test_failed_cask_looks_are_said_after_three_days() {
-  local home dir log out body start=1700000000 day=86400
-  log="$TMP_ROOT/cask-failing.log"
-  # A failing update, a failing list, and an unreadable list are all no answer.
-  # shellcheck disable=SC2016  # Expanded by the fake brew.
-  for body in 'exit 1' '[ "$1" = update ]' 'echo nonsense'; do
-    home=$(make_home "cask-failing-${#body}")
+  local home dir out problem start=1700000000 day=86400
+  for problem in brew-fails not-installed unknown-cask unreadable-version; do
+    home=$(make_home "cask-failing-$problem")
     dir="$home/bin"
     write_config "$home" "$CASK_CONFIG"
-    mkdir -p "$dir"
-    printf '#!/usr/bin/env bash\n%s\n' "$body" > "$dir/brew"
-    chmod 0755 "$dir/brew"
-    [ -z "$(cask_check "$home" "$dir" "$start")" ] || fail "a first failed look was reported ($body)"
-    [ -z "$(cask_check "$home" "$dir" $((start + 3 * day)))" ] || fail "a failure was reported within three days ($body)"
+    make_brew "$dir" "$home/brew.log"
+    case "$problem" in
+      brew-fails) printf '#!/usr/bin/env bash\nexit 1\n' > "$dir/brew" ;;
+      not-installed) printf 'example-editor 1.0\n' > "$dir/installed" ;;
+      unknown-cask) rm "$dir/published/example-player.json" ;;
+      unreadable-version) printf '{"version":"2.0\\nsecond line"}\n' > "$dir/published/example-player.json" ;;
+    esac
+    [ -z "$(cask_check "$home" "$dir" "$start")" ] || fail "a first failed look was reported ($problem)"
+    [ -z "$(cask_check "$home" "$dir" $((start + 3 * day)))" ] || fail "a failure was reported within three days ($problem)"
     out=$(cask_check "$home" "$dir" $((start + 3 * day + 3600)))
-    [ "$out" = "tool updates: no successful Homebrew check for over three days" ] || fail "three days without a good look: $out ($body)"
-    [ -z "$(cask_check "$home" "$dir" $((start + 4 * day)))" ] || fail "the warning repeated within a day ($body)"
-    assert_contains "$(cask_check "$home" "$dir" $((start + 5 * day)))" "no successful Homebrew check" "the warning did not return the next day ($body)"
+    [ "$out" = "tool updates: no complete Homebrew check for over three days" ] || fail "three days without a good look: $out ($problem)"
+    [ -z "$(cask_check "$home" "$dir" $((start + 4 * day)))" ] || fail "the warning repeated within a day ($problem)"
+    assert_contains "$(cask_check "$home" "$dir" $((start + 5 * day)))" "no complete Homebrew check" "the warning did not return the next day ($problem)"
+    make_brew "$dir" "$home/brew.log"
+    [ -z "$(cask_check "$home" "$dir" $((start + 7 * day)))" ] || fail "a good look was reported as a failure ($problem)"
   done
-  make_brew "$dir" "$log"
-  [ -z "$(cask_check "$home" "$dir" $((start + 7 * day)))" ] || fail "a good look was reported as a failure"
   pass "failed looks are quiet for three days and then said once a day"
+}
+
+test_an_unreadable_cask_does_not_hide_the_others() {
+  local home dir out
+  home=$(make_home cask-partial)
+  dir="$home/bin"
+  write_config "$home" "$CASK_CONFIG"
+  make_brew "$dir" "$home/brew.log" example-player 3.0 4.0
+  rm "$dir/published/example-editor.json"
+  out=$(cask_check "$home" "$dir" 1700000000)
+  [ "$out" = "tool updates: Player update available: Homebrew cask example-player 3.0 -> 4.0" ] \
+    || fail "one unreadable cask hid another: $out"
+  pass "a cask that can't be read does not hide news about the others"
+}
+
+test_many_casks_do_not_hide_other_findings() {
+  local home dir out i seen='' round casks=() entries=''
+  home=$(make_home cask-many)
+  dir="$home/bin"
+  for i in 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24; do
+    casks+=("example-app-$i" 1.0 2.0)
+    entries="$entries,{\"name\":\"App$i\",\"cask\":\"example-app-$i\"}"
+  done
+  write_config "$home" "{\"tools\":[{\"name\":\"gone\",\"command\":\"absent-fixture-tool\"}$entries]}"
+  make_brew "$dir" "$home/brew.log" "${casks[@]}"
+  for round in 0 1 2; do
+    out=$(cask_check "$home" "$dir" $((1700000000 + round * 3600)))
+    [ "${#out}" -le 1000 ] || fail "the line is ${#out} characters long"
+    assert_not_contains "$out" '[truncated]' "the line was cut"
+    [ "$round" -ne 0 ] || assert_contains "$out" "absent-fixture-tool is not on PATH" "cask news pushed another finding out of the line"
+    seen="$seen$out"
+  done
+  for i in 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24; do
+    [ "$(grep -o "App$i update" <<< "$seen" | wc -l)" -eq 1 ] || fail "App$i was not reported exactly once"
+  done
+  pass "a long cask list leaves room for other findings and loses none of its own"
 }
 
 test_a_missing_brew_is_said_at_once() {
@@ -1794,6 +1839,8 @@ test_cask_versions_are_reported_once_per_app
 test_casks_and_other_findings_do_not_repeat_each_other
 test_casks_are_looked_at_at_most_hourly
 test_failed_cask_looks_are_said_after_three_days
+test_an_unreadable_cask_does_not_hide_the_others
+test_many_casks_do_not_hide_other_findings
 test_a_missing_brew_is_said_at_once
 test_cask_settings_are_checked
 test_a_carried_over_cask_version_is_not_repeated

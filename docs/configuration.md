@@ -3252,14 +3252,16 @@ This section is the single owner of the canonical schema.
 
 - A `cask` entry reports a newer Homebrew version of an installed app, such as `{"name":"Editor","cask":"example-editor"}`.
   Each cask may be listed once.
-- The check runs `brew update`, which refreshes Homebrew's package lists, and `brew outdated`.
-  It never upgrades an app.
+- The check compares the version `brew list` shows with the one published on `formulae.brew.sh`, and needs `brew`, `curl`, and `jq`.
+  It updates neither an app nor Homebrew itself.
+- Only casks in Homebrew's main list are covered; casks from other taps are not.
+  The published version is the one for current macOS on Apple silicon, so an app that has a separate version for an older Mac can be reported wrongly.
 - Apps that update themselves are included, because Homebrew's own record of them can fall behind.
 - Homebrew is asked at most once an hour, after the other tools.
 - Each new version is reported once per app, and an update to one app never repeats another.
-- A failed look is silent at first.
-  After three days without a good one, the check says so once a day.
-  A cask name that Homebrew doesn't know makes every look fail.
+- When an app can't be read, the others are still checked.
+  After three days without a complete check, the check says so once a day.
+  An app that isn't installed with Homebrew, or a cask that isn't in the main list, has the same effect.
 
 **Published release sources**
 
@@ -3325,17 +3327,16 @@ This section is the single owner of the schema.
 | `repo` | Required `owner/repo`. |
 | `workflows` | Workflow file names, such as `ci.yml`. Without it, every workflow is watched. |
 | `branch` | Only runs on this branch. Without it, runs on every branch. |
-| `events` | The GitHub events whose failed runs are reported. Default `["push"]`; a nightly run is `["schedule"]`. |
-| `report_all` | Events whose finished runs are all reported, passed or not, such as `["workflow_dispatch"]` for runs started by hand. |
+| `events` | The GitHub events whose failed runs are reported. Default `["push"]`; a nightly run is `["schedule"]`, and a run started by hand is `["workflow_dispatch"]`. |
 | `max_gap_hours` | Say so when no run from `events` has finished for this many hours. |
 
-The top level holds the list `watches` and the optional `unreadable_hours`, default 24.
+The top level holds the list `watches`.
 
 - A scheduled run counts as failed when it ends in anything but success.
   For other events, `failure`, `timed_out`, and `startup_failure` count; a cancelled run is normal when merges follow each other quickly.
 - Each failed run is reported once.
 - A missing run is reported once a day until one finishes.
-- When GitHub gave no complete answer for a watch for `unreadable_hours`, the check says that instead, once a day.
+- When GitHub gave no complete answer for a watch for 24 hours, the check says that instead, once a day.
 - The first look at a watch leaves failures older than a day alone.
 - A mistake in the file stops the whole check and is reported once.
 
@@ -3343,6 +3344,7 @@ See [`docs/examples/ci-watch.json`](examples/ci-watch.json) for a nightly run an
 
 Arm the check once per home with `bin/fm-ci-watch.sh arm`, which refuses without valid settings.
 Later edits need no re-arming.
+Give a watch a new `name` when you change its `repo`, `branch`, `workflows`, or `events`; otherwise it can report old failures from the new source.
 `bin/fm-ci-watch.sh disarm` removes the check and its record.
 The file is not inherited by secondmate homes.
 
@@ -3358,9 +3360,8 @@ This section is the single owner of the schema.
 
 | Setting | Meaning |
 | --- | --- |
-| `threshold` | Required whole number. A task is reported when its pull request has this many commits after the first, or this many failed CI runs. |
+| `threshold` | Required whole number. A task is reported when its pull request has this many commits made after it was opened, not counting merges, or this many commits with a failed CI run. |
 | `ignore_workflows` | Parts of workflow names, in any case, whose failed runs don't count, such as a check that waits for an approval. |
-| `ignore_tasks` | Task ids to leave alone, such as a long rollout. |
 
 A task is reported once for each pull request.
 See [`docs/examples/rework-watch.json`](examples/rework-watch.json) for a starting point.

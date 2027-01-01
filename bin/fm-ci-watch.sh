@@ -23,7 +23,8 @@
 # A missing run is judged only after a complete answer, so an outage is reported
 # as an outage.
 # On the first look at a watch, runs that finished more than a day earlier are
-# left alone, and the two waiting times start from that look.
+# left alone, and the two waiting times start from that look. Later looks read
+# back to the last complete one, however many runs finished since.
 #
 # GitHub is asked at most every FM_CI_WATCH_INTERVAL seconds (default 600, 0 asks
 # every time). A whole look is bounded to 20 seconds, or less when
@@ -31,7 +32,8 @@
 # one slow repository cannot keep the others from being read.
 #
 # The record state/.ci-watch.json holds the reported run ids (`seen`) and each
-# watch's times. It is written after the line is printed, so a failed write
+# watch's times; `from` is the look up to which everything was read and
+# reported. It is written after the line is printed, so a failed write
 # repeats a report instead of losing one. Findings that do not fit in the line
 # stay unrecorded and come with the next look.
 set -u
@@ -83,15 +85,13 @@ setup_problem() {
       elif has("branch") and ((.branch | type) != "string" or (.branch | test("^[A-Za-z0-9._/-]+$") | not)) then "watch \(.name): branch must be a plain branch name"
       elif has("workflows") and (.workflows | words("^[A-Za-z0-9._-]+$") | not) then "watch \(.name): workflows must list workflow file names, such as ci.yml"
       elif has("events") and (.events | words("^[a-z_]+$") | not) then "watch \(.name): events must list GitHub event names"
-      elif has("report_all") and (.report_all | words("^[a-z_]+$") | not) then "watch \(.name): report_all must list GitHub event names"
       elif has("max_gap_hours") and (.max_gap_hours | hours | not) then "watch \(.name): max_gap_hours must be a number above 0"
-      elif (keys - ["name", "repo", "branch", "workflows", "events", "report_all", "max_gap_hours"] | length) > 0 then "watch \(.name): unknown setting \(keys - ["name", "repo", "branch", "workflows", "events", "report_all", "max_gap_hours"] | .[0])"
+      elif (keys - ["name", "repo", "branch", "workflows", "events", "max_gap_hours"] | length) > 0 then "watch \(.name): unknown setting \(keys - ["name", "repo", "branch", "workflows", "events", "max_gap_hours"] | .[0])"
       else empty end;
     if length != 1 or (.[0] | type) != "object" then "the top level must be one object"
     else .[0]
       | if (.watches | type) != "array" or (.watches | length) == 0 then "watches must list at least one watch"
-        elif has("unreadable_hours") and (.unreadable_hours | hours | not) then "unreadable_hours must be a number above 0"
-        elif (keys - ["watches", "unreadable_hours"] | length) > 0 then "unknown setting \(keys - ["watches", "unreadable_hours"] | .[0])"
+        elif (keys - ["watches"] | length) > 0 then "unknown setting \(keys - ["watches"] | .[0])"
         else ([.watches[] | problem][0]
           // (if (.watches | map(.name) | unique | length) != (.watches | length) then "watch names must be unique" else "" end))
         end
@@ -99,37 +99,37 @@ setup_problem() {
   [ -z "$found" ] || printf 'config/ci-watch.json: %s\n' "$found"
 }
 
-# One line per watch, longest-unread first: name, then the API paths to read.
+# One line per watch, longest-unread first: name, the creation time to read back
+# to, then the API paths to read. GitHub lists runs by creation time, so the time
+# is six hours early to include runs that took long to finish.
 # shellcheck disable=SC2016  # jq variables.
 REQUESTS='
   ($state[0].watches // {}) as $known
   | .watches | sort_by($known[.name].tried // 0)[]
   | . as $w
-  | [.name] + [
-      ((.events // ["push"]) + (.report_all // []) | unique)[] as $event
+  | [.name, (($known[.name] | .from // .read) // ($now - 86400)) - 21600] + [
+      (.events // ["push"] | unique)[] as $event
       | ((.workflows // [null])[]) as $workflow
       | "repos/\($w.repo)/actions/"
         + (if $workflow then "workflows/\($workflow)/" else "" end)
-        + "runs?event=\($event)&status=completed&per_page=30"
+        + "runs?event=\($event)&status=completed&per_page=100"
         + (if $w.branch then "&branch=\($w.branch)" else "" end)
     ]
-  | join(" ")'
+  | map(tostring) | join(" ")'
 
 # Turn the answers into {line, record}.
 # shellcheck disable=SC2016  # jq variables.
 JUDGE='
-  def clean: tostring | gsub("[[:cntrl:][:space:]]+"; " ") | .[0:80];
+  def flat: tostring | gsub("[[:cntrl:][:space:]]+"; " ");
+  def clean: flat | .[0:80];
   def failed: if .event == "schedule" then .conclusion != "success"
     else .conclusion | IN("failure", "timed_out", "startup_failure") end;
   $config[0] as $c
   | ($state[0] // {}) as $old
   | ($old.seen // []) as $seen
-  | ($c.unreadable_hours // 24) as $unreadable
   | (reduce $answers[] as $a ({}; .[$a.name] = $a)) as $got
   | [ $c.watches[]
       | . as $w
-      | (.events // ["push"]) as $events
-      | (.report_all // []) as $all
       | $got[.name] as $a
       | ({since: ($now - 86400), read: $now, last: $now} + ($old.watches[.name] // {})) as $was
       | ([$a.runs[]? | .at = (.updated_at | fromdateiso8601)] | unique_by(.id)) as $runs
@@ -138,22 +138,24 @@ JUDGE='
           name,
           record: ($was
             | if $a then .tried = $now else . end
+            | .from = (.from // $old.watches[$w.name].read // ($now - 86400))
             | if $read then .read = $now | del(.unread_told) else . end
-            | .last = ([.last, ($runs[] | select(.event | IN($events[])) | .at)] | max)
+            | .last = ([.last, $runs[].at] | max)
             | if $w.max_gap_hours and $now - .last <= $w.max_gap_hours * 3600 then del(.gap_told) else . end)
         }
       | .record as $r
       | .items = [
           ($runs[]
             | select(.at >= $r.since and (.id | IN($seen[]) | not))
-            | select((.event | IN($all[])) or ((.event | IN($events[])) and failed))
-            | {id, text: "\($w.name): \(.name // "workflow" | clean) run on \(.head_branch | clean) finished: \(.conclusion | clean) - \(.display_title // "" | clean) \(.html_url | clean)"}),
+            | select(failed)
+            | {id, text: "\($w.name): \(.name // "workflow" | clean) run on \(.head_branch | clean) finished: \(.conclusion | clean) - \(.display_title // "" | clean) \(.html_url | flat)"}),
           (select($read and $w.max_gap_hours and $now - $r.last > $w.max_gap_hours * 3600 and $now - ($r.gap_told // 0) > 86400)
             | {told: "gap_told", text: "\($w.name): no finished run for over \($w.max_gap_hours) hours"}),
-          (select($now - $r.read > $unreadable * 3600 and $now - ($r.unread_told // 0) > 86400)
-            | {told: "unread_told", text: "\($w.name): GitHub could not be read for over \($unreadable) hours"})
+          (select($now - $r.read > 86400 and $now - ($r.unread_told // 0) > 86400)
+            | {told: "unread_told", text: "\($w.name): GitHub could not be read for over 24 hours"})
           | .watch = $w.name
         ]
+      | .read = $read
     ] as $watches
   | (reduce ($watches[].items[]) as $i ({kept: [], ids: [], size: 0};
       if $i.id and (.ids | index($i.id)) then .
@@ -166,13 +168,14 @@ JUDGE='
         checked: $now,
         seen: (($seen + $take.ids) | .[-2000:]),
         watches: (reduce $take.kept[] as $i
-          (($watches | map({(.name): .record}) | add);
+          (($watches | map({(.name): (.record
+              + if .read and all(.items[].id // empty; IN($take.ids[])) then {from: $now} else {} end)}) | add);
            if $i.told then .[$i.watch][$i.told] = $now else . end))
       }
     }'
 
 action_check() {
-  local now interval problem budget deadline work state answers name paths path left complete n result line checked
+  local now interval problem budget deadline work state answers name from paths path page left complete result line checked
   [ -f "$CONFIG" ] && [ -d "$STATE" ] || return 0
   problem=$(setup_problem)
   if [ -n "$problem" ]; then
@@ -200,25 +203,30 @@ action_check() {
   printf '%s\n' "$state" > "$work/state"
   answers="$work/answers"
   : > "$answers"
-  while read -r name paths; do
+  while read -r name from paths; do
     [ "$(date +%s)" -lt "$deadline" ] || break
     complete=true
-    n=0
     : > "$work/runs"
     for path in $paths; do
-      left=$((deadline - $(date +%s)))
-      [ "$left" -ge 1 ] || { complete=false; break; }
-      [ "$left" -le "$CALL_SECS" ] || left=$CALL_SECS
-      n=$((n + 1))
-      # An answer counts only when it is a run list, never an error document.
-      if ! fm_run_timed "$left" gh api "$path" > "$work/answer" 2>/dev/null </dev/null \
-        || ! jq -ce '.workflow_runs | arrays' "$work/answer" >> "$work/runs" 2>/dev/null; then
-        complete=false
-      fi
+      page=1
+      while :; do
+        left=$((deadline - $(date +%s)))
+        [ "$left" -ge 1 ] || { complete=false; break 2; }
+        [ "$left" -le "$CALL_SECS" ] || left=$CALL_SECS
+        # An answer counts only when it is a run list, never an error document.
+        if ! fm_run_timed "$left" gh api "$path&page=$page" > "$work/answer" 2>/dev/null </dev/null \
+          || ! jq -ce '.workflow_runs | arrays' "$work/answer" >> "$work/runs" 2>/dev/null; then
+          complete=false
+          break
+        fi
+        jq -e --argjson from "$from" '.workflow_runs
+          | length == 100 and (map(.created_at | fromdateiso8601) | min) > $from' "$work/answer" >/dev/null 2>&1 || break
+        page=$((page + 1))
+      done
     done
     jq -cs --arg name "$name" --argjson complete "$complete" \
       '{name: $name, complete: $complete, runs: (add // [])}' "$work/runs" >> "$answers"
-  done < <(jq -r --slurpfile state "$work/state" "$REQUESTS" "$CONFIG")
+  done < <(jq -r --argjson now "$now" --slurpfile state "$work/state" "$REQUESTS" "$CONFIG")
 
   result=$(jq -nc --argjson now "$now" --slurpfile config "$CONFIG" --slurpfile state "$work/state" \
     --slurpfile answers "$answers" "$JUDGE" 2>/dev/null)

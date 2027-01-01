@@ -9,8 +9,8 @@
 #       bytes with bin/fm-check-register.sh. The shim arrives by rename and a
 #       symlink at its path is refused. A shim without a matching trust binding
 #       makes the watcher wake firstmate on every cycle, so after a failed or
-#       interrupted arm the earlier shim is put back only if it is still bound,
-#       and otherwise no shim is left.
+#       interrupted arm the earlier shim is kept or put back, and a shim is left
+#       only if it is bound.
 #
 #   fm_check_disarm <state-dir> <id> [<record>...]
 #       Remove the shim, its trust binding, and the named record files.
@@ -33,9 +33,8 @@ fm_check_arm_rollback() {
   if [ -n "$FM_CHECK_ARM_BACKUP" ]; then
     mv -f -- "$FM_CHECK_ARM_BACKUP" "$state/$id.check.sh" 2>/dev/null || rm -f -- "$FM_CHECK_ARM_BACKUP"
     FM_CHECK_ARM_BACKUP=
-    ! fm_custom_check_registered "$state" "$id" || return 0
   fi
-  rm -f -- "$state/$id.check.sh"
+  fm_custom_check_registered "$state" "$id" || rm -f -- "$state/$id.check.sh"
 }
 
 fm_check_arm_write() {
@@ -44,8 +43,10 @@ fm_check_arm_write() {
   device=$(fm_pr_file_device "$state") && [ -n "$device" ] || return 1
   fm_pr_regular_destination_on_device_or_absent "$shim" "$device" || return 1
   if [ -f "$shim" ]; then
-    FM_CHECK_ARM_BACKUP=$(umask 077; mktemp "$state/.fm-check-arm.XXXXXX" 2>/dev/null) || return 1
-    cat "$shim" > "$FM_CHECK_ARM_BACKUP" && chmod 0700 "$FM_CHECK_ARM_BACKUP" || return 1
+    FM_CHECK_ARM_TMP=$(umask 077; mktemp "$state/.fm-check-arm.XXXXXX" 2>/dev/null) || return 1
+    cat "$shim" > "$FM_CHECK_ARM_TMP" && chmod 0700 "$FM_CHECK_ARM_TMP" || return 1
+    FM_CHECK_ARM_BACKUP=$FM_CHECK_ARM_TMP
+    FM_CHECK_ARM_TMP=
   fi
   FM_CHECK_ARM_TMP=$(umask 077; mktemp "$state/.fm-check-arm.XXXXXX" 2>/dev/null) || return 1
   printf '%s\n' \

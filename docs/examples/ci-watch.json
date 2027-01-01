@@ -5,7 +5,6 @@
       "repo": "example/app",
       "workflows": ["ci.yml"],
       "events": ["schedule"],
-      "report_all": ["workflow_dispatch"],
       "max_gap_hours": 30
     },
     {

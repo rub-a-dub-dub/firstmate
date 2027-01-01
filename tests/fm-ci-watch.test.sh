@@ -13,7 +13,7 @@ TMP_ROOT=$(fm_test_tmproot fm-ci-watch)
 NOW=1900000000
 HOUR=3600
 
-NIGHTLY='{"name":"nightly","repo":"example/app","workflows":["ci.yml"],"events":["schedule"],"report_all":["workflow_dispatch"],"max_gap_hours":30}'
+NIGHTLY='{"name":"nightly","repo":"example/app","workflows":["ci.yml"],"events":["schedule"],"max_gap_hours":30}'
 MAIN='{"name":"main","repo":"example/library","branch":"main"}'
 
 # new_home <name> <watch>...: sets HOME_DIR, and a gh that knows no runs.
@@ -29,6 +29,7 @@ printf '%s\n' "\$*" >> '$HOME_DIR/gh.log'
 repo=\${2#repos/}; repo=\${repo%%/actions/*}; event=\${2#*event=}; event=\${event%%&*}
 file='$HOME_DIR/answers'/\${repo##*/}-\$event
 [ ! -e "\$file.down" ] || { echo '{"message":"Server Error"}'; exit 1; }
+page=\${2##*&page=}; [ "\$page" = 1 ] || file=\$file-\$page
 [ -e "\$file" ] && cat "\$file" || echo '{"total_count":0,"workflow_runs":[]}'
 SH
   chmod 0755 "$HOME_DIR/bin/gh"
@@ -38,7 +39,7 @@ SH
 run() {
   jq -nc --argjson id "$1" --arg event "$2" --arg result "$3" --argjson at "$4" --arg name "${5:-CI}" --arg title "${6:-a change}" '
     {id: $id, name: $name, event: $event, status: "completed", conclusion: $result, head_branch: "main",
-     display_title: $title, updated_at: ($at | todateiso8601), html_url: "https://example.invalid/runs/\($id)"}'
+     display_title: $title, created_at: ($at - 300 | todateiso8601), updated_at: ($at | todateiso8601), html_url: "https://example.invalid/runs/\($id)"}'
 }
 
 # answer <repo-name> <event> <run>...
@@ -67,7 +68,7 @@ test_a_failed_run_is_reported_once() {
   says 'ci-watch: main: Audit run on main finished: timed_out - a change https://example.invalid/runs/2' "second failed run"
   check $((NOW + 2 * HOUR))
   says '' "both already reported"
-  assert_grep 'repos/example/library/actions/runs?event=push&status=completed&per_page=30&branch=main' "$HOME_DIR/gh.log" "the wrong runs were asked for"
+  assert_grep 'repos/example/library/actions/runs?event=push&status=completed&per_page=100&branch=main&page=1' "$HOME_DIR/gh.log" "the wrong runs were asked for"
   pass "each failed run on a branch is reported once"
 }
 
@@ -79,16 +80,15 @@ test_passing_and_cancelled_runs_are_quiet() {
   pass "passing, cancelled and skipped runs are not failures"
 }
 
-test_scheduled_and_manual_runs() {
+test_scheduled_runs() {
   new_home nightly "$NIGHTLY"
   answer app schedule "$(run 1 schedule success $((NOW - HOUR)))" "$(run 2 schedule cancelled $NOW)"
-  answer app workflow_dispatch "$(run 3 workflow_dispatch success $NOW)"
   check $NOW
-  says 'ci-watch: nightly: CI run on main finished: cancelled - a change https://example.invalid/runs/2; nightly: CI run on main finished: success - a change https://example.invalid/runs/3' "nightly report"
+  says 'ci-watch: nightly: CI run on main finished: cancelled - a change https://example.invalid/runs/2' "nightly report"
   check $((NOW + HOUR))
   says '' "already reported"
   assert_grep 'repos/example/app/actions/workflows/ci.yml/runs?event=schedule' "$HOME_DIR/gh.log" "the named workflow was not asked for"
-  pass "a scheduled run that did not pass and every manual run are reported once"
+  pass "a scheduled run that did not pass is reported once"
 }
 
 test_a_missing_run_is_reported_daily() {
@@ -102,10 +102,8 @@ test_a_missing_run_is_reported_daily() {
   says "$late" "31 hours"
   check $((NOW + 32 * HOUR))
   says '' "said already"
-  # A manual run is reported, but is no nightly run.
-  answer app workflow_dispatch "$(run 3 workflow_dispatch success $((NOW + 50 * HOUR)))"
   check $((NOW + 56 * HOUR))
-  assert_contains "$OUT" 'no finished run for over 30 hours' "a manual run stood in for the nightly one"
+  says "$late" "a day later"
   answer app schedule "$(run 4 schedule success $((NOW + 57 * HOUR)))"
   check $((NOW + 58 * HOUR))
   says '' "the nightly run came back"
@@ -171,13 +169,51 @@ test_what_does_not_fit_comes_next() {
   pass "a long list is spread over several looks without losing any"
 }
 
+# page <number> <first-id> <finished-epoch> [<failed-id>]: a full page of runs, a
+# minute apart, newest first.
+page() {
+  local file="$HOME_DIR/answers/library-push"
+  [ "$1" = 1 ] || file="$file-$1"
+  jq -n --argjson first "$2" --argjson at "$3" --argjson failed "${4:-0}" '
+    {total_count: 250, workflow_runs: [range(100) | ($at - . * 60) as $at | ($first - .) as $id
+      | {id: $id, name: "CI", event: "push", status: "completed", conclusion: (if $id == $failed then "failure" else "success" end),
+         head_branch: "main", display_title: "a change", created_at: ($at - 300 | todateiso8601), updated_at: ($at | todateiso8601),
+         html_url: "https://example.invalid/runs/\($id)"}]}' > "$file"
+}
+
+test_a_long_pause_loses_no_failure() {
+  local later=$((NOW + 20 * HOUR))
+  new_home pause "$MAIN"
+  check $NOW
+  page 1 1300 $later
+  page 2 1200 $((later - 6000)) 1150
+  : > "$HOME_DIR/gh.log"
+  check $later
+  says 'ci-watch: main: CI run on main finished: failure - a change https://example.invalid/runs/1150' "a failure on the second page"
+  # Once everything was read, older pages are not read again.
+  page 1 1300 $((later - 5 * HOUR))
+  : > "$HOME_DIR/gh.log"
+  check $((later + HOUR))
+  [ "$(wc -l < "$HOME_DIR/gh.log")" -eq 1 ] || fail "runs from before the last look were read again"
+  pass "a pause with more runs than one page loses no failure"
+}
+
+test_a_long_link_is_whole() {
+  local link=https://github.com/example-organization/customer-facing-website-with-a-long-name/actions/runs/53123627845
+  new_home link "$MAIN"
+  answer library push "$(run 1 push failure $NOW | jq -c --arg link "$link" '.html_url = $link')"
+  check $NOW
+  [ "${OUT##* }" = "$link" ] || fail "the link was changed: $OUT"
+  pass "a long link to a run is not cut"
+}
+
 test_github_is_asked_at_most_every_interval() {
   new_home interval "$NIGHTLY"
   check $NOW 600
   check $((NOW + 599)) 600
-  [ "$(wc -l < "$HOME_DIR/gh.log")" -eq 2 ] || fail "GitHub was asked again within the interval"
+  [ "$(wc -l < "$HOME_DIR/gh.log")" -eq 1 ] || fail "GitHub was asked again within the interval"
   check $((NOW + 600)) 600
-  [ "$(wc -l < "$HOME_DIR/gh.log")" -eq 4 ] || fail "GitHub was not asked after the interval"
+  [ "$(wc -l < "$HOME_DIR/gh.log")" -eq 2 ] || fail "GitHub was not asked after the interval"
   ! grep -vq '^api repos/' "$HOME_DIR/gh.log" || fail "gh was used for more than reading"
   pass "GitHub is only read, at most once per interval"
 }
@@ -210,6 +246,7 @@ test_settings() {
     '{"watches":[{"name":"a","repo":"example/app","branch":"main&event=push"}]}' \
     '{"watches":[{"name":"a","repo":"example/app","max_gap_hours":"30"}]}' \
     '{"watches":[{"name":"a","repo":"example/app","max_gap":30}]}' \
+    '{"watches":[{"name":"a","repo":"example/app"}],"other":1}' \
     '{"watches":[{"name":"a","repo":"example/app"},{"name":"a","repo":"example/library"}]}'; do
     printf '%s\n' "$config" > "$HOME_DIR/config/ci-watch.json"
     ! FM_HOME="$HOME_DIR" PATH="$HOME_DIR/bin:$PATH" "$CHECK" arm >/dev/null 2>&1 || fail "armed with $config"
@@ -238,6 +275,17 @@ test_arm_and_disarm() {
   FM_HOME="$HOME_DIR" "$CHECK" disarm >/dev/null || fail "disarm failed"
   [ -z "$(ls -A "$HOME_DIR/state")" ] || fail "disarm left files behind: $(ls -A "$HOME_DIR/state")"
 
+  # A new arm that cannot save the earlier check leaves it working.
+  FM_HOME="$HOME_DIR" PATH="$HOME_DIR/bin:$PATH" "$CHECK" arm >/dev/null || fail "arm failed"
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$HOME_DIR/bin/mktemp"
+  chmod 0755 "$HOME_DIR/bin/mktemp"
+  ! FM_HOME="$HOME_DIR" PATH="$HOME_DIR/bin:$PATH" "$CHECK" arm >/dev/null 2>&1 || fail "armed without a backup"
+  rm "$HOME_DIR/bin/mktemp"
+  rm -f "$HOME_DIR/state/.ci-watch.json"
+  OUT=$(env -u FM_HOME PATH="$HOME_DIR/bin:$PATH" bash "$shim")
+  assert_contains "$OUT" 'runs/1' "a failed new arm broke the earlier check"
+  FM_HOME="$HOME_DIR" "$CHECK" disarm >/dev/null || fail "disarm failed"
+
   # A symlink in the way is refused, and a failed registration leaves no shim.
   target="$HOME_DIR/target"
   echo keep > "$target"
@@ -254,12 +302,14 @@ test_arm_and_disarm() {
 fm_test_run \
   test_a_failed_run_is_reported_once \
   test_passing_and_cancelled_runs_are_quiet \
-  test_scheduled_and_manual_runs \
+  test_scheduled_runs \
   test_a_missing_run_is_reported_daily \
   test_an_unreadable_github_is_reported \
   test_an_error_document_is_not_an_answer \
   test_old_failures_are_left_alone \
   test_what_does_not_fit_comes_next \
+  test_a_long_pause_loses_no_failure \
+  test_a_long_link_is_whole \
   test_github_is_asked_at_most_every_interval \
   test_a_slow_repository_does_not_starve_the_others \
   test_settings \

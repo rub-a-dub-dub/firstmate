@@ -22,12 +22,19 @@ new_home() {
 
 task() { printf 'kind=%s\npr=%s\n' "${2:-ship}" "${3:-$PR}" > "$HOME_DIR/state/$1.meta"; }
 
-# github <commits> <merge-commits> <failed-runs> [<state>]
+# github <follow-up-commits> <merge-commits> <failed-commits> [<state>]: a pull
+# request opened with four commits. Each failed commit fails two workflows.
 github() {
-  jq -nc --argjson n "$1" --argjson m "$2" '[range($n) | {sha: "c\(.)", parents: [{}]}] + [range($m) | {sha: "m\(.)", parents: [{}, {}]}]' > "$HOME_DIR/commits"
-  jq -nc --argjson n "$3" '[range($n) | {conclusion: "failure", workflowName: "CI"}]
-    + [range(5) | {conclusion: "failure", workflowName: "Release approval gate"}, {conclusion: "success", workflowName: "CI"}]' > "$HOME_DIR/runs"
-  printf '{"state":"%s","headRefName":"fm/job"}\n' "${4:-OPEN}" > "$HOME_DIR/view"
+  jq -nc --argjson n "$1" --argjson m "$2" '
+    def commit($sha; $parents; $at): {sha: $sha, parents: [range($parents) | {}],
+      commit: {author: {date: $at}, committer: {date: "2030-01-03T00:00:00Z"}}};
+    [range(4) | commit("o\(.)"; 1; "2030-01-01T00:00:00Z")]
+    + [range($n) | commit("c\(.)"; 1; "2030-01-02T00:00:00Z")]
+    + [range($m) | commit("m\(.)"; 2; "2030-01-02T00:00:00Z")]' > "$HOME_DIR/commits"
+  jq -nc --argjson n "$3" '[range($n) | {conclusion: "failure", headSha: "c\(.)", workflowName: ("CI", "Lint")}]
+    + [range(5) | {conclusion: "failure", headSha: "a\(.)", workflowName: "Release approval gate"},
+        {conclusion: "success", headSha: "a\(.)", workflowName: "CI"}]' > "$HOME_DIR/runs"
+  printf '{"state":"%s","headRefName":"fm/job","createdAt":"2030-01-01T12:00:00Z"}\n' "${4:-OPEN}" > "$HOME_DIR/view"
   cat > "$HOME_DIR/bin/gh" <<SH
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> '$HOME_DIR/gh.log'
@@ -51,9 +58,9 @@ says() { [ "$OUT" = "$1" ] || fail "$2: expected '$1', got '$OUT'"; }
 
 test_follow_up_commits_are_reported_once() {
   new_home commits
-  github 4 0 0
+  github 3 0 0
   check
-  says "rework-watch: job-a has 3 follow-up commits and 0 failed CI runs on $PR$ADVICE" "three follow-ups"
+  says "rework-watch: job-a has 3 follow-up commits and 0 commits with failed CI on $PR$ADVICE" "three follow-ups"
   check
   says '' "already reported"
   task job-a ship "${PR%7}8"
@@ -64,47 +71,44 @@ test_follow_up_commits_are_reported_once() {
 
 test_what_does_not_count() {
   new_home quiet
-  github 1 3 0
+  github 0 3 0
   check
   says '' "merge commits"
-  github 3 0 2
+  github 2 0 2
   check
   says '' "two of each"
-  github 4 0 3 MERGED
+  github 3 0 3 MERGED
   check
   says '' "a merged pull request"
-  github 4 0 3
+  github 3 0 3
   task job-a scout
   task job-b ship https://gitlab.example.invalid/example/app/-/merge_requests/7
   printf 'kind=ship\n' > "$HOME_DIR/state/job-c.meta"
   check
   says '' "a scout, another forge, and no pull request"
-  pass "merge commits, closed pull requests and other tasks do not count"
+  pass "the commits a pull request opened with, merge commits, closed pull requests and other tasks do not count"
 }
 
 test_failed_runs_count_without_ignored_workflows() {
   new_home runs
-  github 1 0 3
+  github 0 0 3
   check
-  says "rework-watch: job-a has 0 follow-up commits and 3 failed CI runs on $PR$ADVICE" "three failed runs"
-  pass "failed runs count, and ignored workflows do not"
+  says "rework-watch: job-a has 0 follow-up commits and 3 commits with failed CI on $PR$ADVICE" "three failed runs"
+  pass "failed runs count once per commit, and ignored workflows do not"
 }
 
 test_settings() {
   local config
   new_home settings
-  github 4 0 3
+  github 3 0 3
   printf '{"threshold":4}\n' > "$HOME_DIR/config/rework-watch.json"
   check
-  assert_contains "$OUT" '8 failed CI runs' "the ignored workflow names do not come from the settings"
+  assert_contains "$OUT" '8 commits with failed CI' "the ignored workflow names do not come from the settings"
   rm "$HOME_DIR/state/.rework-watch"
   printf '{"threshold":5,"ignore_workflows":["approval"]}\n' > "$HOME_DIR/config/rework-watch.json"
   check
   says '' "a higher threshold"
-  printf '{"threshold":1,"ignore_tasks":["job-a"]}\n' > "$HOME_DIR/config/rework-watch.json"
-  check
-  says '' "an ignored task"
-  for config in nonsense '{}' '{"threshold":0}' '{"threshold":"3"}' '{"threshold":3,"ignore_tasks":"job-a"}' '{"threshold":3,"other":1}'; do
+  for config in nonsense '{}' '{"threshold":0}' '{"threshold":"3"}' '{"threshold":3,"ignore_workflows":"approval"}' '{"threshold":3,"other":1}'; do
     printf '%s\n' "$config" > "$HOME_DIR/config/rework-watch.json"
     ! FM_HOME="$HOME_DIR" PATH="$HOME_DIR/bin:$PATH" "$CHECK" arm >/dev/null 2>&1 || fail "armed with $config"
   done
@@ -117,25 +121,25 @@ test_settings() {
   says '' "no settings"
   assert_absent "$HOME_DIR/gh.log" "GitHub was asked without settings"
   ! FM_HOME="$HOME_DIR" PATH="$HOME_DIR/bin:$PATH" "$CHECK" arm >/dev/null 2>&1 || fail "armed without settings"
-  pass "the threshold and both ignore lists are settings, and nothing runs without them"
+  pass "the threshold and the ignored workflows are settings, and nothing runs without them"
 }
 
 test_failed_lookups_are_tried_again() {
   new_home lookups
-  github 1 0 3
+  github 0 0 3
   sed -i.bak "s/^  'run list').*/  'run list') exit 1 ;;/" "$HOME_DIR/bin/gh"
   check
   says '' "unreadable runs"
-  github 4 0 0
+  github 3 0 0
   sed -i.bak "s/^  'run list').*/  'run list') exit 1 ;;/" "$HOME_DIR/bin/gh"
   check
-  says "rework-watch: job-a has 3 follow-up commits and unknown failed CI runs on $PR$ADVICE" "unreadable runs are not called zero"
+  says "rework-watch: job-a has 3 follow-up commits and unknown commits with failed CI on $PR$ADVICE" "unreadable runs are not called zero"
   new_home lookups-commits
-  github 4 0 0
+  github 3 0 0
   sed -i.bak "s/^  'api --paginate').*/  'api --paginate') exit 1 ;;/" "$HOME_DIR/bin/gh"
   check
   says '' "unreadable commits"
-  github 4 0 0
+  github 3 0 0
   check
   assert_contains "$OUT" '3 follow-up commits' "a failed look was remembered as done"
   pass "a failed look says nothing and loses nothing"
@@ -143,17 +147,17 @@ test_failed_lookups_are_tried_again() {
 
 test_carried_over_reports_are_not_repeated() {
   new_home carried
-  github 4 0 0
+  github 3 0 0
   task job-b ship "${PR%7}9"
   printf 'fm-rework-watch-v1\nseen=job-a %s\n' "$PR" > "$HOME_DIR/state/.rework-watch"
   check
-  says "rework-watch: job-b has 3 follow-up commits and 0 failed CI runs on ${PR%7}9$ADVICE" "a carried-over record"
+  says "rework-watch: job-b has 3 follow-up commits and 0 commits with failed CI on ${PR%7}9$ADVICE" "a carried-over record"
   pass "a report carried over from another record is not repeated"
 }
 
 test_it_only_reads_and_keeps_its_interval() {
   new_home reads
-  github 2 0 0
+  github 1 0 0
   check 1900000000 900
   check 1900000899 900
   [ "$(wc -l < "$HOME_DIR/gh.log")" -eq 3 ] || fail "GitHub was asked again within the interval"
@@ -165,7 +169,7 @@ test_it_only_reads_and_keeps_its_interval() {
 
 test_a_round_that_does_not_fit_continues() {
   new_home rounds
-  github 4 0 0
+  github 3 0 0
   task job-b ship "${PR%7}8"
   # shellcheck disable=SC2016  # Expanded by the fake gh.
   sed -i.bak '2a\
@@ -178,9 +182,29 @@ case "$*" in "pr view 7 "*) sleep 30 ;; esac' "$HOME_DIR/bin/gh"
   pass "a round that does not fit continues with the next task"
 }
 
+test_a_round_in_parts_ends() {
+  new_home parts
+  rm "$HOME_DIR/state/job-a.meta"
+  github 3 0 0
+  # File names sort foo-2.meta before foo.meta, and task ids the other way round.
+  task foo ship "${PR%7}8"
+  task foo-2
+  # shellcheck disable=SC2016  # Expanded by the fake gh.
+  sed -i.bak '2a\
+case "$*" in "pr view 7 "*) sleep 30 ;; esac' "$HOME_DIR/bin/gh"
+  FM_CHECK_TIMEOUT=5 check 1900000000 900
+  assert_contains "$OUT" 'foo has 3' "the first task was not looked at"
+  FM_CHECK_TIMEOUT=5 check 1900000001 900
+  FM_CHECK_TIMEOUT=5 check 1900000002 900
+  : > "$HOME_DIR/gh.log"
+  check 1900000003 900
+  [ ! -s "$HOME_DIR/gh.log" ] || fail "a round made in parts did not end: $(cat "$HOME_DIR/gh.log")"
+  pass "a round made in parts reaches every task, ends, and then waits for the interval"
+}
+
 test_arm_and_disarm() {
   new_home arm
-  github 4 0 0
+  github 3 0 0
   FM_HOME="$HOME_DIR" PATH="$HOME_DIR/bin:$PATH" "$CHECK" arm >/dev/null || fail "arm failed"
   assert_grep fm-custom-check-v1 "$HOME_DIR/state/rework-watch.check-trust" "the check was not registered"
   OUT=$(cd / && env -u FM_HOME PATH="$HOME_DIR/bin:$PATH" bash "$HOME_DIR/state/rework-watch.check.sh")
@@ -199,4 +223,5 @@ fm_test_run \
   test_carried_over_reports_are_not_repeated \
   test_it_only_reads_and_keeps_its_interval \
   test_a_round_that_does_not_fit_continues \
+  test_a_round_in_parts_ends \
   test_arm_and_disarm
