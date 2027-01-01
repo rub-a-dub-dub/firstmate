@@ -1,0 +1,22 @@
+
+## Watch a real public main branch (failed run today), armed: the real watcher wakes
+{"watches":[{"name":"firstmate-main","repo":"kunchenguid/firstmate","branch":"main","workflows":["ci.yml"]}]}
+$ bin/fm-ci-watch.sh arm
+armed: state/ci-watch.check.sh
+[exit 0]
+$ bin/fm-watch.sh   (stopped after 45s if it does not wake)
+[watcher woke and exited 0]
+check: <lab>/main2/state/ci-watch.check.sh: ci-watch: firstmate-main: CI run on main finished: failure - fix(bin): report process-event runners that exit before capture (#9267) https://github.com/kunchenguid/firstmate/actions/runs/53083204041
+
+## Queued wake
+1798834028	1	check	<lab>/main2/state/ci-watch.check.sh	check: <lab>/main2/state/ci-watch.check.sh: ci-watch: firstmate-main: CI run on main finished: failure - fix(bin): report process-event runners that exit before capture (#9267) https://github.com/kunchenguid/firstmate/actions/runs/53083204041
+
+## Same failure at the next look, interval off: silent
+$ bin/fm-ci-watch.sh check
+[exit 0]
+
+## GitHub's own record of that run
+push	main	failure	2027-01-01T04:07:38Z
+$ bin/fm-ci-watch.sh disarm
+disarmed: state/ci-watch.check.sh
+[exit 0]

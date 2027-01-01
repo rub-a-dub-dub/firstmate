@@ -1,0 +1,34 @@
+
+## Off by default
+$ bin/fm-rework-watch.sh check
+[exit 0]
+$ bin/fm-rework-watch.sh arm
+fm-rework-watch: no settings at <lab>/rework/config/rework-watch.json
+[exit 1]
+
+## Two task records pointing at real open pull requests: one repeatedly fixed, one not
+{
+  "threshold": 3,
+  "ignore_workflows": ["approval"]
+}
+$ bin/fm-rework-watch.sh arm
+armed: state/rework-watch.check.sh
+[exit 0]
+$ bin/fm-watch.sh   (stopped after 60s if it does not wake)
+[watcher woke and exited 0]
+check: <lab>/rework/state/rework-watch.check.sh: rework-watch: reworked has 18 follow-up commits and 0 commits with failed CI on https://github.com/kunchenguid/firstmate/pull/9282 - consider moving it to a stronger model
+
+## Queued wake
+1798833973	1	check	<lab>/rework/state/rework-watch.check.sh	check: <lab>/rework/state/rework-watch.check.sh: rework-watch: reworked has 18 follow-up commits and 0 commits with failed CI on https://github.com/kunchenguid/firstmate/pull/9282 - consider moving it to a stronger model
+
+## Independent count from GitHub: commits authored after opening, merges left out / distinct failed commits
+PR 9282:       18 / 0
+PR 9279:        0 / 1
+
+## Again, interval off: silent, task records unchanged
+$ bin/fm-rework-watch.sh check
+[exit 0]
+task records unchanged
+$ bin/fm-rework-watch.sh disarm
+disarmed: state/rework-watch.check.sh
+[exit 0]

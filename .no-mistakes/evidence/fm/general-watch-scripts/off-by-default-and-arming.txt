@@ -1,0 +1,54 @@
+(The watcher step in this home hit the watcher's own restart notice because the script had just stopped an earlier watcher there; main-branch-failure.txt is the clean watcher run.)
+
+## Off by default: no settings file
+$ bin/fm-ci-watch.sh check
+[exit 0]
+$ bin/fm-ci-watch.sh arm
+fm-ci-watch: nothing to watch: no <lab>/main/config/ci-watch.json
+[exit 1]
+$ ls <lab>/main/state
+[exit 0]
+
+## Watch a real public main branch (failed run today)
+{"watches":[{"name":"firstmate-main","repo":"kunchenguid/firstmate","branch":"main","workflows":["ci.yml"]}]}
+
+## Settings present but not armed: watcher stays quiet
+$ bin/fm-watch.sh   (stopped after 8s if it does not wake)
+[no wake in 8s; stopped]
+$ bin/fm-ci-watch.sh arm
+armed: state/ci-watch.check.sh
+[exit 0]
+
+## Armed: the real watcher wakes
+$ bin/fm-watch.sh   (stopped after 60s if it does not wake)
+[watcher woke and exited 0]
+check: rearm-resurface
+
+## Queued wake
+
+## Same failure again, interval off: silent
+$ bin/fm-ci-watch.sh check
+ci-watch: firstmate-main: CI run on main finished: failure - fix(bin): report process-event runners that exit before capture (#9267) https://github.com/kunchenguid/firstmate/actions/runs/53083204041
+[exit 0]
+
+## A re-arm that cannot write keeps the working check
+$ bin/fm-ci-watch.sh arm
+fm-ci-watch: could not write and register state/ci-watch.check.sh
+[exit 1]
+shim unchanged
+ci-watch.check-trust
+ci-watch.check.sh
+
+## Disarm
+$ bin/fm-ci-watch.sh disarm
+disarmed: state/ci-watch.check.sh
+[exit 0]
+nothing of ci-watch left
+
+## All three settings files present, nothing armed: the real watcher stays quiet
+ci-watch.json
+rework-watch.json
+watched-tools.json
+$ bin/fm-watch.sh   (stopped after 15s if it does not wake)
+[no wake in 15s; stopped]
+no check was run

@@ -1,0 +1,50 @@
+
+## Real failed nightly run of 2026-12-31 10:39Z; check clock set to that day
+{"watches":[{"name":"nightly","repo":"rub-a-dub-dub/firstmate","workflows":["ci.yml"],"events":["schedule"],"max_gap_hours":30}]}
+(check clock 2026-12-31T12:00:00Z) $ bin/fm-ci-watch.sh check
+ci-watch: nightly: CI run on main finished: failure - CI https://github.com/rub-a-dub-dub/firstmate/actions/runs/52945413509
+[exit 0]
+(check clock 2026-12-31T12:10:00Z) $ bin/fm-ci-watch.sh check
+[exit 0]
+
+## Nightly that never happens (this repository has no scheduled runs)
+{"watches":[{"name":"nightly","repo":"kunchenguid/firstmate","events":["schedule"],"max_gap_hours":30}]}
+(check clock 2027-01-01T00:00:00Z) $ bin/fm-ci-watch.sh check
+[exit 0]
+(check clock 2027-01-02T05:00:00Z) $ bin/fm-ci-watch.sh check
+[exit 0]
+(check clock 2027-01-02T07:00:00Z) $ bin/fm-ci-watch.sh check
+ci-watch: nightly: no finished run for over 30 hours
+[exit 0]
+(check clock 2027-01-02T08:00:00Z) $ bin/fm-ci-watch.sh check
+[exit 0]
+(check clock 2027-01-03T08:00:00Z) $ bin/fm-ci-watch.sh check
+ci-watch: nightly: no finished run for over 30 hours
+[exit 0]
+
+## GitHub unreachable (gh sent to a closed local port): outage, not a missing nightly
+{"watches":[{"name":"nightly","repo":"kunchenguid/firstmate","events":["schedule"],"max_gap_hours":20}]}
+(check clock 2027-01-01T00:00:00Z) $ bin/fm-ci-watch.sh check
+[exit 0]
+(check clock 2027-01-01T22:00:00Z) $ bin/fm-ci-watch.sh check
+[exit 0]
+(check clock 2027-01-02T01:00:00Z) $ bin/fm-ci-watch.sh check
+ci-watch: nightly: GitHub could not be read for over 24 hours
+[exit 0]
+(check clock 2027-01-02T02:00:00Z) $ bin/fm-ci-watch.sh check
+[exit 0]
+
+## Mistake in the settings is said once
+$ bin/fm-ci-watch.sh check
+ci-watch: config/ci-watch.json: watch n: unknown setting report_all
+[exit 0]
+$ bin/fm-ci-watch.sh check
+[exit 0]
+$ bin/fm-ci-watch.sh arm
+fm-ci-watch: config/ci-watch.json: watch n: unknown setting report_all
+[exit 1]
+
+## Shipped example is accepted
+$ bin/fm-ci-watch.sh arm
+armed: state/ci-watch.check.sh
+[exit 0]

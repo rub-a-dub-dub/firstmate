@@ -1,0 +1,69 @@
+
+## Real Homebrew in a throwaway prefix holding older Codex and Grok Build
+$ which brew
+<lab>/brewprefix/bin/brew
+[exit 0]
+$ brew list --cask --versions
+codex 0.179.0
+grok-build 2.0.30
+[exit 0]
+{"tools":[{"name":"Codex","cask":"codex"},{"name":"Grok-Build","cask":"grok-build"}]}
+$ bin/fm-tool-update-check.sh arm
+armed: state/tool-updates.check.sh
+[exit 0]
+$ bin/fm-watch.sh   (stopped after 30s if it does not wake)
+[watcher woke and exited 0]
+check: <lab>/codex3/state/tool-updates.check.sh: tool updates: Codex update available: Homebrew cask codex 0.179.0 -> 0.180.0; Grok-Build update available: Homebrew cask grok-build 2.0.30 -> 2.0.31
+
+## Two hours later by the check clock: silent
+$ bin/fm-tool-update-check.sh check
+[exit 0]
+
+## Afterwards: still the old versions
+$ brew list --cask --versions
+codex 0.179.0
+grok-build 2.0.30
+[exit 0]
+
+## Installed
+codex 0.180.0
+grok-build 2.0.31
+chatgpt 26.1218.51550
+
+## Published
+codex 0.180.0
+grok-build 2.0.31
+chatgpt 26.1218.102019
+
+## Off by default
+$ bin/fm-tool-update-check.sh check
+[exit 0]
+{"tools":[{"name":"Codex","cask":"codex"},{"name":"Grok-Build","cask":"grok-build"},{"name":"ChatGPT","cask":"chatgpt"}]}
+$ bin/fm-tool-update-check.sh arm
+armed: state/tool-updates.check.sh
+[exit 0]
+$ bin/fm-watch.sh   (stopped after 60s if it does not wake)
+[watcher woke and exited 0]
+check: <lab>/apps/state/tool-updates.check.sh: tool updates: ChatGPT update available: Homebrew cask chatgpt 26.1218.51550 -> 26.1218.102019
+
+## Queued wake
+1798833971	1	check	<lab>/apps/state/tool-updates.check.sh	check: <lab>/apps/state/tool-updates.check.sh: tool updates: ChatGPT update available: Homebrew cask chatgpt 26.1218.51550 -> 26.1218.102019
+
+## Two hours later by the check clock: silent
+$ bin/fm-tool-update-check.sh check
+[exit 0]
+
+## Record
+tried=1798841171
+ok=1798841171
+told=0
+seen=chatgpt 26.1218.102019
+
+## Installed versions afterwards
+codex 0.180.0
+grok-build 2.0.31
+chatgpt 26.1218.51550
+nothing was updated
+$ bin/fm-tool-update-check.sh disarm
+disarmed: state/tool-updates.check.sh
+[exit 0]
