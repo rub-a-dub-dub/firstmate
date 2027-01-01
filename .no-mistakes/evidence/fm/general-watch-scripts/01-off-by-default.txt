@@ -1,0 +1,38 @@
+
+## fresh home, no settings: every check is silent and arm refuses
+$ bin/fm-ci-watch.sh check
+[exit 0]
+$ bin/fm-ci-watch.sh arm
+fm-ci-watch: nothing to watch: no <tmp>/fm-lab.gRU4VI/config/ci-watch.json
+[exit 1]
+$ bin/fm-rework-watch.sh check
+[exit 0]
+$ bin/fm-rework-watch.sh arm
+fm-rework-watch: no settings at <tmp>/fm-lab.gRU4VI/config/rework-watch.json
+[exit 1]
+$ bin/fm-tool-update-check.sh check
+[exit 0]
+$ bin/fm-tool-update-check.sh arm
+fm-tool-update-check: no watched tool registry at <tmp>/fm-lab.gRU4VI/config/watched-tools.json
+[exit 1]
+state files left:
+
+## broken settings: arm refuses; check says so once
+$ bin/fm-ci-watch.sh arm
+fm-ci-watch: config/ci-watch.json: watch x: repo must be owner/repo
+[exit 1]
+$ bin/fm-ci-watch.sh check
+ci-watch: config/ci-watch.json: watch x: repo must be owner/repo
+[exit 0]
+$ bin/fm-ci-watch.sh check
+[exit 0]
+$ bin/fm-rework-watch.sh arm
+fm-rework-watch: config/rework-watch.json: threshold must be a whole number of 1 or more
+[exit 1]
+$ bin/fm-rework-watch.sh check
+rework-watch: config/rework-watch.json: threshold must be a whole number of 1 or more
+[exit 0]
+$ bin/fm-rework-watch.sh check
+[exit 0]
+.ci-watch.problem
+.rework-watch.problem

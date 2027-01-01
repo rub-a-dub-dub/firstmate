@@ -1,0 +1,38 @@
+$ cat config/rework-watch.json
+{"threshold":5,"ignore_workflows":["approval"]}
+state/busy-fix.meta:kind=ship
+state/busy-fix.meta:pr=https://github.com/cli/cli/pull/13247
+state/calm-fix.meta:kind=ship
+state/calm-fix.meta:pr=https://github.com/cli/cli/pull/13982
+state/done-fix.meta:kind=ship
+state/done-fix.meta:pr=https://github.com/cli/cli/pull/15509
+state/scout-task.meta:kind=scout
+state/scout-task.meta:pr=https://github.com/cli/cli/pull/13247
+
+## independent count: commits authored after the PR was opened, merges included, and failed-CI commits
+fix/project-close-filter-closed opened 2026-04-20T22:40:09Z: 11 later of 12; merges by headline: 1
+o1/add-latest-pre-release-and-pin-flags-to-gh-extension-upgrade/nysoxynolqlo opened 2026-07-27T15:06:16Z: 0 later of 1; merges by headline: 0
+
+## arm, then the real watcher
+$ bin/fm-rework-watch.sh arm
+armed: state/rework-watch.check.sh
+[exit 0]
+$ FM_REWORK_WATCH_INTERVAL=0 <tmp>/fm-lab.5ra2lv/state/rework-watch.check.sh
+rework-watch: busy-fix has 10 follow-up commits and 1 commits with failed CI on https://github.com/cli/cli/pull/13247 - consider moving it to a stronger model
+[exit 0]
+
+## again: nothing repeated
+$ FM_REWORK_WATCH_INTERVAL=0 bin/fm-rework-watch.sh check
+[exit 0]
+task records unchanged
+
+## forget the reports; same check through the real watcher
+$ FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=1 FM_CHECK_TIMEOUT=30 bin/fm-watch-checkpoint.sh --seconds 30
+check: <tmp>/fm-lab.5ra2lv/state/rework-watch.check.sh: rework-watch: busy-fix has 10 follow-up commits and 1 commits with failed CI on https://github.com/cli/cli/pull/13247 - consider moving it to a stronger model
+[exit 0]
+
+## disarm
+$ bin/fm-rework-watch.sh disarm
+disarmed: state/rework-watch.check.sh
+[exit 0]
+no rework-watch files left

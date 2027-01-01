@@ -1,0 +1,31 @@
+$ cat config/ci-watch.json
+{"watches":[{"name":"rust-auto","repo":"rust-lang/rust","branch":"automation/bors/auto","workflows":["ci.yml"]},{"name":"vscode-main","repo":"microsoft/vscode","branch":"main"}]}
+
+## what GitHub says independently: failed push runs (vscode's are older than a day)
+rust 2027-01-01T07:14:51Z .github/workflows/ci.yml https://github.com/rust-lang/rust/actions/runs/53099566299
+rust 2027-01-01T05:36:56Z .github/workflows/ci.yml https://github.com/rust-lang/rust/actions/runs/53088778000
+rust 2026-12-31T10:59:51Z .github/workflows/ci.yml https://github.com/rust-lang/rust/actions/runs/52947209018
+rust 2026-12-31T10:11:49Z .github/workflows/ci.yml https://github.com/rust-lang/rust/actions/runs/52941344652
+rust 2026-12-30T23:35:06Z .github/workflows/ci.yml https://github.com/rust-lang/rust/actions/runs/52852660221
+vscode 2026-12-30T01:09:48Z .github/workflows/component-fixtures.yml https://github.com/microsoft/vscode/actions/runs/52651414291
+vscode 2026-12-18T20:05:31Z .github/workflows/pr-pnpm-store.yml https://github.com/microsoft/vscode/actions/runs/50377804459
+vscode 2026-12-18T20:27:38Z .github/workflows/codeql.yml https://github.com/microsoft/vscode/actions/runs/50377804602
+Fri Jan  1 20:25:23 UTC 2027
+
+## arm, then the real watcher
+$ bin/fm-ci-watch.sh arm
+armed: state/ci-watch.check.sh
+[exit 0]
+$ FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=1 FM_CHECK_TIMEOUT=30 bin/fm-watch-checkpoint.sh --seconds 30
+check: <tmp>/fm-lab.II0MuY/state/ci-watch.check.sh: ci-watch: rust-auto: CI run on automation/bors/auto finished: failure - Auto merge of #156943 - euclio:private-initializer, r=estebank https://github.com/rust-lang/rust/actions/runs/53088778000; rust-auto: CI run on automation/bors/auto finished: failure - Auto merge of #156943 - euclio:private-initializer, r=estebank https://github.com/rust-lang/rust/actions/runs/53099566299
+[exit 0]
+
+## look again at once (interval off): nothing repeated
+$ FM_CI_WATCH_INTERVAL=0 bin/fm-ci-watch.sh check
+[exit 0]
+
+## disarm
+$ bin/fm-ci-watch.sh disarm
+disarmed: state/ci-watch.check.sh
+[exit 0]
+no ci-watch files left

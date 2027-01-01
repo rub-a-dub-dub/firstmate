@@ -1,0 +1,32 @@
+$ cat config/watched-tools.json
+{"tools":[{"name":"Codex","cask":"codex"},{"name":"Grok-Build","cask":"grok-build-app"}]}
+
+## independent: installed and published versions
+codex 0.180.0
+grok-build-app 3.36.4,5bc9968f8fd296fb222e9752a5194c9ae05aa76c
+codex published 0.180.0
+grok-build-app published 3.37.9,7dd8d6c50e5b31703f6680c0f888041fe403ee92
+
+## arm, then the real watcher
+$ bin/fm-tool-update-check.sh arm
+armed: state/tool-updates.check.sh
+[exit 0]
+$ FM_TOOL_UPDATE_INTERVAL=0 FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=1 FM_CHECK_TIMEOUT=30 bin/fm-watch-checkpoint.sh --seconds 40
+check: <tmp>/fm-lab.EqFujo/state/tool-updates.check.sh: tool updates: Grok-Build update available: Homebrew cask grok-build-app 3.36.4,5bc9968f8fd296fb222e9752a5194c9ae05aa76c -> 3.37.9,7dd8d6c50e5b31703f6680c0f888041fe403ee92
+[exit 0]
+
+## two hours later (test clock): a second full look, same version not repeated
+$ FM_TOOL_UPDATE_INTERVAL=0 FM_TOOL_UPDATE_NOW=1798842324 bin/fm-tool-update-check.sh check
+[exit 0]
+record:
+tried=1798842324
+ok=1798842324
+told=0
+seen=grok-build-app 3.37.9,7dd8d6c50e5b31703f6680c0f888041fe403ee92
+installed versions unchanged: nothing was updated
+
+## disarm
+$ bin/fm-tool-update-check.sh disarm
+disarmed: state/tool-updates.check.sh
+[exit 0]
+no tool-updates files left

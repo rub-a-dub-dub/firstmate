@@ -1,0 +1,26 @@
+$ cat config/ci-watch.json
+{"watches":[{"name":"nightly","repo":"pytorch/pytorch","workflows":["periodic.yml","rocm-rx7900.yml"],"events":["schedule"],"max_gap_hours":30}]}
+
+## what GitHub says independently
+2027-01-01T19:45:02Z .github/workflows/periodic.yml failure https://github.com/pytorch/pytorch/actions/runs/53168503923
+2027-01-01T15:39:20Z .github/workflows/periodic.yml failure https://github.com/pytorch/pytorch/actions/runs/53140656620
+2027-01-01T11:35:16Z .github/workflows/periodic.yml failure https://github.com/pytorch/pytorch/actions/runs/53115295623
+2027-01-01T09:42:17Z .github/workflows/periodic.yml success https://github.com/pytorch/pytorch/actions/runs/53113708912
+2027-01-01T07:39:12Z .github/workflows/periodic.yml failure https://github.com/pytorch/pytorch/actions/runs/53090489438
+2027-01-01T03:48:54Z .github/workflows/periodic.yml failure https://github.com/pytorch/pytorch/actions/runs/53065581778
+2027-01-01T19:10:27Z .github/workflows/rocm-rx7900.yml failure https://github.com/pytorch/pytorch/actions/runs/53168388667
+2027-01-01T16:48:21Z .github/workflows/rocm-rx7900.yml cancelled https://github.com/pytorch/pytorch/actions/runs/53154113750
+2027-01-01T14:48:17Z .github/workflows/rocm-rx7900.yml cancelled https://github.com/pytorch/pytorch/actions/runs/53140656774
+2027-01-01T13:09:23Z .github/workflows/rocm-rx7900.yml failure https://github.com/pytorch/pytorch/actions/runs/53127747652
+2027-01-01T10:48:22Z .github/workflows/rocm-rx7900.yml cancelled https://github.com/pytorch/pytorch/actions/runs/53115205336
+2027-01-01T08:48:24Z .github/workflows/rocm-rx7900.yml cancelled https://github.com/pytorch/pytorch/actions/runs/53103029077
+
+## first look
+$ bin/fm-ci-watch.sh check
+ci-watch: nightly: too many runs to read all of them, so older ones were not checked; nightly: periodic run on main finished: failure - periodic https://github.com/pytorch/pytorch/actions/runs/53115295623; nightly: rocm-rx7900 run on main finished: failure - rocm-rx7900 https://github.com/pytorch/pytorch/actions/runs/53127747652; nightly: periodic run on main finished: failure - periodic https://github.com/pytorch/pytorch/actions/runs/53140656620; nightly: rocm-rx7900 run on main finished: cancelled - rocm-rx7900 https://github.com/pytorch/pytorch/actions/runs/53140656774; nightly: rocm-rx7900 run on main finished: cancelled - rocm-rx7900 https://github.com/pytorch/pytorch/actions/runs/53154113750; nightly: rocm-rx7900 run on main finished: failure - rocm-rx7900 https://github.com/pytorch/pytorch/actions/runs/53168388667
+[exit 0]
+
+## second look
+$ FM_CI_WATCH_INTERVAL=0 bin/fm-ci-watch.sh check
+ci-watch: nightly: periodic run on main finished: failure - periodic https://github.com/pytorch/pytorch/actions/runs/53168503923
+[exit 0]

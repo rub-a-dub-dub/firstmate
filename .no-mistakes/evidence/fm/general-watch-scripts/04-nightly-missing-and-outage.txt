@@ -1,0 +1,35 @@
+$ cat config/ci-watch.json
+{"watches":[{"name":"nightly","repo":"astral-sh/uv","events":["schedule"],"max_gap_hours":30}]}
+
+## real clock: nightly is healthy
+$ bin/fm-ci-watch.sh check
+[exit 0]
+
+## test clock +31h, no newer run on GitHub: missing
+$ FM_CI_WATCH_NOW=1798946722 bin/fm-ci-watch.sh check
+ci-watch: nightly: no finished run for over 30 hours
+[exit 0]
+
+## +32h: not repeated
+$ FM_CI_WATCH_NOW=1798950322 bin/fm-ci-watch.sh check
+[exit 0]
+
+## +56h: said again after a day
+$ FM_CI_WATCH_NOW=1799036722 bin/fm-ci-watch.sh check
+ci-watch: nightly: no finished run for over 30 hours
+[exit 0]
+
+## same settings in a second state, GitHub unreachable from +1h (gh pointed at a dead proxy)
+$ bin/fm-ci-watch.sh check
+[exit 0]
+$ HTTPS_PROXY=http://127.0.0.1:1 FM_CI_WATCH_NOW=1798838722 bin/fm-ci-watch.sh check
+[exit 0]
+
+## +31h still unreachable: reported as an outage, not as a missing run
+$ HTTPS_PROXY=http://127.0.0.1:1 FM_CI_WATCH_NOW=1798946722 bin/fm-ci-watch.sh check
+ci-watch: nightly: GitHub could not be read for over 24 hours
+[exit 0]
+
+## +32h
+$ HTTPS_PROXY=http://127.0.0.1:1 FM_CI_WATCH_NOW=1798950322 bin/fm-ci-watch.sh check
+[exit 0]
