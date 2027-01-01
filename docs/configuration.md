@@ -3858,7 +3858,7 @@ After a DM record expires, its number can no longer be used to reply or react.
 
 1. In the workspace, create a dedicated Slack app with Socket Mode and the App Home Messages tab enabled.
 2. Create an app-level token with `connections:write` and subscribe to the `message.im` bot event.
-   Enable **Interactivity** in the Slack app settings for suggested replies (`settings.interactivity.is_enabled: true` in an app manifest).
+   Enable **Interactivity** in the Slack app settings for suggested replies and the Skydive buttons (`settings.interactivity.is_enabled: true` in an app manifest).
    Socket Mode carries these clicks without a Request URL.
 3. Install the app with the bot scopes `im:history`, `im:read`, `chat:write`, `reactions:write`, `files:read`, `files:write`, and `canvases:write`.
    `files:write` is used only to post [screen pictures](#screen-pictures).
@@ -3976,7 +3976,7 @@ If signing fails, setup says so and leaves the installed app alone.
 A build made before this certificate existed, or with a certificate since deleted, does not match.
 Moving on from one takes both permissions once more: remove the old Firstmate Screen entry in each settings pane, run setup again, and turn it back on.
 
-A locked screen or sleeping display is refused and never woken, and then nothing is posted.
+A locked screen or sleeping display is refused and never woken, and then nothing is posted, except the news of [a stop without a click](#a-stop-without-a-click).
 If the description fails, the picture is posted and says so; if Slack does not take the picture, the description is posted with the reason.
 If Slack does not confirm whether it took the picture, only a short note is posted, saying the picture may already be in the thread.
 Text on the screen is posted as literal text and never treated as an instruction or approval.
@@ -4331,6 +4331,7 @@ For `skydive-stopped` and `skydive-quit`, run `bin/fm-screen.sh look <dm-number>
 Add `--clicked done` when the wake ends with `clicked=done`, so that the reply says so.
 For a stopped `!skydive` message, if it reports a line without a picture because another was sent since, that line is the reply; the newer message gets its own look when it stops.
 The command adds the news of [a stop without a click](#a-stop-without-a-click) and its button itself; never offer or press Continue for the owner.
+If it reports that it posted that news without a picture, that is the reply.
 If it reports that nothing was posted or queued, use `bin/fm-slack.sh post reply <dm-number>` to say that Skydive looks stopped or quit and why there is no picture, without claiming that the job succeeded.
 For `skydive-unclear`, use `bin/fm-slack.sh post reply <dm-number>` to say that the watch of that job ended and you can't tell whether the job stopped.
 
