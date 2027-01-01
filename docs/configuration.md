@@ -4188,6 +4188,9 @@ When Slack creates the canvas without attaching it to the direct message, Firstm
 It writes only to a canvas it created itself, because maintaining one replaces its whole body; a canvas the direct message already carries is left untouched and reported by status, and must be removed from that conversation before Firstmate can keep one there.
 If Slack names no canvas on the paired direct message, or only one Firstmate did not create, refreshes pause and status names the step, then resume on the next `bin/fm-slack.sh enable`.
 Deleting the canvas is a reset: a check with nothing new to write confirms the stored canvas still resolves and creates a new one in that same check, while a check that has new content discovers the deletion on the write, reports it once, and creates the new canvas on the following check.
+When checking that the canvas is still there, finding it on the direct message, creating it, or updating its content fails, status names that step, followed by Slack's error code or the kind of failure, such as `timeout`, in parentheses.
+That code is kept as `error_code` in `state/slack/bearings.json` until a later check succeeds or fails for a different reason.
+A refused rename is reported without a code.
 
 ### Owner asks and Slack replies
 
