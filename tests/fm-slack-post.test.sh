@@ -2110,6 +2110,16 @@ class PostingTest(unittest.TestCase):
                          ("failed", "note", "message_not_found"))
         self.assertEqual(self.command("status").stdout, "")
 
+    def test_a_42_character_posting_error_reaches_status(self):
+        self.enable()
+        code = "free_teams_cannot_edit_standalone_canvases"
+        self.behaviors.update({n: (200, {"ok": False, "error": code}) for n in range(1, 12)})
+        self.command("post", "update", "task:ship", body="Started", success=False)
+        for _ in range(9):
+            self.elapse_backoff()
+            self.command("drain", success=False)
+        self.assertEqual(self.command("status").stdout, f"posting failing: {code}\n")
+
     def test_transient_failures_are_given_up_after_the_retry_budget(self):
         self.enable()
         self.behaviors.update({n: (503, {}) for n in range(1, 12)})
@@ -3171,6 +3181,17 @@ class PostingTest(unittest.TestCase):
                 self.command("bearings")
                 self.assertEqual(self.command("status").stdout,
                                  f"Firstmate canvas: Slack did not confirm {step} (ratelimited)\n")
+
+    def test_a_42_character_canvas_error_reaches_status(self):
+        self.enable(canvas=True)
+        self.set_snapshot()
+        # Listed on Slack's canvases.edit reference page.
+        code = "free_teams_cannot_edit_standalone_canvases"
+        self.behaviors = {2: (200, {"ok": False, "error": code})}
+        self.command("bearings")
+        self.assertEqual(json.loads(self.canvas.read_text())["error_code"], code)
+        self.assertEqual(self.command("status").stdout,
+                         f"Firstmate canvas: Slack did not confirm the canvas update ({code})\n")
 
     def test_a_missing_credential_is_not_reported_as_slacks_answer(self):
         self.enable(canvas=True)

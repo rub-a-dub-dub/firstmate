@@ -212,6 +212,7 @@ PICTURE_AGE = 60 * 60
 PNG = b"\x89PNG\r\n\x1a\n"
 UNKNOWN_OUTCOMES = {"unconfirmed_response", "invalid_response", "api_refused",
                     "internal_error", "fatal_error"}
+ERROR_CODE_LIMIT = 80
 CANVAS_ID = re.compile(r"F[A-Z0-9]+")
 # Slack refuses a second channel canvas while the DM already carries one.
 CANVAS_EXISTS_ERRORS = {"channel_canvas_already_exists", "free_team_canvas_tab_already_exists"}
@@ -542,7 +543,7 @@ class Slack:
         error = result.get("error")
         if method == "reactions.add" and error == "already_reacted":
             return {}
-        safe = isinstance(error, str) and re.fullmatch(r"[a-z_]{1,40}", error)
+        safe = isinstance(error, str) and re.fullmatch(rf"[a-z_]{{1,{ERROR_CODE_LIMIT}}}", error)
         raise DeliveryError(error if safe else "api_refused")
 
     def picture_access(self):
@@ -1575,7 +1576,7 @@ class Slack:
             if error in BEARINGS_ERRORS:
                 code = receipt.get("error_code")
                 shown = (error in CANVAS_STEPS.values() and isinstance(code, str)
-                         and re.fullmatch(r"[a-z_0-9]{1,40}", code))
+                         and re.fullmatch(rf"[a-z_0-9]{{1,{ERROR_CODE_LIMIT}}}", code))
                 print(f"{CANVAS_TITLE} canvas: {BEARINGS_ERRORS[error]}{f' ({code})' if shown else ''}")
         except (OSError, Refusal, ValueError, AttributeError, TypeError):
             print(f"{CANVAS_TITLE} canvas: status unavailable")
@@ -1614,7 +1615,7 @@ class Slack:
                 continue
             if log.get("terminal"):
                 error = log.get("error")
-                safe = isinstance(error, str) and re.fullmatch(r"[a-z_0-9]{1,40}", error)
+                safe = isinstance(error, str) and re.fullmatch(rf"[a-z_0-9]{{1,{ERROR_CODE_LIMIT}}}", error)
                 print(f"posting failing: {error if safe else 'api_refused'}")
                 return
             if log.get("ts"):
