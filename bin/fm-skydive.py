@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,7 +17,7 @@ BIN = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("posting", BIN / "fm-slack-post.py")
 posting = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(posting)
-from fm_skydive_typing import joined
+from fm_skydive_typing import SWITCH, joined, window
 
 # Skydive geometry in points. Full-display overlays must match the origin too.
 GEOMETRY = {"width": 509, "idle": 116, "activity": 106}
@@ -28,12 +29,23 @@ LIMIT = 4 * 3600
 # Seconds between looks at a running job, and how many the owner allows at a time.
 EVERY = 300
 LOOKS = 4
+# After a click, the seconds Skydive gets to show its message: at least SETTLE, and
+# at most SETTLE_MOST while it still looks busy after Done.
+SETTLE = 4
+SETTLE_MOST = 20
+# A stop that begins this soon after Question is Skydive waiting for the answer.
+SAME_EVENT = 60
+# Seconds after which a window that no watch ever showed is a leftover.
+LEFTOVER = 3600
 # fm-screen.sh's exit code when it took no picture.
 NO_PICTURE = 6
+# And when Skydive was not asking, or the watch said that the job is over.
+NOT_ASKING = 5
 KEEP_CHECKING = "Still working. Keep checking?"
 YES = "Yes, keep checking"
 HOW_TO_ANSWER = ("To answer from Slack, start your message with !skydive."
                  " If you answered at the Mac, press the button so I keep checking.")
+NO_LOOK = "Skydive clicked Question, but I couldn't show you the screen."
 ANSWERED = "I answered it, keep checking"
 UNKNOWN = "Can't tell"
 GONE = "Not running"
@@ -60,15 +72,22 @@ def pend(watch, reason, stop, now):
     watch["pending"] = {
         "id": uuid.uuid4().hex, "reason": reason, "dm": watch["dm"],
         "start": watch.pop("start", watch["opened"]), "stop": stop, "detected": now,
+        **({"clicked": "done"} if "done" in watch else {}),
     }
-    watch.pop("looks", None)
+    forget(watch)
     # A !skydive message owns only its own job, not what the watch sees next.
     watch["dm"] = watch.get("asked", watch["dm"])
 
 
+def forget(watch):
+    """Drop what belonged to one job. tidy() then removes its window."""
+    for key in ("looks", "done", "question", "waiting", "buttons"):
+        watch.pop(key, None)
+
+
 def begin(watch, request, dm, message_ts, start, now):
     """Make a !skydive message the job, already started: it can end unseen between samples."""
-    for key in ("quiet", "unsure"):
+    for key in ("quiet", "unsure", "reported", "done", "question", "waiting", "buttons"):
         watch.pop(key, None)
     watch.update(dm=dm, message_ts=message_ts, opened=now, checked=now, dirty=True, present=True,
                  start=start,
@@ -88,61 +107,141 @@ def observe(watch, sample, now):
     if sample is not False:
         watch["present"] = state != GONE
     if state == UNKNOWN:
-        if now - watch.setdefault("unsure", now) < GRACE:
+        if now - watch.setdefault("unsure", now) < GRACE and now - watch.get("done", now) < SETTLE_MOST:
             watch.update(state=previous or UNKNOWN, checked=now)
             return
         watch.pop("quiet", None)
     else:
         watch.pop("unsure", None)
     if state == "Working":
-        watch.setdefault("start", now)
+        if "reported" not in watch:
+            watch.setdefault("start", now)
         watch.pop("quiet", None)
-    elif state == "Stopped" and "start" in watch:
-        quiet = watch.setdefault("quiet", now)
-        if now - quiet < QUIET:
-            state = previous
-        else:
-            pend(watch, "stopped", watch.pop("quiet"), now)
+        if watch.pop("waiting", None):
+            # It went on, so the owner answered at the Mac.
+            answered(watch, now)
+    elif state == "Stopped":
+        watch.pop("reported", None)
+        if "start" in watch and "waiting" not in watch:
+            quiet = watch.setdefault("quiet", now)
+            if now - quiet < (SETTLE if "done" in watch else QUIET):
+                state = previous
+            elif asked_by_click(watch, quiet):
+                # The question's own post is the one ping for this. The job is not over.
+                watch["waiting"] = True
+                del watch["quiet"]
+            else:
+                pend(watch, "stopped", watch.pop("quiet"), now)
     if quit_app:
-        watch.pop("quiet", None)
+        for key in ("quiet", "reported"):
+            watch.pop(key, None)
         pend(watch, "quit", now, now)
+    elif "start" in watch and now - watch.get("done", now) >= SETTLE_MOST:
+        # It still looks busy. What it does from here on belongs to the job just reported.
+        watch.pop("quiet", None)
+        pend(watch, "stopped", watch["done"], now)
+        watch["reported"] = True
     watch.update(state=state, checked=now)
     if state != previous:
         watch["dirty"] = True
+
+
+# The Done and Question window of a job, in the saved watch:
+#   buttons   its private directory (see fm-screen-buttons.swift), until the job is over
+#   done      when Skydive clicked Done, until the stop is reported
+#   question  when Skydive clicked Question, until the owner answers
+#   waiting   Skydive went quiet right after that, so it waits for the answer
+#   reported  a job was reported while Skydive still looked busy, so that work is no new job
+
+
+def take_click(watch, now):
+    """Put a click in the saved watch. Only the window of the job being watched can have one."""
+    if "buttons" not in watch:
+        return
+    folder = Path(watch["buttons"])
+    try:
+        # Out of the window's way first, so that a click made from now on is not lost.
+        if (folder / "click").exists():
+            (folder / "click").replace(folder / "taken")
+        name = (folder / "taken").read_text()
+    except OSError:
+        return
+    if "start" not in watch:
+        return
+    if name == "done" and "done" not in watch:
+        for key in ("question", "waiting"):
+            watch.pop(key, None)
+        watch["done"] = now
+    elif name == "question" and "question" not in watch:
+        watch.pop("done", None)
+        watch["question"] = now
+
+
+def asked_by_click(watch, quiet):
+    return "question" in watch and quiet - watch["question"] < SAME_EVENT
+
+
+def tidy(path, watch):
+    """Keep the window of the job being watched on screen, and remove every other one.
+
+    The window ends by itself when this stops, so a crash cannot leave it there.
+    """
+    kept = Path(watch["buttons"]) if "buttons" in watch else None
+    for folder in (path.parent / SWITCH).glob("buttons-*"):
+        try:
+            if folder == kept:
+                (folder / "taken").unlink(missing_ok=True)
+                (folder / "show").touch(mode=0o600)
+            elif (folder / "show").exists() or time.time() - folder.stat().st_mtime > LEFTOVER:
+                shutil.rmtree(folder, ignore_errors=True)
+        except OSError:
+            pass
 
 
 # A running job's "looks" in the saved watch:
 #   taken, allowed  pictures so far, and how many the owner has allowed
 #   next            when the next turn is due, at least EVERY seconds after the last one began
 #   turn            the turn that is running; "looking" is set until it starts, if it takes a picture
+#   clicked         that turn is for a click on Question, which the limit does not count
 #   question        set from when Skydive's question is posted until it is answered
 #   asked           the owner was asked whether to keep checking, and has not said yes
 
 
 def answered(watch, now):
     """The owner answered, so no question is open and a picture from before that is out of date."""
+    for key in ("question", "waiting"):
+        watch.pop(key, None)
     looks = watch.get("looks", {})
     if "asked" not in looks and ("question" in looks or "turn" in looks):
-        for key in ("question", "turn"):
+        for key in ("question", "turn", "clicked"):
             looks.pop(key, None)
         looks["next"] = now + EVERY
 
 
 def at_work(watch):
-    return watch.get("state") == "Working" and "start" in watch and "quiet" not in watch
+    if "start" not in watch or "done" in watch:
+        return False
+    return "question" in watch or watch.get("state") == "Working" and "quiet" not in watch
 
 
 def due(watch, reading, now):
     """Begin a turn in the saved watch when one is due, and return its number."""
-    if "start" not in watch:
+    if "start" not in watch or "done" in watch:
         return None
     looks = watch.setdefault("looks", {"taken": 0, "allowed": LOOKS, "next": watch["start"] + EVERY})
+    if "question" in watch and "question" not in looks:
+        # A turn that is still running may be about to post this very question.
+        if now - watch["question"] < SETTLE or "turn" in looks and now < looks["next"]:
+            return None
+        looks.pop("asked", None)
+        looks.update(turn=now, next=now + EVERY, looking=True, clicked=True)
+        return now
     if "turn" not in looks and ("question" in looks or "asked" in looks):
         return None
     if now < looks["next"] or classify(reading) != "Working":
         return None
     # A turn still open here was cut off, perhaps before it posted what it had to.
-    for key in ("question", "asked"):
+    for key in ("question", "asked", "clicked"):
         looks.pop(key, None)
     looks.update(turn=now, next=now + EVERY, looking=looks["taken"] < looks["allowed"])
     # Counted before it is taken, so that a restart cannot take it twice.
@@ -170,7 +269,8 @@ def publish(watch, path):
     if not event:
         return
     payload = (f"check: skydive-{event['reason']} dm={event.get('dm', watch['dm'])} thread={watch['thread_ts']}"
-               f" start={event['start']} stop={event['stop']} detected={event['detected']}")
+               f" start={event['start']} stop={event['stop']} detected={event['detected']}"
+               + (f" clicked={event['clicked']}" if "clicked" in event else ""))
     subprocess.run([BIN / "fm-procevent-slack.sh", "skydive", event["id"], payload,
                     str(watch["generation"])], check=True)
     del watch["pending"]
@@ -179,7 +279,12 @@ def publish(watch, path):
 
 def hand_over(watch, path, now, stop, ended, kept):
     """Raise a started, unreported job before another job or watch replaces it, unless that one keeps it."""
-    if "start" in watch and not kept:
+    if "waiting" in watch:
+        # Its question was the one ping for this stop, and the new message is the answer.
+        del watch["start"]
+        forget(watch)
+    elif "start" in watch and not kept:
+        ended = ended or "done" in watch
         seen = stop if ended else watch.get("unsure", stop)
         if "quiet" in watch:
             ended, seen = True, watch.pop("quiet")
@@ -187,6 +292,16 @@ def hand_over(watch, path, now, stop, ended, kept):
         watch["state"] = "Stopped" if ended else UNKNOWN
     posting.replace_json(path, watch)
     publish(watch, path)
+
+
+def carry(old, watch):
+    """Give a job that goes on in another thread its window, and a click not yet reported."""
+    keys = ["buttons"]
+    if "done" in old:
+        keys += ["start", "done"]
+    elif "question" not in old.get("looks", {}):
+        keys.append("question")
+    watch.update({key: old[key] for key in keys if key in old})
 
 
 def show(bridge, watch, ending=""):
@@ -219,6 +334,7 @@ def finish(bridge, watch, path, reason):
     publish(watch, path)
     close(bridge, watch, reason)
     path.unlink()
+    tidy(path, {})
 
 
 def tick(bridge, path, watch, reading, now):
@@ -226,13 +342,19 @@ def tick(bridge, path, watch, reading, now):
     if over(watch):
         finish(bridge, watch, path, "Watch ended")
         return False
+    take_click(watch, now)
     observe(watch, reading, now)
-    busy = "quiet" in watch or (watch["state"] != UNKNOWN and ("start" in watch or "unsure" in watch))
+    busy = "waiting" not in watch and (
+        "quiet" in watch or (watch["state"] != UNKNOWN and ("start" in watch or "unsure" in watch)))
     expired = now >= watch["opened"] + LIMIT and not busy
+    if expired and "waiting" in watch:
+        del watch["start"]
+        forget(watch)
     if expired and "start" in watch:
         pend(watch, "unclear", watch["unsure"], now)
     turn = due(watch, reading, now)
     posting.replace_json(path, watch)
+    tidy(path, watch)
     if turn:
         start_turn(turn)
     publish(watch, path)
@@ -252,7 +374,9 @@ def current(bridge, path):
     if watch and (not bridge.enabled() or bridge.generation() != watch["generation"]
                   or bridge.pairing() != watch["pairing"]):
         path.unlink()
-        return {}
+        watch = {}
+    if not watch:
+        tidy(path, {})
     return watch
 
 
@@ -306,41 +430,57 @@ def confirm_asking(bridge, path, turn):
 
 
 def take_turn(bridge, path, turn):
-    """Look once if a picture is left, and ask the owner whether to go on after the last one."""
-    told = False
+    """Look once if a picture is left, and ask the owner whether to go on after the last one.
+
+    A turn for a click always tells the owner about it, with or without a picture.
+    """
+    told = None
     with during(bridge, path, turn) as watch:
         if not watch:
             return
-        dm, looking = str(watch["dm"]), watch["looks"].pop("looking", False)
+        looks = watch["looks"]
+        dm, looking, clicked = str(watch["dm"]), looks.pop("looking", False), "clicked" in looks
     result = looking and subprocess.run(
-        [BIN / "fm-screen.sh", "look", dm, "--about", "skydive", "--asking", str(turn)],
+        [BIN / "fm-screen.sh", "look", dm, "--about", "skydive", "--asking", str(turn),
+         *(("--clicked", "question") if clicked else ())],
         stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
     with during(bridge, path, turn) as watch:
         if not watch:
             return
         looks = watch["looks"]
         if looking:
-            if result.returncode == NO_PICTURE:
-                looks["taken"] -= 1
             # It says on stdout that it posted, even if it then failed to delete the picture.
-            elif result.returncode not in (0, 3, 4, 5) and not result.stdout and not queued(result):
+            posted = result.returncode in (0, 3, 4) or result.stdout or queued(result)
+            if result.returncode == NO_PICTURE and not clicked:
+                looks["taken"] -= 1
+            elif not posted and result.returncode != NOT_ASKING:
                 looks.pop("question", None)
-            told = "question" in looks and result.stdout.startswith("Posted")
-        go_on = "question" not in looks and looks["taken"] >= looks["allowed"] and at_work(watch)
+            if "question" in looks and result.stdout.startswith("Posted"):
+                told = HOW_TO_ANSWER
+            elif clicked and not posted and at_work(watch):
+                looks["question"] = True
+                told = f"{NO_LOOK} {HOW_TO_ANSWER}"
+        go_on = (not clicked and "question" not in looks and "question" not in watch
+                 and looks["taken"] >= looks["allowed"] and at_work(watch))
         if go_on:
             looks["asked"] = True
         else:
-            del looks["turn"]
+            end_turn(watch)
     if told:
-        offer(dm, HOW_TO_ANSWER, ANSWERED)
+        offer(dm, told, ANSWERED)
     if not go_on:
         return
     posted = offer(dm, KEEP_CHECKING, YES)
     with during(bridge, path, turn) as watch:
         if watch:
-            del watch["looks"]["turn"]
+            end_turn(watch)
             if not posted:
                 watch["looks"].pop("asked", None)
+
+
+def end_turn(watch):
+    for key in ("turn", "clicked"):
+        watch["looks"].pop(key, None)
 
 
 def offer(dm, text, reply):
@@ -424,7 +564,7 @@ def command(bridge, args, binary):
                     return
                 start = int(request.get("attempted_at", now))
                 if ("continue" in request or joined(request)) and old.get("start", start) < start:
-                    for key in ("quiet", "unsure"):
+                    for key in ("quiet", "unsure", "done"):
                         old.pop(key, None)
                     answered(old, now)
                     old["opened"] = now
@@ -441,6 +581,10 @@ def command(bridge, args, binary):
                 else:
                     watch["once"] = True
                 begin(watch, request, args.dm, message_ts, start, now)
+                # There only if the message told Skydive about it, or may have.
+                buttons = window(bridge.state, args.dm)
+                if buttons.is_dir():
+                    watch["buttons"] = str(buttons)
             else:
                 if same and (old.get("once") or old.get("asked", old["dm"]) != old["dm"]):
                     # Keep the running job and its status message, and stay on after it.
@@ -458,11 +602,15 @@ def command(bridge, args, binary):
                 if old:
                     publish(old, path)
                     observe(old, reading, now)
-                    hand_over(old, path, now, now, ended=False, kept=classify(reading) == "Working")
+                    kept = classify(reading) == "Working"
+                    hand_over(old, path, now, now, ended=False, kept=kept)
+                    if kept:
+                        carry(old, watch)
                 watch.update(dm=args.dm, message_ts=message_ts, opened=now)
                 observe(watch, reading, now)
             # Save before contacting Slack, so a slow Slack cannot lose the job.
             posting.replace_json(path, watch)
+            tidy(path, watch)
             start_runner(path)
             if old and old is not watch:
                 close(bridge, old, "Watch moved")

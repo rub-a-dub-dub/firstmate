@@ -124,10 +124,11 @@ private func emptied(_ box: EntryBox, _ pace: Double) -> Bool {
     return waited(0.6 * pace, on: box) { same(box.text, "") }
 }
 
-/// `agreed` is the text in the box that may be cleared first. `pace` stretches
-/// the short waits before Return. Tests make them shorter.
-func deliver(_ words: String, to box: EntryBox, replacing agreed: Agreed? = nil, prepare: TimeInterval = 12,
-             confirm: TimeInterval = 8, pace: Double = 1) -> Delivery {
+/// `agreed` is the text in the box that may be cleared first. `ending` is added
+/// to the words unless they go into a running job. `pace` stretches the short
+/// waits before Return. Tests make them shorter.
+func deliver(_ words: String, adding ending: String = "", to box: EntryBox, replacing agreed: Agreed? = nil,
+             prepare: TimeInterval = 12, confirm: TimeInterval = 8, pace: Double = 1) -> Delivery {
     let limit = uptime() + prepare
     var notes: [String: Any] = [:]
     // Skydive can look busy because of text in its box, so a job counts as
@@ -141,7 +142,7 @@ func deliver(_ words: String, to box: EntryBox, replacing agreed: Agreed? = nil,
         busy = working
     }
     func attempt() -> Delivery {
-        var result = deliverOnce(words, to: box, busy: busy, limit: limit, confirm: confirm, pace: pace)
+        var result = deliverOnce(words, adding: ending, to: box, busy: busy, limit: limit, confirm: confirm, pace: pace)
         result.detail.merge(notes) { $1 }
         return result
     }
@@ -153,8 +154,9 @@ func deliver(_ words: String, to box: EntryBox, replacing agreed: Agreed? = nil,
 }
 
 /// One try, from an empty box. "wiped" means that the test character replaced the text and was cleared.
-private func deliverOnce(_ words: String, to box: EntryBox, busy: Bool, limit: TimeInterval, confirm: TimeInterval,
-                         pace: Double) -> Delivery {
+private func deliverOnce(_ words: String, adding ending: String, to box: EntryBox, busy: Bool, limit: TimeInterval,
+                         confirm: TimeInterval, pace: Double) -> Delivery {
+    var words = words
     func wait(_ seconds: TimeInterval, _ ready: () -> Bool) -> Bool { waited(seconds, on: box, ready) }
     var step = "start"
     // What was done, saved for a sent message too.
@@ -208,6 +210,11 @@ private func deliverOnce(_ words: String, to box: EntryBox, busy: Bool, limit: T
     guard let current = box.text else { return ended("no_box") }
     guard current.isEmpty else { return other(ended("draft"), current) }
     if joined { done["joined"] = true }
+    // From here on it is one text, so every check covers the ending too.
+    if !joined, !ending.isEmpty {
+        words += ending
+        done["line"] = true
+    }
 
     step = "text"
     for (method, put) in [("insert", box.insert), ("value", box.replace(with:))] {

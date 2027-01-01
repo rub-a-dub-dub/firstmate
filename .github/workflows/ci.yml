@@ -666,6 +666,13 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
+      # They show a window for a moment, so they skip themselves on a Mac in use.
+      - name: Run the Firstmate Screen window tests
+        run: >-
+          bash tests/fm-screen.test.sh
+          ScreenTest.test_buttons_window_never_takes_the_keyboard
+          ScreenTest.test_real_box_code_against_a_floating_panel_of_its_own
+          ScreenTest.test_helper_builds_and_refuses_anything_but_its_fixed_requests
       - name: Run snapshot consumers with stock Bash
         shell: /bin/bash {0}
         env:

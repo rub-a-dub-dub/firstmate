@@ -5,14 +5,16 @@
 # fakes and Slack is a loopback server. On macOS we also build and sign the app
 # in a fixture with a throwaway keychain. fm-screen-typing.swift runs
 # against a scripted box and a throwaway window of its own, and
-# with CI or FM_TEST_PANEL=1 against a floating panel. Its Continue press runs
+# with CI or FM_TEST_PANEL=1 against a floating panel. fm-screen-buttons.swift
+# shows its window only then too. The Continue press runs
 # against a stand-in panel outside every display. Nothing here captures a screen,
 # prompts for a permission, types into or presses another app, or posts anywhere.
+# Name tests, such as ScreenTest.test_x, to run only those.
 set -eu
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-python3 - "$ROOT/bin" <<'PY'
+python3 - "$@" "$ROOT/bin" <<'PY'
 from importlib.util import module_from_spec, spec_from_file_location
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -48,6 +50,55 @@ SLACK_APP_ID=ATEST
 SLACK_OWNER_USER_ID=UTEST
 SLACK_DM_CHANNEL_ID=DTEST
 """
+WINDOW = r"""
+import AppKit
+
+func check(_ ok: Bool, _ what: String, line: Int = #line) {
+    if !ok { print("line \(line): \(what)"); exit(1) }
+}
+final class Key: NSWindow { override var canBecomeKey: Bool { true } }
+@MainActor func test() {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let folder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+    let files = FileManager.default
+    func read(_ name: String) -> String? { try? String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8) }
+    guard let buttons = JobButtons(folder) else { print("no display"); return }
+    let panel = buttons.panel, front = NSWorkspace.shared.frontmostApplication
+    let typing = Key(contentRect: CGRect(x: 0, y: 0, width: 200, height: 60), styleMask: [.titled], backing: .buffered, defer: false)
+    typing.isReleasedWhenClosed = false
+    typing.makeKeyAndOrderFront(nil)
+    let had = app.keyWindow
+    check(buttons.step() && !panel.isVisible, "shown before the job was sent")
+    files.createFile(atPath: folder.appendingPathComponent("show").path, contents: nil)
+    check(buttons.step() && panel.isVisible && panel.title == "Firstmate", "not shown")
+    check(NSScreen.screens.contains { $0.visibleFrame.contains(panel.frame) }, "off screen: \(panel.frame)")
+    check(panel.level > .floating && panel.collectionBehavior.contains([.canJoinAllSpaces, .fullScreenAuxiliary])
+          && !panel.hidesOnDeactivate, "can be covered")
+    // Asking for the keyboard, and a real click, leave it where it was.
+    panel.makeKey()
+    let all = panel.contentView!.subviews.compactMap { $0 as? NSButton }
+    check(all.map(\.title) == ["Done", "Question"], "\(all)")
+    for button in all {
+        // What another app sees, which may be the button's cell.
+        let seen = NSAccessibility.unignoredDescendant(of: button) as? NSAccessibilityProtocol
+        check(seen?.accessibilityRole() == .button && seen?.accessibilityTitle() == button.title, "accessibility")
+        check(button.acceptsFirstMouse(for: nil) && button.isEnabled, "first click is lost")
+        // AppKit can answer false for a press that it made, so only the click tells.
+        _ = seen?.accessibilityPerformPress()
+        check(read("click") == button.title.lowercased(), "\(String(describing: read("click")))")
+        try? files.removeItem(at: folder.appendingPathComponent("click"))
+    }
+    check(!panel.isKeyWindow && !panel.isMainWindow && app.keyWindow === had, "took the keyboard")
+    check(NSWorkspace.shared.frontmostApplication == front, "came to the front")
+    check(buttons.step(), "ended early")
+    try? files.removeItem(at: folder)
+    check(!buttons.step(), "stays after its job")
+    print("passed")
+}
+MainActor.assumeIsolated { test() }
+"""
+
 FAKES = {
     "uname": "#!/bin/sh\necho Darwin\n",
     # Stands in for LaunchServices starting the helper app.
@@ -62,15 +113,20 @@ fake = json.loads(os.environ["FAKE_HELPER"])
 result = {"status": fake.get("status", "ok"), "granted": fake.get("granted", True),
           "accessibility": fake.get("accessibility", True), "left": fake.get("left", False),
           "detail": fake.get("detail", {})}
+if request == "buttons":
+    if not fake.get("old_app"):
+        (work / "result.json").write_text(json.dumps({"status": fake.get("window", "ok")}))
+    sys.exit(0)
 if "found" in fake:
     result["found"] = fake["found"]
 if request == "replace" and not fake.get("silent"):
     with open(os.environ["FAKE_LOG"], "a") as log:
         log.write(json.dumps({"agreed": json.loads((work / "agreed").read_text())}) + "\\n")
 if request in ("send", "replace") and not fake.get("silent"):
-    draft = work / "text"
+    draft, line = work / "text", work / "line"
     with open(os.environ["FAKE_LOG"], "a") as log:
-        log.write(json.dumps({"typed": draft.read_text(), "private": stat.S_IMODE(draft.stat().st_mode)}) + "\\n")
+        log.write(json.dumps({"typed": draft.read_text(), "private": stat.S_IMODE(draft.stat().st_mode),
+                              "line": line.read_text() if line.exists() else None}) + "\\n")
     draft.unlink()
 if request == "continue" and not fake.get("silent"):
     (work / "once").unlink()
@@ -194,15 +250,16 @@ class Scripted: EntryBox {
     func pause() { usleep(1000); if arriving > 0 { arriving -= 1; if arriving == 0 { arrive() } } }
 }
 
-func run(_ words: String = "Yes, approve.\n\n\u{e9}", prepare: TimeInterval = 12, replacing agreed: Agreed? = nil,
+func run(_ words: String = "Yes, approve.\n\n\u{e9}", adding ending: String = "", prepare: TimeInterval = 12,
+         replacing agreed: Agreed? = nil,
          _ change: (Scripted) -> Void = { _ in })
     -> (Delivery, Scripted) {
     let box = Scripted()
     box.words = words
     change(box)
-    let result = deliver(words, to: box, replacing: agreed, prepare: prepare, confirm: 0.05, pace: 0.02)
+    let result = deliver(words, adding: ending, to: box, replacing: agreed, prepare: prepare, confirm: 0.05, pace: 0.02)
     check(box.log.filter { $0 == "return" }.count <= 1, "Return was repeated")
-    if result.status == "ok" { check(Set(result.detail.keys).isSubset(of: ["method", "probes", "reopened", "joined", "wiped", "replaced"]), "\(result.detail)") }
+    if result.status == "ok" { check(Set(result.detail.keys).isSubset(of: ["method", "probes", "reopened", "joined", "wiped", "replaced", "line"]), "\(result.detail)") }
     check(JSONSerialization.isValidJSONObject(result.detail), "\(result.detail)")
     if !["ok", "unconfirmed"].contains(result.status) { check(!box.log.contains("return"), "Return after \(result)") }
     return (result, box)
@@ -406,6 +463,41 @@ for moment in ["insert", "reopen"] + proof + ["return"] {
 check(result.status == "ok" && box.log.prefix(2) == ["insert", "value"], "\(result) \(box.log)")
 (result, box) = run("Yes\nno") { $0.working = true; $0.takesInsert = false }
 check(result == Delivery(status: "unconfirmed") && joined(result) && box.log == ["insert"], "\(result) \(box.log)")
+
+// A new job's text ends with the added line, and that whole text is what every check compares.
+let ending = "\n\nClick Done."
+(result, box) = run("Go", adding: ending) { $0.words = "Go" + ending; $0.on = { box, what in if what == "return" { check(box.log.first == "insert", "order") } } }
+check(result == Delivery(status: "ok") && result.detail["line"] as? Bool == true, "\(result)")
+(result, box) = run("Go", adding: ending) { $0.on = { box, what in if what == "insert" { check(same(box.text, "Go" + ending), "typed \(box.text!)"); box.text = "Go" } } }
+check(result == Delivery(status: "mismatch", left: true) && box.text == "Go", "a lost line is a change: \(result)")
+// The second try after a wipe, and a replacement, each put in the words and the line once.
+for (wipes, box_text) in [(1, ""), (0, theirs), (1, theirs)] {
+    var put: [String] = []
+    (result, box) = run("Yes", adding: ending, replacing: agreed) { box in
+        box.words = "Yes" + ending
+        if wipes > 0 { wiping(wipes, box) } else { box.hasKeyboard = true }
+        box.text = box_text
+        let before = box.on
+        box.on = { box, what in if what == "insert" { put.append(box.text!) }; before(box, what) }
+    }
+    check(result == Delivery(status: "ok") && result.detail["line"] as? Bool == true
+          && put == Array(repeating: "Yes" + ending, count: wipes + 1), "\(wipes) \(box_text): \(result) \(put)")
+}
+// An answer into a running job gets nothing added.
+(result, box) = run("Go", adding: ending) { $0.working = true }
+check(result == Delivery(status: "ok") && joined(result) && result.detail["line"] == nil, "\(result)")
+
+// The window goes in the corner farthest from Skydive, on a display of any origin.
+let area = CGRect(x: -1000, y: 100, width: 1000, height: 800), size = CGSize(width: 300, height: 100)
+check(corner(size, in: area, avoiding: []) == CGPoint(x: -316, y: 784), "top right")
+check(corner(size, in: area, avoiding: [CGRect(x: -520, y: 700, width: 509, height: 200)]) == CGPoint(x: -984, y: 116), "bottom left")
+check(corner(size, in: area, avoiding: [CGRect(x: -1000, y: 100, width: 509, height: 200)]) == CGPoint(x: -316, y: 784), "top right again")
+// It waits a while to be shown, and then only for as long as the watch keeps touching it.
+var lease = Lease(now: 0)
+check(!lease.expired(beat: nil, now: 170) && lease.expired(beat: nil, now: 181), "never shown")
+lease = Lease(now: 0)
+for now in stride(from: 50.0, through: 500, by: 50) { check(!lease.expired(beat: Date(timeIntervalSince1970: now), now: now), "\(now)") }
+check(!lease.expired(beat: Date(timeIntervalSince1970: 500), now: 559) && lease.expired(beat: Date(timeIntervalSince1970: 500), now: 561), "crashed")
 
 // A throwaway window: a real text view whose Return presses a button.
 final class Field: NSTextView {
@@ -1454,6 +1546,300 @@ class ScreenTest(unittest.TestCase):
         sky.take(number)
         self.assertEqual(([], ""), (self.told(), self.wakes()))
 
+    def says(self, answer):
+        self.env["FAKE_CLAUDE"] = json.dumps({"is_error": False, "result": answer})
+
+    def with_buttons(self, n=3, **fields):
+        """A watched job whose message named the window. Its directory stands for the window on screen."""
+        folder = typing.window(self.home / "state/slack", n)
+        folder.mkdir(mode=0o700, parents=True)
+        sky = self.watching(**fields)
+        sky.folder = folder
+        self.assertEqual(["show"], [path.name for path in folder.iterdir()])
+
+        def click(name):
+            (folder / "click").write_text(name)
+
+        sky.click = click
+        sky.saved = lambda: json.loads(sky.path.read_text())
+        return sky
+
+    def test_done_takes_the_path_of_a_stop_once_with_what_was_clicked(self):
+        # Quiet soon after the click, and a panel that still looks busy for a while.
+        for quiet, stop, end in ((True, 1012, 1016), (False, 1010, 1030)):
+            with self.subTest(quiet):
+                sky = self.with_buttons()
+                sky.click("done")
+                self.assertIsNone(sky.tick(1010))
+                self.assertEqual("", self.wakes())
+                for now in range(1012, end, 2):
+                    sky.tick(now, sky.idle if quiet else sky.work)
+                    self.assertEqual("", self.wakes())
+                sky.tick(end, sky.idle if quiet else sky.work)
+                wake, = self.wakes().splitlines()
+                self.assertTrue(wake.endswith(f"skydive-stopped dm=3 thread=1000.000003 start=1000 stop={stop}"
+                                              f" detected={end} clicked=done"), wake)
+                self.assertEqual((False, False), (sky.going, sky.folder.exists()))
+                self.assertFalse(sky.path.exists())
+                (self.home / "state/.wake-queue").unlink()
+
+    def test_done_on_a_watch_that_goes_on_is_not_followed_by_a_second_ping(self):
+        sky = self.with_buttons()
+        # The owner asks in the same thread to keep watching after this job.
+        self.message(5, thread_ts="1000.000003")
+        sky.command("watch", 5, 1004)
+        self.assertTrue(sky.folder.exists())
+        sky.click("done")
+        for now in range(1010, 1034, 2):
+            sky.tick(now)
+        self.assertEqual(1, len(self.wakes().splitlines()))
+        self.assertFalse(sky.folder.exists())
+        for now in range(1034, 1060, 2):
+            sky.tick(now, sky.work if now < 1040 else sky.idle)
+        self.assertEqual(1, len(self.wakes().splitlines()))
+        # A later job is a job again.
+        for now, reading in ((1100, sky.work), (1102, sky.idle), (1112, sky.idle)):
+            sky.tick(now, reading)
+        self.assertEqual(2, len(self.wakes().splitlines()))
+        self.assertNotIn("clicked", self.wakes().splitlines()[1])
+
+    def test_stop_noticed_first_leaves_nothing_to_click(self):
+        sky = self.with_buttons()
+        sky.tick(1010, sky.idle)
+        sky.tick(1020, sky.idle)
+        self.assertFalse(sky.folder.exists())
+        self.assertEqual(1, len(self.wakes().splitlines()))
+
+    def test_late_click_for_an_older_job_does_nothing(self):
+        sky = self.with_buttons()
+        newer = typing.window(self.home / "state/slack", 4)
+        newer.mkdir(mode=0o700)
+        self.message(4, skydive={"text": "next", "outcome": "sent", "state": "replied", "attempted_at": 1010})
+        sky.command("watch", 4, 1011, sent=True)
+        self.assertEqual((False, True), (sky.folder.exists(), (newer / "show").exists()))
+        self.assertEqual(1, len(self.wakes().splitlines()))
+        # The old window wrote its click just as its directory went.
+        sky.folder.mkdir()
+        (sky.folder / "show").touch()
+        sky.click("done")
+        for now in range(1012, 1040, 2):
+            sky.tick(now)
+        self.assertEqual(1, len(self.wakes().splitlines()))
+        self.assertEqual((False, str(newer)), (sky.folder.exists(), sky.saved()["buttons"]))
+
+    def test_question_is_posted_at_once_and_only_once(self):
+        self.says('It asks "Approve $12?"')
+        sky = self.with_buttons()
+        sky.click("question")
+        self.assertIsNone(sky.tick(1010))
+        self.assertIsNone(sky.tick(1012))
+        sky.turn(1014)
+        self.assertEqual([HOW_TO_ANSWER, 'Skydive clicked Question.\n\nIt asks "Approve $12?"'], self.told())
+        self.assertEqual(1, self.pictures_taken())
+        # More clicks, the five-minute looks and going quiet because of it add nothing.
+        sky.click("question")
+        for now in (1016, 1020):
+            self.assertIsNone(sky.tick(now))
+        for now in (1022, 1032, 1040, 1400, 9000):
+            self.assertIsNone(sky.tick(now, sky.idle))
+        self.assertEqual((1, 2, "", True), (self.pictures_taken(), len(self.told()), self.wakes(), sky.folder.exists()))
+
+    def test_question_can_be_clicked_again_once_it_is_answered(self):
+        sky = self.with_buttons()
+        sky.click("question")
+        sky.tick(1010)
+        sky.turn(1014)
+        # It does not use up one of the four pictures, and the next one comes five minutes after the answer.
+        self.assertEqual(0, sky.looks()["taken"])
+        sky.answer(1100)
+        self.assertTrue(sky.folder.exists())
+        self.assertIsNone(sky.tick(1399))
+        sky.click("question")
+        sky.tick(1399)
+        sky.turn(1404)
+        self.assertEqual(2, len(self.questions()))
+        # Answered at the Mac after going quiet: it goes on by itself, and its end is an ordinary stop.
+        for now, reading in ((1406, sky.idle), (1416, sky.idle), (1500, sky.work)):
+            sky.tick(now, reading)
+        self.assertEqual(("", False), (self.wakes(), "question" in sky.looks()))
+        sky.click("done")
+        for now in (1600, 1602, 1606):
+            sky.tick(now, sky.idle)
+        self.assertEqual(1, len(self.wakes().splitlines()))
+        self.assertIn("clicked=done", self.wakes())
+
+    def test_stop_long_after_a_question_still_pings(self):
+        sky = self.with_buttons()
+        sky.click("question")
+        sky.tick(1010)
+        sky.turn(1014)
+        sky.tick(1100, sky.idle)
+        sky.tick(1110, sky.idle)
+        self.assertEqual(1, len(self.wakes().splitlines()))
+        self.assertFalse(sky.folder.exists())
+
+    def test_answer_that_starts_skydive_again_gets_no_second_ping_for_the_question(self):
+        sky = self.with_buttons()
+        sky.click("question")
+        sky.tick(1010, sky.idle)
+        sky.turn(1014, sky.idle)
+        sky.tick(1020, sky.idle)
+        self.assertTrue(sky.saved()["waiting"])
+        # Skydive had stopped, so the answer is a new job with a window of its own.
+        newer = typing.window(self.home / "state/slack", 4)
+        newer.mkdir(mode=0o700)
+        self.message(4, skydive={"text": "yes", "outcome": "sent", "state": "replied", "attempted_at": 1100},
+                     thread_ts="1000.000003")
+        sky.command("watch", 4, 1101, sent=True)
+        self.assertEqual("", self.wakes())
+        self.assertEqual((str(newer), 1100, False), (sky.saved()["buttons"], sky.saved()["start"], "looks" in sky.saved()))
+        self.assertFalse(sky.folder.exists())
+
+    def test_question_nobody_answers_ends_with_the_watch(self):
+        sky = self.with_buttons()
+        sky.click("question")
+        sky.tick(1010, sky.idle)
+        sky.turn(1014, sky.idle)
+        sky.tick(1020, sky.idle)
+        sky.tick(1000 + 4 * 3600, sky.idle)
+        self.assertEqual((False, False, ""), (sky.path.exists(), sky.folder.exists(), self.wakes()))
+
+    def test_question_without_a_picture_is_still_told_once(self):
+        for status in ("locked", "capture_failed"):
+            with self.subTest(status):
+                sky = self.with_buttons()
+                self.helper(status=status)
+                sky.click("question")
+                sky.tick(1010)
+                sky.turn(1014)
+                self.assertEqual(["Skydive clicked Question, but I couldn't show you the screen. " + HOW_TO_ANSWER], self.told())
+                for now in (1016, 1400, 1800):
+                    self.assertIsNone(sky.tick(now))
+                sky.command("stop", None, 1900)
+                self.assertFalse(sky.folder.exists())
+
+    def test_question_during_a_look_is_one_post(self):
+        # The look that is running may see the question, or may have been too early for it.
+        for seen in (True, False):
+            with self.subTest(seen):
+                self.log.unlink(missing_ok=True)
+                sky = self.with_buttons()
+                number = sky.tick(1300)
+                sky.click("question")
+                for now in (1302, 1310):
+                    self.assertIsNone(sky.tick(now))
+                self.asking(asking=seen)
+                sky.take(number)
+                if seen:
+                    self.assertIsNone(sky.tick(1312))
+                else:
+                    self.says("It asks something.")
+                    sky.turn(1312)
+                self.assertEqual(1, len(self.questions()))
+                sky.command("stop", None, 1400)
+                self.calls.clear()
+
+    def test_question_during_the_last_allowed_look_is_the_only_post(self):
+        sky = self.with_buttons()
+        self.asking(asking=False)
+        for now in (1300, 1600, 1900):
+            sky.turn(now)
+        number = sky.tick(2200)
+        sky.click("question")
+        self.assertIsNone(sky.tick(2202))
+        sky.take(number)
+        self.assertEqual([], self.told())
+        self.says("It asks something.")
+        sky.turn(2206)
+        self.assertEqual([HOW_TO_ANSWER, "Skydive clicked Question.\n\nIt asks something."], self.told())
+        # Once it is answered, the looks go on as they do after any question.
+        sky.answer(2300)
+        self.asking(asking=False)
+        sky.turn(2600)
+        self.assertEqual(1, len(self.questions()))
+
+    def moved(self, *clicks, reading=None):
+        """A job with a window, and a watch asked for in another thread at 1012."""
+        sky = self.with_buttons()
+        for name in clicks:
+            sky.click(name)
+            sky.tick(1010)
+        self.message(5, thread_ts="1000.000009")
+        working, sky.work = sky.work, reading or sky.work
+        sky.command("watch", 5, 1012)
+        sky.work = working
+        # The new thread's status message.
+        sky.tick(1012, reading or sky.work)
+        self.calls.clear()
+        return sky
+
+    def test_window_and_its_clicks_follow_a_running_job_to_another_thread(self):
+        for when in ("before", "after"):
+            with self.subTest(when):
+                sky = self.moved(*(["question"] if when == "before" else []))
+                self.assertTrue(sky.folder.exists())
+                if when == "after":
+                    sky.click("question")
+                    sky.tick(1012)
+                self.says("It asks something.")
+                sky.turn(1016)
+                self.assertEqual([HOW_TO_ANSWER, "Skydive clicked Question.\n\nIt asks something."], self.told())
+                self.assertEqual(["1000.000009"] * 2, [self.sent(name)[0]["thread_ts"] for name in
+                                                      ("chat.postMessage", "files.completeUploadExternal")])
+                sky.command("stop", None, 1100)
+                self.assertFalse(sky.folder.exists())
+                self.calls.clear()
+        sky = self.moved("done")
+        self.assertTrue(sky.folder.exists())
+        for now in (1014, 1016, 1018):
+            sky.tick(now, sky.idle)
+        wake, = self.wakes().splitlines()
+        self.assertTrue(wake.endswith("skydive-stopped dm=5 thread=1000.000009 start=1000 stop=1014"
+                                      " detected=1018 clicked=done"), wake)
+        self.assertFalse(sky.folder.exists())
+
+    def test_question_already_posted_is_not_posted_again_in_another_thread(self):
+        sky = self.with_buttons()
+        sky.click("question")
+        sky.tick(1010)
+        sky.turn(1014)
+        self.message(5, thread_ts="1000.000009")
+        sky.command("watch", 5, 1020)
+        self.assertTrue(sky.folder.exists())
+        for now in (1022, 1030):
+            self.assertIsNone(sky.tick(now))
+        self.assertEqual(1, len(self.questions()))
+
+    def test_window_goes_when_the_job_is_not_kept_by_a_watch_in_another_thread(self):
+        idle = [[[0, 0, 1920, 1080]], [[104, 1526, 2, 509, 116]]]
+        sky = self.moved(reading=idle)
+        self.assertEqual((False, False), (sky.folder.exists(), "buttons" in sky.saved()))
+        wake, = self.wakes().splitlines()
+        self.assertIn("skydive-stopped dm=3 thread=1000.000003", wake)
+
+    def test_window_goes_with_its_watch_and_a_prepared_one_is_left_for_its_message(self):
+        sky = self.with_buttons()
+        prepared = typing.window(self.home / "state/slack", 9)
+        prepared.mkdir()
+        sky.tick(1010)
+        self.assertEqual((True, True), (sky.folder.exists(), prepared.exists()))
+        (self.home / "config/slack-bridge.enabled").unlink()
+        sky.command("stop", None, 1020)
+        self.assertEqual((False, True), (sky.folder.exists(), prepared.exists()))
+        # One that no watch ever took is cleared later.
+        os.utime(prepared, (1, 1))
+        sky.command("stop", None, 9000)
+        self.assertFalse(prepared.exists())
+
+    def test_clicked_done_is_said_with_the_picture(self):
+        self.message(3, skydive={"text": "pay it", "outcome": "sent", "state": "replied"})
+        self.reply("It is paid.")
+        self.screen("look", "3", "--about", "skydive", "--clicked", "done")
+        self.assertEqual(["Skydive clicked Done.\n\nIt is paid."], self.questions())
+        for args in (("--clicked", "done"), ("--about", "skydive", "--clicked", "question"),
+                     ("--about", "skydive", "--asking", "5", "--clicked", "done")):
+            self.screen("look", "3", *args, code=2)
+
     def test_next_job_of_a_requested_watch_gets_its_own_looks(self):
         sky = self.watching(source="dm")
         self.asking(asking=False)
@@ -1798,7 +2184,7 @@ class ScreenTest(unittest.TestCase):
         local = self.home / "source"
         local.mkdir()
         for name in ("fm-screen.sh", "fm-screen.py", "fm_skydive_typing.py", "fm-screen-helper.swift",
-                     "fm-screen-typing.swift", "fm-screen-helper.plist"):
+                     "fm-screen-typing.swift", "fm-screen-buttons.swift", "fm-screen-helper.plist"):
             shutil.copyfile(BIN / name, local / name)
         art = shutil.copytree(BIN / "fm-screen-icon", local / "fm-screen-icon")
         self.screen("setup", bin_dir=local)
@@ -1944,19 +2330,81 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual(["request-access", "request-access", "request-accessibility"],
                          [row["open"] for row in self.logged("open")])
 
-    def send(self, words="Approve \u00e9\n\nB", agreed=None, **fake):
-        *result, self.found = self.attempt(words, agreed, **fake)
+    def send(self, words="Approve \u00e9\n\nB", agreed=None, line=False, **fake):
+        *result, self.found = self.attempt(words, agreed, line, **fake)
         return tuple(result)
 
-    def attempt(self, words, agreed, **fake):
+    def attempt(self, words, agreed, line, **fake):
         self.helper(**fake)
         self.log.unlink(missing_ok=True)
         root = self.home / "state/slack"
         with (patch.dict(os.environ, self.env), patch.object(typing, "APP", self.app),
               patch.object(sys, "platform", "darwin")):
-            result = typing.send(root, words, agreed)
+            # The line is on only where a test asks for it, so the rest sees the words alone.
+            result = (typing.send(root, words, 7, agreed) if line else typing.attempt(root, words, None, agreed))
         self.assertEqual([], list((root / "skydive-typing").glob("send-*")))
         return result
+
+    def test_new_job_ends_with_the_line_only_when_its_window_is_ready(self):
+        root = self.home / "state/slack"
+        folder = typing.window(root, 7)
+        words = "Approve \u00e9\n\nB"
+        self.assertEqual("Sent to Skydive.", typing.reply(self.sent_as(self.send(words, line=True, detail={"line": True}))))
+        # Ready, and empty for the watch, before the words went in.
+        self.assertEqual(["buttons", "send"], [row["open"] for row in self.logged("open")])
+        self.assertNotIn("-W", self.logged("open")[0]["flags"])
+        self.assertEqual([0o700, True], [self.logged("open")[0][key] for key in ("mode", "empty")])
+        typed, = self.logged("typed")
+        self.assertEqual((words, "\n\nWhen you're done, click Done in the Firstmate window. If you have a question"
+                          " for me, click Question there instead."), (typed["typed"], typed["line"]))
+        self.assertEqual((True, []), (folder.is_dir(), list(folder.iterdir())))
+        # It may have been sent with the line, so the window stays for the watch.
+        for fake in ({"status": "unconfirmed"}, {"dies": True}):
+            self.send(line=True, **fake)
+            self.assertTrue(folder.is_dir(), fake)
+        # Not sent, or sent into a running job: the window goes, and nothing is said about the line.
+        for fake, said in (({"status": "voice"}, "Not sent to Skydive: Skydive's voice is on."),
+                           ({"silent": True}, "Not sent to Skydive: the Firstmate Screen app"),
+                           ({"detail": {"joined": True}}, "Sent to Skydive while it was working.")):
+            self.assertTrue(typing.reply(self.sent_as(self.send(line=True, **fake))).startswith(said), fake)
+            self.assertFalse(folder.exists(), fake)
+        # No window: an app from before it, which answers nothing, or one that refuses.
+        with patch.object(typing, "READY", 0.3):
+            for fake in ({"old_app": True}, {"window": "no_display"}, {"window": "not_responsible"}):
+                said = typing.reply(self.sent_as(self.send(line=True, **fake)))
+                self.assertEqual("Sent to Skydive without the button line, because I couldn't show the buttons.", said)
+                self.assertEqual(None, self.logged("typed")[0]["line"])
+                self.assertFalse(folder.exists())
+
+    def sent_as(self, result):
+        return dict(zip(("outcome", "reason", "detail"), result))
+
+    def test_line_is_left_out_when_the_words_rule_it_out(self):
+        use, click, mac = (f"you {said}" for said in (
+            "said not to use the computer", "said not to click", "said to do nothing on the Mac"))
+        for words, why in (
+            ("What is 2+2? Do not use the computer.", use), ("Don\u2019t  use\nmy computer", use),
+            ("please DON'T touch the Mac", use), ("answer without using the computer", use),
+            ("No computer use for this", use), ("never use computer use", use), ("dont use this mac", use),
+            ("Look, but do not click anything", click), ("don\u02bct\u00a0click", click), ("Read it without clicking", click),
+            ("no clicks please", click), ("Do nothing on the Mac", mac), ("don`t do anything on my computer", mac),
+            ("Don\u2018t change anything on the Mac", mac), ("leave the mac alone", mac),
+            ("Use the computer to book it", None), ("Click Save, then stop", None), ("Do not pay it", None),
+            ("Don't be clicky. Notuse the computer", None), ("Why is nothing on the Mac working?", None), ("", None),
+        ):
+            self.assertEqual(why, typing.left_out(words), words)
+        said = typing.reply(self.sent_as(self.send("2+2? Do not use the computer", line=True)))
+        self.assertEqual("Sent to Skydive without the button line, because you said not to use the computer.", said)
+        # No window is even prepared, and the words go as they are.
+        self.assertEqual(["send"], [row["open"] for row in self.logged("open")])
+        self.assertEqual(("2+2? Do not use the computer", None), tuple(self.logged("typed")[0][k] for k in ("typed", "line")))
+        said = typing.reply(self.sent_as(self.send("Don't click", line=True, status="unconfirmed")))
+        self.assertTrue(said.endswith("The button line was left out, because you said not to click."), said)
+        self.assertEqual("Sent to Skydive while it was working.", typing.reply(self.sent_as(
+            self.send("Don't click", line=True, detail={"joined": True}))))
+        # A press of Continue has no line to leave out.
+        self.assertEqual(("sent", None, None), self.send(None, line=True))
+        self.assertEqual(["continue"], [row["open"] for row in self.logged("open")])
 
     def test_send_makes_one_private_attempt_and_reports_only_what_is_known(self):
         self.assertEqual(("sent", None, None), self.send())
@@ -1964,7 +2412,7 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual(("send", 0o700), (launch["open"], launch["mode"]))
         # The words travel in a private file, never in a visible argument.
         self.assertNotIn("Approve", json.dumps(launch))
-        self.assertEqual([{"typed": "Approve \u00e9\n\nB", "private": 0o600}], self.logged("typed"))
+        self.assertEqual([{"typed": "Approve \u00e9\n\nB", "private": 0o600, "line": None}], self.logged("typed"))
         self.assertEqual(("not-sent", "Skydive's voice is on", {"check": "voice", "left": False, "step": "front"}),
                          self.send(status="voice", detail={"step": "front"}))
         # An app from before it could send into a running job surely typed nothing.
@@ -2002,6 +2450,15 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual(["replace"], [row["open"] for row in self.logged("open")])
         self.assertEqual([{"agreed": {key: agreed[key] for key in ("salt", "hash", "length")}}], self.logged("agreed"))
         self.assertEqual("Approve \u00e9\n\nB", self.logged("typed")[0]["typed"])
+        # It gets the line and a new window like any other send, and keeps its words apart from both.
+        folder = typing.window(self.home / "state/slack", 7)
+        self.send(line=True, status="draft", found="their words")
+        self.assertFalse(folder.exists())
+        self.assertEqual("sent", self.send(agreed=agreed, line=True)[0])
+        self.assertEqual(["buttons", "replace"], [row["open"] for row in self.logged("open")])
+        typed, = self.logged("typed")
+        self.assertEqual(("Approve \u00e9\n\nB", "\n\n" + typing.LINE), (typed["typed"], typed["line"]))
+        self.assertTrue(folder.is_dir())
         # An app from before this request leaves the words, so nothing was cleared or typed.
         outcome, reason, _ = self.send(agreed=agreed, silent=True)
         self.assertEqual("not-sent", outcome)
@@ -2038,12 +2495,13 @@ class ScreenTest(unittest.TestCase):
         self.assertIn("needs an update", reason)
         self.assertEqual(1, len(self.logged("open")))
 
-    def engine(self, source):
+    def engine(self, source, *args):
         (self.home / "main.swift").write_text(source)
         subprocess.run([shutil.which("swiftc"), "-swift-version", "5", "-o", str(self.home / "engine"),
-                        str(self.home / "main.swift"), str(BIN / "fm-screen-typing.swift")],
+                        str(self.home / "main.swift"), str(BIN / "fm-screen-typing.swift"),
+                        str(BIN / "fm-screen-buttons.swift")],
                        check=True, capture_output=True)
-        result = subprocess.run([self.home / "engine"], capture_output=True, text=True, timeout=60)
+        result = subprocess.run([self.home / "engine", *args], capture_output=True, text=True, timeout=60)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         return result.stdout.strip()
 
@@ -2063,12 +2521,22 @@ class ScreenTest(unittest.TestCase):
         if self.engine(PANEL) == "locked":
             self.skipTest("the screen is locked")
 
+    # It shows its window for a moment, so it never runs unasked on a Mac in use either.
+    @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc")
+                         and (os.environ.get("CI") or os.environ.get("FM_TEST_PANEL")), "set FM_TEST_PANEL=1 on macOS")
+    def test_buttons_window_never_takes_the_keyboard(self):
+        folder = self.home / "buttons-1"
+        folder.mkdir(mode=0o700)
+        if self.engine(WINDOW, folder) == "no display":
+            self.skipTest("there is no display")
+
     @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc"), "needs macOS and swiftc")
     def test_helper_builds_and_refuses_anything_but_its_fixed_requests(self):
         binary = self.home / "helper"
         shutil.copyfile(BIN / "fm-screen-helper.swift", self.home / "main.swift")
         subprocess.run([shutil.which("swiftc"), "-swift-version", "5", "-o", str(binary),
-                        str(self.home / "main.swift"), str(BIN / "fm-screen-typing.swift")],
+                        str(self.home / "main.swift"), str(BIN / "fm-screen-typing.swift"),
+                        str(BIN / "fm-screen-buttons.swift")],
                        check=True, capture_output=True)
         private = self.home / "private"
         private.mkdir(mode=0o700)
@@ -2076,7 +2544,8 @@ class ScreenTest(unittest.TestCase):
         shared.mkdir()
         shared.chmod(0o755)
         for args in ((), ("check",), ("capture", private), ("check", shared), ("check", "relative"),
-                     ("check", private, "extra"), ("send", private), ("replace", private), ("continue", private)):
+                     ("check", private, "extra"), ("send", private), ("replace", private), ("continue", private),
+                     ("buttons", shared)):
             self.assertEqual(2, subprocess.run([binary, *args], timeout=20).returncode, args)
         # Started as an ordinary child it must not use this terminal's grant.
         self.assertEqual(1, subprocess.run([binary, "displays", private], timeout=20).returncode)
@@ -2091,6 +2560,16 @@ class ScreenTest(unittest.TestCase):
         (private / "agreed").write_text("{}")
         self.assertEqual(1, subprocess.run([binary, "replace", private], timeout=20).returncode)
         self.assertTrue((private / "text").exists())
+        # The line may come with the text, and nothing else may.
+        (private / "line").write_text("never typed")
+        (private / "result.json").unlink()
+        self.assertEqual(1, subprocess.run([binary, "replace", private], timeout=20).returncode)
+        (private / "result.json").unlink()
+        (private / "agreed").unlink()
+        self.assertEqual(1, subprocess.run([binary, "send", private], timeout=20).returncode)
+        (private / "result.json").unlink()
+        (private / "other").touch()
+        self.assertEqual(2, subprocess.run([binary, "send", private], timeout=20).returncode)
         for left in private.iterdir():
             left.unlink()
         (private / "once").touch()

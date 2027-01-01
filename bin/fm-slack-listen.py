@@ -1466,7 +1466,7 @@ class Bridge:
         # Runs in a thread that outlives a cancelled delivery, so the outcome
         # is saved here. An error in between leaves the attempt unconfirmed.
         # Text found in the box is only returned. It goes to Slack or nowhere.
-        outcome, reason, detail, found = skydive.send(self.inbox.root, words, agreed)
+        outcome, reason, detail, found = skydive.send(self.inbox.root, words, number, agreed)
         self.inbox.advance_typing(number, "attempting", "done", outcome=outcome, reason=reason,
                                   finished_at=time.time(), **({"detail": detail} if detail else {}))
         return found

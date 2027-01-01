@@ -996,11 +996,13 @@ async function capture(flags) {
 // or timeoutMs passes; runId selects the exact run, else T3 waits on the
 // thread's latest run.
 async function waitRun(session, threadId, runId, timeoutMs, signal) {
-  const deadline = Date.now() + timeoutMs;
+  let now = Date.now();
+  const deadline = now + timeoutMs;
   for (;;) {
-    const slice = Math.min(WAIT_SLICE_MS, Math.max(1, deadline - Date.now()));
+    const slice = Math.min(WAIT_SLICE_MS, deadline - now);
     const out = await session.call("t3_thread_wait", { threadId, ...(runId ? { runId } : {}), timeoutMs: slice }, { timeoutMs: slice + 15_000, signal });
-    if (out?.timedOut !== true || Date.now() >= deadline) return out;
+    now = Date.now();
+    if (out?.timedOut !== true || now >= deadline) return out;
   }
 }
 

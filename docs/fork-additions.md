@@ -136,14 +136,14 @@ To stop early, ask it to stop watching or run `bin/fm-skydive.sh stop`.
 
 **What to watch out for.**
 
-- **During a job longer than five minutes, pictures of your whole screen go to Claude**, including anything private on it, without you asking for each one.
-  A picture goes to Slack only when Skydive is asking something.
+- **During a job longer than five minutes, or as soon as Skydive clicks [Question](#typing-with-skydive), pictures of your whole screen go to Claude**, including anything private on it, without you asking for each one.
+  During the job, a picture goes to Slack only when Skydive is asking something or has clicked Question.
   There is no separate switch: to avoid this, stop the watch, or turn off **Firstmate Screen** as described above, which also ends the other screen pictures.
-- A question can be up to five minutes old before you hear of it, and a misread picture can miss one.
+- Unless Skydive clicks Question, a question can be up to five minutes old before you hear of it, and a misread picture can miss one.
 - To answer Skydive from Slack, use [`!skydive`](#typing-with-skydive).
   An ordinary reply goes to Firstmate instead.
 - If you answer at the Mac, press **I answered it, keep checking** in Slack.
-  Firstmate can't see that answer, so without the button it takes no more pictures of that job; you still hear when it stops.
+  Firstmate usually can't see that answer, so without the button it may take no more pictures of that job; you still hear when it stops.
   If you answer while a picture is being read, you may still get that question once.
 - It judges a stop by Skydive's windows, so a slow page or a pause can look like a stop.
 - "Stopped" does not mean the job was done.
@@ -163,6 +163,11 @@ Reference: [Skydive watch](configuration.md#skydive-watch).
 **What it does.**
 Send the bot `!skydive` followed by your text, and it types that text into Skydive's box and presses Return once.
 Your words go in exactly as written; no AI reads or changes them first.
+A message that starts a new job gets one fixed line at the end: "When you're done, click Done in the Firstmate window. If you have a question for me, click Question there instead."
+That small window stays on top while the job runs, and a click there makes Firstmate look at once and post what it sees in the thread.
+A click is never an answer or an approval.
+If Skydive clicks nothing, you still hear from the watch as usual.
+The line is left out, and the bot tells you so, when your message says not to use the computer, not to click, or to do nothing on the Mac.
 The bot then says whether they were sent and starts a [watch](#skydive-watch) in that thread.
 When Skydive has paused because much of its usage allowance is gone, `!skydive-continue` presses its Continue button once.
 
@@ -192,5 +197,7 @@ If you no longer want the permission, also switch off **Firstmate Screen** under
   Bold, lists, code and emoji are refused.
 - If the bot can't confirm a send, look at Skydive before you try again, or it may get the same request twice.
 - Skydive may blink and come to the front while the text goes in.
+- Only set phrases such as "do not use the computer" leave the button line out, so an unusual wording can be missed.
+- If you installed **Firstmate Screen** before it had the buttons, run `bin/fm-screen.sh setup` again, or messages go without that line.
 
 Reference: [Typing into Skydive](configuration.md#typing-into-skydive).
