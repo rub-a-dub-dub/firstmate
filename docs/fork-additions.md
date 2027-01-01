@@ -199,7 +199,7 @@ If you no longer want the permission, also switch off **Firstmate Screen** under
 - If the bot can't confirm a send, look at Skydive before you try again, or it may get the same request twice.
 - Skydive may blink and come to the front while the text goes in.
 - **Continue** sends once for each stop, and not after you sent something newer, after a newer stop, or once Skydive is working again.
-  If the bot says that nothing was sent, you can press it again.
+  If the bot says "Not sent to Skydive", you can press it again.
   If Skydive looks paused for usage, there is no button, and the bot names the command to send instead.
   Look at the picture first: "continue" can also answer a question that Skydive has on the screen.
 - Only set phrases such as "do not use the computer" leave the button line out, so an unusual wording can be missed.

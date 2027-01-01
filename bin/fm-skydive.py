@@ -303,9 +303,11 @@ def hand_over(watch, path, now, stop, ended, kept):
     elif "start" in watch and not kept:
         ended = ended or "done" in watch
         seen = stop if ended else watch.get("unsure", stop)
+        early = False
         if "quiet" in watch:
-            ended, seen = True, watch.pop("quiet")
-        pend(watch, "stopped" if ended else "unclear", min(seen, stop), now)
+            take_click(watch, now)
+            ended, seen, early = True, watch.pop("quiet"), without_a_click(watch)
+        pend(watch, "stopped" if ended else "unclear", min(seen, stop), now, early)
         watch["state"] = "Stopped" if ended else UNKNOWN
     posting.replace_json(path, watch)
     publish(watch, path)

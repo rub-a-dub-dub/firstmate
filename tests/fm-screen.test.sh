@@ -2045,6 +2045,30 @@ class ScreenTest(unittest.TestCase):
                 (self.home / "state/.wake-queue").unlink()
                 (self.home / "state/slack/inbox/5.json").unlink()
 
+    def test_stop_is_said_when_the_watch_moves_before_it_was_reported(self):
+        (self.home / "config/skydive-typing").touch()
+        for why in ("moved", "done just clicked", "newer message"):
+            with self.subTest(why):
+                sky = self.with_buttons()
+                sky.tick(1010, sky.idle)
+                self.assertEqual("", self.wakes())
+                sky.work = sky.idle
+                if why == "done just clicked":
+                    sky.click("done")
+                sent = why == "newer message"
+                self.message(5, thread_ts="1000.000009", **({"skydive": {
+                    "text": "next", "outcome": "sent", "state": "replied", "attempted_at": 1013}} if sent else {}))
+                sky.command("watch", 5, 1014, sent=sent)
+                self.assertRegex(self.wakes(), r"skydive-stopped dm=3 .* stop=1010 detected=1014")
+                self.assertEqual(why == "done just clicked", "clicked=done" in self.wakes())
+                self.calls.clear()
+                self.screen("look", "3", "--about", "skydive", code=3 if sent else 0)
+                self.assertEqual([(OPENING, "1000.000003")] if why == "moved" else [],
+                                 [row[:2] for row in self.continue_buttons()])
+                sky.command("stop", None, 1040)
+                (self.home / "state/.wake-queue").unlink()
+                (self.home / "state/slack/inbox/5.json").unlink()
+
     def test_opening_line_is_left_out_once_a_newer_message_was_sent(self):
         for fields, heard in (({"detail": {"joined": True}, "attempted_at": 1005}, True),
                               ({"detail": {"joined": True}, "attempted_at": 1015}, False),
